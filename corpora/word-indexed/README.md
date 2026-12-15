@@ -143,3 +143,38 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: native 
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root/native" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/native/results/arm64"
 ```
+
+### Indexed SIMD with named values
+
+The native rewrite also accepts immutable temporaries inside the loop.
+It carries their original initializers into the cursor loop in source
+order and rewrites only the indexed load and store addresses. Unknown
+calls, mutable locals, and references outside the matched expression
+keep the original loop. This lets the same optimizer handle both
+inlined operations and code that names its inputs and intermediate
+results. [Eight named-value kernels](native-locals.ts).
+
+These are geometric means on M4 Max across the eight kernels, measured
+with native SIMD and explicit `AS_SIMD_NATIVE_INDEXED_STREAMS=1`. The
+MiB/s column is from the direct pair against plain AssemblyScript.
+The control and handwritten ratios come from separate direct pairs.
+
+| Runtime | Input | MiB/s | vs. plain SIMD | vs. previous transform | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 52,244 | 1.24× | 1.11× | 1.15× |
+| V8 | 1 MiB | 42,836 | 1.08× | 1.13× | 1.16× |
+| JavaScriptCore | 64 KiB | 69,500 | 1.52× | 1.47× | 0.97× |
+| JavaScriptCore | 1 MiB | 49,688 | 1.14× | 1.03× | 0.97× |
+| Wago | 64 KiB | 39,013 | 1.65× | 1.42× | 1.41× |
+| Wago | 1 MiB | 45,478 | 1.67× | 1.42× | 1.41× |
+
+The Wago default emitted the same Wasm byte for byte as its measured
+build. V8 and JavaScriptCore use the operation-family selections above.
+The capture ran on AC with background VM and compilation activity.
+The build checks unaligned pointers, overlaps, boundary traps, and
+floating-point special values.
+[Raw samples and replay summary](results/arm64-native-locals.tar.gz).
+
+Append `native-locals` to the native build and measurement commands
+above. For replay, set `AS_SIMD_UNARY_MODULES="$root/native-locals"`
+and pass `"$root/native-locals/results/arm64"` to the reporter.
