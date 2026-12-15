@@ -305,6 +305,26 @@ string values of two through seven UTF-16 units. CITM has 13 and Canada
 has three. These counts describe input values, including those that may
 need escaping, and exclude typed field names.
 
+The table gives MiB/s on M4 Max. The short-string row counts UTF-16
+input bytes. The other rows count UTF-8 source bytes and include the
+complete serializer. Each arrow is the paired control and fused-store
+build, combined from both process orders.
+
+| Workload | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Short clean Twitter strings | 2,472 → 2,954 (1.19×) | 1,911 → 3,222 (1.69×) | |
+| Twitter serialization | 3,599 → 3,279 (0.91×) | 2,478 → 2,755 (1.11×) | 3,610 → 3,694 (1.02×) |
+| CITM Catalog serialization | 3,036 → 3,060 (1.01×) | 1,773 → 1,738 (0.98×) | 2,970 → 2,897 (0.98×) |
+| Canada serialization | 730 → 755 (1.03×) | 741 → 572 (0.77×) | 421 → 421 (1.00×) |
+
+The standalone separate-store SIMD variant reached 2,865 MiB/s on V8
+and 3,285 on JavaScriptCore in its own pairs. The fused schedule stays
+opt-in. Complete Twitter serialization lost throughput in both V8
+process orders, and the JavaScriptCore Canada pair varied by order.
+The host ran on AC power with an active VM and desktop processes. Wago
+compiled and verified all three models with the settings below.
+[Raw samples and verified summary](results/arm64-quoted.tar.gz).
+
 ```sh
 npm run build:transform
 export JSON_PACKED_ROOT=build/json-packed-quotes
