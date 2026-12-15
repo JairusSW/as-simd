@@ -39,11 +39,11 @@ case "${1:-}" in
   node corpora/check.mjs "$@"
   if [ "$suite" = sampled-adaptive ]; then
     node corpora/vector-equality/check-sampled-ranges.mjs "$out"
-    if [ "$target" = arm64 ]; then
+    if [ "$target" = arm64 ] || { [ "$target" = x64 ] && [ "$engine" = wago ]; }; then
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
         --config none --enable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/selected.wasm"
       selected=shuffle4
-      if [ "$engine" = wago ]; then selected=field-adaptive; fi
+      if [ "$target" = arm64 ] && [ "$engine" = wago ]; then selected=field-adaptive; fi
       cmp "$out/$selected.wasm" "$out/selected.wasm"
     fi
   fi

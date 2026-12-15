@@ -535,12 +535,14 @@ export class VectorLoopUnroller {
   constructor(private readonly module: b.Module, private readonly speedBuild = false,
     private readonly boxWindow?: { inputs: ReadonlyMap<number, BoxAverageInputs>; width: number; minimum: number }) {
     const engine = process.env["AS_SIMD_ENGINE"];
-    const arm64 = simdTarget() === "arm64";
+    const target = simdTarget();
+    const arm64 = target === "arm64";
     const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
-    const sampledRecords = recordCountSetting === undefined && arm64 && sampledEqualityEnabled(speedBuild);
-    const recordCount = recordCountSetting ?? (sampledRecords && engine === "wago" ? "field-adaptive" :
+    const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
+    const recordCount = recordCountSetting ?? (sampledRecords && arm64 && engine === "wago" ? "field-adaptive" :
       speedBuild && arm64 ? "narrow4" : "");
-    this.shuffleSampledRecords = sampledRecords && (engine === "v8" || engine === "jsc");
+    this.shuffleSampledRecords = sampledRecords &&
+      (arm64 && (engine === "v8" || engine === "jsc") || target === "x64" && engine === "wago");
     if (recordCount === "field-adaptive") {
       this.recordCount = "narrow4";
       this.mixedRecordRange = { minimum: 4096, maximum: engine === "wago" ? undefined : 8192 };
@@ -801,7 +803,7 @@ export class VectorLoopUnroller {
         loop.name + "-as-simd-delta-count", this.deltaCount);
       if (fast) return this.module.block(null, [fast, expr]);
     }
-    if (this.speedBuild && header && grouped && !tail && this.recordCount) {
+    if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.shuffleSampledRecords)) {
       const label = loop.name + "-as-simd-native-record-count";
       if (this.shuffleSampledRecords) {
         const packed = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, "shuffle4");
@@ -809,7 +811,8 @@ export class VectorLoopUnroller {
       }
       const mixed = this.mixedRecordRange && batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex,
         label + "-mixed", "mixed8", this.mixedRecordRange);
-      const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, this.recordCount);
+      const fast = this.recordCount &&
+        batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, this.recordCount);
       if (mixed || fast) return this.module.block(null, [...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
     }
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];

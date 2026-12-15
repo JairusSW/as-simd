@@ -15,11 +15,13 @@ export function wordProfileEnabled(option: string): boolean {
   return (process.env[option] ?? process.env["AS_SIMD_WORD_ARITHMETIC"]) === "1";
 }
 
-export function sampledEqualityEnabled(speedBuild: boolean): boolean {
+export function sampledEqualityEnabled(speedBuild: boolean, native = false): boolean {
   const setting = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"];
+  const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];
-  return setting === "1" || setting === undefined && speedBuild && simdTarget() === "arm64" &&
-    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const arm = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+  const x64Wago = native && target === "x64" && engine === "wago";
+  return setting === "1" || setting === undefined && speedBuild && (arm || x64Wago);
 }
 
 export function maskedRecordSchedule(speedBuild: boolean): "scratch" | "unfactored" | "factor" | undefined {

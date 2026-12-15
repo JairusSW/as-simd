@@ -88,7 +88,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    this.sampledEquality = sampledEqualityEnabled(speedBuild);
+    this.sampledEquality = sampledEqualityEnabled(speedBuild, true);
     const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
     const tunedBoxWindow = boxWindow === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "wago") && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;
