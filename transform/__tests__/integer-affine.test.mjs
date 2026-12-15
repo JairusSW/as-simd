@@ -76,6 +76,8 @@ pair(
 );
 
 assert.ok(module.validate());
+module.optimize();
+assert.ok(module.validate());
 const {
   instance: { exports },
 } = await WebAssembly.instantiate(module.emitBinary());

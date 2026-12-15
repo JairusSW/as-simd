@@ -1146,7 +1146,8 @@ export function lowerWordExpressions(
   const uniformSaturation = uniformSaturationSetting === "1";
   const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
-  const integerAffine = speedBuild && !observableScratch && process.env["AS_SIMD_INTEGER_AFFINE"] === "1";
+  const integerAffine = speedBuild && !observableScratch &&
+    targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   const affineLane = (call: CallExpression) => laneCall(call)?.[0];
   const affineShift = (call: CallExpression) => wordShift(call, injected);
   const equalityHelpers = lowerEqualityHelpers

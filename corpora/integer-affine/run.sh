@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build or measure}
+action=${1:?build, verify-default or measure}
 arch=${2:?arm64 or x64}
 out=${AS_SIMD_INTEGER_AFFINE_DIR:-build/integer-affine/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -46,6 +46,37 @@ for (let i = 0; i < bytes.length; ++i) {
 writeFileSync(process.argv[2], bytes);
 NODE
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+  exit
+fi
+
+if [ "$action" = verify-default ]; then
+  unset AS_SIMD_INTEGER_AFFINE AS_SIMD_OPTIMIZE
+  for engine in v8 jsc wago; do
+    for profile in native word; do
+      if [ "$profile" = native ]; then feature=--enable; else feature=--disable; fi
+      built="$out/$engine/default-$profile.wasm"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/integer-affine/kernels.ts \
+        --config none -O3 --exportRuntime "$feature" simd --transform ./transform -o "$built"
+      cmp "$built" "$out/$engine/$profile.wasm"
+    done
+  done
+  echo "$arch: all six default modules match the benchmark inputs."
+  if [ "$arch" = arm64 ]; then
+    unset AS_SIMD_TARGET AS_SIMD_ENGINE
+    for profile in native word; do
+      if [ "$profile" = native ]; then feature=--enable; else feature=--disable; fi
+      for setting in current disabled; do
+        if [ "$setting" = disabled ]; then export AS_SIMD_INTEGER_AFFINE=0; else unset AS_SIMD_INTEGER_AFFINE; fi
+        node_modules/.bin/asc corpora/integer-affine/kernels.ts --config none -O3 --exportRuntime \
+          "$feature" simd --transform ./transform -o "$out/portable-$profile-$setting.wasm"
+      done
+      if cmp -s "$out/portable-$profile-current.wasm" "$out/portable-$profile-disabled.wasm"; then
+        echo "The default setting did not affect portable $profile output." >&2
+        exit 1
+      fi
+    done
+    echo "Native SIMD and SIMD-free builds both use the rule without a target or engine hint."
+  fi
   exit
 fi
 

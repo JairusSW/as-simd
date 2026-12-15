@@ -11,13 +11,14 @@ sequence of steps with a BigInt oracle.
 The native transform consumes integer SIMD expressions, including lane-specific
 constants. The SWAR matcher handles literal splats. Each operates modulo the
 lane width and stops at saturation, narrowing, dynamic coefficients, and other
-operation boundaries. The feature is experimental and uses
-`AS_SIMD_INTEGER_AFFINE=1` in the benchmark builds.
+operation boundaries. On ARM64, AMD64, and builds without a target hint the
+transform uses this rule at `-O3`. Set `AS_SIMD_INTEGER_AFFINE=0` to disable it.
 
 ```sh
 arch=arm64  # or x64
 atock -t build -- npm run build:transform
 atock -t build -- sh corpora/integer-affine/run.sh build "$arch"
+atock -t test -- sh corpora/integer-affine/run.sh verify-default "$arch"
 atock -t bench -d "as-simd: wrapping integer affine chains" -e 5m -- \
   sh corpora/integer-affine/run.sh measure "$arch"
 node corpora/integer-affine/report.mjs "build/integer-affine/$arch/results"
@@ -44,6 +45,9 @@ paired ratios.
 | Ryzen 9 5950X | V8 | 5.15× | 5.80× | 4.32× | 2.41× |
 | Ryzen 9 5950X | JSC | 2.63× | 1.55× | 1.57× | 1.05× |
 | Ryzen 9 5950X | Wago | 1.88× | 1.43× | 1.34× | 1.26× |
+
+At 1 MiB, 20 of 24 measurements reached 1.30× stock SIMD, 16 reached 1.50×,
+and 21 met or exceeded the handwritten SIMD control.
 
 [Apple throughput and all controls](results/arm64.md) ·
 [Ryzen throughput and all controls](results/x64.md)

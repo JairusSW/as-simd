@@ -1033,7 +1033,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const uniformSaturation = uniformSaturationSetting === "1";
     const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
-    const integerAffine = speedBuild && !observableScratch && process.env["AS_SIMD_INTEGER_AFFINE"] === "1";
+    const integerAffine = speedBuild && !observableScratch &&
+        targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
     const affineLane = (call) => laneCall(call)?.[0];
     const affineShift = (call) => wordShift(call, injected);
     const equalityHelpers = lowerEqualityHelpers

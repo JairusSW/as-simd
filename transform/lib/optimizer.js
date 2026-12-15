@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { laneEqualityMode, sampledEqualityEnabled, simdTarget } from "./target.js";
+import { laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -80,7 +80,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     armEventScans;
     bitmaskAlgebra;
     sampledEquality;
-    integerAffine = process.env["AS_SIMD_INTEGER_AFFINE"] === "1";
+    integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
