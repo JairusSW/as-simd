@@ -222,3 +222,86 @@ node corpora/utf-as/packed-words/report.mjs build/utf-nibble-sharing "$payloads"
 
 Pass `corpora/utf-as/native-dirty/nibble-results` in place of the results
 directory to verify the archived hashes and both sample orders.
+
+### Fixed-width prefix and mixed ASCII validation
+
+The fixed-width probe validates a 192-byte group of complete two-byte
+or three-byte UTF-8 characters. Its SIMD masks check the positions of
+lead and continuation bytes. The two-byte path rejects C0 and C1.
+The three-byte path sends E0 and ED through the general validator for
+their second-byte restrictions. Successful groups end on a 64-byte
+validator boundary and leave the original tail padding in place.
+
+The mixed ASCII and two-byte schedule (`latin`) classifies bytes with
+SIMD and packs the sign and leading-byte masks into GP words. Shifting
+the leading-byte mask one bit gives the expected continuation positions.
+The carry check includes the last byte of the previous block, and the
+general validator handles longer and malformed sequences.
+
+The in-loop alternatives regressed the seven-document geometric mean.
+The mixed ASCII schedule favored Russian HTML on V8 and Wago on both
+hosts and on Ryzen JavaScriptCore. On Ryzen V8 it increased Russian HTML
+throughput from 5,623 to 7,054 MiB/s, while the seven-document geometric
+mean reached 0.965× the current transform.
+
+| Host | Runtime | Fixed-width groups | Mixed ASCII and two-byte |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 0.861× | 0.943× |
+| M4 Max | JavaScriptCore | 0.782× | 0.911× |
+| M4 Max | Wago | 0.896× | 0.961× |
+| Ryzen 9 5950X | V8 | 0.884× | 0.965× |
+| Ryzen 9 5950X | JavaScriptCore | 0.782× | 0.914× |
+| Ryzen 9 5950X | Wago | 0.799× | 0.917× |
+
+The complete documents are Canada, CITM Catalog, and Twitter JSON,
+plus Chinese, Japanese, Korean, and Russian HTML. The synthetic
+two-byte and three-byte runs are reported separately. The build checks
+that the ASCII grouping survives compilation and compares malformed
+inputs, boundary traps, and changes to the exported scratch bytes.
+
+```sh
+arch=arm64
+runner=build/utf-fixed-validator/runner
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/utf-as/native-dirty/build-fixed.sh "$arch"
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/utf-as/validator/wago.go
+atock -t bench -d 'as-simd: fixed-width validator' -e 7m -- \
+  sh corpora/utf-as/native-dirty/measure-fixed.sh "$arch" "$runner/wago"
+```
+
+The build uses the HTML fixtures from the nearby utf-as checkout.
+Set `UTF_FIXED_DOCS_DIR` to supply another location. Set `arch=x64`
+for AMD64. The runners use the pinned json-as payloads and utf-as sources.
+
+#### Guarding the prefix at entry
+
+The ARM64 V8 speed profile checks for a fixed-width prefix before
+entering the general validator. The accepted prefix ends on a complete
+character and a 64-byte boundary, so the suffix can start with empty
+carry state and uses the same tail padding. The fallback function
+contains the original validator body, including its grouped ASCII
+loop. The same unmodified fallback handles inputs that fail the
+entry probe.
+
+M4 Max rates are MiB/s of UTF-8 input. The ratios compare with the
+previous as-simd validator in the same capture.
+
+| Runtime | Two-byte text | Three-byte text | Seven-document geometric mean |
+| --- | ---: | ---: | ---: |
+| V8 | 23,397 (3.22×) | 17,740 (2.44×) | 1.001× |
+| JavaScriptCore | 38,838 (3.57×) | 33,395 (3.07×) | 0.968× |
+| Wago | 22,035 (3.19×) | 13,053 (1.88×) | 0.986× |
+
+V8 reached 3.90× and 2.96× stock SIMD on the two dense fixtures.
+The seven complete documents stayed within 2.3% of the previous V8
+profile. JavaScriptCore lost 19% on Russian HTML, and Wago lost 2–3%
+on several documents, so their entry paths are available as experiments.
+
+Set `AS_SIMD_UTF8_FIXED_VALIDATE=0` to disable the prefix, or
+`AS_SIMD_UTF8_FIXED_VALIDATE=entry-call` to select the guarded
+schedule explicitly. Set `UTF_FIXED_ENTRY_ONLY=call` for the guarded
+benchmark build, or `UTF_FIXED_ENTRY_ONLY=1` for the earlier inline
+entry experiment. Use separate `UTF_FIXED_MODULES` directories for each
+build and measurement. The ARM64 V8 build checks that its default
+matches the measured module.
+[Wasm, raw timings, and fixture hashes for all four captures](fixed-width-results/validation.tar.gz).
