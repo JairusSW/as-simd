@@ -33,7 +33,8 @@ function logicCount(wat, name) {
 }
 assert.ok(logicCount(candidate.wat, "countLineBreaks") < logicCount(previous.wat, "countLineBreaks"));
 assert.ok(logicCount(candidate.wat, "decrementClippedSamples") < logicCount(previous.wat, "decrementClippedSamples"));
-assert.match(body(previous.wat, "countUtf8LeadingBytes"), /\bcall \$.*__new\b/);
+// The compiler can inline the allocation and update the GC total directly.
+assert.match(body(previous.wat, "countUtf8LeadingBytes"), /\b(?:call \$\S*\/__new|global\.set \$~lib\/rt\/itcms\/total)\b/);
 assert.doesNotMatch(body(candidate.wat, "countUtf8LeadingBytes"), /\b(?:call|global\.(?:get|set))\b/);
 assert.ok(logicCount(candidate.wat, "countUtf8LeadingBytes") < logicCount(guarded.wat, "countUtf8LeadingBytes"));
 assert.ok(logicCount(candidate.wat, "countUtf8LeadingBytes") < logicCount(unfusedSum.wat, "countUtf8LeadingBytes"));
