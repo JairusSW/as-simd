@@ -45,20 +45,28 @@ case "$action" in
           case "$profile" in control) indexed=0 ;; auto) enabled=0 ;; esac
         fi
         equalWord=
+        wordWidth=
+        wordIndex=
         if [ "$word" = 1 ]; then
           case "$profile" in
             control) feature=--disable; if [ "$wordBulk" = 0 ]; then multi=0; fi ;;
             auto) feature=--disable ;;
           esac
+          equalWord=0
           if [ "$wordBulk/$profile" = 1/auto ]; then equalWord=1; fi
           case "$suite/$profile" in
             equal-cursor-swar/auto) cursor=1 ;;
             equal-bitwise-swar/auto|equal-bitwise-swar/control) cursor=all ;;
           esac
+          if [ "$arch/$wordBulk/$feature" = x64/1/--disable ]; then
+            wordWidth=4
+            wordIndex=1
+          fi
         fi
         env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$flag=$enabled" ${indexed:+AS_SIMD_NATIVE_INDEXED_STREAMS=$indexed} \
           ${multi:+AS_SIMD_WORD_INDEXED_MULTI=$multi} ${cursor:+AS_SIMD_WORD_CURSOR_ARITHMETIC=$cursor} \
           ${equalWord:+AS_SIMD_WORD_EQUAL_INPUTS=$equalWord} \
+          ${wordWidth:+AS_SIMD_WORD_UNARY_STREAM=$wordWidth} ${wordIndex:+AS_SIMD_WORD_INDEXED_STREAMS=$wordIndex} \
           node_modules/.bin/asc "$entry" --config none "$feature" simd --enable bulk-memory --exportRuntime \
           -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$feature" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"; fi

@@ -393,6 +393,7 @@ export default class AsSimdTransform extends Transform {
     const scalarMemory = injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 && !options.sharedMemory &&
       !options.hasFeature(Feature.Memory64) && !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything);
     const scalarBulk = scalarMemory && process.env["AS_SIMD_BULK_MEMORY"] !== "0" && options.hasFeature(Feature.BulkMemory);
+    const equalWordInputs = process.env["AS_SIMD_WORD_EQUAL_INPUTS"];
     const indexedChecksum = scalarMemory && indexedCopySchedule(speedProfile) !== undefined &&
       weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true);
     const floatMemory = process.env["AS_SIMD_WORD_FLOAT_MEMORY"];
@@ -415,7 +416,7 @@ export default class AsSimdTransform extends Transform {
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
       { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
         forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum,
-        equalInputs: scalarBulk && process.env["AS_SIMD_WORD_EQUAL_INPUTS"] === "1" },
+        equalInputs: scalarBulk && (equalWordInputs === undefined ? tunedWordBulk : equalWordInputs === "1") },
       injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
       countWordMaps && (privateMapCountScratch ? "private" : true),

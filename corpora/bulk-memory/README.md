@@ -226,43 +226,6 @@ AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/rep
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results/arm64/separate"
 ```
 
-## Equal-input folding without SIMD
-
-Set `AS_SIMD_WORD_EQUAL_INPUTS=1` to try equal-pointer folding in the
-SIMD-free packed stream optimizer with bulk memory enabled. For each
-pair of input streams, the optimizer evaluates the lane-local expression
-under the assumption that the pointers coincide. Bitwise expressions use
-truth tables. Arithmetic contributes identities such as equal-input
-subtraction yielding zero and equal-input averaging preserving the input.
-The generated guard checks every original input span. Copies preserve
-forward overlap semantics, and a surviving input already at the
-destination needs no copy.
-
-The `equal-indexed-swar-bulk` fixture covers PCM residual, luma blend,
-and bitmap difference. The `equal-bitwise-swar` fixture covers RAID
-parity, masked delta, and bitmap clear in pointer-walking loops. Each
-suite compares plain SIMD, handwritten SIMD, the previous SIMD-free
-profile, and the guarded bulk candidate.
-
-```sh
-atock -t build -- npm run build:transform
-export AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-swar-bulk
-atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 build
-atock -t bench -d 'as-simd: equal-input SWAR maps' -- \
-  sh corpora/bulk-memory/equal-inputs.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
-for layout in separate equal; do
-  if [ "$layout" = equal ]; then export AS_SIMD_INPUT_ALIAS=equal
-  else unset AS_SIMD_INPUT_ALIAS; fi
-  AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
-    build/twitter.min.json "build/$AS_SIMD_EQUAL_INPUT_SUITE/results/arm64/$layout"
-done
-```
-
-Use the [pinned Twitter payload](../cohort#reproduce). Set
-`AS_SIMD_BULK_EQUAL_INPUTS=0` to disable the shortcut or `1` to try it on
-another runtime. Replay the archive using the corresponding layout
-directory and the same reporting environment.
-
 ### Indexed equal-input maps
 
 The same shortcut recognizes signed and unsigned counted loops that
@@ -385,3 +348,59 @@ AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/rep
   "$input" "$root/results/arm64/equal"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results/arm64/separate"
 ```
+
+## Equal-input folding without SIMD
+
+The ARM64 speed profiles enable equal-pointer folding in the SIMD-free
+packed stream optimizer when bulk memory is enabled. Set
+`AS_SIMD_WORD_EQUAL_INPUTS=0` to compare the previous profile. For each
+pair of input streams, the optimizer evaluates the lane-local expression
+under the assumption that the pointers coincide. Bitwise expressions use
+truth tables. Arithmetic contributes identities such as equal-input
+subtraction yielding zero and equal-input averaging preserving the input.
+The generated guard checks every original input span. Copies preserve
+forward overlap semantics, and a surviving input already at the
+destination needs no copy.
+
+The `equal-indexed-swar-bulk` fixture covers PCM residual, luma blend,
+and bitmap difference. The `equal-bitwise-swar` fixture covers RAID
+parity, masked delta, and bitmap clear in pointer-walking loops. Each
+suite compares plain SIMD, handwritten SIMD, the previous SIMD-free
+profile, and the guarded bulk candidate.
+
+On M4 Max with equal inputs at 1 MiB, the automatic SIMD-free profiles
+produced these rates in MiB/s. Parentheses give the direct speedup
+against plain SIMD. The two JavaScript engines use separately paired
+controls, and Wago rotates the profiles together.
+
+| Runtime | PCM residual | Luma blend | Bitmap difference |
+| --- | ---: | ---: | ---: |
+| V8 | 235,657 (5.16×) | 78,276 (1.66×) | 235,655 (5.07×) |
+| JavaScriptCore | 240,037 (5.19×) | 75,421 (1.69×) | 240,904 (5.08×) |
+| Wago | 71,489 (2.69×) | 52,302 (2.03×) | 68,167 (2.66×) |
+
+PCM residual and luma blend with separate inputs ran at 0.97–1.02× the
+previous packed SWAR build across both sizes. Bitmap difference gained
+100–136× against the previous SIMD-free profile with separate inputs,
+where the new guarded loop removes vector allocations. Its separate-input
+throughput reached 0.61–0.68× plain SIMD. The host ran on AC power with
+background VM activity. [Indexed raw timings and summaries](equal-swar-results/indexed-arm64.tar.gz).
+
+```sh
+atock -t build -- npm run build:transform
+export AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-swar-bulk
+atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 build
+atock -t bench -d 'as-simd: equal-input SWAR maps' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+for layout in separate equal; do
+  if [ "$layout" = equal ]; then export AS_SIMD_INPUT_ALIAS=equal
+  else unset AS_SIMD_INPUT_ALIAS; fi
+  AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+    build/twitter.min.json "build/$AS_SIMD_EQUAL_INPUT_SUITE/results/arm64/$layout"
+done
+```
+
+Use the [pinned Twitter payload](../cohort#reproduce). Set
+`AS_SIMD_BULK_EQUAL_INPUTS=0` to disable the shortcut or `1` to try it on
+another runtime. Replay the archive using the corresponding layout
+directory and the same reporting environment.
