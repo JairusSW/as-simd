@@ -7,11 +7,12 @@ const x64Pipeline = suite === "quarter-x64-pipeline";
 const pipeline = suite === "quarter-pipeline" || x64Pipeline;
 const v8Tile = suite === "quarter-v8-tile";
 const quarter = suite === "quarter-swar" || pipeline || v8Tile;
-const phase = v8Tile || x64Pipeline ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
+const boxRolling = suite === "box-rolling";
+const phase = v8Tile || x64Pipeline || boxRolling ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
 assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
-const box = suite === "box-average";
+const box = suite === "box-average" || boxRolling;
 assert.ok(quarter || box || suite === "word-widened-mix");
-const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || `build/${suite}`;
+const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || (box && process.env.AS_SIMD_BOX_ROOT) || `build/${suite}`;
 const receipts = results ?? `${root}/results/${arch}`;
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = hash(input);
@@ -22,6 +23,7 @@ const median = samples => {
 };
 const profiles = v8Tile ? ["plain", "native", "selected"] :
   pipeline ? ["plain", "native", "simd", "mixed2", "mixed4"] :
+  boxRolling ? ["plain", "simd", "auto", "roll2", "roll4"] :
   box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
   ["plain", "native", "polyfill", "control", "hand", "auto"];
 if (quarter && !pipeline && !v8Tile) profiles.push("multiply");
@@ -31,6 +33,8 @@ const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter",
 const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-selected", "native", "selected"]] :
   pipeline ? [["native", "plain", "native"], ["simd", "native", "simd"],
   ["mixed2", "simd", "mixed2"], ["mixed4", "simd", "mixed4"]] :
+  boxRolling ? [["plain-auto", "plain", "auto"], ["roll2", "auto", "roll2"], ["roll4", "auto", "roll4"],
+    ["simd-roll4", "simd", "roll4"], ["plain-roll4", "plain", "roll4"]] :
   box ? ["simd", "word", "mixed", "control", "auto"].map(profile =>
   [profile, profile === "auto" ? "control" : "plain", profile]) : [
   ["plain", "plain", "auto"], ["polyfill", "polyfill", "auto"], ["control", "control", "auto"],

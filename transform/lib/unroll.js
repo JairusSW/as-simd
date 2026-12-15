@@ -20,6 +20,7 @@ import { batchDeltaCount } from "./delta-count.js";
 import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp } from "./packed-arithmetic.js";
+import { reuseBoxRows } from "./box-windows.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -441,6 +442,8 @@ export class RecordEqualityBatches extends ExpressionRewriter {
 export class VectorLoopUnroller {
     module;
     speedBuild;
+    boxWindows;
+    boxWindowWidth;
     reverseBulk;
     forwardPatterns;
     reversePatterns;
@@ -454,9 +457,11 @@ export class VectorLoopUnroller {
     deltaCount;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
-    constructor(module, speedBuild = false) {
+    constructor(module, speedBuild = false, boxWindows, boxWindowWidth = 0) {
         this.module = module;
         this.speedBuild = speedBuild;
+        this.boxWindows = boxWindows;
+        this.boxWindowWidth = boxWindowWidth;
         const engine = process.env["AS_SIMD_ENGINE"];
         const arm64 = simdTarget() === "arm64";
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
@@ -679,6 +684,17 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        if (header && grouped && !tail && this.boxWindows?.size && body.length) {
+            for (let index = 0; index < body.length; index++) {
+                const store = node(body[index], b.StoreId);
+                const box = store && this.boxWindows.get(store.value);
+                if (!box)
+                    continue;
+                const fast = reuseBoxRows(this.module, func, body, index, box, counterIndex, savedIndex, loop.name, this.boxWindowWidth);
+                if (fast)
+                    return this.module.block(null, [fast, expr]);
+            }
+        }
         if (strictDot) {
             const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot", guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
             if (dot)

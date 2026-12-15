@@ -12,7 +12,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
-import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
+import { fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
@@ -65,6 +65,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly byteDifferences: boolean;
   private readonly constantBytePairs: boolean;
   private readonly boxAverage: boolean;
+  private readonly boxWindows?: Map<number, BoxAverageInputs>;
   private readonly laneFields: boolean;
   private readonly narrowChannels: boolean;
   private readonly widenChannels: boolean;
@@ -84,7 +85,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     private readonly popcountLoads?: "all" | "single" | "expose",
     private readonly interleaved?: Set<number>) {
     super(module);
-    this.loops = new VectorLoopUnroller(module, speedBuild);
+    const boxWindowWidth = Number(process.env["AS_SIMD_BOX_WINDOWS"]);
+    if (speedBuild && (boxWindowWidth === 2 || boxWindowWidth === 4))
+      this.boxWindows = new Map();
+    this.loops = new VectorLoopUnroller(module, speedBuild, this.boxWindows, boxWindowWidth);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
@@ -542,7 +546,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.saturatingGain) rewritten = fuseSaturatingGain(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
-        rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild);
+        rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0,
+          this.speedBuild, this.boxWindows);
         if (rewritten !== expr) break;
         if (this.wrappingNarrow)
           rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);

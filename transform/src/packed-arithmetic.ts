@@ -70,7 +70,10 @@ export function preservesLocal(expr: number, index: number): boolean {
 
 // A saturated narrowing after widening arithmetic can often be performed at
 // the original lane width. The low and high halves must read the same inputs.
-export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedBuild = false): number {
+export type BoxAverageInputs = { bytes: 1 | 2; inputs: readonly number[] };
+
+export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedBuild = false,
+  boxInputs?: Map<number, BoxAverageInputs>): number {
   const sub = b.getExpressionInfo(expr) as b.BinaryInfo;
   const bytesOut =
     sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
@@ -167,7 +170,7 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedB
       return expr;
     }
     if (!signed && func) {
-      const average = fuseBoxAverage(m, func, sub, bytesOut);
+      const average = fuseBoxAverage(m, func, sub, bytesOut, boxInputs);
       if (average) return average;
     }
     const low = widenedHalf(m, sub.left, bytesOut, signed, false);
@@ -212,7 +215,8 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedB
 }
 
 /** Match a rounded mean of four widened unsigned lanes. */
-function fuseBoxAverage(m: b.Module, func: number, narrow: b.BinaryInfo, bytes: boolean): number {
+function fuseBoxAverage(m: b.Module, func: number, narrow: b.BinaryInfo, bytes: boolean,
+  boxInputs?: Map<number, BoxAverageInputs>): number {
   const add = bytes ? b.AddVecI16x8 : b.AddVecI32x4;
   const shift = bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4;
   const width = bytes ? 16 : 32;
@@ -281,7 +285,11 @@ function fuseBoxAverage(m: b.Module, func: number, narrow: b.BinaryInfo, bytes: 
   // Keep the four inputs' initial evaluation order. Later reads use the
   // same values as the original high half, including any saved load tees.
   const effects = evaluation.filter(x => b.getExpressionId(x) === b.LocalSetId).map(value => m.drop(value));
-  return effects.length ? m.block(null, [...effects, result], b.v128) : result;
+  const replacement = effects.length ? m.block(null, [...effects, result], b.v128) : result;
+  // An enclosing streaming loop can reuse these four loads. A scheduled
+  // prefix leaves an original iteration to refresh the saved locals.
+  boxInputs?.set(replacement, { bytes: bytes ? 1 : 2, inputs: low });
+  return replacement;
 }
 
 function weightedAverageMode(speedBuild: boolean): "all" | "half-up" | undefined {

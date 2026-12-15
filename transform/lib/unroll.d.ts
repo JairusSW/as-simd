@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { type BoxAverageInputs } from "./packed-arithmetic.js";
 type MaskedRecordSchedule = "factor" | "unfactored";
 export declare class RecordEqualityBatches extends ExpressionRewriter {
     private readonly width;
@@ -11,6 +12,8 @@ export declare class RecordEqualityBatches extends ExpressionRewriter {
 export declare class VectorLoopUnroller {
     private readonly module;
     private readonly speedBuild;
+    private readonly boxWindows?;
+    private readonly boxWindowWidth;
     private readonly reverseBulk;
     private readonly forwardPatterns;
     private readonly reversePatterns;
@@ -24,7 +27,7 @@ export declare class VectorLoopUnroller {
     private readonly deltaCount?;
     private readonly resultPipeline;
     private readonly resultPipelineFallbacks;
-    constructor(module: b.Module, speedBuild?: boolean);
+    constructor(module: b.Module, speedBuild?: boolean, boxWindows?: ReadonlyMap<number, BoxAverageInputs> | undefined, boxWindowWidth?: number);
     rewrite(expr: number, func: number): number;
     private isolateAliasFallback;
     private singleLoopBody;

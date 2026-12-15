@@ -59,6 +59,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     byteDifferences;
     constantBytePairs;
     boxAverage;
+    boxWindows;
     laneFields;
     narrowChannels;
     widenChannels;
@@ -78,7 +79,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
-        this.loops = new VectorLoopUnroller(module, speedBuild);
+        const boxWindowWidth = Number(process.env["AS_SIMD_BOX_WINDOWS"]);
+        if (speedBuild && (boxWindowWidth === 2 || boxWindowWidth === 4))
+            this.boxWindows = new Map();
+        this.loops = new VectorLoopUnroller(module, speedBuild, this.boxWindows, boxWindowWidth);
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
@@ -557,7 +561,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = fuseSaturatingGain(this.module, this.currentFunction, expr);
                 if (rewritten !== expr)
                     break;
-                rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild);
+                rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild, this.boxWindows);
                 if (rewritten !== expr)
                     break;
                 if (this.wrappingNarrow)

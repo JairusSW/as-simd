@@ -555,3 +555,41 @@ node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.
 
 Set `AS_SIMD_BOX_AVERAGE=0` to isolate the pass or `=1` to try it on
 other targets. The reporter also accepts the extracted sample archive.
+
+### Reusing vertical pairs across horizontal windows
+
+The rolling schedule groups the four taps by column. It calculates
+each column's rounded two-row average and the XOR of its two inputs.
+The next column's average and parity come from shuffling those same
+two vectors across the block boundary. The rounded outer average and
+its one-unit correction produce the exact original result.
+
+This carries two vectors across tile boundaries and requires two
+input loads per output vector after the initial pair. A checked
+prefix proves the original spans are in bounds and later source
+reads cannot observe earlier stores. It leaves at least one
+original iteration to handle the edge and refresh any live locals.
+The original loop also handles potentially trapping spans and
+overlap in the other direction.
+
+`AS_SIMD_BOX_WINDOWS=2` and `4` select the rolling tile widths.
+The corpus pairs each against the previous optimized SIMD loop and
+pairs the four-vector build directly against plain and handwritten
+SIMD on the JavaScript engines. Wago rotates the five profiles.
+
+```sh
+export AS_SIMD_BOX_ROLLING=1
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/widened-arithmetic/box-average.sh arm64 build
+  sh corpora/json-as/digit-runs/build-wago.sh build/box-rolling-wago
+'
+atock -t bench -d 'as-simd: rolling four-tap windows' -e 30m -- sh -eu -c '
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    sh corpora/widened-arithmetic/box-average.sh arm64 measure build/twitter.min.json build/box-rolling-wago/wago
+    out="build/box-rolling/results/arm64/phase-$phase"
+    node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json "$out" box-rolling > "$out/summary.jsonl"
+  done
+'
+```

@@ -132,7 +132,7 @@ func main() {
 	rangeShifts := len(os.Args) == 6 && os.Args[5] == "range-shifts"
 	widenedMix := len(os.Args) == 6 && os.Args[5] == "word-widened-mix"
 	quarterSwar := len(os.Args) == 6 && (os.Args[5] == "quarter-swar" || os.Args[5] == "quarter-pipeline" || os.Args[5] == "quarter-x64-pipeline")
-	boxAverage := len(os.Args) == 6 && os.Args[5] == "box-average"
+	boxAverage := len(os.Args) == 6 && (os.Args[5] == "box-average" || os.Args[5] == "box-rolling")
 	orderedStreams := len(os.Args) == 6 && os.Args[5] == "ordered-streams"
 	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
@@ -749,6 +749,9 @@ func main() {
 			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
 		case "box-average":
 			profiles = []string{"plain", "simd", "word", "mixed", "control", "auto"}
+			kernels = []string{"boxBlur8", "boxBlur16"}
+		case "box-rolling":
+			profiles = []string{"plain", "simd", "auto", "roll2", "roll4"}
 			kernels = []string{"boxBlur8", "boxBlur16"}
 		case "widened-words":
 			profiles = []string{"plain", "control", "auto", "hand"}

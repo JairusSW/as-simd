@@ -69,7 +69,7 @@ export function preservesLocal(expr, index) {
             return false;
     }
 }
-export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false) {
+export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false, boxInputs) {
     const sub = b.getExpressionInfo(expr);
     const bytesOut = sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
         sub.op === b.NarrowSVecI16x8ToVecI8x16;
@@ -163,7 +163,7 @@ export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false) {
             return expr;
         }
         if (!signed && func) {
-            const average = fuseBoxAverage(m, func, sub, bytesOut);
+            const average = fuseBoxAverage(m, func, sub, bytesOut, boxInputs);
             if (average)
                 return average;
         }
@@ -205,7 +205,7 @@ export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false) {
         ? (bytes ? m.i8x16 : m.i16x8).avgr_u(union.left, union.right)
         : expr;
 }
-function fuseBoxAverage(m, func, narrow, bytes) {
+function fuseBoxAverage(m, func, narrow, bytes, boxInputs) {
     const add = bytes ? b.AddVecI16x8 : b.AddVecI32x4;
     const shift = bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4;
     const width = bytes ? 16 : 32;
@@ -281,7 +281,9 @@ function fuseBoxAverage(m, func, narrow, bytes) {
     const correction = m.v128.and(m.v128.and(innerOdd, m.v128.xor(get(left), get(right))), lane.splat(m.i32.const(1)));
     const result = lane.sub(average, correction);
     const effects = evaluation.filter(x => b.getExpressionId(x) === b.LocalSetId).map(value => m.drop(value));
-    return effects.length ? m.block(null, [...effects, result], b.v128) : result;
+    const replacement = effects.length ? m.block(null, [...effects, result], b.v128) : result;
+    boxInputs?.set(replacement, { bytes: bytes ? 1 : 2, inputs: low });
+    return replacement;
 }
 function weightedAverageMode(speedBuild) {
     const setting = process.env["AS_SIMD_WEIGHTED_AVERAGE"];

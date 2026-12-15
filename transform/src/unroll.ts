@@ -19,7 +19,8 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
-import { signedQuarterHalfUp } from "./packed-arithmetic.js";
+import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.js";
+import { reuseBoxRows } from "./box-windows.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -516,7 +517,8 @@ export class VectorLoopUnroller {
   private readonly resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
   private readonly resultPipelineFallbacks = new Set<number>();
 
-  constructor(private readonly module: b.Module, private readonly speedBuild = false) {
+  constructor(private readonly module: b.Module, private readonly speedBuild = false,
+    private readonly boxWindows?: ReadonlyMap<number, BoxAverageInputs>, private readonly boxWindowWidth = 0) {
     const engine = process.env["AS_SIMD_ENGINE"];
     const arm64 = simdTarget() === "arm64";
     const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
@@ -751,6 +753,15 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
+    if (header && grouped && !tail && this.boxWindows?.size && body.length) {
+      for (let index = 0; index < body.length; index++) {
+        const store = node<b.StoreInfo>(body[index], b.StoreId);
+        const box = store && this.boxWindows.get(store.value);
+        if (!box) continue;
+        const fast = reuseBoxRows(this.module, func, body, index, box, counterIndex, savedIndex, loop.name, this.boxWindowWidth);
+        if (fast) return this.module.block(null, [fast, expr]);
+      }
+    }
     if (strictDot) {
       const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot",
         guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");

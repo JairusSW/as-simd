@@ -20,15 +20,30 @@ for (const file of process.argv.slice(2)) {
       [1030, 1, 1027, 42],
       [2051, 41, 41, 43],
       [2051, 1, 1027, 44],
+      ...[63, 64, 65, 68, 129].map(blocks => [8195, 1, 4099, blocks]),
+      [1, 1, 4099, 65],
+      [9, 1, 4099, 65],
+      [1, 5, 4099, 129],
+      [4099, 1, 4099, 129],
     ]) {
-      for (let i = 0; i < 4096; i++) memory[i] = random() >>> 24;
+      for (let i = 0; i < 16384; i++) memory[i] = random() >>> 24;
       if (blocks === 44) {
         for (let i = 0; i < blocks * 16 + width; i++) {
           memory[a + i] = (i >> (i & 3)) & 3;
           memory[b + i] = (i >> ((i + 1) & 3)) & 3;
         }
       }
-      const expected = memory.slice(0, 4096);
+      if (dst === 8195 && blocks === 129) {
+        const data = new DataView(memory.buffer, memory.byteOffset);
+        const set = (offset, value) => width === 1 ? data.setUint8(offset, value) : data.setUint16(offset, value, true);
+        for (let i = 0; i < 256; i++) {
+          set(a + 2 * i * width, i & 3);
+          set(a + (2 * i + 1) * width, (i >> 2) & 3);
+          set(b + 2 * i * width, (i >> 4) & 3);
+          set(b + (2 * i + 1) * width, i >> 6);
+        }
+      }
+      const expected = memory.slice(0, 16384);
       const view = new DataView(expected.buffer);
       const get = offset => width === 1 ? view.getUint8(offset) : view.getUint16(offset, true);
       for (let block = 0; block < blocks; block++) {
@@ -44,7 +59,7 @@ for (const file of process.argv.slice(2)) {
         });
       }
       filter(base + dst, base + a, base + b, blocks);
-      assert.deepEqual(memory.slice(0, 4096), expected, file);
+      assert.deepEqual(memory.slice(0, 16384), expected, file);
     }
     memory.fill(0x55, 0, 64);
     memory.fill(28, 256, 320);
@@ -55,6 +70,15 @@ for (const file of process.argv.slice(2)) {
     memory.fill(0x55, memory.length - 8);
     assert.throws(() => filter(end - 8, base + 256, base + 256, 1), WebAssembly.RuntimeError);
     assert.deepEqual(memory.slice(-8), new Uint8Array(8).fill(0x55), file);
+    memory.fill(0x55, 0, 65 * 16);
+    memory.fill(28, 4096, 4096 + 66 * 16);
+    memory.fill(28, memory.length - 65 * 16);
+    assert.throws(() => filter(base, base + 4096, end - 65 * 16, 65), WebAssembly.RuntimeError);
+    assert.deepEqual(memory.slice(0, 64 * 16), new Uint8Array(64 * 16).fill(28), file);
+    assert.deepEqual(memory.slice(64 * 16, 65 * 16), new Uint8Array(16).fill(0x55), file);
+    memory.fill(28, memory.length - 65 * 16 - width);
+    filter(base, base + 4096, end - 65 * 16 - width, 65);
+    assert.deepEqual(memory.slice(0, 65 * 16), new Uint8Array(65 * 16).fill(28), file);
   }
 }
 console.log("Four-tap blends match scalar rounding, overlap, and writes before traps.");
