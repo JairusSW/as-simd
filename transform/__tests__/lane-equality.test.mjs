@@ -11,6 +11,8 @@ const cases = [
   { bits: 16, values: [91, 93], mask: 0xffdf },
   { bits: 16, values: [93, 125], negative: true },
   { bits: 16, values: [65534, 0, 2, 4] },
+  { bits: 16, values: [91, 34, 93, 123, 125] },
+  { bits: 16, values: [44, 93, 125], negative: true },
   { bits: 32, values: [7, 0x80000007], negative: true },
   { bits: 32, values: [0xfffffffe, 0, 2, 4] },
 ];

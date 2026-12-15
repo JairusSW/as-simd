@@ -17,6 +17,7 @@ import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordEqualityHelpers, wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
+import { wordLaneEquality } from "./word-lane-equality.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
@@ -978,6 +979,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const wideningHelpers = widenedSums && scalarReadNames && maskHelpers
         ? vectorHelpers ?? wordHelpers(source, ["v128"]) : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
+    const laneSets = process.env["AS_SIMD_LANE_EQUALITY"] === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues &&
         (wordStateProfile("AS_SIMD_WORD_LOCALS") || unsignedLocals && localsMode === undefined);
@@ -2705,7 +2707,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : reductionCall.args[0];
             const range = wordRanges && reduce && rangeInput
                 ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalWordRanges || !!countType) : undefined;
-            if (countType && !range)
+            const laneSet = laneSets && reduce && rangeInput
+                ? wordLaneEquality(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined)
+                : undefined;
+            if (countType && !range && !laneSet)
                 return;
             let result;
             let secondWord;
@@ -2725,6 +2730,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (helperReduce && (maskHelper?.returnType === "bool") !== (reductionType === "bool"))
                     return;
                 result = match(helperReduce ? reductionCall.args[0] : range.value);
+            }
+            else if (laneSet) {
+                if (helperReduce && maskHelper?.returnType !== "i32")
+                    return;
+                result = match(helperReduce ? reductionCall.args[0] : laneSet.value);
             }
             else if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
                 if (reductionType === "bool" ? maskHelper.returnType !== "bool" : maskHelper.returnType === "bool")
@@ -2796,6 +2806,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const window = !wide && windows && fullStore && result && wordWindow(node.args[1], injected);
             const rangeCall = range &&
                 `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
+            const laneSetCall = laneSet &&
+                `${prefix}.laneSetMask<${laneSet.types}, ${countType ? "bool" : "i32"}>(${result}lo, ${result}hi, ${laneSet.args.join(", ")})`;
             const scalarType = bitwise ? bitwiseHelper?.returnType : wordSum?.returnType ?? laneRead?.type;
             let scalarResult = wordSum
                 ? sumInput
@@ -2845,8 +2857,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                                 ? bitwise.fold(result + "lo", result + "hi")
                                 : scalarResult
                                     ? `return ${scalarResult};`
-                                    : range
-                                        ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
+                                    : rangeCall || laneSetCall
+                                        ? `return ${countType === "u32" ? `u32(${rangeCall ?? laneSetCall})` : rangeCall ?? laneSetCall};`
                                         : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :

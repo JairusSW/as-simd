@@ -1,19 +1,10 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { planLaneSet } from "./lane-set.js";
 const comparisons = [
     { bits: 16, eq: b.EqVecI16x8, ne: b.NeVecI16x8 },
     { bits: 32, eq: b.EqVecI32x4, ne: b.NeVecI32x4 },
 ];
-function varyingBits(values, base) {
-    const varied = values.reduce((mask, value) => mask | (value ^ base), 0);
-    let remaining = varied;
-    for (let count = 1; count < values.length; count *= 2) {
-        if (!remaining)
-            return;
-        remaining &= remaining - 1;
-    }
-    return remaining === 0 ? varied >>> 0 : undefined;
-}
 export function fuseLaneEquality(m, expr) {
     const root = b.getExpressionInfo(expr);
     const positive = root.op === b.OrVec128;
@@ -75,42 +66,19 @@ export function fuseLaneEquality(m, expr) {
             return expr;
         members.add(expected);
     }
-    const values = [...members];
-    if (values.length & (values.length - 1))
-        return expr;
-    let value = values[0];
-    let varying = varyingBits(values, value);
-    let bias = 0;
-    if (varying === undefined) {
-        const ignored = (full ^ mask) >>> 0;
-        const expanded = values.slice();
-        for (let remaining = ignored; remaining; remaining &= remaining - 1) {
-            if (expanded.length >= 16)
-                return expr;
-            const bit = remaining & -remaining;
-            expanded.push(...expanded.map(member => (member | bit) >>> 0));
-        }
-        if (tests.length === 2 && ignored === 0)
-            return expr;
-        for (const base of expanded) {
-            varying = varyingBits(expanded.map(member => ((member - base) & full) >>> 0), 0);
-            if (varying !== undefined) {
-                mask = full;
-                value = 0;
-                bias = base;
-                break;
-            }
-        }
-    }
-    if (varying === undefined)
+    const plan = planLaneSet(bits, mask, [...members], tests.length);
+    if (!plan)
         return expr;
     const lanes = bits === 16 ? m.i16x8 : m.i32x4;
     const constant = (lane) => lanes.splat(m.i32.const(lane | 0));
-    const fixed = (mask & ~varying) >>> 0;
-    const shifted = bias ? lanes.sub(first, constant(bias)) : first;
-    const input = fixed === full ? shifted : m.v128.and(shifted, constant(fixed));
-    if (fixed === 0)
-        return expr;
-    const expected = constant(value & fixed);
-    return positive ? lanes.eq(input, expected) : lanes.ne(input, expected);
+    const shifted = plan.bias ? lanes.sub(first, constant(plan.bias)) : first;
+    const input = plan.fixed === full ? shifted : m.v128.and(shifted, constant(plan.fixed));
+    const compare = positive ? lanes.eq : lanes.ne;
+    const main = compare(input, constant(plan.expected));
+    if (plan.extra === undefined)
+        return main;
+    const value = m.local.get(index, b.v128);
+    const masked = mask === full ? value : m.v128.and(value, constant(mask));
+    const extra = compare(masked, constant(plan.extra));
+    return positive ? m.v128.or(main, extra) : m.v128.and(main, extra);
 }

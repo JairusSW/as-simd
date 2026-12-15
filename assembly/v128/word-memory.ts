@@ -669,6 +669,31 @@ export namespace FloatOps {
   return isBoolean<Invert>() ? equal ^ top : equal;
 }
 
+@inline function laneSetFlags<T, Negative>(
+  word: u64, bias: u64, fixed: u64, expected: u64, extra: u64, hasExtra: bool,
+): u64 {
+  const top = laneTop<T>();
+  const biased = bias == 0 ? word : biasRangeWord(word, bias, top);
+  const matches = zeroLaneFlags((biased & fixed) ^ expected, top);
+  const flags = hasExtra ? matches | zeroLaneFlags(word ^ extra, top) : matches;
+  return isBoolean<Negative>() ? flags ^ top : flags;
+}
+
+@inline export function laneSetMask<T, Negative, Count>(
+  lo: u64, hi: u64, bias: u64, fixed: u64, expected: u64, extra: u64, hasExtra: bool, last: u64,
+): i32 {
+  const lowFlags = laneSetFlags<T, Negative>(lo, bias, fixed, expected, extra, hasExtra);
+  const highFlags = laneSetFlags<T, Negative>(hi, bias, fixed, expected, extra, hasExtra);
+  // Publish the same high halves as the unfused final comparison and
+  // combined vector operation before returning the scalar reduction.
+  const lastHigh = expandLaneFlags<T>(equalLaneFlags<T, Negative>(hi, last));
+  if (sizeof<T>() == 2) remember_i16x8_high(lastHigh);
+  else remember_i32x4_high(lastHigh);
+  remember(expandLaneFlags<T>(highFlags));
+  if (isBoolean<Count>()) return i32(popcnt<u64>(lowFlags | (highFlags >> 1)));
+  return v128_swar.bitmask<T>(lowFlags, highFlags);
+}
+
 @inline export function lessLaneFlagsForCounter<T, Invert>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const different = a ^ b;

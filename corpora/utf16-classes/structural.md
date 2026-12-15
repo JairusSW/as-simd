@@ -6,6 +6,8 @@ combination of their varying bits, the transform tests the fixed bits
 with one mask and one comparison. It also recognizes the intersection
 of the complementary inequalities. When a wrapping subtraction
 exposes that pattern, it can apply the same check after the subtraction.
+One extra literal can share the reduction when that costs fewer
+operations than the original comparisons.
 
 For example, subtracting U+005B from the four JSON brackets produces
 0, 2, 32, and 34. A mask that ignores just bits 1 and 5 recognizes
@@ -20,19 +22,32 @@ unaligned address. The transform test also covers i32 lanes, wrapping
 comparisons, and trapping loads. Enable the experiment with
 `AS_SIMD_LANE_EQUALITY=1`.
 
+The SIMD-free transform uses the same set analysis on builtin
+bitmask expressions. It keeps the lane matches in two GP words and
+can count both with a single population count when the program only
+needs the count. The comparison and combined mask still publish the
+same fallback high words. The SIMD-free corpus exercises both count
+and mask lowering, and validates the resulting modules with Wasm SIMD
+and relaxed SIMD disabled.
+
 ```sh
 out=build/utf16-structural
+words=build/utf16-structural-words
 wago=build/utf16-structural-wago
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 atock -t build -- npm run build:transform
 atock -t test -- node transform/__tests__/lane-equality.test.mjs
 atock -t build -- sh corpora/utf16-classes/build-structural.sh "$out"
+atock -t build -- sh corpora/utf16-classes/build-structural-words.sh "$words"
 atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/utf-length/swar-runs/wago.go "$revision"
 node corpora/utf16-classes/structural-fixtures.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json "$out/inputs"
 atock -t bench -d 'as-simd: fused UTF-16 structural comparisons' -e 3m -- \
-  sh corpora/utf16-classes/measure-structural.sh "$out" "$wago/wago" "$revision"
+  sh corpora/utf16-classes/measure-structural.sh "$out" "$wago/wago" "$revision" "$words"
 ```
 
 Use the Classic source preparation to pin the input to json-as
 `05a114f0f7223ee59513ea6c56a856933496fa58`. Pass its Twitter fixture
 to the fixture builder in place of the sibling checkout's live file.
+The SIMD-free timing uses the same ARM64 module built with the V8 profile
+on all three engines. Set `AS_SIMD_ENGINE` during the SIMD-free build to
+select a different profile.
