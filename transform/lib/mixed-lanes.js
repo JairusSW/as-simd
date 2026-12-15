@@ -1,4 +1,4 @@
-import { simdTarget } from "./target.js";
+import { simdTarget, tunedI64ProductSchedule } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -140,6 +140,32 @@ export class LocalReadCounts extends ExpressionRewriter {
         }
         return expr;
     }
+}
+export function exposeI64ProductInputs(module) {
+    class ProductLoops extends ExpressionRewriter {
+        functions = new Set();
+        loopDepth = 0;
+        visit(expr) {
+            if (!expr || this.functions.has(this.currentFunction))
+                return expr;
+            const id = b.getExpressionId(expr);
+            if (id === b.BinaryId && this.loopDepth && b.getExpressionInfo(expr).op === b.MulVecI64x2)
+                this.functions.add(this.currentFunction);
+            if (id !== b.LoopId)
+                return super.visit(expr);
+            this.loopDepth++;
+            const result = super.visit(expr);
+            this.loopDepth--;
+            return result;
+        }
+        rewrite(expr) {
+            return expr;
+        }
+    }
+    const products = new ProductLoops(module);
+    products.run();
+    for (const func of products.functions)
+        module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
 }
 export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule) {
     const store = b.getExpressionInfo(expr);
@@ -283,6 +309,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const rotations = rotates.size + byteRotates.size;
     if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations))
         return;
+    const product = productSchedule === "auto" ? tunedI64ProductSchedule(loads) : productSchedule;
+    if (productSchedule && !product)
+        return;
     if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))
         return;
     if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
@@ -326,8 +355,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         period = 1;
     if (averagePeriod)
         period = averagePeriod;
-    if (productSchedule)
-        period = productSchedule === "gp" ? 1 : 2;
+    if (product)
+        period = product === "gp" ? 1 : 2;
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
         (combineInputs ? "load" : armVectorStore ? "store" : undefined);

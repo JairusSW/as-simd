@@ -1,4 +1,4 @@
-import { simdTarget } from "./target.js";
+import { simdTarget, tunedI64ProductSchedule, type I64ProductSchedule } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -145,6 +145,34 @@ export class LocalReadCounts extends ExpressionRewriter {
   }
 }
 
+/** Expose constant operands in functions containing a qword product loop. */
+export function exposeI64ProductInputs(module: b.Module): void {
+  class ProductLoops extends ExpressionRewriter {
+    readonly functions = new Set<number>();
+    private loopDepth = 0;
+
+    protected visit(expr: number): number {
+      if (!expr || this.functions.has(this.currentFunction)) return expr;
+      const id = b.getExpressionId(expr);
+      if (id === b.BinaryId && this.loopDepth && (b.getExpressionInfo(expr) as b.BinaryInfo).op === b.MulVecI64x2)
+        this.functions.add(this.currentFunction);
+      if (id !== b.LoopId) return super.visit(expr);
+      this.loopDepth++;
+      const result = super.visit(expr);
+      this.loopDepth--;
+      return result;
+    }
+
+    protected rewrite(expr: number): number {
+      return expr;
+    }
+  }
+  const products = new ProductLoops(module);
+  products.run();
+  for (const func of products.functions)
+    module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
+}
+
 /** Build a GP version of a closed 128-bit expression. Every vector local
  * read must follow a definition inside this store. Finish each unrolled
  * group with a SIMD iteration, or reconstruct live-out locals for an
@@ -157,7 +185,7 @@ export function mixedLaneStore(
   tuneTwoInputs = false,
   tuneRotateMixer = false,
   averagePeriod?: 2 | 4,
-  productSchedule?: "gp" | "mixed",
+  productSchedule?: I64ProductSchedule,
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -206,7 +234,7 @@ export function mixedLaneStore(
     loads = 0;
   let inputXor = false;
   const directInputs = new Set<number>();
-  let directLoads = 0, averages = 0;
+  let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false;
   const defined = new Set<number>();
   const resolve = (expr: number) => productSchedule ? immutableConstantInput(m, expr) : expr;
   function supported(expr: number): boolean {
@@ -284,6 +312,10 @@ export function mixedLaneStore(
         }
         if (v.op === b.AndVec128) masks++;
         if (v.op === b.MulVecI64x2) multiplies++;
+        if (productSchedule === "auto") {
+          if (v.op === b.AddVecI64x2 || v.op === b.SubVecI64x2) productAdds++;
+          if (v.op === b.AndVec128 || v.op === b.OrVec128 || v.op === b.XorVec128) productBitwise = true;
+        }
         if (tuneTwoInputs && v.op === b.XorVec128 &&
             b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
           inputXor = true;
@@ -307,6 +339,9 @@ export function mixedLaneStore(
     return;
   const rotations = rotates.size + byteRotates.size;
   if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations)) return;
+  if (productSchedule === "auto" && (productAdds > 1 || productBitwise)) return;
+  const product = productSchedule === "auto" ? tunedI64ProductSchedule(loads) : productSchedule;
+  if (productSchedule && !product) return;
   if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))
     return;
   if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
@@ -346,7 +381,7 @@ export function mixedLaneStore(
   if (armVectorStore) period = 1;
   if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp") period = 1;
   if (averagePeriod) period = averagePeriod;
-  if (productSchedule) period = productSchedule === "gp" ? 1 : 2;
+  if (product) period = product === "gp" ? 1 : 2;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??

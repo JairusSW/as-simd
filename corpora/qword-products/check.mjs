@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [dir] = process.argv.slice(2);
+const [dir, arch, engine] = process.argv.slice(2);
 const kernels = {
   pcgAdvance: (a) => {
     for (let i = 0; i < 3; i++)
@@ -72,7 +72,8 @@ function expected(name, args) {
   return { output, trapped: false };
 }
 
-for (const profile of ["plain", "native", "hand", "gp", "mixed"]) {
+const bodies = new Map();
+for (const profile of ["plain", "native", "hand", "gp", "mixed", "disabled", "default"]) {
   const wasm = readFileSync(`${dir}/${profile}.wasm`);
   const module = b.readBinary(wasm);
   for (const name of Object.keys(kernels)) {
@@ -80,6 +81,7 @@ for (const profile of ["plain", "native", "hand", "gp", "mixed"]) {
     const body = b.emitText(
       b.getFunctionInfo(module.getFunction(exp.value)).body,
     );
+    bodies.set(`${profile}/${name}`, body);
     if (profile === "gp" || profile === "mixed")
       assert.match(body, /\bi64\.mul\b/, `${profile}/${name}`);
     if (profile !== "hand")
@@ -114,6 +116,17 @@ for (const profile of ["plain", "native", "hand", "gp", "mixed"]) {
       assert.deepEqual(data, output, `${profile}/${name}/${args}`);
     }
   }
+}
+for (const name of Object.keys(kernels)) {
+  const oneInput = name === "pcgAdvance" || name === "recordTags";
+  const candidate = engine === "jsc"
+    ? oneInput ? "gp" : arch === "x64" ? "mixed" : "native"
+    : engine === "v8" ? oneInput ? "mixed" : "native" : "disabled";
+  assert.equal(
+    bodies.get(`default/${name}`),
+    bodies.get(`${candidate}/${name}`),
+    `${arch}/${engine}/default/${name} should match ${candidate}`,
+  );
 }
 console.log(
   "Qword product profiles matched the independent wrapping, overlap and trap-prefix oracle.",

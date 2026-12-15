@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
-import { exactMapSchedule, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
+import { exactMapSchedule, i64ProductProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -827,10 +827,9 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
         const interleave = tuneRotateMixer ? 4 : Number(pipeline);
         const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
-        const i64Product = process.env["AS_SIMD_I64_PRODUCT"];
-        if (this.speedBuild && header && grouped && !tail && enableMixed &&
-            (i64Product === "gp" || i64Product === "mixed")) {
-            const schedule = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-i64-product", 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), i64Product === "gp" ? "i64-product-gp" : "i64-product-mixed", undefined, 128);
+        const i64Product = i64ProductProfile(this.speedBuild);
+        if (header && grouped && !tail && body.length && enableMixed && i64Product && i64Product !== "control") {
+            const schedule = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-i64-product", 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), `i64-product-${i64Product}`, undefined, 128);
             if (schedule)
                 return this.module.block(null, [schedule, expr]);
         }

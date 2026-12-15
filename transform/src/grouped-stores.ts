@@ -139,7 +139,7 @@ export function groupVectorStores(
   ) => number,
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
-    "i64-product-gp" | "i64-product-mixed",
+    "i64-product-gp" | "i64-product-mixed" | "i64-product-auto",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -221,7 +221,8 @@ export function groupVectorStores(
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
   const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
-  const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" : undefined;
+  const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" :
+    selection === "i64-product-auto" ? "auto" : undefined;
   const words = kind === "interleaved-words"
     ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer", averagePeriod, product) : undefined;
   const interleaveInputs = words?.interleaveInputs;

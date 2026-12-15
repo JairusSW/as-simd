@@ -1,3 +1,4 @@
+import { type I64ProductSchedule } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare const i64LaneShiftOps: ReadonlyMap<number, number>;
@@ -21,7 +22,8 @@ export declare class LocalReadCounts extends ExpressionRewriter {
     protected visit(expr: number): number;
     protected rewrite(expr: number): number;
 }
-export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: "gp" | "mixed"): {
+export declare function exposeI64ProductInputs(module: b.Module): void;
+export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: I64ProductSchedule): {
     body: number;
     period: number;
     interleaveInputs?: readonly number[];

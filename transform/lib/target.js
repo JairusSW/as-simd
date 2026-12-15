@@ -2,6 +2,27 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
+export function i64ProductProfile(speedBuild) {
+    if (!speedBuild)
+        return undefined;
+    const setting = process.env["AS_SIMD_I64_PRODUCT"];
+    if (setting !== undefined)
+        return setting === "gp" || setting === "mixed" || setting === "control" ? setting : undefined;
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (process.env["AS_SIMD_MIXED_LANES"] !== "0" && (target === "arm64" || target === "x64") &&
+        (engine === "jsc" || engine === "v8"))
+        return "auto";
+    return undefined;
+}
+export function tunedI64ProductSchedule(loads) {
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (loads === 1)
+        return engine === "jsc" ? "gp" : "mixed";
+    if (loads === 2 && engine === "jsc" && simdTarget() === "x64")
+        return "mixed";
+    return undefined;
+}
 export function targetScheduleEnabled(setting, portable) {
     if (setting === "0" || setting === "1")
         return setting === "1";

@@ -1,4 +1,7 @@
 export declare function simdTarget(): string | undefined;
+export type I64ProductSchedule = "gp" | "mixed" | "auto";
+export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;
+export declare function tunedI64ProductSchedule(loads: number): "gp" | "mixed" | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
 export declare function wordProfileEnabled(option: string): boolean;
 export declare function exactMapSchedule(target: string | undefined, engine: string | undefined): "fusion" | "staged" | undefined;
