@@ -758,6 +758,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const indexedWindowOption = process.env["AS_SIMD_WORD_INDEXED_WINDOWS"];
     const indexedWindows = indexedOption !== "0" && !globalAliases?.has("usize") &&
         (indexedWindowOption === "1" || indexedWindowOption === undefined && windowMode === undefined && streamArm);
+    const indexedWindowTail = process.env["AS_SIMD_WORD_INDEXED_WINDOW_TAIL"];
+    const orderedIndexedWindows = indexedWindowTail === "1" ||
+        indexedWindowTail === undefined && indexedWindowOption === undefined && windowMode === undefined && streamArm;
     const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
     const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
     const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
@@ -1515,7 +1518,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);
                     return window && (indexedWindowOption === "1" || window.start === 0 && window.taps >= 5) ? window : undefined;
-                }, definitions, statement, pairedWindows, process.env["AS_SIMD_WORD_INDEXED_WINDOW_TAIL"] === "1"));
+                }, definitions, statement, pairedWindows, orderedIndexedWindows));
         }
         if (streamRows && statement)
             streamLoops.push(...streamRowWordWindows(fn, prefix, balancedRows, (call, aliases) => {

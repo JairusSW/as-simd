@@ -898,7 +898,7 @@ The same streaming SWAR helper accepts the [indexed window source](wide-indexed.
 The ARM64 speed profiles select it for the measured five-tap unsigned
 minimum and seven-tap unsigned byte and signed halfword maxima
 starting at offset zero. Named temporaries must belong to the matched
-pure expression. The original indexed loop still handles short
+pure expression. This capture used the original indexed loop for short
 buffers, the last two vectors, unsafe overlap, and possible traps.
 
 At 1 MiB on M4 Max, these are input MiB/s and ratios over the previous
@@ -918,8 +918,9 @@ activity. [Raw samples, summary and host snapshot](wide-indexed-results/arm64-sw
 
 Set `AS_SIMD_WORD_INDEXED_WINDOWS=0` to disable this lowering or combine
 `AS_SIMD_WORD_INDEXED_WINDOWS=1` with `AS_SIMD_WORD_WINDOWS=stream` to try
-other supported shapes. The build verifies that the ARM64 defaults
-emit the measured Wasm byte for byte and validates with SIMD disabled.
+other supported shapes. The build verifies that the ARM64 profiles
+with the ordered tail disabled emit the measured Wasm byte for byte
+and validates with SIMD disabled.
 Use the same pinned Wago runner and input as above.
 
 ```sh
@@ -931,6 +932,45 @@ sh corpora/byte-windows/stream-swar.sh arm64 check-indexed "$input" "$WAGO_WINDO
 python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed SWAR windows' -- \
   sh corpora/byte-windows/stream-swar.sh arm64 measure-indexed "$input" "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs "$root" "$input" "$root/results" wide-swar-indexed
+```
+
+#### Ordered packed tails
+
+The ARM64 profiles now compute short and overlapping indexed windows
+one output vector at a time in packed words. They reuse intermediate
+extrema within each vector and anchor the final load at the end of the
+original input span. Both output words are computed before the first
+store, which checks the upper half of the destination. Shared-memory
+and Wasm64 builds retain the regular lowering.
+
+At 112 bytes on M4 Max, throughput was the following in input MiB/s.
+Ratios compare against the same streaming schedule with its previous
+tail. Across the nine runtime and filter pairs, 1,008-byte calls
+reached 1.00–1.03× and 1 MiB calls reached 0.99–1.03× that control.
+The host ran on AC with background VM and build activity.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Five-tap unsigned byte minimum | 2,332 (1.06×) | 2,457 (1.05×) | 301 (1.04×) |
+| Seven-tap unsigned byte maximum | 2,049 (1.35×) | 2,357 (1.40×) | 299 (1.10×) |
+| Seven-tap signed halfword maximum | 1,718 (1.25×) | 2,196 (1.28×) | 295 (1.08×) |
+
+Set `AS_SIMD_WORD_INDEXED_WINDOW_TAIL=0` to restore the previous tail.
+The build checks that the default Wasm matches the measured ordered
+module byte for byte. It also checks overlap, exact spans, and bytes
+written before traps against the native SIMD build. Wago checks the
+output against its independent scalar oracle.
+[Raw samples, summary and host snapshot](wide-indexed-results/arm64-swar-tail.tar.gz).
+
+```sh
+npm run build:transform
+root=build/word-window-indexed-tail/wide
+input=build/twitter.min.json
+sh corpora/byte-windows/stream-swar.sh arm64 build-indexed-tail
+sh corpora/byte-windows/stream-swar.sh arm64 check-indexed-tail "$input" "$WAGO_WINDOW_RUNNER"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ordered indexed SWAR windows' -- \
+  sh corpora/byte-windows/stream-swar.sh arm64 measure-indexed-tail "$input" "$WAGO_WINDOW_RUNNER"
+node corpora/byte-windows/report-native.mjs "$root" "$input" "$root/results" wide-swar-indexed-tail
 ```
 
 ### Disjoint pairs in the three-tap SWAR loop

@@ -63,13 +63,20 @@ case "$action" in
           test "$(rg -o '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat" | sort -u | wc -l)" -eq 3
           if [ "$arch" = arm64 ]; then
             env -u AS_SIMD_WORD_WINDOWS -u AS_SIMD_WORD_INDEXED_WINDOWS -u AS_SIMD_WORD_INDEXED_STREAMS \
-              AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_INDEXED_WINDOW_TAIL=0 \
               "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 \
                 --exportRuntime --transform ./transform -o "$dir/default.wasm"
             cmp "$dir/stream.wasm" "$dir/default.wasm"
           fi
         fi
         if [ "$action" = build-indexed-tail ]; then
+          if [ "$arch" = arm64 ]; then
+            env -u AS_SIMD_WORD_WINDOWS -u AS_SIMD_WORD_INDEXED_WINDOWS -u AS_SIMD_WORD_INDEXED_STREAMS \
+              -u AS_SIMD_WORD_INDEXED_WINDOW_TAIL AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 \
+                --exportRuntime --transform ./transform -o "$dir/default.wasm"
+            cmp "$dir/ordered.wasm" "$dir/default.wasm"
+          fi
           for filter in minimum5 maximum7 signedMaximum7; do
             awk -v name="$filter" '/^ \(func / { active = index($2, "/wide-indexed/" name) > 0; found += active }
               active && /call \$[^ ]*\/(__new|loadInto|v128\.load)/ { bad = 1 }
