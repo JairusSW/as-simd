@@ -116,8 +116,11 @@ When the channel group divides the vector evenly, the local prefix stays in
 SIMD and a GP word accumulates the inter-block carry. The vector store uses a
 broadcast of the old carry, while the next carry uses the local prefix's
 last channel group. Multi-channel packed additions mask off lane high bits
-so carries stay within their lanes. RGB keeps the existing vector schedule.
-The JavaScript runs pair the mixed schedule directly with handwritten SIMD.
+so carries stay within their lanes. `AS_SIMD_PREFIX_CARRY=vector` uses the
+same local prefix and computes the independent carry in SIMD. Both builds
+use the existing vector schedule for RGB. The JavaScript runs pair the
+mixed schedule directly with handwritten SIMD and with the independent
+all-SIMD control. Wago rotates all profiles in the same run.
 
 ```sh
 npm run build:transform

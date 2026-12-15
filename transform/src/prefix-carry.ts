@@ -334,38 +334,47 @@ export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap
     (src, dst, stride, width, xor, prefix) => packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix));
 }
 
-/** Leave the local scan in SIMD and keep the inter-block update in GP registers. */
-export function scheduleMixedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
-  parse: (text: string) => Statement): number {
+/** Compute the next carry from the local scan, independently of the store value. */
+export function scheduleNativePrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  mode: "mixed" | "vector", parse: (text: string) => Statement): number {
   const names = new Set([...reserved, "u32", "u64", "usize", "i8", "i16", "i32", "i64"]);
   return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
     if (16 % stride) return;
     const local = prefix + "Local", carry = prefix + "Carry", total = prefix + "Total";
     const op = xor ? "v128.xor" : `i${width * 8}x${16 / width}.add`;
     const lanes = `i${stride * 8}x${16 / stride}`;
-    const scalar = stride === 8 ? "u64" : "u32";
-    const extract = `${lanes}.extract_lane${stride < 4 ? "_u" : ""}`;
     const scan: string[] = [];
     for (let offset = stride; offset < 16; offset *= 2) {
       const mask = Array.from({ length: 16 }, (_, i) => i < offset ? 0 : 16 + i - offset);
       scan.push(`${local} = ${op}(${local}, i8x16.shuffle(i8x16.splat(0), ${local}, ${mask}));`);
     }
-    let next = xor ? `${carry} ^ ${total}` : `${carry} + ${total}`;
-    if (!xor && stride !== width) {
-      // Mask the high bit of each lane before the packed sum. Restore
-      // its parity afterwards so carries never enter an adjacent lane.
-      let high = 0n;
-      for (let bit = width * 8 - 1; bit < stride * 8; bit += width * 8) high |= 1n << BigInt(bit);
-      const mask = `0x${high.toString(16)}`;
-      next = `((${carry} & ~${mask}) + (${total} & ~${mask})) ^ ((${carry} ^ ${total}) & ${mask})`;
+    const mask = Array.from({ length: 16 }, (_, i) => 16 - stride + i % stride);
+    let type = "v128", initial = "i8x16.splat(0)", broadcast = carry;
+    let localTotal = `i8x16.shuffle(${local}, ${local}, ${mask})`;
+    let next = `${op}(${carry}, ${total})`;
+    if (mode === "mixed") {
+      type = stride === 8 ? "u64" : "u32";
+      initial = "0";
+      broadcast = `${lanes}.splat(<i${stride * 8}>${carry})`;
+      const extract = `${lanes}.extract_lane${stride < 4 ? "_u" : ""}`;
+      localTotal = `<${type}>${extract}(${local}, ${16 / stride - 1})`;
+      next = xor ? `${carry} ^ ${total}` : `${carry} + ${total}`;
+      if (!xor && stride !== width) {
+        // Mask the high bit of each lane before the packed sum. Restore
+        // its parity afterwards so carries never enter an adjacent lane.
+        let high = 0n;
+        for (let bit = width * 8 - 1; bit < stride * 8; bit += width * 8) high |= 1n << BigInt(bit);
+        const highMask = `0x${high.toString(16)}`;
+        next = `((${carry} & ~${highMask}) + (${total} & ~${highMask})) ^ ((${carry} ^ ${total}) & ${highMask})`;
+      }
     }
     return `{
-      let ${carry}: ${scalar} = 0;
+      let ${carry}: ${type} = ${initial};
       {
         let ${local} = v128.load(${src});
         ${scan.join("\n")}
-        const ${total} = <${scalar}>${extract}(${local}, ${16 / stride - 1});
-        const ${prefix}Output = ${op}(${local}, ${lanes}.splat(<i${stride * 8}>${carry}));
+        const ${total} = ${localTotal};
+        const ${prefix}Output = ${op}(${local}, ${broadcast});
         ${carry} = ${next};
         v128.store(${dst}, ${prefix}Output);
         ${src} += 16;

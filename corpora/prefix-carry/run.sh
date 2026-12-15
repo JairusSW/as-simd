@@ -13,8 +13,8 @@ case "$suite" in
     ;;
   prefix-carry-words)
     fixture=mutable.ts
-    modes="plain control hand auto multiply independent mixed"
-    controls="plain control hand multiply independent mixed"
+    modes="plain control hand auto multiply independent mixed vector"
+    controls="plain control hand multiply independent mixed vector"
     ;;
   *) exit 2 ;;
 esac
@@ -46,7 +46,7 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in plain) set -- ;; hand) hand=1; source=index.ts ;; esac
         if [ "$suite" = prefix-carry-words ]; then
-          case "$profile" in plain|hand|mixed) : ;; *) feature=--disable ;; esac
+          case "$profile" in plain|hand|mixed|vector) : ;; *) feature=--disable ;; esac
         fi
         set -- "AS_SIMD_TARGET=$arch" "AS_SIMD_ENGINE=$engine" "$asc" "corpora/prefix-carry/$source" \
           --config none "$feature" simd -O3 --exportRuntime --use "HAND=$hand" "$@" \
@@ -56,7 +56,7 @@ case "$action" in
             control) env AS_SIMD_WORD_PREFIX_CARRY=0 "$@" ;;
             auto) env AS_SIMD_WORD_PREFIX_CARRY=shift "$@" ;;
             multiply|independent) env AS_SIMD_WORD_PREFIX_CARRY="$profile" "$@" ;;
-            mixed) env AS_SIMD_PREFIX_CARRY=mixed "$@" ;;
+            mixed|vector) env AS_SIMD_PREFIX_CARRY="$profile" "$@" ;;
             *) env "$@" ;;
           esac
         else
@@ -84,9 +84,9 @@ case "$action" in
             END { exit !(count == 5 && calls == 0) }' "$dir/$profile.wat"
         done
         node corpora/prefix-carry/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" \
-          "$dir/auto.wasm" "$dir/multiply.wasm" "$dir/independent.wasm" "$dir/mixed.wasm"
+          "$dir/auto.wasm" "$dir/multiply.wasm" "$dir/independent.wasm" "$dir/mixed.wasm" "$dir/vector.wasm"
         node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/multiply.wasm" \
-          "$dir/independent.wasm" "$dir/mixed.wasm"
+          "$dir/independent.wasm" "$dir/mixed.wasm" "$dir/vector.wasm"
         continue
       fi
       if [ "$suite" = prefix-carry ]; then cmp "$dir/auto.wasm" "$dir/hand.wasm"; fi
@@ -113,8 +113,11 @@ case "$action" in
           if [ "$runtime" = bun ]; then engine=jsc; fi
           dir="$root/$arch/$engine"
           for profile in $controls; do
-            if [ "$profile" = mixed ]; then set -- "$dir/hand.wasm" "$dir/mixed.wasm"
-            else set -- "$dir/$profile.wasm" "$dir/auto.wasm"; fi
+            case "$profile" in
+              mixed) set -- "$dir/hand.wasm" "$dir/mixed.wasm" ;;
+              vector) set -- "$dir/vector.wasm" "$dir/mixed.wasm" ;;
+              *) set -- "$dir/$profile.wasm" "$dir/auto.wasm" ;;
+            esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 8388608 \
               > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"

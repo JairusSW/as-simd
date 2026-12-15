@@ -79,7 +79,7 @@ const suiteProfiles = {
   "lane-shuffle-share": ["plain", "control", "hand", "shared", "auto"],
   "prefix-carry": ["plain", "control", "hand", "auto"],
   "prefix-carry-mutable": ["plain", "control", "hand", "auto", "contiguous"],
-  "prefix-carry-words": ["plain", "control", "hand", "auto", "multiply", "independent", "mixed"],
+  "prefix-carry-words": ["plain", "control", "hand", "auto", "multiply", "independent", "mixed", "vector"],
   "word-map-scratch": ["auto", "private"],
   "word-wide-popcount-schedule": ["plain", "control", "hand", "auto"],
   "word-wide-popcount": ["plain", "control", "hand", "auto"],
@@ -360,7 +360,8 @@ for (const file of readdirSync(receipts)) {
       ((ternaryPreset || suite === "stream-ternary-tile-preset") && ["auto", "auto-hand"].includes(profile)) ||
       (suite === "chacha-interleave" && profile === "interleave-hand"));
     if (mixed) assert.ok(mixedPair, profile);
-    const comparison = mixedPair ?? (prefixCarry && profile === "mixed" ? ["hand", "mixed"] :
+    const comparison = mixedPair ?? (prefixCarry && (profile === "mixed" || profile === "vector") ?
+      [profile === "mixed" ? "hand" : "vector", "mixed"] :
       laneMemory || prefixCarry ? [profile, "auto"] : signHand ? ["hand", profile.slice(0, -"-hand".length)] :
       suite === "zlib-forward" ? [profile, "swar-auto"] :
       suite === "flac-pack-crc" ? (profile === "words" ? ["words-control", "words"] :
@@ -400,7 +401,8 @@ for (const file of readdirSync(receipts)) {
         median(a.samples.map(pair => pair[i])), median(b.samples.map(pair => pair[1 - i]))));
       emit({ arch, suite, engine, size, profile, kernel: a.name,
         inputPhase: phased ? expectedPhase : undefined, outputPhase, inputAlias,
-        baselineProfile: mixedPair?.[0], baseline, rate });
+        baselineProfile: suite === "prefix-carry-words" ? comparison[0] : mixedPair?.[0],
+        candidateProfile: suite === "prefix-carry-words" ? comparison[1] : undefined, baseline, rate });
     }
   }
 }
