@@ -110,13 +110,15 @@ for mode in $modes; do
   fi
   if [ "$suite" = masked-exact-loads ]; then
     export AS_SIMD_EXACT_MAP_LOADS=0 AS_SIMD_EXACT_MAP_CURSORS=0
+    if [ "$target" = x64 ]; then export AS_SIMD_MAP_EXACT_INPUTS=0; fi
     case "$mode" in
       hand) hand=3 ;;
       auto)
-        export AS_SIMD_EXACT_MAP_LOADS=4e
+        if [ "$target" = x64 ]; then export AS_SIMD_MAP_EXACT_INPUTS=1; fi
+        export AS_SIMD_EXACT_MAP_LOADS="${AS_SIMD_MAP_EXACT_LOAD_MODE:-4e}"
         export AS_SIMD_EXACT_MAP_CURSORS="${AS_SIMD_MAP_SHARE_EXACT_CURSORS:-1}"
         ;;
-      default) unset AS_SIMD_EXACT_MAP_LOADS AS_SIMD_EXACT_MAP_CURSORS ;;
+      default) unset AS_SIMD_MAP_EXACT_INPUTS AS_SIMD_EXACT_MAP_LOADS AS_SIMD_EXACT_MAP_CURSORS ;;
     esac
   fi
   if [ "$suite" = masked-word-exact-inputs ]; then

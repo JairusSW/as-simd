@@ -202,6 +202,38 @@ atock -t bench -d 'as-simd: native exact-alias loads' -e 4m -- \
 node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 ```
 
+#### Reproducing the AMD64 comparison
+
+The Ryzen comparison uses the same source and first-input alias as
+the ARM64 comparison. It tests exact-input fusion alone, then
+shared cursors with descending loads in two-vector groups or
+end-relative four-vector groups. The three builds use the same
+plain, handwritten, and prior-profile Wasm.
+
+```sh
+atock -t build -d 'as-simd: AMD64 exact-alias maps' -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    AS_SIMD_MAP_BUILD_DIR=build/ryzen-exact-maps/exact \
+      sh corpora/map-fusion/build.sh "x64-$engine" masked-exact-inputs
+    for schedule in 2r 4e; do
+      AS_SIMD_MAP_EXACT_LOAD_MODE="$schedule" AS_SIMD_MAP_BUILD_DIR="build/ryzen-exact-maps/$schedule" \
+        sh corpora/map-fusion/build.sh "x64-$engine" masked-exact-loads
+    done
+  done
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 sh corpora/json-as/digit-runs/build-wago.sh \
+    build/ryzen-exact-maps/wago-runner corpora/stream-order/wago.go
+'
+```
+
+Stage the `exact`, `2r`, and `4e` module directories, the Linux
+Wago runner, the pinned Twitter input, and the measurement scripts
+on the Ryzen host. Use one `atock --on remote -t bench` reservation
+for both placements and sizes. Pass `x64` to the measurement
+script, set `AS_SIMD_MAP_BUILD_DIR` to each staged profile, and set
+`AS_SIMD_MAP_SUITE` to `masked-exact-inputs` for `exact` or
+`masked-exact-loads` for either grouped schedule.
+
 #### Exact in-place inputs without SIMD
 
 `AS_SIMD_WORD_MAP_EXACT_INPUTS=1` enables exact in-place forwarding
