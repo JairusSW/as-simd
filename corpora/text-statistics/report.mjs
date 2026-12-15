@@ -19,8 +19,9 @@ const median = samples => {
 };
 const rate = (first, reverse, bytes, calls, clock) => bytes * calls * clock /
   (1048576 * Math.sqrt(first * reverse));
-const kernels = ["summarizeJson", "summarizeCsv"];
-const wagoProfiles = suite === "words" ? ["plain", "direct", "fused", "batch", "packed", "fused-packed"] :
+const kernels = suite === "structural-mask" ? ["countBrackets", "countBracketsOrQuotes"] : ["summarizeJson", "summarizeCsv"];
+const wagoProfiles = suite === "structural-mask" ? ["plain", "control", "hand", "auto"] :
+  suite === "words" ? ["plain", "direct", "fused", "batch", "packed", "fused-packed"] :
   suite === "word-hand" ? ["hand-words", "fused", "batch", "fused-packed"] :
     suite === "word-shared" ? ["hand-words", "batch", "fused-packed", "batch-shared", "pack-shared"] :
     suite === "table" ? ["plain", "hand-batch", "default", "table", "table-mixed"] :
@@ -65,7 +66,8 @@ for (const file of readdirSync(receipts)) {
   }
 
   const shared = /^(plain|hand-batch|batch)-share$/.exec(profile);
-  const hashes = shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
+  const hashes = suite === "structural-mask" ? profile.split("-to-").map(name => wasmHash(target, name)) :
+    shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
     profile === "batch-hand" ? [wasmHash(target, "hand-batch"), wasmHash(target, "batch")] :
     [wasmHash(target, suite === "table" || suite === "banks" || suite === "groups" ? "default" : suite === "words" ? "direct" :
       suite?.startsWith("word-") ? "hand-words" : "plain"),

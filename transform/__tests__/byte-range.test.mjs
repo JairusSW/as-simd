@@ -2,7 +2,7 @@ import { byteThresholdTable } from "../lib/byte-threshold-table.js";
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { ByteSetRewriter } from "../lib/byte-set.js";
-import { classifyByteRange, classifyFoldedRanges } from "../lib/byte-range.js";
+import { classifyByteRange, classifyFoldedRanges, classifyRotatedByteSet } from "../lib/byte-range.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -66,6 +66,29 @@ for (const [j, set] of cases.entries())
     assert.equal(instance.exports["test" + j](i), set[i] ? 65535 : 0);
 m.dispose();
 console.log("Masked and wrapping byte ranges matched all 256 input bytes.");
+
+const rotated = new b.Module();
+rotated.setFeatures(b.Features.SIMD128);
+const patterns = [
+  [91, 93, 123, 125],
+  [34, 91, 93, 123, 125],
+  [27, 29, 251, 253],
+  [91, 93, 95, 97, 123, 125, 127, 129],
+];
+for (const [i, members] of patterns.entries()) {
+  const name = "rotated" + i;
+  const result = classifyRotatedByteSet(rotated, members, () => rotated.i8x16.splat(rotated.local.get(0, b.i32)));
+  assert.ok(result, name);
+  rotated.addFunction(name, b.i32, b.i32, [], rotated.i32x4.extract_lane(result, 0));
+  rotated.addFunctionExport(name, name);
+}
+assert.equal(classifyRotatedByteSet(rotated, [1, 4, 9, 22], () => assert.fail("unrepresentable set")), 0);
+const { instance: rotatedInstance } = await WebAssembly.instantiate(rotated.emitBinary());
+for (const [i, members] of patterns.entries())
+  for (let x = 0; x < 256; x++)
+    assert.equal(rotatedInstance.exports["rotated" + i](x), members.includes(x) ? -1 : 0);
+rotated.dispose();
+console.log("Translated byte sets and their singleton exceptions matched every byte.");
 
 const rows = new b.Module();
 rows.setFeatures(b.Features.SIMD128);

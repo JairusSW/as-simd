@@ -4,7 +4,7 @@ import b from "assemblyscript/binaryen";
 
 import { integerSplat } from "./integer-splat.js";
 import { byteThresholdTable } from "./byte-threshold-table.js";
-import { classifyByteRange, classifyFoldedRanges } from "./byte-range.js";
+import { classifyByteRange, classifyFoldedRanges, classifyRotatedByteSet } from "./byte-range.js";
 
 export const compareByte = new Map<number, (a: number, b: number) => boolean>([
   [b.EqVecI8x16, (a, b) => a === b],
@@ -137,6 +137,8 @@ export class ByteSetRewriter {
       }
     }
     if (!classified) classified = classifyByteRange(m, set, get);
+    if (!classified && comparisons >= 4 && process.env["AS_SIMD_ROTATED_BYTE_SETS"] === "1")
+      classified = classifyRotatedByteSet(m, members, get);
     if (
       !classified &&
       comparisons >= 4 &&
