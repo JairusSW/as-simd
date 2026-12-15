@@ -55,6 +55,9 @@ export function groupAdler(
     (target === "arm64" && engine === "v8" ? "1" : "0")) === "1";
   const narrowReductions = !byteDot && pairWeights &&
     (process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] ?? (narrowSchedule ? "1" : "0")) === "1";
+  const factorSetting = process.env["AS_SIMD_ADLER_FACTOR_WEIGHTS"];
+  const factorWeights = narrowReductions && (setting === "vec4" || setting === "mix4") &&
+    (factorSetting === undefined ? narrowSchedule === "vec4" && setting === "vec4" : factorSetting === "1");
   const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
   const c = i.const, k = w.const;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -88,6 +91,8 @@ export function groupAdler(
   const ones = () => k(0x0001000100010001n);
   const mask = () => k(0x00ff00ff00ff00ffn);
   const vectorSums: number[] = [], vectorWeights: number[] = [];
+  const factorPairs: (number | undefined)[] = [];
+  const factorEven: number[] = [];
   const narrowWeights: number[][] = [[]];
   const gpSums: number[] = [], gpWeights: number[] = [];
   let weightBias = 0, narrowBound = 0;
@@ -99,12 +104,18 @@ export function groupAdler(
       body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))));
       if (destination) body.push(m.v128.store(offset, 1, destination(), vec(input)));
       if (narrowReductions) {
-        const pairs = slot(b.v128), weight = slot(b.v128);
+        const pairs = slot(b.v128);
         const even = m.v128.and(vec(input), halves.splat(c(255)));
-        const oddWeights = coeff(gap + 15, 2);
-        body.push(m.local.set(pairs, halves.extadd_pairwise_i8x16_u(vec(input))),
-          m.local.set(weight, halves.add(halves.mul(vec(pairs), oddWeights), even)));
+        body.push(m.local.set(pairs, halves.extadd_pairwise_i8x16_u(vec(input))));
         vectorSums.push(vec(pairs));
+        if (factorWeights) {
+          factorPairs[index] = pairs;
+          factorEven.push(even);
+          continue;
+        }
+        const weight = slot(b.v128);
+        const oddWeights = coeff(gap + 15, 2);
+        body.push(m.local.set(weight, halves.add(halves.mul(vec(pairs), oddWeights), even)));
 
         // The first lane has the largest coefficients. Widen a batch
         // before another slice can carry out of an unsigned halfword.
@@ -208,9 +219,27 @@ export function groupAdler(
   const flush: number[] = [];
   if (vector) {
     const widen = (values: number[]) => lanes.extadd_pairwise_i16x8_u(combine(values, halves.add));
-    const sliceSum = narrowReductions ? widen(vectorSums) : combine(vectorSums, lanes.add);
-    const sliceWeight = narrowReductions ? combine(narrowWeights.map(widen), lanes.add) : combine(vectorWeights, lanes.add);
-    body.push(addVector(vector.sum, sliceSum), addVector(vector.weight, sliceWeight));
+    if (factorWeights) {
+      const totals = slot(b.v128);
+      body.push(m.local.set(totals, combine(vectorSums, halves.add)));
+      const base = halves.add(halves.mul(vec(totals), coeff(15, 2)), combine(factorEven, halves.add));
+      const first = factorPairs[0]!, second = factorPairs[1], third = factorPairs[2]!;
+      const firstTwo = second === undefined ? vec(first) : halves.add(vec(first), vec(second));
+      // The slice offsets are 48, 32, 16 and zero. For each pair lane
+      // their contribution is 16 * (2 * (p0 + p1) + p0 + p2).
+      const offsets = halves.shl(halves.add(halves.shl(firstTwo, c(1)),
+        halves.add(vec(first), vec(third))), c(4));
+      const extadd = (value: number) => lanes.extadd_pairwise_i16x8_u(value);
+      // The base is at most 31,620 and the offsets at most 48,960.
+      // Omitting the GP slice at offset 32 bounds their sum by 56,355.
+      const weight = second === undefined ? extadd(halves.add(base, offsets)) :
+        lanes.add(extadd(base), extadd(offsets));
+      body.push(addVector(vector.sum, extadd(vec(totals))), addVector(vector.weight, weight));
+    } else {
+      const sliceSum = narrowReductions ? widen(vectorSums) : combine(vectorSums, lanes.add);
+      const sliceWeight = narrowReductions ? combine(narrowWeights.map(widen), lanes.add) : combine(vectorWeights, lanes.add);
+      body.push(addVector(vector.sum, sliceSum), addVector(vector.weight, sliceWeight));
+    }
     flush.push(addVector(vector.weight, lanes.shl(vec(vector.prior), c(shift))));
     sums.push(horizontal(vector.sum));
     weights.push(horizontal(vector.weight));

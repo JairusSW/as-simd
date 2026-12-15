@@ -42,6 +42,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-bulk-copy) suite=adler-bulk-copy ;;
   adler-indexed-copy) suite=adler-indexed-copy ;;
   adler-narrow-reductions) suite=adler-narrow-reductions ;;
+  adler-factor-weights) suite=adler-factor-weights ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
   pattern-fill) suite=pattern-fill ;;
@@ -73,6 +74,7 @@ case "$suite" in
   adler-bulk-copy) profiles="plain native previous auto paired"; prefix=app-; spans=2 ;;
   adler-indexed-copy) profiles="plain native auto paired bulk"; prefix=app-; spans=2 ;;
   adler-narrow-reductions) profiles="mix-control vector-control mixed vector crossover mixed-plain mixed-hand"; prefix=app-; spans=2 ;;
+  adler-factor-weights) profiles="factor-vector factor-mixed factor-crossover factor-plain factor-hand"; prefix=app-; spans=2 ;;
 esac
 for size do
   for order in forward reverse; do
@@ -99,6 +101,15 @@ for size do
             vector) base=vector-control ;;
             crossover) base=vector; candidate=mixed ;;
             mixed-plain|mixed-hand) base=${profile#mixed-}; candidate=mixed ;;
+          esac
+        fi
+        if [ "$suite" = adler-factor-weights ]; then
+          case "$profile" in
+            factor-vector|factor-mixed) base=${profile#factor-} ;;
+            factor-crossover) base=factor-vector; candidate=factor-mixed ;;
+            factor-plain|factor-hand)
+              base=${profile#factor-}; candidate=factor-vector
+              if [ "$engine" = jsc ]; then candidate=factor-mixed; fi ;;
           esac
         fi
         if [ "$suite/$profile" = word-predicate-counters/auto-plain ]; then base=plain; candidate=auto; fi

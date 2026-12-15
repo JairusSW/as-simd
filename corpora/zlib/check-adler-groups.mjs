@@ -5,10 +5,16 @@ import { groupAdler } from "../../transform/lib/adler-groups.js";
 const b = binaryen;
 const byteDots = process.argv.includes("--byte-dots") ? ["weights", "both"] : ["0"];
 const copy = !process.argv.includes("--scan");
+const factored = process.argv.includes("--factor-weights");
+if (factored) {
+  process.env.AS_SIMD_ADLER_PAIR_WEIGHTS = "1";
+  process.env.AS_SIMD_ADLER_NARROW_REDUCTIONS = "1";
+  process.env.AS_SIMD_ADLER_FACTOR_WEIGHTS = "1";
+}
 for (const [arch, byteDot] of ["x64", "arm64"].flatMap(arch => byteDots.map(mode => [arch, mode]))) {
   process.env.AS_SIMD_TARGET = arch;
   process.env.AS_SIMD_ADLER_BYTE_DOT = byteDot;
-  for (const mode of ["vec2", "vec4", "mix2", "mix4", "gp2"]) {
+  for (const mode of factored ? ["vec4", "mix4"] : ["vec2", "vec4", "mix2", "mix4", "gp2"]) {
     process.env.AS_SIMD_ADLER_SCHEDULE = mode;
     const m = b.parseText(`(module (memory (export "memory") 3)
       (func $raw (export "raw") (param i32 i32 i32 i32 i32) (result i64) (i64.const 0)))`);

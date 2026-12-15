@@ -170,6 +170,62 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Adler c
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
 ```
 
+### Factor the position weights across slices
+
+`AS_SIMD_ADLER_FACTOR_WEIGHTS=1` works with the strict SIMD narrow
+reductions for the `vec4` and `mix4` schedules. All SIMD slices
+share one halfword multiply for the local pair weights. The slice
+offsets of 48, 32, 16, and zero use adds and a shift. The mixed
+schedule computes the missing slice's contributions in GP registers
+as before.
+
+The common weighted term reaches at most 31,620 in a halfword, and
+the extra positional term reaches at most 48,960. The all-SIMD
+schedule widens them separately. The mixed schedule combines them
+before widening because the GP slice lowers their combined maximum
+to 56,355. The transformation preserves wrapping 32-bit running
+states, chunk boundaries, and the order of loads and stores.
+
+The corpus compares the two factored schedules with their matching
+controls and includes direct pairs with conventional and handwritten
+SIMD. The checks cover all-255 blocks, wrapping seeds, exact
+checksums, complete stream inflation, overlapping copies, and traps.
+
+At 1 MiB on M4 Max, these are MiB/s of input. Each ratio compares
+the factored schedule with the same layout using the prior weights.
+
+| Runtime and layout | Complete encoder | Adler-32 scan |
+| --- | ---: | ---: |
+| V8, four SIMD slices | 38,839 (1.48×) | 41,148 (1.32×) |
+| JavaScriptCore, three SIMD slices and one GP slice | 37,421 (1.01×) | 44,228 (1.005×) |
+| Wago, four SIMD slices | 23,179 (1.32×) | 31,138 (1.45×) |
+
+The ARM64 V8 and Wago speed profiles select factored weights with
+four SIMD slices. Both workloads improved in both process orders
+at 64 KiB and 1 MiB. At 1 MiB the selected encoder reached
+3.53× plain SIMD and 2.69× handwritten SIMD on V8, and
+2.51× and 2.17× on Wago. The builds with the default options
+match the measured modules byte for byte.
+
+JavaScriptCore retains the earlier mixed schedule. In the direct
+factored mixed versus factored all-SIMD comparison, its mixed layout
+reached 1.19× for the encoder and 1.26× for the read-only scan.
+Against the previous mixed layout, the factored schedule's 1 MiB
+gains varied with process order. Set `AS_SIMD_ADLER_FACTOR_WEIGHTS=0`
+to restore the previous weights.
+[Paired samples and replayed summaries](factor-weight-results/arm64.tar.gz).
+
+```sh
+export AS_SIMD_HALFWORD_SUITE=adler-factor-weights
+root=build/$AS_SIMD_HALFWORD_SUITE
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/zlib/build-narrow-reductions.sh arm64 "$AS_SIMD_HALFWORD_SUITE"
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+atock -t bench -d 'as-simd: factored Adler weights' -e 30m -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/wago-build/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
+```
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)

@@ -163,7 +163,7 @@ func main() {
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
 			os.Args[5] == "adler-scan" || os.Args[5] == "adler-word-group" || os.Args[5] == "adler-word-batch" || os.Args[5] == "adler-word-wide" ||
 			os.Args[5] == "adler-bulk-copy" || os.Args[5] == "adler-indexed-copy" ||
-			os.Args[5] == "adler-narrow-reductions" || os.Args[5] == "zlib-forward")
+			os.Args[5] == "adler-narrow-reductions" || os.Args[5] == "adler-factor-weights" || os.Args[5] == "zlib-forward")
 	flacPack := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "flac-pack") || os.Args[5] == "flac-word-reduce")
 	constantDots := len(os.Args) == 6 &&
 		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "constant-byte-dot-scratch" || os.Args[5] == "signed-byte-dots" ||
@@ -602,6 +602,9 @@ func main() {
 			kernels = []string{"encodeStored", "adlerScan"}
 		case "adler-narrow-reductions":
 			profiles = []string{"plain", "hand", "control", "mix-control", "vector-control", "mixed", "vector"}
+			kernels = []string{"encodeStored", "adlerScan"}
+		case "adler-factor-weights":
+			profiles = []string{"plain", "hand", "control", "vector", "mixed", "factor-vector", "factor-mixed"}
 			kernels = []string{"encodeStored", "adlerScan"}
 		case "byte-dots":
 			profiles = []string{"plain", "hand", "control", "auto"}
