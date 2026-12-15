@@ -1,0 +1,47 @@
+{
+  "captureCommit": "5a721a3227793311b80f32b76580d72dad0406a3",
+  "compiler": "Version 0.28.20",
+  "arch": "x64",
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "node": "v26.4.0",
+  "v8": "14.6.202.34-node.21",
+  "bun": "1.4.0+34cbb9a40",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "wagoSha256": "86ad6090056800e35765b3080a46c16ea1fd1a7abab1590d7e1bd0d47d847ee5",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "receiptsSha256": "fbc9a86306f6b76e4afe3fade1519ec778d88b3923f11060204fe78d8f78aae8",
+  "modules": {
+    "build/box-ryzen/x64/jsc/auto.wasm": "6fb4b7196e6ba31a2af289c81fc5890c3f977fafe860fe5c4dfa145e1b12ab63",
+    "build/box-ryzen/x64/jsc/baseline.wasm": "b6e020479110fb6244f8b7df8d350ae4227bbe662a1d604520b12f0d5111f444",
+    "build/box-ryzen/x64/jsc/plain.wasm": "9dbc31c8c7ecb1cc8ec7e32bfc99cd9a271eaa058002fa90dce1131293f5d09e",
+    "build/box-ryzen/x64/jsc/roll2.wasm": "414e0475d1e1503ee328281b710d48f14d591d007e37d39b054bd2274c8d4620",
+    "build/box-ryzen/x64/jsc/roll4.wasm": "5c7e2706e147790617433fd496a31bf849c6f57bfd7d16c0b7a6c0c8cfe19817",
+    "build/box-ryzen/x64/jsc/simd.wasm": "1a23678c5ca8958892ce061e36c23b786e44acb2b0ea9ffc85518d3d640e71a2",
+    "build/box-ryzen/x64/v8/auto.wasm": "6fb4b7196e6ba31a2af289c81fc5890c3f977fafe860fe5c4dfa145e1b12ab63",
+    "build/box-ryzen/x64/v8/baseline.wasm": "b6e020479110fb6244f8b7df8d350ae4227bbe662a1d604520b12f0d5111f444",
+    "build/box-ryzen/x64/v8/plain.wasm": "9dbc31c8c7ecb1cc8ec7e32bfc99cd9a271eaa058002fa90dce1131293f5d09e",
+    "build/box-ryzen/x64/v8/roll2.wasm": "414e0475d1e1503ee328281b710d48f14d591d007e37d39b054bd2274c8d4620",
+    "build/box-ryzen/x64/v8/roll4.wasm": "5c7e2706e147790617433fd496a31bf849c6f57bfd7d16c0b7a6c0c8cfe19817",
+    "build/box-ryzen/x64/v8/simd.wasm": "1a23678c5ca8958892ce061e36c23b786e44acb2b0ea9ffc85518d3d640e71a2",
+    "build/box-ryzen/x64/wago/auto.wasm": "6fb4b7196e6ba31a2af289c81fc5890c3f977fafe860fe5c4dfa145e1b12ab63",
+    "build/box-ryzen/x64/wago/baseline.wasm": "b6e020479110fb6244f8b7df8d350ae4227bbe662a1d604520b12f0d5111f444",
+    "build/box-ryzen/x64/wago/plain.wasm": "9dbc31c8c7ecb1cc8ec7e32bfc99cd9a271eaa058002fa90dce1131293f5d09e",
+    "build/box-ryzen/x64/wago/roll2.wasm": "414e0475d1e1503ee328281b710d48f14d591d007e37d39b054bd2274c8d4620",
+    "build/box-ryzen/x64/wago/roll4.wasm": "5c7e2706e147790617433fd496a31bf849c6f57bfd7d16c0b7a6c0c8cfe19817",
+    "build/box-ryzen/x64/wago/simd.wasm": "1a23678c5ca8958892ce061e36c23b786e44acb2b0ea9ffc85518d3d640e71a2"
+  },
+  "defaults": {
+    "v8": {
+      "profile": "roll2",
+      "sha256": "414e0475d1e1503ee328281b710d48f14d591d007e37d39b054bd2274c8d4620"
+    },
+    "jsc": {
+      "profile": "auto",
+      "sha256": "6fb4b7196e6ba31a2af289c81fc5890c3f977fafe860fe5c4dfa145e1b12ab63"
+    },
+    "wago": {
+      "profile": "roll4",
+      "sha256": "5c7e2706e147790617433fd496a31bf849c6f57bfd7d16c0b7a6c0c8cfe19817"
+    }
+  }
+}

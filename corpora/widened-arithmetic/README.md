@@ -626,6 +626,35 @@ compares both tiles with the narrower arithmetic rewrite on its own.
 The capture uses 1 KiB, 64 KiB, and 1 MiB per input row, with aligned
 buffers and with a one-byte offset. Wago rotates all six modules.
 
+On the Ryzen 9 5950X, V8 selects two-vector tiles and Wago selects
+four-vector tiles at 64 KiB and above. JavaScriptCore selects the
+narrow arithmetic rewrite by itself. The rolling variants lost to
+that rewrite at both placements on JavaScriptCore.
+
+At 1 MiB, rates below count input MiB/s per row. Each multiplier
+compares directly with plain SIMD.
+
+| Runtime | Buffer phase | 8-bit filter | 16-bit filter |
+| --- | ---: | ---: | ---: |
+| V8 | 0 | 20,169 (2.59×) | 20,014 (2.55×) |
+| V8 | 1 | 13,122 (2.10×) | 16,098 (2.13×) |
+| JavaScriptCore | 0 | 18,360 (2.64×) | 18,467 (2.66×) |
+| JavaScriptCore | 1 | 13,553 (2.01×) | 13,787 (1.98×) |
+| Wago | 0 | 12,731 (2.26×) | 11,723 (2.26×) |
+| Wago | 1 | 11,768 (2.12×) | 12,070 (2.13×) |
+
+The selected schedules beat the previous AMD64 profile in all 24
+comparisons per runtime. At 1 MiB the gains against that profile
+were **1.64–1.92× on V8**, **1.97–2.61× on JavaScriptCore**, and
+**1.82–2.03× on Wago**. At 1 KiB Wago reached 1.10–1.14× plain
+SIMD. The capture used Node 26.4.0, Bun 1.4.0, and Wago
+`227dfd64`. Host snapshots recorded background wasm.fyi processes.
+All three shipping modules matched the timed Wasm byte for byte.
+The original 24-program corpus also rebuilt byte for byte on
+ARM64 and AMD64.
+[Raw receipts and per-program results](results/ryzen-5950x-box-windows.tar.gz),
+[module and payload hashes](results/ryzen-5950x-box-windows.json).
+
 ```sh
 export AS_SIMD_BOX_ROLLING=1 AS_SIMD_BOX_QUALIFY=1 AS_SIMD_BOX_ROOT=build/box-ryzen
 atock -t test -- sh -eu -c '
