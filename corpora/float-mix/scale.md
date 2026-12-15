@@ -101,3 +101,40 @@ Use `AS_SIMD_NATIVE_FLOAT_SCALE=2`, `4`, or `8` to select a native
 tile size. Use `AS_SIMD_WORD_FLOAT_SCALE_CHAINS=1` with
 `AS_SIMD_WORD_FLOAT_STREAM=4` and `AS_SIMD_WORD_FLOAT_SCALE=sample`
 to select the packed exponent chain in a SIMD-free speed build.
+
+### Measured defaults
+
+Rates below are input MiB/s at 1 MiB. Native ratios use the matching
+stock SIMD comparison for each fixture.
+
+| Host and runtime | Native binary64 kernel | Normal input | Mixed input |
+| --- | --- | ---: | ---: |
+| M4 Max JavaScriptCore | Inverted envelope | 45,609 (1.60×) | 38,969 (1.32×) |
+| M4 Max JavaScriptCore | Scientific gain | 49,386 (1.66×) | 48,000 (1.59×) |
+| Ryzen 5950X JavaScriptCore | Inverted envelope | 33,015 (2.28×) | 27,898 (1.90×) |
+| Ryzen 5950X JavaScriptCore | Scientific gain | 32,760 (2.25×) | 32,008 (2.18×) |
+| Ryzen 5950X Wago | Scientific gain | 25,113 (1.84×) | 19,486 (1.49×) |
+
+JavaScriptCore selects eight-vector tiles for binary64 chains with at
+least three scale operations on ARM64 and AMD64. AMD64 Wago selects the
+same tile for binary64 chains with at least four scale operations.
+The selected wide-exponent cases stayed within 3% of the preceding
+native profiles at 1 MiB. Other native combinations include the opt-in
+Ryzen V8 scientific gain schedule, which reached 3.97× stock SIMD at
+64 KiB and 3.09× at 1 MiB on normal input.
+
+The M4 SIMD-free speed profiles use sampled exponent adjustment for
+binary32 chains. The 1 MiB normal-input rates were 34,862–37,319 MiB/s
+on V8, 37,168–39,942 MiB/s on JavaScriptCore, and 18,729–22,166 MiB/s on
+Wago. That is 1.68–1.87× the previous packed-word controls across the
+six cases. The widest-exponent inputs run through the sampled fallback.
+
+Set `AS_SIMD_NATIVE_FLOAT_SCALE=0` or `AS_SIMD_WORD_FLOAT_SCALE_CHAINS=0`
+to disable the respective defaults. Run
+`sh corpora/float-mix/scale-chains.sh verify-default ARCH` after building
+to compare the selected Wasm functions with the timed profiles.
+The [archive](scale-chains-results.tar.gz) contains verified summaries,
+raw samples, and module and input hashes for both hosts. Extract
+each architecture's `results` directory into its build directory
+and replay the reporting command. Add `arm64` after `--chains` when
+replaying the M4 capture.

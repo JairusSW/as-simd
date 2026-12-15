@@ -1,4 +1,5 @@
 import { appendExponentScale, floatSignFlip, unscaled, type ExponentScale, type FloatPrecision, type FloatSign } from "./float-scale.js";
+import { simdTarget } from "./target.js";
 import {
   BlockStatement, CallExpression, Expression, FunctionDeclaration, IfStatement,
   IntegerLiteralExpression, Statement, Token, UnaryPrefixExpression,
@@ -139,22 +140,26 @@ function applySign(word: string, type: string, sign: FloatSign): string {
 }
 
 function floatMap(expr: CallExpression, vector: (call: CallExpression) => string | undefined,
-  lane: (call: CallExpression) => string | undefined, pointer = wordStreamName, resolve = identity) {
+  lane: (call: CallExpression) => string | undefined, pointer = wordStreamName, resolve = identity,
+  sampled = false) {
   const fuseSigns = process.env["AS_SIMD_WORD_FLOAT_SIGN"] !== "0";
-  const scaleChains = process.env["AS_SIMD_WORD_FLOAT_SCALE_CHAINS"] === "1";
+  const chainSetting = process.env["AS_SIMD_WORD_FLOAT_SCALE_CHAINS"];
   const method = lane(expr) ?? "";
   const outer = floatBinary.exec(method) ?? (fuseSigns ? floatSign.exec(method) : null);
   if (!outer) return;
   const [, , type] = outer;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const scaleChains = chainSetting === "1" || (chainSetting === undefined && sampled && type === "f32" &&
+    simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago"));
   function constant(value: Expression): string | undefined {
     value = resolve(value);
     if (!(value instanceof CallExpression) || lane(value) !== `splat<${type}>` || value.args.length !== 1) return;
     return floatStreamLiteral(value.args[0], type);
   }
-  function chain(value: Expression, depth: number):
+  function chain(value: Expression, depth: number, extended: boolean):
     { src: string; apply: (word: string) => string; packed?: ExponentScale } | undefined {
     value = resolve(value);
-    if (!(value instanceof CallExpression) || depth > (scaleChains ? 8 : 3)) return;
+    if (!(value instanceof CallExpression) || depth > (extended ? 8 : 3)) return;
     if (vector(value) === "load" && !value.typeArguments?.length && value.args.length === 1) {
       const src = pointer(value.args[0]);
       return src ? { src, apply: word => word, packed: unscaled } : undefined;
@@ -162,7 +167,7 @@ function floatMap(expr: CallExpression, vector: (call: CallExpression) => string
     const method = lane(value) ?? "";
     const sign = fuseSigns ? floatSign.exec(method) : null;
     if (sign?.[2] === type && value.args.length === 1) {
-      const input = chain(value.args[0], depth + 1);
+      const input = chain(value.args[0], depth + 1, extended);
       if (!input) return;
       const negative = sign[1] === "neg";
       return {
@@ -176,19 +181,21 @@ function floatMap(expr: CallExpression, vector: (call: CallExpression) => string
     const left = constant(value.args[0]);
     const right = left === undefined ? constant(value.args[1]) : undefined;
     if (left === undefined && right === undefined) return;
-    const input = chain(value.args[left === undefined ? 0 : 1], depth + 1);
+    const input = chain(value.args[left === undefined ? 0 : 1], depth + 1, extended);
     if (!input) return;
     const symbol = floatOperators[op[1] as keyof typeof floatOperators];
     let packed: ExponentScale | undefined;
     const literal = op[1] === "mul" ? left ?? right : op[1] === "div" ? right : undefined;
-    if (input.packed && literal !== undefined && (scaleChains || type === "f32" && input.packed.steps === 0)) {
+    if (input.packed && literal !== undefined && (extended || type === "f32" && input.packed.steps === 0)) {
       const factor = Number(literal.slice(4, -1));
-      if ((fuseSigns || factor > 0) && (scaleChains || Math.abs(Math.fround(factor)) !== 1))
+      if ((fuseSigns || factor > 0) && (extended || Math.abs(Math.fround(factor)) !== 1))
         packed = appendExponentScale(input.packed, type as FloatPrecision, factor, op[1] === "div");
     }
     return { src: input.src, apply: word => `(${left ?? input.apply(word)} ${symbol} ${right ?? input.apply(word)})`, packed };
   }
-  const result = chain(expr, 0);
+  const candidate = chain(expr, 0, scaleChains);
+  const result = scaleChains && chainSetting === undefined && (candidate?.packed?.steps ?? 0) < 2
+    ? chain(expr, 0, false) : candidate;
   return result && { ...result, type };
 }
 
@@ -293,7 +300,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       const gridRounding = binary.type === "f64" && ops.includes("ceil") && ops.includes("floor");
       if (!(binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding)) continue;
     }
-    const float = !shuffle && single && floatWidth ? floatMap(expr, vector, lane, pointer, resolve) : undefined;
+    const float = !shuffle && single && floatWidth
+      ? floatMap(expr, vector, lane, pointer, resolve, scaleSchedule === "sample") : undefined;
     const unary = shuffle ?? float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
     const sources = multi?.sources ?? binary?.sources ?? (unary ? [unary.src] : []);
     if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||

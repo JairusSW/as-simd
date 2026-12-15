@@ -84,14 +84,15 @@ function advancedPointer(expr: number): number | undefined {
 /** Use integer exponent adjustments on tiles where every intermediate is normal. */
 export function scheduleNativeFloatScale(
   m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string, width: number,
+  tunedF64Steps = 0,
 ): number {
   if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
   const store = node<b.StoreInfo>(body[0], b.StoreId);
   if (!store || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
-  const f32 = scalingChain(m, store.value, "f32");
+  const f32 = tunedF64Steps ? undefined : scalingChain(m, store.value, "f32");
   const match = f32 ?? scalingChain(m, store.value, "f64");
-  if (!match || match.scale.steps < 2) return 0;
+  if (!match || match.scale.steps < (tunedF64Steps || 2)) return 0;
   const src = local(match.load.ptr), dst = local(store.ptr);
   const a = advancedPointer(body[1]), c = advancedPointer(body[2]);
   if (src === undefined || dst === undefined || src === dst || src === counter || dst === counter ||

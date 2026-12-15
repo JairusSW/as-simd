@@ -81,16 +81,16 @@ function advancedPointer(expr) {
     return add?.op === b.AddInt32 && local(add.left) === set.index &&
         node(add.right, b.ConstId)?.value === 16 ? set.index : undefined;
 }
-export function scheduleNativeFloatScale(m, func, body, counter, saved, label, width) {
+export function scheduleNativeFloatScale(m, func, body, counter, saved, label, width, tunedF64Steps = 0) {
     if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return 0;
     const store = node(body[0], b.StoreId);
     if (!store || store.bytes !== 16 || store.offset || store.isAtomic)
         return 0;
-    const f32 = scalingChain(m, store.value, "f32");
+    const f32 = tunedF64Steps ? undefined : scalingChain(m, store.value, "f32");
     const match = f32 ?? scalingChain(m, store.value, "f64");
-    if (!match || match.scale.steps < 2)
+    if (!match || match.scale.steps < (tunedF64Steps || 2))
         return 0;
     const src = local(match.load.ptr), dst = local(store.ptr);
     const a = advancedPointer(body[1]), c = advancedPointer(body[2]);

@@ -44,6 +44,50 @@ if [ "$action" = build ]; then
   exit
 fi
 
+if [ "$action" = verify-default ]; then
+  unset AS_SIMD_NATIVE_FLOAT_SCALE AS_SIMD_WORD_FLOAT_STREAM AS_SIMD_WORD_FLOAT_SCALE AS_SIMD_WORD_FLOAT_SCALE_CHAINS
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    for profile in native word; do
+      if [ "$profile" = word ]; then feature=--disable; else feature=--enable; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/float-mix/scale-chains.ts \
+        --config none -O3 --exportRuntime "$feature" simd --transform ./transform -o "$dir/default-$profile.wasm"
+    done
+    wasm-tools validate --features all,-simd,-relaxed-simd "$dir/default-word.wasm"
+    if [ "$arch" = arm64 ]; then
+      AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_FLOAT_SCALE_CHAINS=0 \
+        node_modules/.bin/asc corpora/float-mix/scale-chains.ts --config none -O3 --exportRuntime \
+        --disable simd --transform ./transform -o "$dir/prior-word.wasm"
+    fi
+    node corpora/float-mix/check-scale-chains.mjs "$dir" plain default-native default-word
+    node --input-type=module - "$dir" "$arch" "$engine" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const [dir, arch, engine] = process.argv.slice(2);
+const modules = new Map();
+function body(profile, name) {
+  if (!modules.has(profile)) modules.set(profile, b.readBinary(readFileSync(`${dir}/${profile}.wasm`)));
+  const m = modules.get(profile);
+  const exp = b.getExportInfo(m.getExport(name));
+  return b.emitText(b.getFunctionInfo(m.getFunction(exp.value)).body)
+    .replace(/__as_simd_wordsFloatStream\d+(?:\$\d+)?/g, "__as_simd_wordsFloatStream");
+}
+for (const name of ["audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"]) {
+  const f64 = name === "invertedEnvelope" || name === "scientificGain";
+  const grouped = f64 && (engine === "jsc" || arch === "x64" && engine === "wago" && name === "scientificGain");
+  assert.equal(body("default-native", name), body(grouped ? "tile8" : "native-control", name), `${arch}/${engine}/${name}`);
+  if (arch === "arm64")
+    assert.equal(body("default-word", name), body(f64 ? "prior-word" : "word", name), `${arch}/${engine}/${name} packed words`);
+}
+modules.forEach(module => module.dispose());
+console.log(`${arch}/${engine}: default gain chains match the measured function bodies.`);
+NODE
+  done
+  exit
+fi
+
 test "$action" = measure
 export AS_SIMD_BUFFER_PHASE=0
 mkdir -p "$out/results"

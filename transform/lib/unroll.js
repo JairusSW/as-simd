@@ -725,18 +725,22 @@ export class VectorLoopUnroller {
             if (dot)
                 return this.module.block(null, [dot, expr]);
         }
-        if (this.speedBuild && header && grouped && !tail && process.env["AS_SIMD_NATIVE_FLOAT_SCALE"]) {
-            const scaleWidth = Number(process.env["AS_SIMD_NATIVE_FLOAT_SCALE"]);
-            if ([1, 2, 4, 8].includes(scaleWidth)) {
-                const scale = scheduleNativeFloatScale(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-float-scale", scaleWidth);
-                if (scale)
-                    return this.module.block(null, [scale, expr]);
-            }
-        }
         if (range?.op === b.GeUInt32)
             return expr;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        if (this.speedBuild && header && grouped && !tail) {
+            const scaleSetting = process.env["AS_SIMD_NATIVE_FLOAT_SCALE"];
+            const tunedF64Steps = scaleSetting === undefined
+                ? engine === "jsc" && (target === "arm64" || target === "x64") ? 3 : target === "x64" && engine === "wago" ? 4 : 0
+                : 0;
+            const scaleWidth = tunedF64Steps ? 8 : Number(scaleSetting);
+            if ([1, 2, 4, 8].includes(scaleWidth)) {
+                const scale = scheduleNativeFloatScale(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-float-scale", scaleWidth, tunedF64Steps);
+                if (scale)
+                    return this.module.block(null, [scale, expr]);
+            }
+        }
         if (this.speedBuild && header && grouped && !tail && this.deltaCount) {
             const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-delta-count", this.deltaCount);
             if (fast)
