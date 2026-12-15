@@ -175,6 +175,7 @@ case "${2:-}" in
       export AS_SIMD_BUFFER_PHASE=0
     fi
     modules="$out/$2"
+    if [ "$2" = pair-lookup ]; then modules="$modules/$(node -p 'process.arch')"; fi
     results="$out/$2-results"
     base=prior
     candidate=packed
