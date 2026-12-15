@@ -39,7 +39,7 @@ export function scheduleJsonNumberPrefix(parser: Parser, mode: JsonNumberPrefix)
           ${mode === "peel" ? "0x0000fff0fff0fff0" : "0xfff0fff0fff0fff0"};
         if (invalid) {
           const offset = <i32>ctz(invalid) & ~15;
-          code = <u16>(word >> offset);
+          code = <u16>((word >> offset) & 0xffff);
           ptr += usize(offset >> 3);
           break;
         }

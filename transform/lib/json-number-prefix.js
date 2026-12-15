@@ -28,7 +28,7 @@ export function scheduleJsonNumberPrefix(parser, mode) {
           ${mode === "peel" ? "0x0000fff0fff0fff0" : "0xfff0fff0fff0fff0"};
         if (invalid) {
           const offset = <i32>ctz(invalid) & ~15;
-          code = <u16>(word >> offset);
+          code = <u16>((word >> offset) & 0xffff);
           ptr += usize(offset >> 3);
           break;
         }
@@ -39,7 +39,7 @@ export function scheduleJsonNumberPrefix(parser, mode) {
       }
 `;
         const original = ASTBuilder.build(scan);
-        const prefix = "do {\n      ptr += 2;";
+        const prefix = "else if (JSON_MODE != JSONMode.NAIVE && end - ptr >= 10) {\n    do {\n      ptr += 2;";
         const first = "code = load<u16>(ptr);\n      if (!digit(code)) break;\n;";
         const anchor = mode === "peel" ? prefix + "\n      " + first + "\n      ptr += 2;" : prefix;
         if (!original.includes(anchor))

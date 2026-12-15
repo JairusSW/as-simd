@@ -60,7 +60,13 @@ function compare(method, start, end) {
       result = "trap";
     }
     if (index === 0) expected = result;
-    else if (result !== expected) assert.equal(result, expected, `${index}/${method} at ${start}..${end}`);
+    else if (result !== expected) {
+      const view = modules[index].view;
+      const units = [];
+      for (let address = base + start; address + 2 <= Math.min(view.byteLength, base + end); address += 2)
+        units.push(view.getUint16(address, true).toString(16));
+      assert.equal(result, expected, `${index}/${method} at ${start}..${end} with units ${units.join(" ")}`);
+    }
   }
   return expected;
 }
