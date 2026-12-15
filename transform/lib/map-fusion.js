@@ -989,8 +989,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
-        this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ??
-            (speedBuild && target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined);
+        const defaultByteMap = target === "x64" && knownEngine ? engine === "wago" ? "shuffle" : "swizzle" :
+            target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined;
+        this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ?? (speedBuild ? defaultByteMap : undefined);
         const selectedWindow = target === "arm64" && knownEngine ? "register8-large" : "";
         const window = /^(register|memory)([1248])(-large)?$/.exec(process.env["AS_SIMD_MAP_FORWARD_WINDOW"] ?? selectedWindow);
         if (speedBuild && window) {

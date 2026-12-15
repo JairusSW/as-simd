@@ -187,7 +187,8 @@ case "$suite" in
     node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
     node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap,constantChannelMap,typedChannelMap \
       "$dir/live-plain.wasm" "$dir/live-auto.wasm"
-    if [ "$target" = arm64 ] && [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ]; then
+    if [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
+      { [ "$engine" = v8 ] || [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then
       (
         unset AS_SIMD_WORD_BYTE_MAP_CHAIN
         AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
@@ -361,15 +362,21 @@ if [ "$suite" = channel-chain ]; then
   rg -q 'loop \$[^ ]+-as-simd-fused-map$' "$dir/live-auto.wat"
   node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
   node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
-  if [ "${AS_SIMD_MAP_BYTE_CANDIDATE:-1}" = swizzle ]; then
+  selected=0
+  case "$target-$engine" in
+    arm64-jsc|arm64-wago|x64-v8|x64-jsc) selected=swizzle ;;
+    x64-wago) selected=shuffle ;;
+  esac
+  candidate=${AS_SIMD_MAP_BYTE_CANDIDATE:-1}
+  if [ "$selected" = "$candidate" ] || { [ "$selected" = 0 ] && [ "$candidate" = swizzle ]; }; then
     (
       unset AS_SIMD_MAP_BYTE_PERMUTATIONS
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
         --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
         -o "$dir/default.wasm"
     )
-    expected=control
-    if [ "$target" = arm64 ] && { [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then expected=auto; fi
+    expected=auto
+    if [ "$selected" = 0 ]; then expected=control; fi
     cmp "$dir/$expected.wasm" "$dir/default.wasm"
   fi
   exit 0
