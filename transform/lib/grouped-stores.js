@@ -236,7 +236,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline" || resultPipeline;
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline || endPipeline;
-    const endTiles = kind === "end-tiles-desc";
+    const reverse = kind === "reverse-tiles";
+    const separate = reverse || kind === "disjoint-tiles";
+    const endTiles = kind === "end-tiles-desc" || separate;
     const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
     const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
@@ -252,6 +254,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     if (singleInput ? loadCount !== 1 || operations !== 1 :
         !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
+        return 0;
+    if (separate && reads.has(dst))
         return 0;
     if (shiftedStream) {
         if (shiftedStream.mode === "xor-delta") {
@@ -316,7 +320,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             const addresses = m.i32.or(get(dst), m.i32.add(get(src), m.i32.const(offset)));
             valid = m.i32.and(valid, m.i32.eqz(m.i32.and(addresses, m.i32.const(15))));
         }
-        if (src !== dst && !ordered) {
+        if (separate) {
+            valid = m.i32.and(valid, m.i32.or(m.i64.le_u(end(dst, 0), wide(src)), m.i64.le_u(end(src, offset), wide(dst))));
+        }
+        else if (src !== dst && !ordered) {
             valid = m.i32.and(valid, m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src, offset), wide(dst))));
         }
     }
@@ -623,13 +630,24 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             ]);
         }
     }
+    else if (reverse) {
+        const step = width * 16;
+        loop = m.block(null, [
+            m.loop(label, m.block(null, [
+                m.local.set(savedCount, m.i32.sub(groups(), m.i32.const(step))),
+                ...bodySchedule,
+                m.br(label, groups()),
+            ])),
+            ...[...strides.keys()].map(index => m.local.set(index, m.i32.add(get(index), m.i32.and(m.i32.wrap(m.local.get(bytes, b.i64)), m.i32.const(-step))))),
+        ]);
+    }
     else {
         loop = m.loop(label, m.block(null, [...bodySchedule, ...(endIndexed ? [] : advance), ...backedge]));
         if (denseStreak !== undefined)
             loop = m.block(exitSparse, [loop]);
     }
     const groupCount = m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)));
-    const setup = endIndexed
+    const setup = reverse ? [m.local.set(savedCount, m.i32.mul(groupCount, m.i32.const(width * 16)))] : endIndexed
         ? [
             m.local.set(savedCount, m.i32.mul(groupCount, m.i32.const(-width * 16))),
             ...[...strides.keys()].map(i => m.local.set(i, m.i32.sub(get(i), groups()))),

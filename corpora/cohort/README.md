@@ -1880,6 +1880,42 @@ default emits the measured interiors, and that JavaScriptCore's
 default matches the control byte for byte.
 [Raw timings, manifests, and summaries](results/arm64-js-binary-shift-peel.tar.gz).
 
+### Bidirectional tiles for disjoint binary maps
+
+`AS_SIMD_DISJOINT_TILES=reverse4` or `reverse8` processes full groups
+from the end of the vector prefix to the beginning. This keeps the
+three buffer bases fixed and counts the shared byte displacement down
+to zero. `forward4` and `forward8` use the same tile body and guards
+with a forward traversal. The transform requires at least 64 KiB and
+proves that both input spans and the destination are in bounds and
+that writes cannot affect either input. The ordinary path handles
+overlap, potentially trapping accesses, and the remainder.
+
+The build compares all exports with plain SIMD and verifies that only
+the four paired maps change. Large-span checks compare the full memory
+contents after normal calls and after traps, including partial tiles
+and overlaps.
+
+```sh
+export AS_SIMD_COHORT_DIR=build/disjoint-tiles/arm64
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  node corpora/cohort/build-unary-pipeline.mjs disjoint-tiles
+'
+atock -t bench -d 'as-simd: bidirectional binary tiles' -e 30m -- sh -eu -c '
+  export AS_SIMD_COHORT_ROUND_BYTES=8388608
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    out="build/disjoint-tiles/results/phase-$phase"
+    for engine in v8 jsc wago; do
+      export AS_SIMD_COHORT_ALTERNATIVES="tiles-forward4-$engine,tiles-reverse4-$engine,tiles-forward8-$engine,tiles-reverse8-$engine"
+      sh corpora/cohort/measure.sh arm64 "$1" "$out" "$engine" "$2"
+      node corpora/cohort/report.mjs arm64 "$1" "$out" "$engine" > "$out/$engine-summary.jsonl"
+    done
+  done
+' sh build/twitter.min.json "$WAGO_STREAM_RUNNER"
+```
+
 ### Aligning RAID parity updates on Wago
 
 The parity loop XORs two inputs into the old destination. The

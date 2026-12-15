@@ -103,6 +103,7 @@ export function groupVectorStores(
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" |
     "end-index" | "end-pairs" | "end-pairs-desc" | "end-tiles-desc" | "end-pipeline" | "end-result-pipeline" |
+    "disjoint-tiles" | "reverse-tiles" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" | "fold-end-pipeline" | "fold-tiled" |
     "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm" | "neutral-update" | "fixed-point",
   copyAt: (
@@ -268,7 +269,9 @@ export function groupVectorStores(
   const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline" || resultPipeline;
   const compactPipeline = kind === "pipeline-compact" || foldPipeline;
   const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline || endPipeline;
-  const endTiles = kind === "end-tiles-desc";
+  const reverse = kind === "reverse-tiles";
+  const separate = reverse || kind === "disjoint-tiles";
+  const endTiles = kind === "end-tiles-desc" || separate;
   const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
   const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
   const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
@@ -282,6 +285,7 @@ export function groupVectorStores(
   else if (!independent(fixed?.input ?? store.value)) return 0;
   if (singleInput ? loadCount !== 1 || operations !== 1 :
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+  if (separate && reads.has(dst)) return 0;
   if (shiftedStream) {
     if (shiftedStream.mode === "xor-delta") {
       if (reads.size !== 3 || !reads.has(dst) || [...reads.values()].some(offset => offset !== 0) ||
@@ -346,7 +350,12 @@ export function groupVectorStores(
       const addresses = m.i32.or(get(dst), m.i32.add(get(src), m.i32.const(offset)));
       valid = m.i32.and(valid, m.i32.eqz(m.i32.and(addresses, m.i32.const(15))));
     }
-    if (src !== dst && !ordered) {
+    if (separate) {
+      // Reversing the groups requires that none of the writes feed a read.
+      // Use the same guard for the forward control.
+      valid = m.i32.and(valid, m.i32.or(m.i64.le_u(end(dst, 0), wide(src)),
+        m.i64.le_u(end(src, offset), wide(dst))));
+    } else if (src !== dst && !ordered) {
       // Forward writes cannot affect later reads when the destination starts
       // at or below the input. Otherwise require disjoint spans.
       valid = m.i32.and(
@@ -673,12 +682,25 @@ export function groupVectorStores(
         ...advance.map(operation => m.copyExpression(operation)),
       ]);
     }
+  } else if (reverse) {
+    const step = width * 16;
+    // The offset initially points past the last full group. Count down
+    // before the first memory access, including for a single group.
+    loop = m.block(null, [
+      m.loop(label, m.block(null, [
+        m.local.set(savedCount, m.i32.sub(groups(), m.i32.const(step))),
+        ...bodySchedule,
+        m.br(label, groups()),
+      ])),
+      ...[...strides.keys()].map(index => m.local.set(index,
+        m.i32.add(get(index), m.i32.and(m.i32.wrap(m.local.get(bytes, b.i64)), m.i32.const(-step))))),
+    ]);
   } else {
     loop = m.loop(label, m.block(null, [...bodySchedule, ...(endIndexed ? [] : advance), ...backedge]));
     if (denseStreak !== undefined) loop = m.block(exitSparse, [loop]);
   }
   const groupCount = m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)));
-  const setup = endIndexed
+  const setup = reverse ? [m.local.set(savedCount, m.i32.mul(groupCount, m.i32.const(width * 16)))] : endIndexed
     ? [
       m.local.set(savedCount, m.i32.mul(groupCount, m.i32.const(-width * 16))),
       // Advance each cursor to its value at the start of the tail. The

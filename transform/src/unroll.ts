@@ -561,7 +561,21 @@ export class VectorLoopUnroller {
       ? bulkEqualInputLoop(this.module, expr, binaryAlias, this.equalBitwiseInputs,
         useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
       : undefined;
-    const fallback = this.rewriteLoop(expr, func);
+    const dense = this.rewriteLoop(expr, func);
+    const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
+    const loop = tile && this.speedBuild ? node<b.LoopInfo>(expr, b.LoopId) : undefined;
+    const header = loop?.type === b.none ? node<b.BlockInfo>(loop.body, b.BlockId) : undefined;
+    const guard = header && node<b.IfInfo>(header.children[1], b.IfId);
+    const control = header && guard && !guard.ifFalse ? decrementingCounter(header, guard) : undefined;
+    const work = guard && control && node<b.BlockInfo>(guard.ifTrue, b.BlockId);
+    const jump = work && node<b.BreakInfo>(work.children.at(-1) ?? 0, b.BreakId);
+    const tiled = loop && control && work && work.children.length > 1 &&
+      jump?.name === loop.name && !jump.condition && !jump.value
+      ? groupVectorStores(this.module, func, work.children.slice(0, -1), control.counter, control.saved,
+        loop.name + "-as-simd-disjoint-tiles", Number(tile![2]), tile![1] === "reverse" ? "reverse-tiles" : "disjoint-tiles",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        "paired-binary", undefined, 4096) : 0;
+    const fallback = tiled ? this.module.block(null, [tiled, dense]) : dense;
     let result = fallback;
     if (alias) {
       if (alias.usesHelper && returnAfterAlias && terminalLoop) {

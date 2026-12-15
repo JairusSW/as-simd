@@ -9,7 +9,7 @@ const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
   "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
   "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream", "parity-stream-selected",
-  "result-pipeline", "alias-layout", "alias-dense"].includes(suite));
+  "result-pipeline", "disjoint-tiles", "alias-layout", "alias-dense"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
 const paritySelected = suite === "parity-stream-selected";
@@ -17,7 +17,8 @@ const parityStream = suite.startsWith("parity-stream");
 const resultPipeline = suite === "result-pipeline";
 const aliasLayout = suite === "alias-layout";
 const aliasDense = suite === "alias-dense";
-const useDefaults = resultPipeline || aliasLayout || aliasDense;
+const disjointTiles = suite === "disjoint-tiles";
+const useDefaults = resultPipeline || aliasLayout || aliasDense || disjointTiles;
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -62,7 +63,7 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
-    ...(resultPipeline || parityStream || aliasDense || suite.startsWith("shifted") &&
+    ...(resultPipeline || disjointTiles || parityStream || aliasDense || suite.startsWith("shifted") &&
         (suite.endsWith("selected") || suite.endsWith("late") || suite.endsWith("peeled") || jsPeel)
       ? ["-t", `${out}/${name}.wat`] : [])], settings);
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -141,6 +142,21 @@ if (aliasLayout || aliasDense) {
       }
     } finally {
       named.dispose();
+    }
+  }
+} else if (disjointTiles) {
+  const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const candidates = ["forward4", "reverse4", "forward8", "reverse8"].map(mode =>
+      variant(engine, undefined, `tiles-${mode}-${engine}`, {
+        AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+        AS_SIMD_BINARY_PEEL: undefined, AS_SIMD_TERNARY_PARITY_STREAM: undefined,
+        AS_SIMD_DISJOINT_TILES: mode,
+      }));
+    verify(`${out}/${engine}.wasm`, candidates, paired);
+    for (const file of candidates) for (const name of paired) {
+      const body = wat(file).find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
+      assert.match(body, /loop \$[^\n]*-disjoint-tiles/);
     }
   }
 } else if (resultPipeline) {
