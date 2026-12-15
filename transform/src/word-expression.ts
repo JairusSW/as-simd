@@ -833,6 +833,8 @@ export function lowerWordExpressions(
   const channelEngine = engine === "v8" || engine === "jsc" || engine === "wago";
   const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"] ??
     ((target === "arm64" || target === "x64") && channelEngine ? "4" : "0"));
+  const foldByteReplication = (process.env["AS_SIMD_WORD_REPLICATE_MASK"] ??
+    (target === "arm64" && channelEngine ? "1" : "0")) === "1";
   let streamByteMap = allowStream && [2, 4, 8].includes(byteMapWidth) &&
     (source.text.includes("swizzle") || source.text.includes("shuffle")) &&
     ![...streamMemoryNames, ...injected].some(name => globalAliases?.has(name));
@@ -1025,7 +1027,8 @@ export function lowerWordExpressions(
   const floatingArithmetic = hasFloatArithmetic(source.text);
   const mapDefinitions: string[] = [];
   if (streamByteMap && statement)
-    for (const fn of functions) fuseWordByteMaps(fn, prefix, byteMapWidth, injected, operation, mapDefinitions, statement);
+    for (const fn of functions)
+      fuseWordByteMaps(fn, prefix, byteMapWidth, foldByteReplication, injected, operation, mapDefinitions, statement);
   if (streamBias && statement) {
     const meterMode = process.env["AS_SIMD_WORD_BIAS_METER"] ??
       (target === "arm64" && engine === "wago" ? "arm64-wago" : "source");

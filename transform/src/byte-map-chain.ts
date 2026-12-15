@@ -8,6 +8,7 @@ export const identityBytes = Array.from({ length: 16 }, (_, source) => ({ source
 export const byteMaskOperations = ["and", "andnot", "or", "xor"] as const;
 const bitwise = [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128];
 export type ByteMapPermutation = "1" | "swizzle" | "shuffle";
+type ByteMap = { bytes: readonly MappedByte[]; emit?: (input: number) => number };
 
 export function maskBytes(input: readonly MappedByte[], constant: readonly number[],
   operation: typeof byteMaskOperations[number]): MappedByte[] {
@@ -21,7 +22,7 @@ export function maskBytes(input: readonly MappedByte[], constant: readonly numbe
 }
 
 /** Compose pointwise byte maps after the caller has checked every access. */
-export function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation) {
+export function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation): ByteMap | undefined {
   let previous = identityBytes;
   let operations = 0;
   let budget = 64;
@@ -71,7 +72,7 @@ export function byteMapChain(m: b.Module, values: readonly number[], permutation
     previous = next;
   }
   const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
-  if (previous.every(byte => byte.keep === 0)) return (_input: number) => m.v128.const(constant);
+  if (previous.every(byte => byte.keep === 0)) return { bytes: previous, emit: () => m.v128.const(constant) };
   const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
   const fromOneInput = permutation !== "1";
   // A following OR with 255 supplies this byte regardless of the input.
@@ -88,15 +89,49 @@ export function byteMapChain(m: b.Module, values: readonly number[], permutation
   const shuffle = order.some((source, i) => source !== i);
   const mask = keep.some(bits => bits !== 255);
   const mix = flip.some(Boolean);
-  if (Number(shuffle) + Number(mask) + Number(mix) >= operations) return;
+  if (Number(shuffle) + Number(mask) + Number(mix) >= operations) return { bytes: previous };
   const fill = permutation === "shuffle" ? identityBytes.map(() => 0) : constant;
-  return (input: number) => {
+  const emit = (input: number) => {
     let result = !shuffle ? input : permutation === "swizzle" ? m.i8x16.swizzle(input, m.v128.const(order))
       : m.i8x16.shuffle(input, m.v128.const(fill), order);
     if (mask) result = m.v128.and(result, m.v128.const(keep));
     if (mix) result = onlyOr ? m.v128.or(result, m.v128.const(flip)) : m.v128.xor(result, m.v128.const(flip));
     return result;
   };
+  return { bytes: previous, emit };
+}
+
+export function byteReplication(bytes: readonly MappedByte[], start: number) {
+  const lanes = bytes.slice(start, start + 8);
+  const channel = [0, 1, 2, 3].find(channel =>
+    lanes.every(({ source, keep }, i) => !keep || source === start + (i & 4) + channel));
+  const keep = lanes.reduce((mask, byte, i) => mask | BigInt(byte.keep) << BigInt(i * 8), 0n);
+  if (channel === undefined || !keep) return;
+  const flip = lanes.reduce((mask, byte, i) => mask | BigInt(byte.flip) << BigInt(i * 8), 0n);
+  const repeated = (keep >> 32n) === (keep & 0xffffffffn) &&
+    lanes.every(({ keep }) => keep === 0 || keep === 255);
+  // Each 32-bit field's product fits in 32 bits. Equal whole-byte
+  // masks can be encoded in the multiplier itself.
+  const multiplier = repeated ? keep & 0x01010101n : 0x01010101n;
+  return { channel, multiplier, keep, flip, repeated };
+}
+
+/** Replicate one input byte per 32-bit record with a packed multiply. */
+export function replicatedByteWords(m: b.Module, bytes: readonly MappedByte[]) {
+  const words: ((input: number) => number)[] = [];
+  for (const start of [0, 8]) {
+    const plan = byteReplication(bytes, start);
+    if (!plan) return;
+    const { channel, keep, flip, multiplier, repeated } = plan;
+    words.push(input => {
+      const shifted = channel ? m.i64.shr_u(input, m.i64.const(channel * 8)) : input;
+      let result = m.i64.mul(m.i64.and(shifted, m.i64.const(0x000000ff000000ffn)), m.i64.const(multiplier));
+      if (!repeated) result = m.i64.and(result, m.i64.const(BigInt.asIntN(64, keep)));
+      if (flip) result = m.i64.xor(result, m.i64.const(BigInt.asIntN(64, flip)));
+      return result;
+    });
+  }
+  return words;
 }
 
 function expandedBytes(m: b.Module, expr: number): number[] | undefined {

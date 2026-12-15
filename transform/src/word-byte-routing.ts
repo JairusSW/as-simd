@@ -3,7 +3,7 @@ import {
   IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, Statement, VariableDeclaration, VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
-import type { MappedByte } from "./byte-map-chain.js";
+import { byteReplication, type MappedByte } from "./byte-map-chain.js";
 
 type PackedHalf = (words: string[]) => string;
 
@@ -54,7 +54,8 @@ function emitMoves(moves: ByteMoves, words: string[]): string[] {
 }
 
 /** Route one output word and incorporate each byte's keep and flip masks. */
-export function emitByteMapWord(bytes: readonly MappedByte[], start: number, words: string[], prefix: string): string {
+export function emitByteMapWord(bytes: readonly MappedByte[], start: number, words: string[], prefix: string,
+  foldReplication: boolean): string {
   const lanes = bytes.slice(start, start + 8);
   const word = words[start >> 3];
   const active = (match: (source: number, lane: number) => boolean) =>
@@ -72,6 +73,11 @@ export function emitByteMapWord(bytes: readonly MappedByte[], start: number, wor
       active((source, i) => source === (i & 4) + channel));
     if (channel !== undefined) {
       const shifted = channel ? `(${word} >> ${channel * 8})` : word;
+      const replication = foldReplication && byteReplication(bytes, start);
+      if (replication && replication.repeated && replication.multiplier !== 0x01010101n) {
+        route = `((${shifted} & 0x000000ff000000ff) * ${literal(replication.multiplier)})`;
+        return flip === 0n ? route : `${route} ${mask & flip ? "^" : "|"} ${literal(flip)}`;
+      }
       route = `((${shifted} & 0x000000ff000000ff) * 0x01010101)`;
     } else {
       const sameWord = lanes.every(({ source }) => source >= start && source < start + 8);

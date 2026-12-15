@@ -112,23 +112,23 @@ function readMap(stream, injected, operation) {
         return { source, bytes, routesBytes };
     return;
 }
-function mapBlock(bytes, i, source, offset, prefix, ordered = false) {
+function mapBlock(bytes, i, source, offset, prefix, foldReplication, ordered = false) {
     const words = [`lo${i}`, `hi${i}`];
-    const low = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 0, words, prefix)});`;
-    const high = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 8, words, prefix)}, 8);`;
+    const low = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 0, words, prefix, foldReplication)});`;
+    const high = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 8, words, prefix, foldReplication)}, 8);`;
     return `const ${words[0]} = load<u64>(${source} + ${offset});
     const ${words[1]} = load<u64>(${source} + ${offset}, 8);
     ${ordered ? high + low : low + high}`;
 }
-function packedLoop(name, bytes, stages, prefix, width) {
+function packedLoop(name, bytes, stages, prefix, width, foldReplication) {
     const batch = (count) => Array.from({ length: count }, (_, i) => {
         const pos = i === 0 ? "pos" : `(pos + ${i * 16})`;
-        return mapBlock(bytes, i, "src", pos, prefix);
+        return mapBlock(bytes, i, "src", pos, prefix, foldReplication);
     }).join("\n");
     const orderedPasses = stages.map((stage, i) => `
     for (let i: u32 = 0; i < blocks; i++) {
       const pos = usize(i) << 4;
-      ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, true)}
+      ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, foldReplication, true)}
     }`).join("\n");
     return `function ${name}(dst: usize, src: usize, blocks: u32): bool {
     if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) return false;
@@ -150,7 +150,7 @@ function packedLoop(name, bytes, stages, prefix, width) {
     return true;
   }`;
 }
-export function fuseWordByteMaps(fn, prefix, width, injected, operation, definitions, parse) {
+export function fuseWordByteMaps(fn, prefix, width, foldReplication, injected, operation, definitions, parse) {
     if (!(fn.body instanceof BlockStatement))
         return;
     const streams = new Map();
@@ -185,7 +185,7 @@ export function fuseWordByteMaps(fn, prefix, width, injected, operation, definit
         if (end === start + 1 || !routesBytes)
             continue;
         const name = `${prefix}ByteMap${definitions.length}`;
-        definitions.push(packedLoop(name, bytes, stages, prefix, width));
+        definitions.push(packedLoop(name, bytes, stages, prefix, width, foldReplication));
         const branch = parse(`if (!${name}(${first.dst}, ${initial.source}, ${first.blocks})) {}`);
         branch.ifTrue = Node.createBlockStatement(statements.slice(start, end), statements[start].range);
         statements.splice(start, end - start, branch);

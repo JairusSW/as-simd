@@ -1,5 +1,6 @@
 import { BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+import { byteReplication } from "./byte-map-chain.js";
 const fullWord = 0xffffffffffffffffn;
 const shuffleLaneWidths = new Map([
     ["i8x16", 1], ["i16x8", 2], ["i32x4", 4], ["i64x2", 8],
@@ -43,7 +44,7 @@ function emitMoves(moves, words) {
         return shift ? `(${field} << ${shift})` : field;
     });
 }
-export function emitByteMapWord(bytes, start, words, prefix) {
+export function emitByteMapWord(bytes, start, words, prefix, foldReplication) {
     const lanes = bytes.slice(start, start + 8);
     const word = words[start >> 3];
     const active = (match) => lanes.every(({ source, keep }, i) => !keep || match(source - start, i));
@@ -61,6 +62,11 @@ export function emitByteMapWord(bytes, start, words, prefix) {
         const channel = [0, 1, 2, 3].find(channel => active((source, i) => source === (i & 4) + channel));
         if (channel !== undefined) {
             const shifted = channel ? `(${word} >> ${channel * 8})` : word;
+            const replication = foldReplication && byteReplication(bytes, start);
+            if (replication && replication.repeated && replication.multiplier !== 0x01010101n) {
+                route = `((${shifted} & 0x000000ff000000ff) * ${literal(replication.multiplier)})`;
+                return flip === 0n ? route : `${route} ${mask & flip ? "^" : "|"} ${literal(flip)}`;
+            }
             route = `((${shifted} & 0x000000ff000000ff) * 0x01010101)`;
         }
         else {

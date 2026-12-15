@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { byteMapChain } from "../../transform/lib/byte-map-chain.js";
+import { byteMapChain, replicatedByteWords } from "../../transform/lib/byte-map-chain.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -16,6 +16,7 @@ function random() {
 const bytes = make => Array.from({ length: 16 }, make);
 const load = () => m.v128.load(0, 1, m.i32.const(0));
 const cases = [];
+const wordCases = [];
 for (let i = 0; i < 128; i++) {
   const literal = bytes(() => random() & 255);
   const order = bytes(() => random() & 31);
@@ -31,13 +32,26 @@ for (let i = 0; i < 128; i++) {
     m.i8x16.swizzle(load(), m.v128.const(select)),
   ];
   for (const permutation of ["1", "swizzle", "shuffle"]) {
-    const map = byteMapChain(m, sequence, permutation);
+    const map = byteMapChain(m, sequence, permutation)?.emit;
     assert.equal(typeof map, "function", `uncomposed case ${i}/${permutation}`);
     const name = `map${i}_${permutation}`;
     m.addFunction(name, b.none, b.none, [], m.v128.store(0, 1, m.i32.const(16), map(load())));
     m.addFunctionExport(name, name);
     cases.push({ name, literal, order, invert, clear, set, select });
   }
+}
+for (let i = 0; i < 128; i++) {
+  const channels = [random() & 3, random() & 3];
+  const mask = bytes((_, lane) => i & 1 ? random() & 255 : lane % 4 < 3 ? 255 : 0);
+  const flip = bytes(() => random() & 255);
+  const mapping = bytes((_, lane) => ({ source: (lane & ~3) + channels[lane >> 3], keep: mask[lane], flip: flip[lane] }));
+  const words = replicatedByteWords(m, mapping);
+  assert.equal(words?.length, 2);
+  const name = `packed${i}`;
+  m.addFunction(name, b.none, b.none, [], m.block(null, words.map((emit, word) =>
+    m.i64.store(16 + word * 8, 1, m.i32.const(0), emit(m.i64.load(word * 8, 1, m.i32.const(0)))))));
+  m.addFunctionExport(name, name);
+  wordCases.push({ name, mapping });
 }
 const wasm = m.emitBinary();
 m.dispose();
@@ -54,4 +68,13 @@ for (const { name, literal, order, invert, clear, set, select } of cases) {
     assert.deepEqual([...io.subarray(16)], expected, `${name}, sample ${sample}`);
   }
 }
-console.log("Verified three Wasm schedules on 128 literal byte map chains.");
+for (const { name, mapping } of wordCases) {
+  for (let sample = 0; sample < 256; ++sample) {
+    const input = bytes((_, lane) => (sample + lane * 37) & 255);
+    const expected = mapping.map(({ source, keep, flip }) => (input[source] & keep) ^ flip);
+    io.set(input, 0);
+    api[name]();
+    assert.deepEqual([...io.subarray(16)], expected, `${name}, sample ${sample}`);
+  }
+}
+console.log("Verified three SIMD schedules and packed replication on 128 byte maps each.");

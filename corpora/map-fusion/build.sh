@@ -42,6 +42,13 @@ for mode in $modes; do
   if [ "$suite" = channel-chain ]; then
     export AS_SIMD_MAP_BYTE_PERMUTATIONS=0
     if [ "$mode" = auto ]; then export AS_SIMD_MAP_BYTE_PERMUTATIONS="${AS_SIMD_MAP_BYTE_CANDIDATE:-1}"; fi
+    unset AS_SIMD_MAP_BYTE_BATCH
+    if [ "${AS_SIMD_MAP_CHANNEL_BATCH:-0}" != 0 ]; then
+      case "$mode" in
+        control) export AS_SIMD_MAP_BYTE_PERMUTATIONS=swizzle AS_SIMD_MAP_BYTE_BATCH=simd4 ;;
+        auto) export AS_SIMD_MAP_BYTE_PERMUTATIONS=swizzle AS_SIMD_MAP_BYTE_BATCH="$AS_SIMD_MAP_CHANNEL_BATCH" ;;
+      esac
+    fi
   fi
   export AS_SIMD_MAP_EXTRA_REDUCTIONS=0
   if [ "$suite" = reduction ] && [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=1; fi
@@ -138,6 +145,13 @@ for mode in $modes; do
       control) set -- --disable simd "$@" ;;
       auto) set -- --disable simd "$@"; export AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" ;;
     esac
+    if [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
+      export AS_SIMD_WORD_REPLICATE_MASK=0
+      case "$mode" in
+        control) export AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" ;;
+        auto) export AS_SIMD_WORD_REPLICATE_MASK=1 ;;
+      esac
+    fi
   elif [ "$suite" = masked-word-exact-inputs ]; then
     case "$mode" in
       plain) set -- --enable simd ;;
@@ -176,6 +190,10 @@ case "$suite" in
     done
     helper='^ +(\(func|block) \$.*ByteMap[0-9]+(\$[0-9]+)?( |$)'
     test "$(rg -c "$helper" "$dir/auto.wat")" -eq 3
+    if [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
+      rg -q 'i64.const 16843009$' "$dir/control.wat"
+      rg -q 'i64.const 65793$' "$dir/auto.wat"
+    fi
     node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/auto.wasm"
     node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/auto.wasm"
     "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
@@ -188,9 +206,11 @@ case "$suite" in
     node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap,constantChannelMap,typedChannelMap \
       "$dir/live-plain.wasm" "$dir/live-auto.wasm"
     if [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
+      { [ -z "${AS_SIMD_WORD_REPLICATE_MASK+x}" ] ||
+        { [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ] && [ "$target" = arm64 ]; }; } &&
       { [ "$engine" = v8 ] || [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then
       (
-        unset AS_SIMD_WORD_BYTE_MAP_CHAIN
+        unset AS_SIMD_WORD_BYTE_MAP_CHAIN AS_SIMD_WORD_REPLICATE_MASK
         AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
           --config none --disable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
           -o "$dir/default.wasm"
@@ -362,6 +382,24 @@ if [ "$suite" = channel-chain ]; then
   rg -q 'loop \$[^ ]+-as-simd-fused-map$' "$dir/live-auto.wat"
   node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
   node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  if [ "${AS_SIMD_MAP_CHANNEL_BATCH:-0}" != 0 ]; then
+    checkGroup() {
+      awk -v vectors="$2" '
+        $1 == "loop" { group = $2 ~ /-channel-group4$/; groups += group }
+        group && $1 == "v128.store" { ++vec }
+        group && $1 == "i64.store" { ++word }
+        group && $1 == "br_if" && $2 ~ /-channel-group4$/ { group = 0 }
+        END { exit !(groups == 1 && vec == vectors && word == 2 * (4 - vectors)) }
+      ' "$1"
+    }
+    checkGroup "$dir/control.wat" 4
+    case "$AS_SIMD_MAP_CHANNEL_BATCH" in
+      mixed4) checkGroup "$dir/auto.wat" 2 ;;
+      gp4) checkGroup "$dir/auto.wat" 0 ;;
+      *) exit 2 ;;
+    esac
+    exit 0
+  fi
   selected=0
   case "$target-$engine" in
     arm64-jsc|arm64-wago|x64-v8|x64-jsc) selected=swizzle ;;

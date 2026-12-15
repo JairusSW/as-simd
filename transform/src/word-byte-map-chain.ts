@@ -115,27 +115,27 @@ function readMap(stream: IndexedStream, injected: readonly string[],
 }
 
 function mapBlock(bytes: readonly MappedByte[], i: number, source: string, offset: string, prefix: string,
-  ordered = false): string {
+  foldReplication: boolean, ordered = false): string {
   const words = [`lo${i}`, `hi${i}`];
-  const low = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 0, words, prefix)});`;
-  const high = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 8, words, prefix)}, 8);`;
+  const low = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 0, words, prefix, foldReplication)});`;
+  const high = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 8, words, prefix, foldReplication)}, 8);`;
   return `const ${words[0]} = load<u64>(${source} + ${offset});
     const ${words[1]} = load<u64>(${source} + ${offset}, 8);
     ${ordered ? high + low : low + high}`;
 }
 
 function packedLoop(name: string, bytes: readonly MappedByte[], stages: readonly (readonly MappedByte[])[],
-  prefix: string, width: number): string {
+  prefix: string, width: number, foldReplication: boolean): string {
   const batch = (count: number) => Array.from({ length: count }, (_, i) => {
     const pos = i === 0 ? "pos" : `(pos + ${i * 16})`;
-    return mapBlock(bytes, i, "src", pos, prefix);
+    return mapBlock(bytes, i, "src", pos, prefix, foldReplication);
   }).join("\n");
   // For unproven spans, keep the original pass order. A high-word
   // store traps before either word is written if the vector won't fit.
   const orderedPasses = stages.map((stage, i) => `
     for (let i: u32 = 0; i < blocks; i++) {
       const pos = usize(i) << 4;
-      ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, true)}
+      ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, foldReplication, true)}
     }`).join("\n");
   return `function ${name}(dst: usize, src: usize, blocks: u32): bool {
     if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) return false;
@@ -159,8 +159,9 @@ function packedLoop(name: string, bytes: readonly MappedByte[], stages: readonly
 }
 
 /** Forward a sequence of literal byte maps as two packed words. */
-export function fuseWordByteMaps(fn: FunctionDeclaration, prefix: string, width: number, injected: readonly string[],
-  operation: (expr: Expression) => string | undefined, definitions: string[], parse: (text: string) => Statement): void {
+export function fuseWordByteMaps(fn: FunctionDeclaration, prefix: string, width: number, foldReplication: boolean,
+  injected: readonly string[], operation: (expr: Expression) => string | undefined,
+  definitions: string[], parse: (text: string) => Statement): void {
   if (!(fn.body instanceof BlockStatement)) return;
   const streams = new Map<Statement, IndexedStream>();
   for (const stream of wordIndexedStreams(fn, true)) {
@@ -190,7 +191,7 @@ export function fuseWordByteMaps(fn: FunctionDeclaration, prefix: string, width:
     if (end === start + 1 || !routesBytes) continue;
 
     const name = `${prefix}ByteMap${definitions.length}`;
-    definitions.push(packedLoop(name, bytes, stages, prefix, width));
+    definitions.push(packedLoop(name, bytes, stages, prefix, width, foldReplication));
     const branch = parse(`if (!${name}(${first.dst}, ${initial.source}, ${first.blocks})) {}`) as IfStatement;
     branch.ifTrue = Node.createBlockStatement(statements.slice(start, end), statements[start].range);
     statements.splice(start, end - start, branch);

@@ -7,7 +7,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
 import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
-import { byteMapChain } from "./byte-map-chain.js";
+import { byteMapChain, replicatedByteWords } from "./byte-map-chain.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -968,6 +968,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly exactMapProfile?: ReturnType<typeof exactMapSchedule>;
   private readonly exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
   private readonly composeByteMaps?: string;
+  private readonly byteMapBatch?: string;
   private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
@@ -1024,6 +1025,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const defaultByteMap = target === "x64" && knownEngine ? engine === "wago" ? "shuffle" : "swizzle" :
       target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined;
     this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ?? (speedBuild ? defaultByteMap : undefined);
+    this.byteMapBatch = speedBuild ? process.env["AS_SIMD_MAP_BYTE_BATCH"] : undefined;
     const selectedWindow = target === "arm64" && knownEngine ? "register8-large" : "";
     const window = /^(register|memory)([1248])(-large)?$/.exec(process.env["AS_SIMD_MAP_FORWARD_WINDOW"] ?? selectedWindow);
     if (speedBuild && window) {
@@ -2009,11 +2011,16 @@ export class VectorMapFusion extends ExpressionRewriter {
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
     const readsPrevious = (source: number) => source === dst || exact.includes(source);
     const permutation = this.composeByteMaps;
-    const composed = (permutation === "1" || permutation === "swizzle" || permutation === "shuffle") &&
-      later.length && !packedInput &&
+    const byteMap = (permutation === "1" || permutation === "swizzle" || permutation === "shuffle") &&
+      later.length && !packedInput && first.sources.length &&
       first.sources.every(source => source === first.sources[0]) &&
       later.every(stage => stage.sources.every(readsPrevious))
       ? byteMapChain(m, stages.map(stage => stage.value), permutation) : undefined;
+    const composed = byteMap?.emit;
+    const byteBatch = this.byteMapBatch;
+    const wordMaps = byteMap && !reductions.length &&
+      (byteBatch === "simd4" || byteBatch === "mixed4" || byteBatch === "gp4")
+      ? replicatedByteWords(m, byteMap.bytes) : undefined;
     const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
     const auxiliary = new Set(laterReads);
     const readCounts = new Map<number, number>();
@@ -2182,6 +2189,23 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.local.set(output, m.i32.add(get(output), c(size))),
     ];
     const group = label + "-group4";
+    const byteGroup = label + "-channel-group4";
+    const packedMapGroup = wordMaps ? m.if(m.i32.ge_u(get(remaining), c(4)), m.loop(byteGroup, m.block(null, [
+      ...[0, 16, 32, 48].flatMap((offset, lane) => {
+        if (byteBatch === "simd4" || byteBatch === "mixed4" && !(lane & 1)) return emit(offset);
+        const source = cursor(first.sources[0]);
+        // Capture both halves before either store, including on exact
+        // aliases or when dst precedes src by less than one vector.
+        const words = [slot(b.i64), slot(b.i64)];
+        return [
+          ...words.map((word, i) => m.local.set(word, m.i64.load(offset + i * 8, 1, get(source)))),
+          ...words.map((word, i) => m.i64.store(offset + i * 8, 1, get(output), wordMaps[i](m.local.get(word, b.i64)))),
+        ];
+      }),
+      ...advance(64),
+      m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
+      m.br(byteGroup, m.i32.ge_u(get(remaining), c(4))),
+    ]))) : undefined;
     const makeGroup = (more: () => number, boundary: () => number) => {
       const loads: number[][] = [];
       const steps = [0, 16, 32, 48].flatMap((offset, lane) => {
@@ -2233,7 +2257,9 @@ export class VectorMapFusion extends ExpressionRewriter {
       ...reductions.map(reduction => m.copyExpression(reduction.seed)),
       ...extrema.seed(),
       ...[...inputs].map(([source, input]) => m.local.set(input, spanEnd(source))),
-      m.local.set(output, spanEnd(dst)), m.local.set(remaining, get(blocks)), ...grouped, ...extrema.finish(), ...resume, loop,
+      m.local.set(output, spanEnd(dst)), m.local.set(remaining, get(blocks)),
+      ...(packedMapGroup === undefined ? [] : [packedMapGroup]),
+      ...grouped, ...extrema.finish(), ...resume, loop,
       ...[...indices].map(n => m.local.set(n, get(blocks))),
       ...[...offsets].map(n => m.local.set(n, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
       ...(packedInput?.baseLocal === undefined ? [] : [

@@ -77,7 +77,7 @@ export function byteMapChain(m, values, permutation) {
     }
     const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
     if (previous.every(byte => byte.keep === 0))
-        return (_input) => m.v128.const(constant);
+        return { bytes: previous, emit: () => m.v128.const(constant) };
     const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
     const fromOneInput = permutation !== "1";
     const opaque = (byte) => !byte.keep && onlyOr && byte.flip === 255;
@@ -94,9 +94,9 @@ export function byteMapChain(m, values, permutation) {
     const mask = keep.some(bits => bits !== 255);
     const mix = flip.some(Boolean);
     if (Number(shuffle) + Number(mask) + Number(mix) >= operations)
-        return;
+        return { bytes: previous };
     const fill = permutation === "shuffle" ? identityBytes.map(() => 0) : constant;
-    return (input) => {
+    const emit = (input) => {
         let result = !shuffle ? input : permutation === "swizzle" ? m.i8x16.swizzle(input, m.v128.const(order))
             : m.i8x16.shuffle(input, m.v128.const(fill), order);
         if (mask)
@@ -105,6 +105,38 @@ export function byteMapChain(m, values, permutation) {
             result = onlyOr ? m.v128.or(result, m.v128.const(flip)) : m.v128.xor(result, m.v128.const(flip));
         return result;
     };
+    return { bytes: previous, emit };
+}
+export function byteReplication(bytes, start) {
+    const lanes = bytes.slice(start, start + 8);
+    const channel = [0, 1, 2, 3].find(channel => lanes.every(({ source, keep }, i) => !keep || source === start + (i & 4) + channel));
+    const keep = lanes.reduce((mask, byte, i) => mask | BigInt(byte.keep) << BigInt(i * 8), 0n);
+    if (channel === undefined || !keep)
+        return;
+    const flip = lanes.reduce((mask, byte, i) => mask | BigInt(byte.flip) << BigInt(i * 8), 0n);
+    const repeated = (keep >> 32n) === (keep & 0xffffffffn) &&
+        lanes.every(({ keep }) => keep === 0 || keep === 255);
+    const multiplier = repeated ? keep & 0x01010101n : 0x01010101n;
+    return { channel, multiplier, keep, flip, repeated };
+}
+export function replicatedByteWords(m, bytes) {
+    const words = [];
+    for (const start of [0, 8]) {
+        const plan = byteReplication(bytes, start);
+        if (!plan)
+            return;
+        const { channel, keep, flip, multiplier, repeated } = plan;
+        words.push(input => {
+            const shifted = channel ? m.i64.shr_u(input, m.i64.const(channel * 8)) : input;
+            let result = m.i64.mul(m.i64.and(shifted, m.i64.const(0x000000ff000000ffn)), m.i64.const(multiplier));
+            if (!repeated)
+                result = m.i64.and(result, m.i64.const(BigInt.asIntN(64, keep)));
+            if (flip)
+                result = m.i64.xor(result, m.i64.const(BigInt.asIntN(64, flip)));
+            return result;
+        });
+    }
+    return words;
 }
 function expandedBytes(m, expr) {
     const bytes = literalByteVector(m, expr);
