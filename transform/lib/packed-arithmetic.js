@@ -69,7 +69,7 @@ export function preservesLocal(expr, index) {
             return false;
     }
 }
-export function fusePackedArithmetic(m, expr, func = 0) {
+export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false) {
     const sub = b.getExpressionInfo(expr);
     const bytesOut = sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
         sub.op === b.NarrowSVecI16x8ToVecI8x16;
@@ -112,9 +112,11 @@ export function fusePackedArithmetic(m, expr, func = 0) {
                 return m.i16x8.q15mulr_sat_s(a, right);
             }
         }
-        if (weightedAverageEnabled()) {
+        const weighted = weightedAverageMode(speedBuild);
+        if (weighted) {
             const low = weightedHalf(m, sub.left, bytesOut, signed, false);
-            const high = low && weightedHalf(m, sub.right, bytesOut, signed, true);
+            const high = low && (weighted === "all" || low.bias === 2) &&
+                weightedHalf(m, sub.right, bytesOut, signed, true);
             if (low && high && low.bias === high.bias && sameInputs(...low.inputs, ...high.inputs, false)) {
                 const bits = bytesOut ? 8 : 16;
                 const sign = signed ? 1 << (bits - 1) : 0;
@@ -281,12 +283,19 @@ function fuseBoxAverage(m, func, narrow, bytes) {
     const effects = evaluation.filter(x => b.getExpressionId(x) === b.LocalSetId).map(value => m.drop(value));
     return effects.length ? m.block(null, [...effects, result], b.v128) : result;
 }
-function weightedAverageEnabled() {
+function weightedAverageMode(speedBuild) {
     const setting = process.env["AS_SIMD_WEIGHTED_AVERAGE"];
     if (setting !== undefined)
-        return setting === "1";
+        return setting === "1" ? "all" : undefined;
     const engine = process.env["AS_SIMD_ENGINE"];
-    return simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    if (engine !== "v8" && engine !== "jsc" && engine !== "wago")
+        return;
+    const target = simdTarget();
+    if (target === "arm64")
+        return "all";
+    if (target === "x64" && speedBuild)
+        return "half-up";
+    return undefined;
 }
 export function signedQuarterHalfUp(m, expr) {
     const result = b.getExpressionInfo(expr);

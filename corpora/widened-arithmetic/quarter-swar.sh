@@ -80,7 +80,7 @@ case "$action" in
             --transform ./transform -O3 --exportRuntime -o "$dir/selected.wasm"
           selected=native
           if [ "$arch:$engine:$signed:$bias" = arm64:v8:1:2 ]; then selected=simd; fi
-          if [ "$x64pipeline" = 1 ]; then selected=previous; fi
+          if [ "$x64pipeline" = 1 ] && [ "$bias" != 2 ]; then selected=previous; fi
           cmp "$dir/selected.wasm" "$dir/$selected.wasm"
         )
         AS_SIMD_QUARTER_BIAS="$bias" AS_SIMD_QUARTER_SIGNED="$signed" \

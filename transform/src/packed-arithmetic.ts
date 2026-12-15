@@ -70,7 +70,7 @@ export function preservesLocal(expr: number, index: number): boolean {
 
 // A saturated narrowing after widening arithmetic can often be performed at
 // the original lane width. The low and high halves must read the same inputs.
-export function fusePackedArithmetic(m: b.Module, expr: number, func = 0): number {
+export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedBuild = false): number {
   const sub = b.getExpressionInfo(expr) as b.BinaryInfo;
   const bytesOut =
     sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
@@ -115,9 +115,11 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0): numbe
         return m.i16x8.q15mulr_sat_s(a, right);
       }
     }
-    if (weightedAverageEnabled()) {
+    const weighted = weightedAverageMode(speedBuild);
+    if (weighted) {
       const low = weightedHalf(m, sub.left, bytesOut, signed, false);
-      const high = low && weightedHalf(m, sub.right, bytesOut, signed, true);
+      const high = low && (weighted === "all" || low.bias === 2) &&
+        weightedHalf(m, sub.right, bytesOut, signed, true);
       if (low && high && low.bias === high.bias && sameInputs(...low.inputs, ...high.inputs, false)) {
         // Two averages represent all four biases. The inner ceiling adds
         // one to the wide sum; the outer ceiling adds two. XOR biases both
@@ -282,11 +284,16 @@ function fuseBoxAverage(m: b.Module, func: number, narrow: b.BinaryInfo, bytes: 
   return effects.length ? m.block(null, [...effects, result], b.v128) : result;
 }
 
-function weightedAverageEnabled(): boolean {
+function weightedAverageMode(speedBuild: boolean): "all" | "half-up" | undefined {
   const setting = process.env["AS_SIMD_WEIGHTED_AVERAGE"];
-  if (setting !== undefined) return setting === "1";
+  if (setting !== undefined) return setting === "1" ? "all" : undefined;
   const engine = process.env["AS_SIMD_ENGINE"];
-  return simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+  if (engine !== "v8" && engine !== "jsc" && engine !== "wago") return;
+  const target = simdTarget();
+  if (target === "arm64") return "all";
+  // Both signednesses and lane widths qualified with this rounding bias.
+  if (target === "x64" && speedBuild) return "half-up";
+  return undefined;
 }
 
 /** Recognize the signed half-up 3:1 blend emitted by the narrowing fold. */

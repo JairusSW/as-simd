@@ -542,7 +542,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.saturatingGain) rewritten = fuseSaturatingGain(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
-        rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0);
+        rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild);
         if (rewritten !== expr) break;
         if (this.wrappingNarrow)
           rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);
