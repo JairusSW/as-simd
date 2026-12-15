@@ -29,6 +29,17 @@ for (const family of families) {
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
 const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" } as const;
 
+export function saturatedRailRelation(bits: 8 | 16, signed: boolean,
+  relation: "eq" | "ne", cutoff: number): typeof relations[number] | undefined {
+  const sign = 2 ** (bits - 1);
+  const raw = cutoff & (2 * sign - 1);
+  const minimum = signed ? sign : 0;
+  const maximum = (signed ? sign : 2 * sign) - 1;
+  if (raw === maximum) return relation === "eq" ? "ge" : "lt";
+  if (raw === minimum) return relation === "eq" ? "le" : "gt";
+  return undefined;
+}
+
 export function magnitudeThreshold(
   width: 8 | 16, relation: SaturatedRelation, signed: boolean, reversed: boolean, literal: number, ranges: boolean,
 ): { relation: SaturatedRelation; threshold: number; bias: number } | undefined {
@@ -152,13 +163,13 @@ function railComparison(m: b.Module, cmp: b.BinaryInfo, forwarded?: number): num
   if (value.id !== b.BinaryId) return;
   const family = families.find(f => f.bits === bits && (f.add === value.op || f.sub === value.op));
   if (!family) return;
-  const minimum = family.signed ? 2 ** (bits - 1) : 0;
-  const maximum = (family.signed ? minimum : 2 ** bits) - 1;
-  const equal = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
   // Equality to a clipping rail selects the entire saturated half-line.
-  const op = cutoff === maximum ? family.low[equal ? 0 : 1] :
-    cutoff === minimum ? family.high[equal ? 1 : 0] : undefined;
-  if (op !== undefined) return raw._BinaryenBinary(m.ptr, op, input, right === undefined ? cmp.left : cmp.right);
+  const relation = saturatedRailRelation(bits, family.signed,
+    cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8 ? "eq" : "ne", cutoff);
+  if (relation !== undefined) {
+    const op = [...family.high, ...family.low][relations.indexOf(relation)];
+    return raw._BinaryenBinary(m.ptr, op, input, right === undefined ? cmp.left : cmp.right);
+  }
   return undefined;
 }
 

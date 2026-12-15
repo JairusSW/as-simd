@@ -2,9 +2,12 @@ import {
   AssertionExpression, CallExpression, Expression, FunctionDeclaration, IntegerLiteralExpression, Node,
   PropertyAccessExpression, Token, UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
-import { magnitudeThreshold, saturatedDifferenceRelation, translateSaturatedThreshold, type SaturatedRelation } from "./saturated-threshold.js";
+import {
+  magnitudeThreshold, saturatedDifferenceRelation, saturatedRailRelation, translateSaturatedThreshold,
+  type SaturatedRelation,
+} from "./saturated-threshold.js";
 import { simpleType, walk } from "./source-tree.js";
-import { irrelevantExtremumBound } from "./extrema-threshold.js";
+import { extremumEquality, irrelevantExtremumBound } from "./extrema-threshold.js";
 
 export function wordBiasLiteral(expr: Expression, width: number, method: (call: CallExpression) => string | undefined) {
   if (!(expr instanceof CallExpression) || expr.args.length !== 1) return;
@@ -25,33 +28,63 @@ export function wordBiasLiteral(expr: Expression, width: number, method: (call: 
   return literal >= minimum && literal < magnitude ? literal : undefined;
 }
 
+function orderWordComparison(node: CallExpression, member: PropertyAccessExpression,
+  relation: "lt" | "le" | "gt" | "ge", kind: string, bits: number, value: Expression, limit: Expression) {
+  const range = member.property.range;
+  const generic = node.typeArguments?.length === 1;
+  member.property = Node.createIdentifierExpression(
+    generic ? relation : relation + (kind === "i" ? "_s" : "_u"), range);
+  if (generic) node.typeArguments = [
+    Node.createNamedType(Node.createSimpleTypeName(kind + bits, range), null, false, range),
+  ];
+  node.args = [value, limit];
+}
+
 export function foldWordExtremaThresholds(fn: FunctionDeclaration,
   method: (call: CallExpression) => string | undefined): void {
   if (!fn.body) return;
   walk(fn.body, node => {
     if (!(node instanceof CallExpression) || node.args.length !== 2) return;
-    const cmp = /^(gt|ge|lt|le)<([iu])(8|16|32)>$/.exec(method(node) ?? "");
+    const cmp = /^(gt|ge|lt|le|eq|ne)<([iu])(8|16|32)>$/.exec(method(node) ?? "");
     if (!cmp) return;
-    const relation = cmp[1] as "lt" | "le" | "gt" | "ge";
+    const comparison = cmp[1] as SaturatedRelation;
+    let relation = comparison;
+    let kind = cmp[2];
     const bits = Number(cmp[3]) as 8 | 16 | 32;
     const splat = (expr: Expression) => wordBiasLiteral(expr, bits, method);
     const right = splat(node.args[1]);
     const cutoff = right ?? splat(node.args[0]);
     if (cutoff === undefined) return;
-    const reversed = right === undefined;
+    let reversed = right === undefined;
     const side = reversed ? 1 : 0;
-    const type = `${cmp[2]}${bits}`;
+    const limit = node.args[1 - side];
     let value = node.args[side];
     while (value instanceof CallExpression && value.args.length === 2) {
-      const lane = method(value);
-      const maximum = lane === `max<${type}>`;
-      if (!maximum && lane !== `min<${type}>`) break;
+      const clamp = /^(min|max)<([iu])(8|16|32)>$/.exec(method(value) ?? "");
+      if (!clamp || clamp[3] !== cmp[3]) break;
+      const maximum = clamp[1] === "max";
       const literal = splat(value.args[1]);
       const bound = literal ?? splat(value.args[0]);
-      if (bound === undefined || !irrelevantExtremumBound(bits, cmp[2] === "i", maximum, relation, reversed, bound, cutoff)) break;
+      if (bound === undefined) break;
+      if (relation === "eq" || relation === "ne") {
+        const next = extremumEquality(bits, clamp[2] === "i", maximum, relation, bound, cutoff);
+        if (!next) break;
+        if (next !== relation) {
+          if (!(node.expression instanceof PropertyAccessExpression)) break;
+          relation = next;
+          kind = clamp[2];
+          reversed = false;
+        }
+      } else if (kind !== clamp[2] || !irrelevantExtremumBound(bits, kind === "i", maximum, relation, reversed, bound, cutoff)) {
+        break;
+      }
       value = value.args[literal === undefined ? 1 : 0];
     }
-    node.args[side] = value;
+    if (relation !== comparison && relation !== "eq" && relation !== "ne" && node.expression instanceof PropertyAccessExpression) {
+      orderWordComparison(node, node.expression, relation, kind, bits, value, limit);
+    } else {
+      node.args[side] = value;
+    }
   });
 }
 
@@ -115,22 +148,35 @@ export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
     if (!(node instanceof CallExpression) || node.args.length !== 2) return;
     const comparison = /^(gt|ge|lt|le|eq|ne)<([iu])(8|16)>$/.exec(method(node) ?? "");
     if (!comparison) return;
-    const [, op, kind, width] = comparison;
+    const [, op, originalKind, width] = comparison;
     const bits = Number(width) as 8 | 16;
     const splat = (expr: Expression) => wordBiasLiteral(expr, bits, method);
     const right = splat(node.args[1]);
     const cutoff = right ?? splat(node.args[0]);
     if (cutoff === undefined) return;
     const valueIndex = right === undefined ? 1 : 0;
-    if (foldMagnitude(node, node.args[valueIndex], bits, kind === "u", cutoff,
+    if (foldMagnitude(node, node.args[valueIndex], bits, originalKind === "u", cutoff,
         op as SaturatedRelation, valueIndex === 1, method)) return;
-    if (foldDifference(node, node.args[valueIndex], cutoff, width, kind,
+    if (foldDifference(node, node.args[valueIndex], cutoff, width, originalKind,
         op as SaturatedRelation, valueIndex === 1, method)) return;
-    if (op === "eq" || op === "ne") return;
+    const member = node.expression;
+    const valueExpr = node.args[valueIndex];
+    const equality = op === "eq" || op === "ne";
+    let kind = originalKind;
+    let relation = op;
+    if (equality) {
+      if (!(member instanceof PropertyAccessExpression) || !(valueExpr instanceof CallExpression)) return;
+      const saturation = /^(?:add|sub)_sat<([iu])(8|16)>$/.exec(method(valueExpr) ?? "");
+      if (!saturation || saturation[2] !== width) return;
+      kind = saturation[1];
+      const order = saturatedRailRelation(bits, kind === "i", op, cutoff);
+      if (!order) return;
+      relation = order;
+    }
     const bound = node.args[1 - valueIndex] as CallExpression;
-    const crossesAbove = (op === "gt" || op === "le") !== (valueIndex === 1);
+    const crossesAbove = (relation === "gt" || relation === "le") !== (!equality && valueIndex === 1);
     let threshold = cutoff;
-    let value = node.args[valueIndex];
+    let value = valueExpr;
     while (value instanceof CallExpression && value.args.length === 2) {
       const operation = method(value);
       const subtract = operation === `sub_sat<${kind}${width}>`;
@@ -143,7 +189,7 @@ export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
       threshold = adjusted;
       value = value.args[rhs === undefined ? 1 : 0];
     }
-    if (value === node.args[valueIndex]) return;
+    if (value === valueExpr) return;
     const unsigned = method(bound) === `splat<u${width}>`;
     const modulus = 2 ** bits;
     threshold &= modulus - 1;
@@ -151,6 +197,8 @@ export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
     const range = bound.args[0].range;
     const literal = Node.createIntegerLiteralExpression(i64_new(Math.abs(threshold)), range);
     bound.args[0] = threshold < 0 ? Node.createUnaryPrefixExpression(Token.Minus, literal, range) : literal;
-    node.args[valueIndex] = value;
+    if (equality && member instanceof PropertyAccessExpression)
+      orderWordComparison(node, member, relation as "lt" | "le" | "gt" | "ge", kind, bits, value, bound);
+    else node.args[valueIndex] = value;
   });
 }

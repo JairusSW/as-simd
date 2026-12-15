@@ -978,6 +978,9 @@ func main() {
 		case "difference-gates":
 			profiles = []string{"plain", "hand", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"}
+		case "clip-gates":
+			profiles = []string{"plain", "hand", "control", "native", "swar-control", "swar-hand", "swar"}
+			kernels = []string{"highlightClip", "shadowClip", "negativeClip", "depthMarker", "exposureRail", "pcmUnclipped"}
 		case "saturated-threshold":
 			profiles = []string{"plain", "hand", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"highlightMask", "shadowMask", "pcmGate", "pcmFloor"}

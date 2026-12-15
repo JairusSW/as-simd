@@ -21,6 +21,17 @@ for (const family of families) {
     });
 }
 const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" };
+export function saturatedRailRelation(bits, signed, relation, cutoff) {
+    const sign = 2 ** (bits - 1);
+    const raw = cutoff & (2 * sign - 1);
+    const minimum = signed ? sign : 0;
+    const maximum = (signed ? sign : 2 * sign) - 1;
+    if (raw === maximum)
+        return relation === "eq" ? "ge" : "lt";
+    if (raw === minimum)
+        return relation === "eq" ? "le" : "gt";
+    return undefined;
+}
 export function magnitudeThreshold(width, relation, signed, reversed, literal, ranges) {
     const sign = 2 ** (width - 1);
     const order = reversed ? reverseRelation[relation] : relation;
@@ -136,13 +147,11 @@ function railComparison(m, cmp, forwarded) {
     const family = families.find(f => f.bits === bits && (f.add === value.op || f.sub === value.op));
     if (!family)
         return;
-    const minimum = family.signed ? 2 ** (bits - 1) : 0;
-    const maximum = (family.signed ? minimum : 2 ** bits) - 1;
-    const equal = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
-    const op = cutoff === maximum ? family.low[equal ? 0 : 1] :
-        cutoff === minimum ? family.high[equal ? 1 : 0] : undefined;
-    if (op !== undefined)
+    const relation = saturatedRailRelation(bits, family.signed, cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8 ? "eq" : "ne", cutoff);
+    if (relation !== undefined) {
+        const op = [...family.high, ...family.low][relations.indexOf(relation)];
         return raw._BinaryenBinary(m.ptr, op, input, right === undefined ? cmp.left : cmp.right);
+    }
     return undefined;
 }
 export function saturatedThreshold(m, expr, forwarded) {

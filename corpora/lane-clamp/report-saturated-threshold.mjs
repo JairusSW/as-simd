@@ -3,14 +3,17 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const gates = process.argv.includes("--gates");
+const clips = process.argv.includes("--clips");
 const conditional = process.argv.includes("--conditional");
 const maps = process.argv.includes("--maps");
 const bias = process.argv.includes("--bias") || maps;
 const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
   (conditional ? "build/conditional-gates" : gates ? "build/difference-gates" :
-    maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
+    clips ? "build/clip-gates" : maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
 const kernels = conditional ? ["lumaGate", "pcmGate", "lumaLocal", "pcmLocal"] :
-  gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] : bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
+  gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] :
+  clips ? ["highlightClip", "shadowClip", "negativeClip", "depthMarker", "exposureRail", "pcmUnclipped"] :
+  bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = conditional ? ["plain", "swar-control", "swar"] : ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
 const pairs = [["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
@@ -18,7 +21,7 @@ if (!conditional) pairs.unshift(["plain-native", "plain", "native"]);
 if (maps) {
   profiles.push("swar-one");
   pairs.push(["swar-hand", "swar-hand", "swar"], ["swar-one", "swar-one", "swar"]);
-} else if (bias) {
+} else if (bias || clips) {
   profiles.push("control");
   pairs.push(["control-native", "control", "native"], ["hand-native", "hand", "native"]);
 }
@@ -59,6 +62,8 @@ for (const size of [65536, 1048576]) {
       if (engine === "wago") {
         const rows = load(`wago-${order}-${size}`);
         assert.equal(rows.length, kernels.length * profiles.length);
+        assert.deepEqual(new Set(rows.map(row => `${row.kernel}/${row.name}`)),
+          new Set(kernels.flatMap(kernel => profiles.map(profile => `${kernel}/${profile}`))));
         for (const row of rows) {
           assert.deepEqual([row.arch, row.inputSha256, row.size, row.calls, row.bufferPhase, row.order, row.sha256],
             ["arm64", input, size, wagoRoundBytes / size, 0, order, hashes[row.name]]);
@@ -97,7 +102,7 @@ for (const size of [65536, 1048576]) {
         extra.wordPairedSingle = rate("swar-one", "swar");
         extra.wordVsHand = extra.wordPairedHand / extra.wordHand;
         extra.wordVsSingle = extra.wordPairedSingle / extra.wordSingle;
-      } else if (bias) {
+      } else if (bias || clips) {
         extra.nativeControl = rate("control-native", "control");
         extra.nativePairedControl = rate("control-native", "native");
         extra.hand = rate("hand-native", "hand");

@@ -9,6 +9,7 @@ profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
   saturated-threshold|difference-gates) ;;
+  clip-gates) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   conditional-gates) profiles="plain swar-control swar"; pairs="swar-control:swar plain-swar" ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
@@ -45,10 +46,12 @@ case "${1:?build or measure}" in
           swar-hand) hand=1 ;;
         esac
         threshold_rule=1
+        extrema_rule=1
         bias_rule=0
         map_width=0
         case "$suite" in
           saturated-threshold|difference-gates) threshold_rule=$rule ;;
+          clip-gates) extrema_rule=$rule; threshold_rule=$rule ;;
           saturated-bias) bias_rule=$rule ;;
           saturated-bias-map)
             bias_rule=1
@@ -64,6 +67,7 @@ case "${1:?build or measure}" in
           set -- --use "HAND=$hand" "$@"
         fi
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
+          AS_SIMD_EXTREMA_THRESHOLD="$extrema_rule" \
           AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
           node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
             "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -82,6 +86,17 @@ case "${1:?build or measure}" in
       if [ "$suite" = saturated-threshold ] || [ "$suite" = difference-gates ]; then
         if rg -q 'x(8|16)\.(add|sub)_sat' "$dir/native.wat"; then
           echo "Unexpected saturating arithmetic in $dir/native.wat" >&2
+          exit 1
+        fi
+        cmp "$dir/native.wasm" "$dir/hand.wasm"
+        cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
+      elif [ "$suite" = clip-gates ]; then
+        if rg -q 'x(8|16|32)\.((min|max)_[su]|(add|sub)_sat)' "$dir/native.wat"; then
+          echo "Unexpected clamps in $dir/native.wat" >&2
+          exit 1
+        fi
+        if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
+          echo "Expected clip-gate lowering to change both builds for $engine" >&2
           exit 1
         fi
         cmp "$dir/native.wasm" "$dir/hand.wasm"

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { foldSaturatedThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
+import { foldExtremaThreshold } from "../lib/extrema-threshold.js";
 import { VectorMapFusion } from "../lib/map-fusion.js";
 import { VectorOptimizer } from "../lib/optimizer.js";
 
@@ -24,6 +25,28 @@ for (const signed of [false, true]) {
 
 const splat = value => `(i8x16.splat (i32.const ${value}))`;
 const lane = "(local.get 0)";
+const clipped = `(i8x16.min_u ${splat(240)} (i8x16.max_u ${lane} ${splat(16)}))`;
+for (const [predicate, signed, cutoff, swapped, expected] of [
+  ["eq", false, 240, false, "ge_u"],
+  ["ne", false, 16, true, "gt_u"],
+  ["eq", false, 100, true, "eq"],
+  ["ne", false, 241, false, undefined],
+  ["ge_s", false, 100, false, undefined],
+  ["eq", true, -100, true, "le_s"],
+  ["ne", true, 100, false, "lt_s"],
+]) {
+  const clamp = signed ? `(i8x16.max_s ${splat(-100)} (i8x16.min_s ${lane} ${splat(100)}))` : clipped;
+  const args = swapped ? `${splat(cutoff)} ${clamp}` : `${clamp} ${splat(cutoff)}`;
+  const wasm = b.parseText(`(module (func $gate (param v128) (result v128) (i8x16.${predicate} ${args})))`);
+  const { body } = b.getFunctionInfo(wasm.getFunction("gate"));
+  const result = foldExtremaThreshold(wasm, body);
+  if (expected) {
+    assert.match(b.emitText(result), new RegExp(`i8x16\\.${expected}\\b`));
+    assert.doesNotMatch(b.emitText(result), /i8x16\.(?:min|max)_[su]/);
+  } else assert.equal(result, body, args);
+  wasm.dispose();
+}
+
 const raised = `(i8x16.add_sat_u ${lane} ${splat(24)})`;
 for (const [expression, folds] of [
   [`(i8x16.gt_u ${raised} ${splat(200)})`, true],
