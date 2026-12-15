@@ -65,6 +65,52 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Classic
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
 
+## Exact scanning for in-bounds long strings
+
+The `exact` experiment classifies non-ASCII UTF-16 lanes with signed
+narrowing and an unsigned control-character comparison throughout the
+discard scanner's long loop. This avoids exiting the SIMD loop on
+conservative non-ASCII matches. The transform checks the declared end
+against linear memory before taking that path. An overstated span keeps
+the upstream loop, including its load and trap order. The first pair of
+loads and the owned-string scan use the upstream schedules.
+
+All 16 Classic layouts completed with the exact schedule and its matched
+as-simd control. Geometric-mean throughput ratios on M4 Max were:
+
+| Runtime | Typed parse | Owned serialize | Validate |
+| --- | ---: | ---: | ---: |
+| V8 | 0.986× | 1.004× | 0.967× |
+| JavaScriptCore | 0.997× | 1.001× | 0.964× |
+| Wago | 1.009× | 0.998× | 0.986× |
+
+V8 validation gained 12.8% on minified Poet and lost 20.0% on minified
+GSOC 2018. Both timings agreed on the direction of each change.
+The transform keeps this schedule opt-in. The host ran on AC with
+background virtualization and wasm.fyi activity. Wago used the same
+alternate code generation as in the full Classic comparison above.
+[Full Classic receipts and rates](results/exact-arm64.tar.gz).
+
+```sh
+npm run build:transform
+node corpora/json-as/string-events/check.mjs
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=exact
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+wago=build/json-string-events/exact-wago
+out=build/json-classic/string-events-exact/results
+sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/json-as/window-scan/wago.go "$revision"
+python3 ~/benchmark-lock.py --wait --planned-minutes 20 --owner 'as-simd: full Classic exact JSON string scans' -- sh -eu -c '
+  AS_SIMD_FIRST_LANE_JOBS=4 sh corpora/json-as/first-lane/run.sh build
+  sh corpora/json-as/first-lane/run.sh measure "$1" "$2" "$3"
+' sh "$out" "$wago/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```
+
+For archive replay, add `--matched-only` to the report command. The
+archive preserves a truncated V8 plain-versus-control OTFCC receipt.
+Every exact-versus-control pair contains all three phases.
+
 ## Exact events in the long discard scan
 
 The stock discard scanner leaves its 32-byte SIMD loop on either an

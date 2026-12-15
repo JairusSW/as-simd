@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [receipts, revision] = process.argv.slice(2);
+const [receipts, revision, selection] = process.argv.slice(2);
 assert.ok(receipts && revision);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -13,11 +13,13 @@ const ownedMode = eventMode === "escape-owned";
 const escapeMode = eventMode === "escape" || ownedMode;
 const closes = eventMode === "closes";
 const exact = eventMode === "exact";
+assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
 const stringEvents = eventMode === "1" || eventMode === "long" || exact || closes || escapeMode;
 const control = ownedMode ? "1" : "control";
 const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
   exact ? ["exact"] : closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
-const pairs = ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
+const pairs = selection === "--matched-only" ? [[control, "exact"]] :
+  ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
 const fixtures = eventMode === "long" || exact || closes ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :

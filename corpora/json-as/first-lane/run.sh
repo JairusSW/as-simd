@@ -136,9 +136,14 @@ case "${1:-}" in
             if [ "$before" = native ]; then left="$out/$model-native.wasm"; fi
             set -- "$left" "$out/$model-$engine-$after.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+            receipt="$results/$fixture-$engine-$before-$after-$order.jsonl"
             "$runtime" corpora/json-as/models.mjs "$@" "$input" \
               "--schema=$models/$model.schema.json" --validate \
-              > "$results/$fixture-$engine-$before-$after-$order.jsonl"
+              > "$receipt"
+            if [ "$(wc -l < "$receipt")" -ne 3 ]; then
+              printf 'Incomplete parse, serialize, and validate receipt: %s\n' "$receipt" >&2
+              exit 1
+            fi
           done
         done
         file="$results/$fixture-wago-$order"
