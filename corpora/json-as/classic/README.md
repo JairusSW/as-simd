@@ -72,6 +72,12 @@ CITM Catalog models. This comparison covers the full parse,
 serialize, and validate modules before wasm-opt.
 [Module hashes](results/late-mask-identity.json).
 
+Reusing the packed ASCII escape mask after expanding a string escape
+improved complete GitHub Events serialization by 9.6% on V8, 1.7% on
+JavaScriptCore, and 4.2% on Wago against the matched as-simd build.
+This opt-in test covers three minified models.
+[Escaped-string serialization comparison](../packed-strings#reusing-the-ascii-escape-classification-after-expansion).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.

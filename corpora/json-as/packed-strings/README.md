@@ -400,3 +400,61 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 12 --owner 'as-simd: packed
   ' sh "$root/runner/wago"
 node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
 ```
+
+## Reusing the ASCII escape classification after expansion
+
+The SIMD writer scans subsequent clean text in 32-byte blocks after
+expanding an escape. If the packed classifier finds a candidate, the
+stock path starts a second Unicode-aware scan from the same address.
+For an ASCII escape in the first half, that scan immediately returns
+without writing. The `low` schedule returns that position directly.
+The `both` schedule also handles an ASCII escape in the second half
+when the first half is known clean. In that case it copies the
+already-loaded first half and returns the second half's address.
+Conservative Unicode hits still follow the original scan.
+
+Build the pinned Classic writer at `-O3` with the same `wasm-opt`
+postprocessing on all builds. The focused checks exercise every
+escape position across two packed blocks, including paired and
+unpaired surrogates and non-ASCII characters near the event. The
+full-model harness compares serialized bytes before collecting timing
+samples on V8, JavaScriptCore, and Wago.
+
+The two-half schedule improved complete GitHub Events serialization in
+both module orders on all three engines. These are MiB/s of input JSON.
+The first ratio is to the matched as-simd build. The second is to plain
+json-as. The JavaScript harness captures those two comparisons separately.
+
+| Model | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Twitter | 7,381 (1.005×, 1.018×) | 4,878 (1.153×, 1.018×) | 5,216 (1.010×, 1.018×) |
+| GitHub Events | 4,975 (1.096×, 1.040×) | 4,937 (1.017×, 1.031×) | 4,800 (1.042×, 1.020×) |
+| CITM Catalog | 4,350 (0.995×, 1.008×) | 2,334 (1.018×, 1.033×) | 3,240 (1.026×, 1.010×) |
+
+JavaScriptCore's Twitter result against the matched build varied from
+1.046× to 1.271× between process orders. The one-half schedule reached
+0.910× the matched build on V8 Twitter. Both schedules remain opt-in as
+`AS_SIMD_JSON_ESCAPE_RESUME=low|both`. This capture ran on M4 Max with
+AC power and background VM activity. Wago used the alternate register
+allocation settings in the recipe.
+[Raw timing data and verified summary](results/escape-resume-arm64.tar.gz)
+
+```sh
+export JSON_PACKED_ROOT=build/json-escape-resume
+export JSON_PACKED_MODELS='twitter github_events citm_catalog'
+export JSON_PACKED_CLASSIC=1 JSON_PACKED_SERIALIZE_ONLY=1
+export JSON_PACKED_PROFILES='low both low-plain both-plain'
+export JSON_WAGO_PROFILES='plain control low both'
+export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+root=$JSON_PACKED_ROOT
+atock -t build -- sh -c 'npm run build:transform && node corpora/json-as/packed-strings/build.mjs arm64 --escape-resume'
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
+atock -t test -- sh -c '
+  root=$JSON_PACKED_ROOT
+  node corpora/json-as/packed-strings/check.mjs --resume "$root"/arm64/v8/raw-*.wasm
+  bun corpora/json-as/packed-strings/check.mjs --resume "$root"/arm64/jsc/raw-*.wasm
+'
+atock -t bench -d 'as-simd: JSON Classic escape resume' -e 4m -- sh corpora/json-as/packed-strings/measure.sh arm64 "$root/results" "$root/runner/wago"
+node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
+```
