@@ -92,6 +92,23 @@ timestamps, and the upper bytes of UTF-16 code units. The captures
 include plain SIMD, automatic SIMD, rule-off SWAR, automatic SWAR, and
 a handwritten GP implementation.
 
+At 1 MiB on M4 Max, the initial native candidate reached these rates in
+input MiB/s. Each ratio uses its direct pair against plain SIMD.
+
+| Runtime | Alpha | Depth | Timestamp | UTF-16 upper byte |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 44,577 (2.12×) | 44,446 (2.11×) | 43,885 (1.58×) | 43,645 (1.50×) |
+| JavaScriptCore | 47,940 (1.90×) | 47,916 (1.90×) | 48,682 (1.64×) | 48,780 (2.22×) |
+| Wago | 28,099 (1.57×) | 31,751 (1.74×) | 29,517 (1.50×) | 28,419 (1.78×) |
+
+The initial automatic SWAR build still allocated the vector arguments
+to the field-selection helper. Those captures reached 241–355 MiB/s
+at 1 MiB. The follow-up lowers the selector to a scalar mask at its
+call site and exposes the resulting loop to record batching.
+The `--sampled-helpers` build checks that all four SWAR loops batch
+records and contain no managed allocations.
+[Initial Wasm, inputs, and timing receipts](sampled-arm64.tar.gz).
+
 ```sh
 root=build/corpora/vector-equality
 atock -t build -d 'as-simd: sampled record equality' -- sh -eu -c '
@@ -112,3 +129,7 @@ atock -t bench -d 'as-simd: sampled record equality' -e 4m -- env AS_SIMD_BUN="$
   done
 ' sh "$root"
 ```
+
+To replay the archive, pass its extracted directory as
+`AS_SIMD_EQUALITY_MODULES` and use its `sample-inputs` and
+`sampled-arm64-results` paths with the reporter.
