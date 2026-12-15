@@ -22,12 +22,12 @@ SWAR modules match their corresponding handwritten modules byte for byte.
 Build and measure on ARM64 with the same source and optimization level:
 
 ```sh
-atock -t build -d 'as-simd: clip gates' -- sh -eu -c '
+atock -t build -d 'as-simd: clip gates' -- env AS_SIMD_BUN="$(command -v bun)" sh -eu -c '
   npm run build:transform
   sh corpora/lane-clamp/saturated-threshold.sh build clip-gates
 '
 atock -t bench -d 'as-simd: clip gates on V8, JavaScriptCore and Wago' -e 5m -- \
-  sh corpora/lane-clamp/saturated-threshold.sh measure clip-gates
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/lane-clamp/saturated-threshold.sh measure clip-gates
 node corpora/lane-clamp/report-saturated-threshold.mjs --clips
 ```
 

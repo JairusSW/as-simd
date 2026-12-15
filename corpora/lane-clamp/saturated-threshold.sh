@@ -5,6 +5,7 @@ suite=${2:-saturated-threshold}
 source=$suite
 out="build/$suite"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+bun=${AS_SIMD_BUN:-bun}
 profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
@@ -19,6 +20,10 @@ case "$suite" in
     ;;
   *) exit 2 ;;
 esac
+command -v "$bun" >/dev/null || {
+  echo "Bun is required for the JavaScriptCore comparisons. Set AS_SIMD_BUN to its executable." >&2
+  exit 127
+}
 case "${1:?build or measure}" in
   build)
     if [ "$suite" = conditional-gates ]; then
@@ -151,7 +156,7 @@ JS
           fi
         done
       fi
-      if [ "$engine" = jsc ]; then runtime=bun; else runtime=node; fi
+      if [ "$engine" = jsc ]; then runtime=$bun; else runtime=node; fi
       "$runtime" "corpora/lane-clamp/check-$source.mjs" "$out/input.bin" "$dir"/*.wasm
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
@@ -166,7 +171,7 @@ JS
           "$revision" "$suite" > "$out/results/wago-$order-$size.jsonl"
         for engine in v8 jsc; do
           dir="$out/$engine"
-          if [ "$engine" = v8 ]; then runtime=node; else runtime=bun; fi
+          if [ "$engine" = v8 ]; then runtime=node; else runtime=$bun; fi
           for pair in $pairs; do
             case "$pair" in
               plain-native) set -- plain native ;;
