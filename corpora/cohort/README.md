@@ -1445,3 +1445,19 @@ done
 ```
 
 Use `shifted-selected` instead of `shifted` to verify the default kernels.
+
+### Reconstructing inputs for two-buffer maps
+
+On ARM64 Wago, `AS_SIMD_BINARY_SHIFTED_STREAM=first-input`, `second-input`,
+or `both-inputs` reconstructs the selected loads in eligible PCM mix,
+PCM residual, luma blend, and bitwise difference loops. A reconstructed
+input retains its last aligned vector across four-output groups. When
+only one input is reconstructed, the other uses its original load next
+to the computation. The selected inputs must start at the configured
+`AS_SIMD_BINARY_SHIFTED_PHASE` (default `1`). The branch requires both
+input spans to be in bounds and disjoint from the output. Aliased or
+potentially trapping loops use the previous schedule.
+
+Use the preceding timing commands with `root=build/binary-shifted`,
+`AS_SIMD_COHORT_ALTERNATIVES=shift-first-input-wago,shift-second-input-wago,shift-both-inputs-wago`,
+and `node corpora/cohort/build-unary-pipeline.mjs shifted-binary`.

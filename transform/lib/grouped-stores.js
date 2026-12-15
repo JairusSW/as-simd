@@ -249,14 +249,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
     if (shiftedStream) {
-        const [source, offset] = reads.entries().next().value ?? [];
         const op = b.getExpressionInfo(store.value);
         const measured = op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
             (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128);
         if (shiftedStream.measured && !measured)
             return 0;
-        return singleInput && source !== undefined && source !== dst && offset === 0
-            ? shiftLaneStream(m, func, store.value, source, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
+        const sources = [...reads.keys()];
+        const matched = singleInput ? sources.length === 1 : selection === "paired-binary" && sources.length === 2;
+        return matched && sources.every(source => source !== dst && reads.get(source) === 0)
+            ? shiftLaneStream(m, func, store.value, sources, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
     }
     if (kind === "float-stages" && (roots !== 1 || loadCount !== 2))
         return 0;

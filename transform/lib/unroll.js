@@ -745,6 +745,11 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
             process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
             const copyAt = (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store);
+            const shiftMode = process.env["AS_SIMD_BINARY_SHIFTED_STREAM"];
+            const shiftPhase = Number(process.env["AS_SIMD_BINARY_SHIFTED_PHASE"] ?? "1");
+            const shifted = this.speedBuild && (shiftMode === "first-input" || shiftMode === "second-input" || shiftMode === "both-inputs") &&
+                Number.isInteger(shiftPhase) && shiftPhase >= 1 && shiftPhase <= 15
+                ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-binary", 4, "end-pairs-desc", copyAt, "paired-binary", undefined, 4096, { mode: shiftMode, phase: shiftPhase }) : 0;
             const pipelineOption = process.env["AS_SIMD_END_PIPELINE"];
             const forcedWidth = pipelineOption === "4" ? 4 : pipelineOption === "8" ? 8 : undefined;
             const topStore = node(body[0], b.StoreId);
@@ -761,9 +766,9 @@ export class VectorLoopUnroller {
             const paired = process.env["AS_SIMD_END_PAIRS"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-pairs", 4, "end-pairs", copyAt, "paired-binary", 16384, 4096) : 0;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-index", 4, "end-index", copyAt, undefined, undefined, 4096);
-            if (pipeline || tiled || folded || paired || fast)
+            if (shifted || pipeline || tiled || folded || paired || fast)
                 return this.module.block(null, [
-                    ...[pipeline, tiled, folded, paired, fast].filter(Boolean),
+                    ...[shifted, pipeline, tiled, folded, paired, fast].filter(Boolean),
                     this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
         }

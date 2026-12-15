@@ -6,13 +6,14 @@ import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
-assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected"].includes(suite));
+assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary"].includes(suite));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
 });
 run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
-  AS_SIMD_COHORT_DIR: out, ...(suite === "shifted-selected" ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
+  AS_SIMD_COHORT_DIR: out,
+  ...(["shifted-selected", "shifted-binary"].includes(suite) ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
 });
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -72,8 +73,14 @@ function shiftedLoop(functions, name) {
   });
 }
 
-const wagoControl = suite === "shifted" || suite === "shifted-selected" ? undefined : variant("wago", "0", "unary-control-wago");
-if (suite === "shifted-selected") {
+const wagoControl = suite.startsWith("shifted") ? undefined : variant("wago", "0", "unary-control-wago");
+if (suite === "shifted-binary") {
+  const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
+  verify(`${out}/wago.wasm`, ["first-input", "second-input", "both-inputs"].map(mode =>
+    variant("wago", undefined, `shift-${mode}-wago`, {
+      AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: mode,
+    })), paired);
+} else if (suite === "shifted-selected") {
   const control = variant("wago", "pipe4", "shift-off-wago");
   const candidate = variant("wago", "pipe4", "shift-loads-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: "loads" });
   const compiledDefault = variant("wago", undefined, "shift-default-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: undefined });
