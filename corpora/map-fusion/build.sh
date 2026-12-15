@@ -21,6 +21,15 @@ esac
 dir="${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}/$profile"
 split=${AS_SIMD_MAP_SPLIT_EXTREMA:-2}
 asc=node_modules/.bin/asc
+portable_word_channel=${AS_SIMD_MAP_PORTABLE_WORD_CHANNEL:-0}
+compile() (
+  if [ "$portable_word_channel" = 1 ]; then
+    unset AS_SIMD_TARGET AS_SIMD_ENGINE
+  else
+    export AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine"
+  fi
+  "$asc" "$@"
+)
 mkdir -p "$dir"
 if [ "$suite" = chain ] || [ "$suite" = word-chain ]; then
   prior="$dir/prior-transform"
@@ -145,7 +154,10 @@ for mode in $modes; do
       control) set -- --disable simd "$@" ;;
       auto) set -- --disable simd "$@"; export AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" ;;
     esac
-    if [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
+    if [ "$portable_word_channel" = 1 ]; then
+      export AS_SIMD_WORD_REPLICATE_MASK=0
+      if [ "$mode" = auto ]; then export AS_SIMD_WORD_REPLICATE_MASK=1; fi
+    elif [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
       export AS_SIMD_WORD_REPLICATE_MASK=0
       case "$mode" in
         control) export AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" ;;
@@ -179,8 +191,7 @@ for mode in $modes; do
   else
     set -- --enable simd "$@"
   fi
-  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
-    "$asc" "corpora/map-fusion/$file.ts" --config none -O3 --use HANDWRITTEN="$hand" \
+  compile "corpora/map-fusion/$file.ts" --config none -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
 case "$suite" in
@@ -190,22 +201,25 @@ case "$suite" in
     done
     helper='^ +(\(func|block) \$.*ByteMap[0-9]+(\$[0-9]+)?( |$)'
     test "$(rg -c "$helper" "$dir/auto.wat")" -eq 3
-    if [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
+    if [ "$portable_word_channel" != 1 ] && [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ]; then
       rg -q 'i64.const 16843009$' "$dir/control.wat"
+      rg -q 'i64.const 65793$' "$dir/auto.wat"
+    fi
+    if [ "$portable_word_channel" = 1 ]; then
       rg -q 'i64.const 65793$' "$dir/auto.wat"
     fi
     node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/auto.wasm"
     node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/auto.wasm"
     "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
-    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
-      AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" \
-      "$asc" corpora/map-fusion/channel-chain-live.ts --config none --disable simd -O3 --transform ./transform \
+    AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" \
+      compile corpora/map-fusion/channel-chain-live.ts --config none --disable simd -O3 --transform ./transform \
       -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
-    test "$(rg -c "$helper" "$dir/live-auto.wat")" -eq 3
+    test "$(rg -c "$helper" "$dir/live-auto.wat")" -eq 5
     node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
     node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap,constantChannelMap,typedChannelMap \
       "$dir/live-plain.wasm" "$dir/live-auto.wasm"
-    if [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
+    node corpora/map-fusion/check-channel-ranges.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    if [ "$portable_word_channel" != 1 ] && [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
       { [ -z "${AS_SIMD_WORD_REPLICATE_MASK+x}" ] ||
         { [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ] && [ "$target" = arm64 ]; }; } &&
       { [ "$engine" = v8 ] || [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then

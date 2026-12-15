@@ -2,7 +2,7 @@ import { BlockStatement, CallExpression, IdentifierExpression, IntegerLiteralExp
 import { byteMaskOperations, identityBytes, maskBytes, zeroByte } from "./byte-map-chain.js";
 import { genericLaneType } from "./source-tree.js";
 import { emitByteMapWord, shuffleLaneBytes } from "./word-byte-routing.js";
-import { indexedWordLocals, wordIndexedStreams } from "./word-stream-loop.js";
+import { indexedWordLocals, wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
 const invertBytes = identityBytes.map(() => 255);
 function literal(expr) {
     if (expr instanceof IntegerLiteralExpression) {
@@ -120,23 +120,29 @@ function mapBlock(bytes, i, source, offset, prefix, foldReplication, ordered = f
     const ${words[1]} = load<u64>(${source} + ${offset}, 8);
     ${ordered ? high + low : low + high}`;
 }
-function packedLoop(name, bytes, stages, prefix, width, foldReplication) {
+function packedLoop(name, bytes, stages, prefix, width, foldReplication, cursorType) {
     const batch = (count) => Array.from({ length: count }, (_, i) => {
         const pos = i === 0 ? "pos" : `(pos + ${i * 16})`;
         return mapBlock(bytes, i, "src", pos, prefix, foldReplication);
     }).join("\n");
-    const orderedPasses = stages.map((stage, i) => `
-    for (let i: u32 = 0; i < blocks; i++) {
-      const pos = usize(i) << 4;
+    const orderedPasses = (loop, offset) => stages.map((stage, i) => `
+    for (${loop}) {
+      const pos = ${offset};
       ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, foldReplication, true)}
     }`).join("\n");
-    return `function ${name}(dst: usize, src: usize, blocks: u32): bool {
+    const wrapping = cursorType ? `
+    function ${name}Wrap(dst: usize, src: usize, first: ${cursorType}, end: ${cursorType}): bool {
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) return false;
+      ${orderedPasses(`let i: ${cursorType} = first; i < end; i += 16`, "usize(i)")}
+      return true;
+    }` : "";
+    const grouped = `function ${name}(dst: usize, src: usize, blocks: u32): bool {
     if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) return false;
     const span = u64(blocks) << 4;
     const limit = u64(memory.size()) << 16;
     if (blocks >= 0x10000000 || u64(src) + span > limit || u64(dst) + span > limit ||
         (dst > src && u64(dst) < u64(src) + span)) {
-      ${orderedPasses}
+      ${orderedPasses("let i: u32 = 0; i < blocks; i++", "usize(i) << 4")}
       return true;
     }
     const end = usize(span);
@@ -149,13 +155,14 @@ function packedLoop(name, bytes, stages, prefix, width, foldReplication) {
     }
     return true;
   }`;
+    return wrapping ? [grouped, wrapping] : [grouped];
 }
 export function fuseWordByteMaps(fn, prefix, width, foldReplication, injected, operation, definitions, parse) {
     if (!(fn.body instanceof BlockStatement))
         return;
     const streams = new Map();
-    for (const stream of wordIndexedStreams(fn, true)) {
-        if (stream.type === "u32" && operation(stream.call) === "store")
+    for (const stream of wordIndexedStreams(fn, true, true, true)) {
+        if (operation(stream.call) === "store")
             streams.set(stream.loop, stream);
     }
     const statements = fn.body.statements;
@@ -169,7 +176,8 @@ export function fuseWordByteMaps(fn, prefix, width, foldReplication, injected, o
         let end = start + 1;
         for (; end < statements.length; end++) {
             const stream = streams.get(statements[end]);
-            if (!stream || stream.dst !== first.dst || stream.blocks !== first.blocks)
+            if (!stream || stream.dst !== first.dst || stream.blocks !== first.blocks ||
+                stream.type !== first.type || stream.first !== first.first || stream.byteStride !== first.byteStride)
                 break;
             const map = readMap(stream, injected, operation);
             if (!map || map.source !== first.dst)
@@ -185,8 +193,15 @@ export function fuseWordByteMaps(fn, prefix, width, foldReplication, injected, o
         if (end === start + 1 || !routesBytes)
             continue;
         const name = `${prefix}ByteMap${definitions.length}`;
-        definitions.push(packedLoop(name, bytes, stages, prefix, width, foldReplication));
-        const branch = parse(`if (!${name}(${first.dst}, ${initial.source}, ${first.blocks})) {}`);
+        const { count, displacement, wrapLimit } = wordIndexedSpan(first);
+        definitions.push(...packedLoop(name, bytes, stages, prefix, width, foldReplication, wrapLimit ? first.type : undefined));
+        const blocks = first.type === "usize" ? `u32(${count})` : count;
+        const args = [first.dst + displacement, initial.source + displacement, blocks].join(", ");
+        const call = `${name}(${args})`;
+        const setup = wrapLimit
+            ? `(${first.blocks} > ${wrapLimit} ? ${name}Wrap(${first.dst}, ${initial.source}, ${first.first ?? "0"}, ${first.blocks}) : ${call})`
+            : call;
+        const branch = parse(`if (!${setup}) {}`);
         branch.ifTrue = Node.createBlockStatement(statements.slice(start, end), statements[start].range);
         statements.splice(start, end - start, branch);
     }

@@ -1040,8 +1040,11 @@ uses the original input directly. The packed route can reverse two
 32-bit channels, replicate a byte in each channel, or group shifted
 fields across both input words. Literal shuffles can use either the
 lane-specific namespaces or `v128.shuffle<T>`, including a vector
-temporary referenced by both inputs. Potential overlap and traps use one
-packed loop per original pass, in the original order. The ordered
+temporary referenced by both inputs. The same pass accepts parameterized
+block ranges and byte cursors with a stride of 16. Potential overlap and
+traps use one packed loop per original pass, in the original order.
+Byte bounds that can wrap the cursor use packed passes with the original
+cursor and bound. The ordered
 path checks the high word before changing any byte of a failing
 vector store. Shared-memory builds retain the original code.
 

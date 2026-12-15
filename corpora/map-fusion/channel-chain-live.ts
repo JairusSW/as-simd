@@ -73,3 +73,28 @@ export function typedChannelMap(dst: usize, src: usize, unused: usize, blocks: u
       i8x16(12, 13, -1, 9, 1, 2, 3, 3, 15, 6, 10, 4, 11, 0, 14, 2)));
   }
 }
+
+// Adjacent byte-indexed passes over a selected range of pixels.
+export function rangedByteChannelMap(dst: usize, src: usize, first: usize, end: usize): void {
+  for (let pos: usize = first; pos < end; pos += 16) {
+    v128.store(dst + pos, i8x16.swizzle(v128.load(src + pos),
+      i8x16(3,3,3,-1, 7,7,7,-1, 11,11,11,-1, 15,15,15,-1)));
+  }
+  for (let pos: usize = first; pos < end; pos += 16) {
+    v128.store(dst + pos, v128.not(v128.load(dst + pos)));
+  }
+}
+
+// A block-indexed range may move the base pointers beyond memory32
+// before address arithmetic wraps to the actual start of the range.
+export function rangedBlockChannelMap(dst: usize, src: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, i8x16.swizzle(v128.load(src + pos),
+      i8x16(3,3,3,-1, 7,7,7,-1, 11,11,11,-1, 15,15,15,-1)));
+  }
+  for (let i: i32 = first; i < end; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, v128.not(v128.load(dst + pos)));
+  }
+}
