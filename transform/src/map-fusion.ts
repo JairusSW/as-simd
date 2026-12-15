@@ -711,6 +711,22 @@ function bytePairSum(tail: ReductionLoop) {
   return undefined;
 }
 
+function stagedStatistics(value: number, reductions: readonly ReductionLoop[]): boolean {
+  if (reductions.length !== 2) return false;
+  const accumulator = reductions.find(tail => b.getExpressionType(tail.value) === b.v128);
+  if (!accumulator) return false;
+  const mask = reductions.find(tail => tail.mask)?.mask?.op;
+  if (mask === b.BitmaskVecI16x8)
+    return !!binary(value, b.AddSatSVecI16x8) && !!binary(accumulator.value, b.MaxUVecI16x8);
+  if (mask === b.BitmaskVecI8x16) {
+    const bias = binary(value, b.AddSatUVecI8x16);
+    return !!bias && !!binary(bias.left, b.AvgrUVecI8x16) && !!bytePairSum(accumulator);
+  }
+  const blend = binary(value, b.AddVecF32x4);
+  return mask === b.BitmaskVecI32x4 && !!blend && !!binary(blend.left, b.MulVecF32x4) &&
+    !!binary(blend.right, b.MulVecF32x4) && !!binary(accumulator.value, b.AddVecF32x4);
+}
+
 const integerExtrema = new Set([
   b.MinSVecI8x16, b.MinUVecI8x16, b.MaxSVecI8x16, b.MaxUVecI8x16,
   b.MinSVecI16x8, b.MinUVecI16x8, b.MaxSVecI16x8, b.MaxUVecI16x8,
@@ -925,6 +941,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
+  private readonly tuneReductionLoads: boolean;
   private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
@@ -984,8 +1001,9 @@ export class VectorMapFusion extends ExpressionRewriter {
       const width = Number(window[2]);
       this.forwardWindow = { width, registers: window[1] === "register", minBlocks: window[3] ? 256 : width + 1 };
     }
-    const tunedBytePopulation = speedBuild && target === "arm64" && engine === "wago";
-    this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (tunedBytePopulation ? "1" : "0")) === "1";
+    const wagoArmSpeed = speedBuild && target === "arm64" && engine === "wago";
+    this.tuneReductionLoads = wagoArmSpeed;
+    this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (wagoArmSpeed ? "1" : "0")) === "1";
     const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
     this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
     this.compactPopulation = tunedPopulation && target === "x64" && engine !== "wago" &&
@@ -2007,8 +2025,10 @@ export class VectorMapFusion extends ExpressionRewriter {
       ? groupedReductions.filter(reduction => !batch.pending.has(reduction)) : [], slot);
     const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);
     const canSchedule = groupedReductions.length !== 0 && !packedInput && sources.length <= 3;
-    const endIndexed = canSchedule && (this.reductionLoads === "end" || this.reductionLoads === "staged-end");
-    const staged = canSchedule && (this.reductionLoads === "staged" || this.reductionLoads === "staged-end");
+    const tunedLoads = this.reductionLoads === undefined && this.tuneReductionLoads && stages.length === 1 &&
+      sources.length === 2 && stagedStatistics(first.value, reductions);
+    const endIndexed = canSchedule && (tunedLoads || this.reductionLoads === "end" || this.reductionLoads === "staged-end");
+    const staged = canSchedule && (tunedLoads || this.reductionLoads === "staged" || this.reductionLoads === "staged-end");
     const position = endIndexed ? slot(b.i32) : undefined;
     const displacement = () => m.i32.shl(m.i32.sub(c(0), get(remaining)), c(4));
     const emit = (offset: number, lane?: number, hoist?: HoistVectorLoads): number[] => {

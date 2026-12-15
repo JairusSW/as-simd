@@ -158,14 +158,21 @@ if [ "$source" = statistics ]; then
       group && /i32x4.extadd_pairwise_i16x8_/ { exit 1 }' "$dir/auto.wat"
   fi
   if { [ "$target" = x64 ] && [ "$suite" = statistics ]; } ||
-     { [ "$target" = arm64 ] && [ "$suite" = statistics-sum ]; }; then
+     { [ "$target" = arm64 ] && { [ "$suite" = statistics-sum ] || [ "$suite" = statistics-loads ]; }; }; then
     (
       unset AS_SIMD_MAP_REDUCTION AS_SIMD_MAP_EXTRA_REDUCTIONS
+      if [ "$suite" = statistics-loads ]; then unset AS_SIMD_MAP_REDUCTION_LOADS; fi
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics.ts \
         --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
         -o "$dir/default.wasm"
     )
-    cmp "$dir/default.wasm" "$dir/auto.wasm"
+    if [ "$suite" = statistics-loads ]; then
+      selected=control
+      if [ "$engine" = wago ] && [ "${AS_SIMD_MAP_LOAD_SCHEDULE:-staged-end}" = staged-end ]; then selected=auto; fi
+      if [ "$engine" != wago ] || [ "$selected" = auto ]; then cmp "$dir/default.wasm" "$dir/$selected.wasm"; fi
+    else
+      cmp "$dir/default.wasm" "$dir/auto.wasm"
+    fi
   fi
   if cmp -s "$dir/plain.wasm" "$dir/hand.wasm"; then
     echo "The handwritten statistics build must contain the four-vector loop." >&2

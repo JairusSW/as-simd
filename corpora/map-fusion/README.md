@@ -516,6 +516,27 @@ alias and span checks already required for fusion make these early
 loads safe. Both schedules keep the stores, reductions, and batch
 flushes in their original order, including the strict float sum.
 
+ARM64 Wago selects staged loads for a saturated PCM mix with peak
+and rail counts, a byte luma blend with sum and counts, and a
+floating-point blend with sum and counts. Set
+`AS_SIMD_MAP_REDUCTION_LOADS=0` for the previous schedule. V8 and
+JavaScriptCore keep their existing schedules.
+
+| Wago on M4 Max, 1 MiB | MiB/s | vs. previous fused build | vs. handwritten SIMD | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| PCM mix, peak, and rail count | 20,157 | 1.17× | 1.58× | 2.54× |
+| Luma blend, sum, and count | 29,065 | 1.26× | 1.67× | 2.86× |
+| Float blend, strict sum, and count | 22,139 | 1.08× | 1.83× | 3.08× |
+
+Shared addressing alone gained 7–9% on Wago at 1 MiB. Staged loads
+with shared addressing improved all three kernels at 64 KiB as
+well. Both JavaScript engines stayed within 2% of their matched
+controls across the two sizes. The shipped Wago build matches the
+timed staged-load candidate byte for byte.
+[Archived Wasm and raw timings](qualification-results/statistics-loads-arm64/arm64.tar.gz),
+[hashes](qualification-results/statistics-loads-arm64/sha256.txt),
+[staged-load results](qualification-results/statistics-loads-arm64/staged-end.jsonl).
+
 The `statistics-loads` fixture builds the existing and experimental
 schedules with the same reductions. It compares the output bytes and
 statistics with the original separate-loop source, including overlap,
@@ -532,6 +553,11 @@ atock -t test -- sh -eu -c '
     done
   done
 '
+root=build/map-statistics-loads-staged-end
+atock -t bench -d 'as-simd: staged loads in fused statistics' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=statistics-loads AS_SIMD_MAP_BUILD_DIR="$root" \
+  sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$root/results" "$WAGO_RUNNER" 65536 1048576
+AS_SIMD_MAP_BUILD_DIR="$root" node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 ```
 
 ## Throughput
