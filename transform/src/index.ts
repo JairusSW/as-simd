@@ -434,7 +434,8 @@ export default class AsSimdTransform extends Transform {
     if (privateMemory && fallback.packedStoreScratch) this.wordScratchPreset ??= "private";
     const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
       (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
-    const decodePairs = process.env["AS_SIMD_COMPACT_DECODE_PAIRS"];
+    const decodePairs = process.env["AS_SIMD_COMPACT_DECODE_PAIRS"] ??
+      (speedProfile && (armJs || (arm64 && engine === "wago")) ? "fp4" : undefined);
     if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
       const formats = decodePairs.split(",");
       const widths = ([4, 6, 8] as const).filter(width => decodePairs === "all" || formats.includes(`fp${width}`));

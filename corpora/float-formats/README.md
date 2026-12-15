@@ -1732,10 +1732,14 @@ and desktop activity. [Both sizes and all schedules](results/arm64-decode-schedu
 
 ### Decoding two compact values per lookup
 
-In SIMD-free speed builds, `AS_SIMD_COMPACT_DECODE_PAIRS=all` tests pair
-lookup for FP4, FP6, and FP8. Select individual widths with `fp4`, `fp6`,
-`fp8`, or a comma-separated list. FP4 reads both signed FP32 results from
-a 2 KiB table. FP6 and FP8 combine two magnitude lookups into one packed
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select FP4 pair
+lookup when Wasm SIMD is disabled and memory is private. FP4 reads both
+signed FP32 results from a 2 KiB table. Set
+`AS_SIMD_COMPACT_DECODE_PAIRS=0` to restore the previous schedule.
+
+The experimental `all` setting also selects FP6 and FP8. Select
+individual widths with `fp4`, `fp6`, `fp8`, or a comma-separated list.
+FP6 and FP8 combine two magnitude lookups into one packed
 word, restore both signs in integer registers, and widen into a single
 64-bit store. The shared tables occupy 4 KiB per FP6 format and 64 KiB
 per FP8 format. The transform checks the matching library source before
@@ -1755,12 +1759,32 @@ VM, indexing, and compilation activity.
 [Per-kernel rates](results/arm64-pair-lookup.jsonl) and
 [raw receipts and host snapshot](results/arm64-pair-lookup.tar.gz).
 
+The actual FP4-only default produced these rates in packed input MiB/s.
+The decoded output sizes of 64 KiB and 1 MiB correspond to 8 KiB and
+128 KiB of packed FP4 input.
+
+| Runtime | 64 KiB output, prior → default | 1 MiB output, prior → default |
+| --- | ---: | ---: |
+| V8 | 728 → 2,944 (4.05×) | 713 → 2,918 (4.09×) |
+| JavaScriptCore | 972 → 3,114 (3.20×) | 895 → 2,968 (3.32×) |
+| Wago | 565 → 1,534 (2.72×) | 572 → 1,712 (2.99×) |
+
+The FP4-only corpus module grew from 7,094 to 9,004 bytes. FP6 and FP8
+use the prior lookup algorithm. Their measured ratios across both sizes
+were 0.95–1.07×, with the largest V8 FP8 loss confined to one process
+order. The confirmation ran on AC with a busy background VM and build
+activity. The build verifies that the default and explicit `fp4` Wasm
+are identical, and that the SIMD builds match across all settings.
+[Default profile rates](results/arm64-pair-lookup-default.jsonl) and
+[raw receipts and host snapshot](results/arm64-pair-lookup-default.tar.gz).
+
 ```sh
 npm run build:transform
 sh corpora/float-formats/build-pair-lookup.sh arm64
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/pair-lookup-wago"
+mode=pair-lookup-default  # Use pair-lookup for the all-width experiment.
 python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: paired compact float decoding' -- \
-  sh corpora/float-formats/measure.sh "$root/pair-lookup-wago/wago" pair-lookup
-node corpora/float-formats/report.mjs "$root/pair-lookup-results" arm64 pair-lookup
+  sh corpora/float-formats/measure.sh "$root/pair-lookup-wago/wago" "$mode"
+node corpora/float-formats/report.mjs "$root/$mode-results" arm64 "$mode"
 ```

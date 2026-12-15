@@ -24,7 +24,8 @@ const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
 const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
 const fp4PairInput = /^fp4-(pairs|batch)-/.test(process.argv[4] ?? "");
-const pairLookup = process.argv[4] === "pair-lookup";
+const defaultPairLookup = process.argv[4] === "pair-lookup-default";
+const pairLookup = process.argv[4] === "pair-lookup" || defaultPairLookup;
 const profileEngines = signal || decodeSchedules || pairLookup || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]) ||
   process.argv[4]?.startsWith("fp4-pairs-mx-scale-");
 const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
@@ -42,7 +43,7 @@ const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare 
 const phaseZero = signal || decodeSchedules || compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputFile = decodeSchedules ? "decode-schedules-input.bin" : pairLookup ? "pair-lookup-input.bin" : fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxEncode ? "mx-encode-input.bin" : mxDecode ? "mx-decode-input.bin" : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
-const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
+const profiles = packed ? ["prior", defaultPairLookup ? "default" : "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const stagedProfiles = ["floatStages2", "floatStages4", "floatStages8"];
 const comparisons = decodeSchedules ? ["upper", "narrow", "combined"].map(mode => ["control", mode]) :
   strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "staged4", "staged8"] : ["one", "two", "four"]).flatMap(schedule =>
@@ -54,7 +55,7 @@ const comparisons = decodeSchedules ? ["upper", "narrow", "combined"].map(mode =
   ...["edges2", "edges4", "edges8"].map(mode => ["default", mode]), ["plain", "edges4"], ["hand", "edges4"]] :
   signalMemory ? [["plain", "direct-memory"], ["auto", "direct-store"], ["auto", "direct-memory"],
   ["direct-store", "direct-memory"]] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
-const moduleRoot = signal || pairLookup ? join(out, process.argv[4], arch) :
+const moduleRoot = pairLookup ? join(out, "pair-lookup", arch) : signal ? join(out, process.argv[4], arch) :
   decodeSchedules ? join(out, "decode-schedules", arch) :
   join(out, strictDot || packed || mx ? process.argv[4] : swar ? "decode" : "bench");
 const divisor = new Map(signal ? [
@@ -171,7 +172,7 @@ for (const size of [65536, 1048576]) {
           fp4Split ? { chained: baseline, split: candidate } :
           fp4Auto ? { hand: baseline, automatic: candidate } :
           fp4Relaxed ? { simd: baseline, relaxed: candidate } :
-          packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
+          packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, [profiles[1]]: candidate } :
           swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
         const speedup = signal && paired ? Math.sqrt(paired[0].median / paired[1].median) : candidate / baseline;
         console.log(JSON.stringify({ arch, engine, kernel, bytes, ...throughputs, speedup }));

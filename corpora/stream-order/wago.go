@@ -874,8 +874,11 @@ func main() {
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
-		case "float-formats-pair-lookup":
+		case "float-formats-pair-lookup", "float-formats-pair-lookup-default":
 			profiles = []string{"prior", "packed"}
+			if os.Args[5] == "float-formats-pair-lookup-default" {
+				profiles[1] = "default"
+			}
 			kernels = []string{"fp4Decode", "e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
 		case "float-formats-compact-dots":
 			profiles = []string{"prior", "packed"}
@@ -1196,7 +1199,7 @@ func main() {
 		calls = 1
 	}
 	if len(os.Args) == 6 && (quarterSwar || orderedStreams || widenedMix || os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
-		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-pair-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
+		os.Args[5] == "float-formats-lookup" || strings.HasPrefix(os.Args[5], "float-formats-pair-lookup") || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
 		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-bf16-encode" || os.Args[5] == "float-formats-fp32-scale" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
 		calls = 4194304 / length
 	}

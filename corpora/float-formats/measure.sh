@@ -163,24 +163,27 @@ case "${2:-}" in
     candidate=packed
     input="$out/dot-input.bin"
     ;;
-  convert|convert-swar|convert-packed|convert-fp6*|convert-compact-swar|lookup|pair-lookup)
+  convert|convert-swar|convert-packed|convert-fp6*|convert-compact-swar|lookup|pair-lookup|pair-lookup-default)
     suite=float-formats-convert
     if [ "$2" = lookup ]; then
       suite=float-formats-lookup
       export AS_SIMD_BUFFER_PHASE=0
     fi
-    if [ "$2" = pair-lookup ]; then
-      suite=float-formats-pair-lookup
-      profile_engines=1
-      export AS_SIMD_BUFFER_PHASE=0
-    fi
     modules="$out/$2"
-    if [ "$2" = pair-lookup ]; then modules="$modules/$(node -p 'process.arch')"; fi
     results="$out/$2-results"
     base=prior
     candidate=packed
     input="$out/convert-input.bin"
-    if [ "$2" = pair-lookup ]; then input="$out/pair-lookup-input.bin"; fi
+    case "$2" in
+      pair-lookup*)
+        suite="float-formats-$2"
+        profile_engines=1
+        export AS_SIMD_BUFFER_PHASE=0
+        modules="$out/pair-lookup/$(node -p 'process.arch')"
+        input="$out/pair-lookup-input.bin"
+        ;;
+    esac
+    if [ "$2" = pair-lookup-default ]; then candidate=default; fi
     round_bytes=4194304
     ;;
 esac
