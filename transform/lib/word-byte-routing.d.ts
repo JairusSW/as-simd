@@ -2,6 +2,7 @@ import { Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/
 type PackedHalf = (words: string[]) => string;
 type ByteMoves = Map<number, bigint>;
 export declare function addByteMove(moves: ByteMoves, from: number, to: number): void;
+export declare function permuteWordBytes(lanes: readonly number[], prefix: string, preferPacked: boolean): ((word: string) => string) | undefined;
 export declare function factorCrossWordShuffle(bytes: readonly number[]): ((words: string[], fragment: string) => {
     gather: string;
     halves: string[];

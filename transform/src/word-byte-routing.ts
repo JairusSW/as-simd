@@ -39,6 +39,48 @@ function emitMoves(moves: ByteMoves, words: string[]): string[] {
   });
 }
 
+/** Plan a permutation confined to one word. All alternatives use that same input word. */
+export function permuteWordBytes(lanes: readonly number[], prefix: string, preferPacked: boolean) {
+  if (lanes.length !== 8 || new Set(lanes).size !== 8 ||
+      lanes.some(lane => !Number.isInteger(lane) || lane < 0 || lane >= 8)) return;
+  const moves = byteMoves(lanes, 0, 8, 0);
+  const shifts = (word: string) => emitMoves(moves, [word]).join(" | ");
+  if (!preferPacked) return shifts;
+  const routed = packedByteRouting([...lanes, ...lanes.map(lane => lane + 8)], prefix);
+  if (routed) return (word: string) => routed[0]([word]);
+
+  // A rotation merges transfers that differ by a whole word's width.
+  const rotations = new Map<number, bigint>();
+  for (const [to, from] of lanes.entries()) {
+    const shift = ((from - to) & 7) * 8;
+    rotations.set(shift, (rotations.get(shift) ?? 0n) | (255n << BigInt(to * 8)));
+  }
+  const rotationCost = rotations.size - 1 + [...rotations].reduce((cost, [shift, mask]) =>
+    cost + Number(shift !== 0) + Number(mask !== fullWord), 0);
+  const shiftCost = moveCost(moves);
+  const maskText = (mask: bigint) => `u64(0x${mask.toString(16)})`;
+
+  // For an involution, disjoint pairs with equal displacement can exchange
+  // their differing bits together. Leave all other bytes untouched.
+  if (lanes.every((from, to) => lanes[from] === to)) {
+    const deltas = new Map<number, bigint>();
+    for (const [to, from] of lanes.entries()) {
+      if (from <= to) continue;
+      const shift = (from - to) * 8;
+      deltas.set(shift, (deltas.get(shift) ?? 0n) | (255n << BigInt(to * 8)));
+    }
+    if (deltas.size * 6 < Math.min(rotationCost, shiftCost))
+      return (word: string) => [...deltas].reduce((value, [shift, mask]) =>
+        `${prefix}.exchangeWordFields(${value}, ${shift}, ${maskText(mask)})`, word);
+  }
+  if (rotationCost < shiftCost)
+    return (word: string) => [...rotations].map(([shift, mask]) => {
+      const value = shift ? `${prefix}.rotatePackedWord(${word}, ${shift})` : word;
+      return mask === fullWord ? value : `(${value} & ${maskText(mask)})`;
+    }).join(" | ");
+  return shifts;
+}
+
 /** Gather a run split across the two output words once, then distribute it. */
 export function factorCrossWordShuffle(bytes: readonly number[]) {
   const word = bytes[7] >> 3;

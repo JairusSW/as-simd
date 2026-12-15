@@ -2,4 +2,9 @@ import { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/d
 import { type WordStreamSetup } from "./word-stream-loop.js";
 import { type Saturation, type SaturationSchedule } from "./word-saturation-stream.js";
 import type { WordHelper } from "./word-helpers.js";
-export declare function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number, pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined, scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago", specializeEqual: boolean, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, resolveHelper: (call: CallExpression) => WordHelper | undefined, definitions: string[], statement: (text: string) => Statement, reverseStream: string | undefined, injected: readonly string[], saturationSchedule?: (sat: Saturation) => SaturationSchedule): WordStreamSetup[];
+type ShuffleSchedule = {
+    reverse?: string;
+    permutation?: string;
+};
+export declare function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number, pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined, scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago", specializeEqual: boolean, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, resolveHelper: (call: CallExpression) => WordHelper | undefined, definitions: string[], statement: (text: string) => Statement, shuffleStreams: ShuffleSchedule, injected: readonly string[], saturationSchedule?: (sat: Saturation) => SaturationSchedule): WordStreamSetup[];
+export {};

@@ -22,6 +22,15 @@ export { v64 as packedWord } from "../v64/value";
   return ((value & mask) << 8) | ((value >> 8) & mask);
 }
 
+@inline export function exchangeWordFields(value: u64, distance: u32, mask: u64): u64 {
+  const changed = (value ^ (value >> distance)) & mask;
+  return value ^ changed ^ (changed << distance);
+}
+
+@inline export function rotatePackedWord(value: u64, distance: u32): u64 {
+  return rotr(value, distance);
+}
+
 @inline export function reverse32Pair(value: u64): u64 {
   return rotr(bswap(value), 32);
 }

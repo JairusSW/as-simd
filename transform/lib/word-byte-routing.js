@@ -29,6 +29,43 @@ function emitMoves(moves, words) {
         return shift ? `(${field} << ${shift})` : field;
     });
 }
+export function permuteWordBytes(lanes, prefix, preferPacked) {
+    if (lanes.length !== 8 || new Set(lanes).size !== 8 ||
+        lanes.some(lane => !Number.isInteger(lane) || lane < 0 || lane >= 8))
+        return;
+    const moves = byteMoves(lanes, 0, 8, 0);
+    const shifts = (word) => emitMoves(moves, [word]).join(" | ");
+    if (!preferPacked)
+        return shifts;
+    const routed = packedByteRouting([...lanes, ...lanes.map(lane => lane + 8)], prefix);
+    if (routed)
+        return (word) => routed[0]([word]);
+    const rotations = new Map();
+    for (const [to, from] of lanes.entries()) {
+        const shift = ((from - to) & 7) * 8;
+        rotations.set(shift, (rotations.get(shift) ?? 0n) | (255n << BigInt(to * 8)));
+    }
+    const rotationCost = rotations.size - 1 + [...rotations].reduce((cost, [shift, mask]) => cost + Number(shift !== 0) + Number(mask !== fullWord), 0);
+    const shiftCost = moveCost(moves);
+    const maskText = (mask) => `u64(0x${mask.toString(16)})`;
+    if (lanes.every((from, to) => lanes[from] === to)) {
+        const deltas = new Map();
+        for (const [to, from] of lanes.entries()) {
+            if (from <= to)
+                continue;
+            const shift = (from - to) * 8;
+            deltas.set(shift, (deltas.get(shift) ?? 0n) | (255n << BigInt(to * 8)));
+        }
+        if (deltas.size * 6 < Math.min(rotationCost, shiftCost))
+            return (word) => [...deltas].reduce((value, [shift, mask]) => `${prefix}.exchangeWordFields(${value}, ${shift}, ${maskText(mask)})`, word);
+    }
+    if (rotationCost < shiftCost)
+        return (word) => [...rotations].map(([shift, mask]) => {
+            const value = shift ? `${prefix}.rotatePackedWord(${word}, ${shift})` : word;
+            return mask === fullWord ? value : `(${value} & ${maskText(mask)})`;
+        }).join(" | ");
+    return shifts;
+}
 export function factorCrossWordShuffle(bytes) {
     const word = bytes[7] >> 3;
     if (word < 0 || word !== bytes[8] >> 3)

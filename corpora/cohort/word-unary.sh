@@ -11,6 +11,7 @@ group=UnaryStream
 count=3
 if [ "$kind" = float ]; then group=FloatStream; count=2; fi
 if [ "$kind" = reverse ]; then group=ReverseStream; count=1; fi
+if [ "$kind" = permutation ]; then group=PermuteStream; suite=word-permutation-stream; fi
 case "$action" in
   build)
     width=${AS_SIMD_WORD_UNARY_WIDTH:-4}
@@ -23,6 +24,7 @@ case "$action" in
         stream=0
         float=0
         reverse=0
+        permutation=0
         set -- --transform ./transform
         case "$profile" in
           plain) feature=--enable; set -- ;;
@@ -31,9 +33,18 @@ case "$action" in
         esac
         if [ "$kind" = float ]; then float=$stream; stream=4; fi
         if [ "$kind" = reverse ]; then reverse=$stream; stream=4; fi
+        if [ "$kind" = permutation ]; then
+          source=corpora/byte-permutations/channel-streams.ts
+          permutation=$stream
+          stream=0
+          hand=0
+          if [ "$profile" = hand ]; then feature=--disable; hand=1; fi
+          set -- "$@" --use "PERMUTE_HAND=$hand"
+        fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNARY_STREAM="$stream" \
           AS_SIMD_WORD_FLOAT_STREAM="$float" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$floatMemory" \
           AS_SIMD_WORD_REVERSE_STREAM="$reverse" \
+          AS_SIMD_WORD_PERMUTE_STREAM="$permutation" \
           node_modules/.bin/asc "$source" --config none "$feature" simd --exportRuntime -O3 \
             "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
         if [ "$feature" = --disable ]; then
@@ -55,7 +66,11 @@ case "$action" in
         cmp "$out/auto.wasm" "$out/shipping.wasm"
       fi
       node corpora/check.mjs "$out"/plain.wasm "$out"/hand.wasm "$out"/control.wasm "$out"/auto.wasm
-      node corpora/stream-order/traps.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/auto.wasm
+      if [ "$kind" = permutation ]; then
+        node corpora/stream-order/traps.mjs "$out"/plain.wasm "$out"/hand.wasm "$out"/auto.wasm
+      else
+        node corpora/stream-order/traps.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/auto.wasm
+      fi
       if [ "$kind" = reverse ]; then
         if [ "$arch" = arm64 ] && [ "$width" = 8 ]; then
           (
