@@ -41,6 +41,13 @@ case "$action" in
         if rg -q 'loop .*?-lane-count-inner$' "$dir/control.wat"; then exit 1; fi
         node corpora/sparse-classes/check-structural-batch.mjs \
           "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+        if [ "${target%-*}" = arm64 ]; then
+          env -u AS_SIMD_ROTATED_BYTE_SETS -u AS_SIMD_LATE_MASK_COUNTS \
+            AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${target#*-}" \
+            "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+              -o "$dir/default.wasm"
+          cmp "$dir/auto.wasm" "$dir/default.wasm"
+        fi
       elif [ "${target%-*}" = arm64 ]; then
         env -u AS_SIMD_ROTATED_BYTE_SETS AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${target#*-}" \
           AS_SIMD_LATE_MASK_COUNTS=0 \

@@ -82,6 +82,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
+        const lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"];
+        this.lateMaskCounts = lateMaskCounts === "1" || lateMaskCounts === undefined && speedBuild &&
+            target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
         const armCompareScans = engine === "wago" ? "end-index" : "simd";
         this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
         const eventScans = process.env["AS_SIMD_ARM_EVENT_SCANS"];
@@ -156,7 +159,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedLoads = new Set();
     inlineExits = new Set();
     conditionalCounts = new Set();
-    lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"] === "1";
+    lateMaskCounts;
     unscheduled = new Set();
     scheduled = new Set();
     deferredMagnitude = new Set();
@@ -171,7 +174,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         for (const func of this.unscheduled) {
             if (this.scheduled.has(func) ||
                 (!this.deferredMagnitude.has(func) &&
-                    ((!this.inlineExits.has(func) && !this.conditionalCounts.has(func)) || !this.packedLoads.has(func))))
+                    (!this.packedLoads.has(func) || (!this.inlineExits.has(func) && !this.conditionalCounts.has(func)))))
                 continue;
             const info = b.getFunctionInfo(func);
             const trial = this.module.addFunction(probe, info.params, info.results, info.vars, this.module.copyExpression(info.body));

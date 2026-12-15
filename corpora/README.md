@@ -567,6 +567,45 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: structu
 node corpora/text-statistics/report.mjs "$root" "$input" "$root/results" structural-mask
 ```
 
+#### Batching counts after inlining
+
+An inlined Boolean argument can leave a SIMD-valued conditional inside
+a mask count when the first loop pass runs. The ARM64 speed profiles
+retry eligible functions after local constant propagation. When the
+selector disappears, the existing loop pass accumulates the masks in
+SIMD lanes and extracts the count once per 128 vectors. The corpus uses
+ordinary AssemblyScript with the same shared predicate helper. The
+handwritten comparison uses four independent accumulators.
+
+On M4 Max at 1 MiB, each cell shows input MiB/s and ratios against plain
+SIMD and the handwritten batch, respectively.
+
+| Runtime | Brackets and braces | Brackets, braces, and quotes |
+| --- | ---: | ---: |
+| V8 | 54,843 (4.88×, 1.48×) | 36,609 (3.80×, 1.49×) |
+| JavaScriptCore | 56,026 (4.42×, 0.99×) | 37,409 (3.30×, 1.00×) |
+| Wago | 41,179 (2.02×, 1.27×) | 30,576 (1.80×, 1.32×) |
+
+The improvement over each engine's previous transform was 2.65–3.45×
+on the JavaScript engines and 1.39–1.63× on Wago at 1 MiB. The build
+checks the scalar oracle at both sides of the 128-vector cutoff,
+tests exact memory ends and traps, and compares the default Wasm
+against the timed opt-in build. Set `AS_SIMD_LATE_MASK_COUNTS=0` to
+isolate the earlier schedule. The host ran on AC with background VM
+and build activity.
+[Raw samples, summary and host snapshot](sparse-classes/arm64-structural-batch.tar.gz).
+
+```sh
+npm run build:transform
+root=build/structural-batch
+input=build/twitter.min.json
+sh corpora/sparse-classes/structural-mask.sh build-batch arm64-v8 arm64-jsc arm64-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: inlined structural mask batches' -- \
+  sh corpora/sparse-classes/structural-mask.sh measure-batch arm64 "$input" "$root/runner-build/wago"
+node corpora/text-statistics/report.mjs "$root" "$input" "$root/results" structural-mask
+```
+
 ### Original cohort against handwritten code
 
 The `handwritten` module provides a plain AssemblyScript SIMD reference for all 24 original exports. Its buffer kernels use four ordered transfers per loop and independent stream pointers. The text kernels use manual lookup tables, a signed continuation-byte test, and four-block counting schedules. The module also reuses the handwritten JSON escape and hexadecimal scanners.
