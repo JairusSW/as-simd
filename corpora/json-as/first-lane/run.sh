@@ -56,6 +56,15 @@ if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
   layouts=$(node -e 'for (const {name, layouts} of require(process.argv[1]).corpora)
     for (const layout of layouts) console.log(`${name}.${layout}`)' "$upstream/bench/simdjson/workloads.json")
 fi
+if [ "$events" = resume ]; then
+  out="$root/string-events-resume"
+  mkdir -p "$out"
+  setting=AS_SIMD_JSON_STRING_EVENTS
+  profiles=resume
+  workloads="github_events gsoc-2018 poet twitter"
+  layouts="github_events.min gsoc-2018.min poet.min twitter.min"
+  rebuild_native=1
+fi
 build() {
   model=$1
   variant=$2
@@ -92,7 +101,9 @@ case "${1:-}" in
     if [ "$#" = 0 ]; then set -- $workloads; fi
     {
       for model do
-        if [ "$rebuild_native" = 1 ]; then
+        if [ "$events" = resume ]; then
+          :
+        elif [ "$rebuild_native" = 1 ]; then
           printf '%s native control none\n' "$model"
         else
           cp "$models/$model-native.wasm" "$out/$model-native.wasm"
@@ -117,6 +128,7 @@ case "${1:-}" in
     pairs="native:control"
     wago_profiles="native wago-$control"
     if [ "$events" = escape-owned ]; then pairs=""; fi
+    if [ "$events" = resume ]; then pairs=""; wago_profiles="wago-$control"; fi
     for mode in $profiles; do
       pairs="$pairs $control:$mode"
       if [ "$events" = 1 ] || [ "$events" = escape-owned ]; then pairs="$pairs native:$mode"; fi

@@ -13,21 +13,22 @@ const ownedMode = eventMode === "escape-owned";
 const escapeMode = eventMode === "escape" || ownedMode;
 const closes = eventMode === "closes";
 const exact = eventMode === "exact";
+const resume = eventMode === "resume";
 assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
-const stringEvents = eventMode === "1" || eventMode === "long" || exact || closes || escapeMode;
+const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || closes || escapeMode;
 const control = ownedMode ? "1" : "control";
 const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
-  exact ? ["exact"] : closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
-const pairs = selection === "--matched-only" ? [[control, "exact"]] :
+  exact ? ["exact"] : resume ? ["resume"] : closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const pairs = resume ? [[control, "resume"]] : selection === "--matched-only" ? [[control, "exact"]] :
   ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
 const fixtures = eventMode === "long" || exact || closes ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
-  escapeMode ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
+  escapeMode || resume ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
   stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
-  exact ? "string-events-exact" : closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
+  exact ? "string-events-exact" : resume ? "string-events-resume" : closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
@@ -74,8 +75,9 @@ for (const fixture of fixtures) {
     continue;
   }
   const runs = files.map(records);
-  assert.ok(runs.every(rows => rows.length === (2 + profiles.length) * phases.length));
-  for (const profile of ["native", `wago-${control}`, ...profiles.map(profile => `wago-${profile}`)]) {
+  const wagoProfiles = [...(resume ? [] : ["native"]), `wago-${control}`, ...profiles.map(profile => `wago-${profile}`)];
+  assert.ok(runs.every(rows => rows.length === wagoProfiles.length * phases.length));
+  for (const profile of wagoProfiles) {
     for (const phase of phases) {
       const speeds = runs.map((rows, i) => {
         const row = rows.find(item => item.profile === profile && item.phase === phase);

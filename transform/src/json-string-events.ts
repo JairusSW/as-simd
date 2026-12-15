@@ -5,7 +5,7 @@ import {
 
 const signature = "dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e";
 const flagName = "__asSimdStringEventFlags";
-export type JsonStringEvents = "pair" | "tail" | "both" | "long" | "long-gp" | "exact";
+export type JsonStringEvents = "pair" | "tail" | "both" | "long" | "long-gp" | "exact" | "resume";
 
 /** Compact the discard entry independently from the ordered UTF-16 tail. */
 export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents): boolean {
@@ -20,10 +20,9 @@ export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents)
     const [entry, long, tail] = vector.ifTrue.statements;
     if (!(entry instanceof IfStatement) || !(long instanceof WhileStatement) || !(tail instanceof WhileStatement)) return false;
 
-    if (mode === "exact") {
-      const source = new Source(SourceKind.User, owner.normalizedPath, `
-function __asSimdExactLongEvents(): void {
-  if (!isBoolean<ExactLong>() && ptr <= end && end - ptr >= 32 &&
+    if (mode === "exact" || mode === "resume") {
+      const exactLoop = `
+  if (!isBoolean<ExactLong>() && ptr <= end && end - ptr >= ${mode === "resume" ? 64 : 32} &&
       u64(end) <= (u64(memory.size()) << 16)) {
     while (end - ptr >= 32) {
       const input = i8x16.narrow_i16x8_s(v128.load(ptr), v128.load(ptr, 16));
@@ -34,7 +33,11 @@ function __asSimdExactLongEvents(): void {
       if (v128.any_true(special)) return ptr + usize(ctz(i8x16.bitmask(special)) << 1);
       ptr += 32;
     }
-  } else {}
+  }
+`;
+      const source = new Source(SourceKind.User, owner.normalizedPath, `
+function __asSimdExactLongEvents(): void {
+  ${exactLoop}
 }
 `);
       const previous = parser.currentSource;
@@ -44,11 +47,16 @@ function __asSimdExactLongEvents(): void {
         if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
         const guarded = fragment.body.statements[0];
         if (!(guarded instanceof IfStatement)) return false;
-        // Overstated spans retain the original conservative exit and load
-        // order. The in-bounds path can use signed saturation followed by
-        // an exact unsigned comparison.
-        guarded.ifFalse = long;
-        vector.ifTrue.statements[1] = guarded;
+        if (mode === "exact") {
+          // An overstated span retains the original conservative exit.
+          guarded.ifFalse = long;
+          vector.ifTrue.statements[1] = guarded;
+        } else {
+          if (!(tail.body instanceof BlockStatement)) return false;
+          // Stay on the original path through the first ordered 16-byte
+          // check. A true event returns before it can trigger the resume.
+          tail.body.statements.push(guarded);
+        }
         return true;
       } finally {
         parser.currentSource = previous;

@@ -18,10 +18,9 @@ export function scheduleJsonStringEvents(parser, mode) {
         const [entry, long, tail] = vector.ifTrue.statements;
         if (!(entry instanceof IfStatement) || !(long instanceof WhileStatement) || !(tail instanceof WhileStatement))
             return false;
-        if (mode === "exact") {
-            const source = new Source(0, owner.normalizedPath, `
-function __asSimdExactLongEvents(): void {
-  if (!isBoolean<ExactLong>() && ptr <= end && end - ptr >= 32 &&
+        if (mode === "exact" || mode === "resume") {
+            const exactLoop = `
+  if (!isBoolean<ExactLong>() && ptr <= end && end - ptr >= ${mode === "resume" ? 64 : 32} &&
       u64(end) <= (u64(memory.size()) << 16)) {
     while (end - ptr >= 32) {
       const input = i8x16.narrow_i16x8_s(v128.load(ptr), v128.load(ptr, 16));
@@ -32,7 +31,11 @@ function __asSimdExactLongEvents(): void {
       if (v128.any_true(special)) return ptr + usize(ctz(i8x16.bitmask(special)) << 1);
       ptr += 32;
     }
-  } else {}
+  }
+`;
+            const source = new Source(0, owner.normalizedPath, `
+function __asSimdExactLongEvents(): void {
+  ${exactLoop}
 }
 `);
             const previous = parser.currentSource;
@@ -44,8 +47,15 @@ function __asSimdExactLongEvents(): void {
                 const guarded = fragment.body.statements[0];
                 if (!(guarded instanceof IfStatement))
                     return false;
-                guarded.ifFalse = long;
-                vector.ifTrue.statements[1] = guarded;
+                if (mode === "exact") {
+                    guarded.ifFalse = long;
+                    vector.ifTrue.statements[1] = guarded;
+                }
+                else {
+                    if (!(tail.body instanceof BlockStatement))
+                        return false;
+                    tail.body.statements.push(guarded);
+                }
                 return true;
             }
             finally {
