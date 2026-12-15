@@ -135,5 +135,18 @@ case "$action" in
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/selected.wasm"
     done
     ;;
+  check-permutation-lanes)
+    out="$root/$arch/typed"
+    fixture=corpora/byte-permutations/shuffle-lane-streams.ts
+    asc=node_modules/.bin/asc
+    mkdir -p "$out"
+    "$asc" "$fixture" --config none --enable simd -O3 -o "$out/plain.wasm"
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_PERMUTE_STREAM=8 \
+      "$asc" "$fixture" --config none --disable simd -O3 --transform ./transform \
+        -o "$out/auto.wasm" -t "$out/auto.wat"
+    test "$(rg -c '^ *(block .*PermuteStream[0-9]+([|$]|$)|\(func .*PermuteStream[0-9]+ \(param)' "$out/auto.wat")" -eq 3
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
+    node corpora/stream-order/traps.mjs "$out/plain.wasm" "$out/auto.wasm"
+    ;;
   *) exit 2 ;;
 esac

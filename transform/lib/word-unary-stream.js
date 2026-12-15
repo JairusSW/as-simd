@@ -1,7 +1,7 @@
 import { BlockStatement, CallExpression, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
-import { simpleType } from "./source-tree.js";
+import { genericLaneType, simpleType } from "./source-tree.js";
 import { equalWordInputBody, indexedMultiWordMap } from "./word-multi-stream.js";
 import { matchWordSaturation, wordSaturationBody } from "./word-saturation-stream.js";
 import { permuteWordBytes } from "./word-byte-routing.js";
@@ -25,6 +25,10 @@ function uniformBound(expr, bits, operation) {
         (0xffffffffffffffffn / ((1n << width) - 1n))).toString(16)})`;
 }
 const identity = (expr) => expr;
+const shuffleLanes = new Map([
+    ["i8x16", 16], ["i16x8", 8], ["i32x4", 4], ["i64x2", 2],
+    ["f32x4", 4], ["f64x2", 2],
+]);
 function selectedPermutation(lanes) {
     if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8))
         return;
@@ -43,11 +47,12 @@ function selectedPermutation(lanes) {
 function shuffleMap(expr, prefix, injected, vector, pointer, bindings, { reverse, permutation }) {
     const member = expr.expression;
     if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
-        !injected.includes(member.expression.text) || member.property.text !== "shuffle" ||
-        !(member.expression.text === "i8x16" && !expr.typeArguments?.length ||
-            member.expression.text === "v128" && expr.typeArguments?.length === 1 &&
-                (simpleType(expr.typeArguments[0], "i8") || simpleType(expr.typeArguments[0], "u8"))) ||
-        expr.args.length !== 18)
+        !injected.includes(member.expression.text) || member.property.text !== "shuffle")
+        return;
+    const namespace = member.expression.text;
+    const count = namespace === "v128" ? 128 / Number(genericLaneType(expr)?.slice(1)) :
+        !expr.typeArguments?.length ? shuffleLanes.get(namespace) : undefined;
+    if (!count || expr.args.length !== count + 2)
         return;
     const loadSource = (arg) => {
         const alias = wordStreamName(arg);
@@ -61,10 +66,16 @@ function shuffleMap(expr, prefix, injected, vector, pointer, bindings, { reverse
     if (!src || src !== loadSource(second) || bindings.size &&
         (bindings.size !== 1 || binding === undefined || binding !== wordStreamName(second) || !bindings.has(binding)))
         return;
-    const lanes = indices.map(literal => {
+    const laneBytes = 16 / count;
+    const lanes = indices.flatMap(literal => {
         const index = integer(literal) ?? -1;
-        return index < 0 || index >= 32 ? -1 : index & 15;
+        if (index < 0 || index >= 2 * count)
+            return [];
+        const start = (index % count) * laneBytes;
+        return Array.from({ length: laneBytes }, (_, byte) => start + byte);
     });
+    if (lanes.length !== 16)
+        return;
     const width = (lanes[0] ?? -1) + 1;
     if (reverse && (width === 4 || reverse !== "8-32" && (width === 2 || width === 8)) &&
         lanes.every((lane, i) => lane === (i ^ (width - 1)))) {
@@ -233,7 +244,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         loops.push(...wordStreamLoops(fn, 4));
     if (wide)
         loops.push(...wordStreamLoops(fn, 5));
-    for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true, true, byteStride) : [])]) {
+    const indexedCandidates = indexed || hasShuffle && shuffleStreams.indexed;
+    for (const stream of [...loops, ...(indexedCandidates ? wordIndexedStreams(fn, true, true, byteStride) : [])]) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
             continue;
         const forLoop = "pointer" in stream ? stream : undefined;
@@ -244,6 +256,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             ? shuffleMap(value, prefix, injected, vector, pointer, "aliases" in stream
                 ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer])), shuffleStreams) : undefined;
         if (!shuffle && "aliases" in stream && stream.aliases.size)
+            continue;
+        if (!shuffle && forLoop && !indexed)
             continue;
         const resolve = forLoop && named && !shuffle ? indexedWordLocals(forLoop) : identity;
         if (!resolve)
@@ -329,7 +343,10 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             if (shuffle?.schedule.endsWith("-serial") && !backwards)
                 return Array.from({ length: bytes / 8 }, (_, i) => {
                     const offset = i * 8;
-                    return `store<u64>(${dst}, ${shuffle.apply(`load<u64>(${inputs[0]}, ${offset})`, offset)}, ${offset});`;
+                    if (shuffle.kind === "Reverse")
+                        return `store<u64>(${dst}, ${shuffle.apply(`load<u64>(${inputs[0]}, ${offset})`, offset)}, ${offset});`;
+                    const word = `${name}Word${offset}`;
+                    return `const ${word} = load<u64>(${inputs[0]}, ${offset}); store<u64>(${dst}, ${shuffle.apply(word, offset)}, ${offset});`;
                 }).join("\n");
             if (multi && stageMulti) {
                 if (!backwards)
