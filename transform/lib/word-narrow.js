@@ -1,6 +1,8 @@
 import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, Node, ReturnStatement, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 import { narrowRightShift } from "./narrow-shift.js";
+import { narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
+import { wordBiasLiteral } from "./word-saturated-threshold.js";
 function pureAddress(expr) {
     return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
         (expr instanceof BinaryExpression && [81, 82, 84,
@@ -56,7 +58,7 @@ function intrinsic(range, ns, method, args, type) {
     return Node.createCallExpression(Node.createPropertyAccessExpression(Node.createIdentifierExpression(ns, range), Node.createIdentifierExpression(method, range), range), type ? [Node.createNamedType(Node.createSimpleTypeName(type, range), null, false, range)] : null, args, range);
 }
 export function foldWordNarrowing(fn, injected, operation, lane, shift, options) {
-    let average = false, gain = false, wrapped = false, saturation = false, weighted = false;
+    let average = false, gain = false, wrapped = false, saturation = false, weighted = false, masks = false;
     const references = new Map();
     walk(fn.body, expr => {
         if (expr instanceof IdentifierExpression)
@@ -99,6 +101,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
                 saturation ||= options.saturation === true;
                 wrapped ||= options.wrapping === true;
                 weighted ||= options.weighted === true;
+                masks ||= options.masks === true;
                 continue;
             }
             const { bytes, signed, rounding, inputs } = folded;
@@ -143,9 +146,9 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
             gain ||= gainFactor !== undefined;
         }
     });
-    return { average, gain, wrapping: wrapped, saturation, weighted };
+    return { average, gain, wrapping: wrapped, saturation, weighted, masks };
 }
-function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted }, injected) {
+function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks }, injected) {
     const reads = new Map();
     const used = new Set();
     function call(value, record = true) {
@@ -175,6 +178,15 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         return op && op.args.length === 2 && lane(op) === method ? op.args : undefined;
     };
     const privateAliases = () => [...reads].every(([name, uses]) => references.get(name) === uses.size + 1);
+    if (masks) {
+        if (!signed)
+            return;
+        const inputs = new Set();
+        const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs);
+        if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
+            return { replacement, used };
+        return;
+    }
     if (wrapping) {
         const inputs = new Set();
         const replacement = mergeWrappingHalves(root, width, call, operation, lane, shift, inputs, signed);
@@ -360,6 +372,84 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
     if (!privateAliases())
         return;
     return { bytes, signed: low.signed, rounding: low.rounding, inputs: [low.a, low.b], used, gain: undefined };
+}
+function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) {
+    const range = root.range, wide = bits * 2, span = 2 ** bits;
+    const comparator = (expr) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
+    const extension = (expr, part) => {
+        const call = resolve(expr);
+        const match = call && /^extend_(low|high)<([iu])(8|16)>$/.exec(lane(call) ?? "");
+        const input = call?.args[0];
+        return match && match[1] === part && Number(match[3]) === bits && input instanceof IdentifierExpression ?
+            { input, signed: match[2] === "i" } : undefined;
+    };
+    const pair = (a, b) => {
+        if (!a || !b || a.signed !== b.signed || a.input.text !== b.input.text)
+            return;
+        inputs.add(a.input.text);
+        return Node.createIdentifierExpression(a.input.text, range);
+    };
+    const threshold = (expr) => {
+        const call = resolve(expr);
+        const value = call && wordBiasLiteral(call, wide, lane);
+        return value === undefined ? undefined : value & (span * span - 1);
+    };
+    let budget = 24;
+    function merge(low, high) {
+        if (--budget < 0)
+            return;
+        const a = resolve(low), c = resolve(high);
+        if (!a || !c || a.args.length !== 2 || c.args.length !== 2)
+            return;
+        const ao = comparator(a), co = comparator(c);
+        if (!ao || !co) {
+            const op = operation(a);
+            if ((op !== "and" && op !== "or" && op !== "xor") || op !== operation(c))
+                return;
+            const left = merge(a.args[0], c.args[0]), right = left && merge(a.args[1], c.args[1]);
+            if (left && right)
+                return intrinsic(range, "v128", op, [left, right]);
+            return;
+        }
+        if (Number(ao[3]) !== wide || Number(co[3]) !== wide || ao[2] !== co[2])
+            return;
+        const leftA = extension(a.args[0], "low"), leftC = extension(c.args[0], "high");
+        const rightA = extension(a.args[1], "low"), rightC = extension(c.args[1], "high");
+        let relation = ao[1];
+        let signed;
+        let left, right;
+        if (leftA && leftC && rightA && rightC) {
+            if (relation !== co[1] || leftA.signed !== rightA.signed)
+                return;
+            left = pair(leftA, leftC);
+            right = pair(rightA, rightC);
+            signed = leftA.signed;
+        }
+        else {
+            const first = leftA ?? rightA, second = leftC ?? rightC;
+            if (!first || !second)
+                return;
+            relation = leftA ? relation : reverseLaneRelation[relation];
+            if (relation !== (leftC ? co[1] : reverseLaneRelation[co[1]]))
+                return;
+            const bound = threshold(a.args[leftA ? 1 : 0]);
+            if (bound === undefined || bound !== threshold(c.args[leftC ? 1 : 0]))
+                return;
+            const raw = narrowComparisonConstant(bits, first.signed, bound);
+            if (raw === undefined)
+                return;
+            const value = raw >= span / 2 ? raw - span : raw;
+            const literal = Node.createIntegerLiteralExpression(i64_new(Math.abs(value)), range);
+            right = intrinsic(range, "v128", "splat", [value < 0 ? Node.createUnaryPrefixExpression(82, literal, range) : literal], "i" + bits);
+            left = pair(first, second);
+            signed = first.signed;
+        }
+        if (!left || !right)
+            return;
+        const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && signed ? "i" : "u";
+        return intrinsic(range, "v128", relation, [left, right], kind + bits);
+    }
+    return merge(root.args[0], root.args[1]);
 }
 function mergeWrappingHalves(root, width, resolve, operation, lane, shift, inputs, signedResult) {
     const wide = width * 2;

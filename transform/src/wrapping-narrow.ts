@@ -2,9 +2,75 @@ import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { narrowRightShift } from "./narrow-shift.js";
+import { narrowComparisonConstant, reverseLaneRelation, type LaneRelation } from "./compare-width.js";
 
 type Width = 8 | 16;
 type Pair = (lo: number, hi: number) => number;
+
+const instructions = b as unknown as Record<string, number>;
+function comparisons(bits: 16 | 32) {
+  const vector = `VecI${bits}x${128 / bits}`;
+  const ops = new Map<number, { relation: LaneRelation; signed: boolean }>();
+  for (const [relation, prefix] of [["eq", "Eq"], ["ne", "Ne"]] as const)
+    ops.set(instructions[prefix + vector], { relation, signed: false });
+  for (const [relation, prefix] of [["lt", "Lt"], ["le", "Le"], ["gt", "Gt"], ["ge", "Ge"]] as const)
+    for (const signed of [true, false])
+      ops.set(instructions[prefix + (signed ? "S" : "U") + vector], { relation, signed });
+  return ops;
+}
+const wideComparisons = { 16: comparisons(16), 32: comparisons(32) };
+
+function mergeComparisonMasks(m: b.Module, bits: Width, low: number, high: number,
+  extensions: { low: number[]; high: number[] }, reuse: Pair, budget = { remaining: 48 }): number {
+  if (--budget.remaining < 0) return 0;
+  const a = b.getExpressionInfo(low) as b.BinaryInfo;
+  const c = b.getExpressionInfo(high) as b.BinaryInfo;
+  if (a.id !== b.BinaryId || c.id !== b.BinaryId) return 0;
+  const wide = bits === 8 ? 16 : 32;
+  const small = bits === 8 ? m.i8x16 : m.i16x8;
+  const ao = wideComparisons[wide].get(a.op), co = wideComparisons[wide].get(c.op);
+  if (!ao || !co) {
+    if (a.op !== c.op || (a.op !== b.AndVec128 && a.op !== b.OrVec128 && a.op !== b.XorVec128)) return 0;
+    const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, budget);
+    const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, budget);
+    if (!right) return 0;
+    return a.op === b.AndVec128 ? m.v128.and(left, right) :
+      a.op === b.OrVec128 ? m.v128.or(left, right) : m.v128.xor(left, right);
+  }
+  const extension = (value: number, ops: number[]) => {
+    const n = b.getExpressionInfo(value) as b.UnaryInfo;
+    const kind = n.id === b.UnaryId ? ops.indexOf(n.op) : -1;
+    return kind < 0 ? undefined : { input: n.value, signed: kind === 0 };
+  };
+  const leftA = extension(a.left, extensions.low), leftC = extension(c.left, extensions.high);
+  const rightA = extension(a.right, extensions.low), rightC = extension(c.right, extensions.high);
+  const pair = (x: typeof leftA, y: typeof leftC) => x && y && x.signed === y.signed ? reuse(x.input, y.input) : 0;
+  let relation = ao.relation;
+  let signedExtension: boolean;
+  let left: number, right: number;
+  if (leftA && leftC && rightA && rightC) {
+    if (a.op !== c.op || leftA.signed !== rightA.signed) return 0;
+    left = pair(leftA, leftC);
+    right = left && pair(rightA, rightC);
+    signedExtension = leftA.signed;
+  } else {
+    // A literal may be written on either side. Its evaluation has no effects.
+    const first = leftA ?? rightA, second = leftC ?? rightC;
+    if (!first || !second || ao.signed !== co.signed) return 0;
+    relation = leftA ? ao.relation : reverseLaneRelation[ao.relation];
+    if (relation !== (leftC ? co.relation : reverseLaneRelation[co.relation])) return 0;
+    const bound = integerSplat(m, leftA ? a.right : a.left, wide);
+    if (bound === undefined || bound !== integerSplat(m, leftC ? c.right : c.left, wide)) return 0;
+    signedExtension = first.signed;
+    const threshold = narrowComparisonConstant(bits, signedExtension, bound);
+    if (threshold === undefined) return 0;
+    left = pair(first, second);
+    right = small.splat(m.i32.const(threshold));
+  }
+  if (!left || !right) return 0;
+  if (relation === "eq" || relation === "ne") return small[relation](left, right);
+  return small[`${relation}_${ao.signed && signedExtension ? "s" : "u"}`](left, right);
+}
 
 /** A bounded unsigned narrowing can pack bytes without saturating. */
 export function packBoundedNarrow(m: b.Module, expr: number, swizzle: boolean): number {
@@ -67,6 +133,36 @@ function pureAddress(expr: number, remaining = 12): boolean {
   );
 }
 
+function reuseHalf(first: number, second: number, seen: Set<number>, maskLocal?: number): number {
+  const lo = b.getExpressionInfo(first) as b.LocalSetInfo;
+  const hi = b.getExpressionInfo(second) as b.LocalGetInfo;
+  if (hi.id !== b.LocalGetId || lo.index !== hi.index || hi.index === maskLocal) return 0;
+  if (lo.id === b.LocalSetId && lo.isTee && !seen.has(lo.index)) {
+    // A load with a pure address leaves all previously observed locals alone.
+    const load = b.getExpressionInfo(lo.value) as b.LoadInfo;
+    if (load.id !== b.LoadId || load.type !== b.v128 || load.isAtomic || !pureAddress(load.ptr)) return 0;
+  } else if (lo.id !== b.LocalGetId) return 0;
+  seen.add(hi.index);
+  return first;
+}
+
+export function fuseNarrowMasks(m: b.Module, expr: number): number {
+  const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
+    narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
+  if (!bits) return expr;
+  const extensions = bits === 8 ? {
+    low: [b.ExtendLowSVecI8x16ToVecI16x8, b.ExtendLowUVecI8x16ToVecI16x8],
+    high: [b.ExtendHighSVecI8x16ToVecI16x8, b.ExtendHighUVecI8x16ToVecI16x8],
+  } : {
+    low: [b.ExtendLowSVecI16x8ToVecI32x4, b.ExtendLowUVecI16x8ToVecI32x4],
+    high: [b.ExtendHighSVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4],
+  };
+  const seen = new Set<number>();
+  return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions,
+    (a, c) => reuseHalf(a, c, seen)) || expr;
+}
+
 /** An unsigned narrowing after an explicit lane mask is truncation. Move
  * wrapping operations below that truncation and pair the two widened halves. */
 export function fuseWrappingNarrow(m: b.Module, expr: number, func?: number): number {
@@ -120,29 +216,7 @@ export function fuseWrappingNarrow(m: b.Module, expr: number, func?: number): nu
     }
     return reads;
   }
-  const reuse = (first: number, second: number) => {
-    const lo = b.getExpressionInfo(first) as b.LocalSetInfo;
-    const hi = b.getExpressionInfo(second) as b.LocalGetInfo;
-    if (
-      hi.id !== b.LocalGetId ||
-      lo.index !== hi.index ||
-      hi.index === maskTee?.index
-    )
-      return 0;
-    if (lo.id === b.LocalSetId && lo.isTee && !seen.has(lo.index)) {
-      // A load with a pure address leaves all previously observed locals alone.
-      const load = b.getExpressionInfo(lo.value) as b.LoadInfo;
-      if (
-        load.id !== b.LoadId ||
-        load.type !== b.v128 ||
-        load.isAtomic ||
-        !pureAddress(load.ptr)
-      )
-        return 0;
-    } else if (lo.id !== b.LocalGetId) return 0;
-    seen.add(hi.index);
-    return first;
-  };
+  const reuse = (first: number, second: number) => reuseHalf(first, second, seen, maskTee?.index);
   function rightShiftPair(a: b.SIMDShiftInfo, c: b.SIMDShiftInfo) {
     if ((a.op !== logicalShift && a.op !== arithmeticShift) || a.op !== c.op) return;
     const n = count(a.shift);

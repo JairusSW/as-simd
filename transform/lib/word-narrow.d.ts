@@ -13,6 +13,7 @@ type NarrowOptions = {
     wrapping?: boolean;
     saturation?: boolean;
     weighted?: boolean;
+    masks?: boolean;
 };
 export declare function foldWordNarrowing(fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method, options: NarrowOptions): {
     average: boolean;
@@ -20,5 +21,6 @@ export declare function foldWordNarrowing(fn: FunctionDeclaration, injected: rea
     wrapping: boolean;
     saturation: boolean;
     weighted: boolean;
+    masks: boolean;
 };
 export {};

@@ -1120,8 +1120,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const widenedSaturation = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_SATURATION"] ??
         (tunedByteRouting ? "1" : "0")) === "1" && source.text.includes("narrow");
     const widenedQuarter = wordQuarter && source.text.includes("narrow");
+    const widenedMasks = speedBuild && !observableScratch && process.env["AS_SIMD_NARROW_MASKS"] !== "0" &&
+        source.text.includes("narrow") && /\bextend_(?:low|high)/.test(source.text);
     let foldedWrapping = false;
-    if (widenedGain || wrappingShift || widenedSaturation || widenedQuarter) {
+    if (widenedGain || wrappingShift || widenedSaturation || widenedQuarter || widenedMasks) {
         const folded = new Set();
         for (const fn of functions) {
             const shift = (call) => wordShift(call, injected);
@@ -1131,8 +1133,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
             const quarter = widenedQuarter &&
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
+            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true }).masks;
             foldedWrapping ||= wrapping;
-            if ((gain || wrapping || saturation || quarter) && source.statements.includes(fn))
+            if ((gain || wrapping || saturation || quarter || masks) && source.statements.includes(fn))
                 folded.add(fn.name.text);
         }
         if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {

@@ -1,7 +1,55 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseWrappingNarrow, packBoundedNarrow } from "../lib/wrapping-narrow.js";
+import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "../lib/wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "../lib/shifted-narrow.js";
+
+// Unsigned order also survives sign extension. A literal in the gap
+// between its two ranges cannot be used as a narrow signed-lane limit.
+for (const [op, sign, cutoff, narrow, expected] of [
+  ["gt_s", "u", 200, "s", "gt_u"],
+  ["lt_s", "s", -30, "s", "lt_s"],
+  ["gt_u", "s", -6, "s", "gt_u"],
+  ["gt_u", "s", 255, "s", undefined],
+  ["gt_s", "u", 256, "s", undefined],
+  ["eq", "s", 128, "s", undefined],
+  ["eq", "s", -128, "s", "eq"],
+  ["eq", "u", 128, "u", undefined],
+]) {
+  const half = part => `(i16x8.${op} (i16x8.extend_${part}_i8x16_${sign} (local.get 0)) (i16x8.splat (i32.const ${cutoff})))`;
+  const wasm = b.parseText(`(module (func $mask (param v128) (result v128) (i8x16.narrow_i16x8_${narrow} ${half("low")} ${half("high")})))`);
+  const { body } = b.getFunctionInfo(wasm.getFunction("mask"));
+  const result = fuseNarrowMasks(wasm, body);
+  if (expected) assert.match(b.emitText(result), new RegExp(`i8x16\\.${expected}\\b`));
+  else assert.equal(result, body);
+  wasm.dispose();
+}
+
+const twoBounds = b.parseText(`(module (func $mask (param v128) (result v128)
+  (i8x16.narrow_i16x8_s
+    (v128.and
+      (i16x8.gt_u (i16x8.extend_low_i8x16_u (local.get 0)) (i16x8.splat (i32.const 50)))
+      (i16x8.lt_u (i16x8.extend_low_i8x16_u (local.get 0)) (i16x8.splat (i32.const 140))))
+    (v128.and
+      (i16x8.gt_u (i16x8.extend_high_i8x16_u (local.get 0)) (i16x8.splat (i32.const 50)))
+      (i16x8.lt_u (i16x8.extend_high_i8x16_u (local.get 0)) (i16x8.splat (i32.const 140)))))))`);
+const packedMask = fuseNarrowMasks(twoBounds, b.getFunctionInfo(twoBounds.getFunction("mask")).body);
+assert.match(b.emitText(packedMask), /i8x16\.gt_u/);
+assert.match(b.emitText(packedMask), /i8x16\.lt_u/);
+assert.doesNotMatch(b.emitText(packedMask), /narrow|extend/);
+twoBounds.dispose();
+
+const overwrittenMask = b.parseText(`(module (memory 1)
+  (func $mask (param i32 v128) (result v128)
+    (i8x16.narrow_i16x8_s
+      (i16x8.gt_s
+        (i16x8.extend_low_i8x16_s (local.get 1))
+        (i16x8.extend_low_i8x16_s (local.tee 1 (v128.load (local.get 0)))))
+      (i16x8.gt_s
+        (i16x8.extend_high_i8x16_s (local.get 1))
+        (i16x8.extend_high_i8x16_s (local.get 1))))))`);
+const overwrittenBody = b.getFunctionInfo(overwrittenMask.getFunction("mask")).body;
+assert.equal(fuseNarrowMasks(overwrittenMask, overwrittenBody), overwrittenBody);
+overwrittenMask.dispose();
 
 // Exercise both narrowing widths, both shift kinds, and both saturation modes.
 const shifted = new b.Module();

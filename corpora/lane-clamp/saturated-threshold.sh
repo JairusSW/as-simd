@@ -10,7 +10,7 @@ profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
   saturated-threshold|difference-gates) ;;
-  clip-gates) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
+  clip-gates|narrow-masks) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   conditional-gates) profiles="plain swar-control swar"; pairs="swar-control:swar plain-swar" ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
@@ -54,11 +54,13 @@ case "${1:?build or measure}" in
         esac
         threshold_rule=1
         extrema_rule=1
+        narrow_masks_rule=1
         bias_rule=0
         map_width=0
         case "$suite" in
           saturated-threshold|difference-gates) threshold_rule=$rule ;;
           clip-gates) extrema_rule=$rule; threshold_rule=$rule ;;
+          narrow-masks) narrow_masks_rule=$rule ;;
           saturated-bias) bias_rule=$rule ;;
           saturated-bias-map)
             bias_rule=1
@@ -75,6 +77,7 @@ case "${1:?build or measure}" in
         fi
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
           AS_SIMD_EXTREMA_THRESHOLD="$extrema_rule" \
+          AS_SIMD_NARROW_MASKS="$narrow_masks_rule" \
           AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
           node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
             "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -97,17 +100,21 @@ case "${1:?build or measure}" in
         fi
         cmp "$dir/native.wasm" "$dir/hand.wasm"
         cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
-      elif [ "$suite" = clip-gates ]; then
-        if rg -q 'x(8|16|32)\.((min|max)_[su]|(add|sub)_sat)' "$dir/native.wat"; then
-          echo "Unexpected clamps in $dir/native.wat" >&2
+      elif [ "$suite" = clip-gates ] || [ "$suite" = narrow-masks ]; then
+        removed='x(8|16|32)\.((min|max)_[su]|(add|sub)_sat)'
+        if [ "$suite" = narrow-masks ]; then removed='x(8|16|32)\.(narrow|extend_)'; fi
+        if rg -q "$removed" "$dir/native.wat"; then
+          echo "Unexpected unfused lanes in $dir/native.wat" >&2
           exit 1
         fi
         if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
-          echo "Expected clip-gate lowering to change both builds for $engine" >&2
+          echo "Expected $suite lowering to change both builds for $engine" >&2
           exit 1
         fi
-        cmp "$dir/native.wasm" "$dir/hand.wasm"
-        cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
+        if [ "$suite" = clip-gates ]; then
+          cmp "$dir/native.wasm" "$dir/hand.wasm"
+          cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
+        fi
       elif [ "$suite" = saturated-bias ]; then
         test "$(rg -c 'loop .*as-simd-fused-map$' "$dir/native.wat")" -eq 2
         if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
