@@ -2,28 +2,36 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { VectorMapFusion } from "../../transform/lib/map-fusion.js";
+import { groupVectorStores } from "../../transform/lib/grouped-stores.js";
 
-const [plain, automatic, text] = process.argv.slice(2);
+const [plain, automatic, text, schedule, width = "4"] = process.argv.slice(2);
 const compare = async (modules, names) => {
   const instances = await Promise.all(modules.map(async bytes =>
     (await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } })).instance.exports));
   for (const name of names) {
-    for (const [dst, a, mask, blocks] of [
+    const cases = [
       [2003, 3, 1001, 0], [2003, 3, 1001, 7], [2003, 3, 1001, 8], [2003, 3, 1001, 33],
       [3, 3, 1001, 17], [1002, 3, 1001, 17], [8, 3, 1001, 17],
       [65521, 3, 1001, 17], [2003, 65491, 1001, 17], [2003, 3, 65527, 17],
-    ]) {
+    ];
+    if (schedule === "locals") cases.push(
+      [20003, 3, 10241, 255], [20003, 3, 10241, 256], [20003, 3, 10241, 257],
+      [3, 3, 10241, 260], [3, 5, 10241, 260], [5, 3, 10241, 260], [10241, 3, 10241, 260],
+      [20003, 0xfffffff0, 10241, 260], [62521, 3, 10241, 260], [20003, 3, 62521, 260],
+    );
+    for (const [dst, a, mask, blocks] of cases) {
       const outcome = instances.map(api => {
         const memory = new Uint8Array(api.memory.buffer);
         for (let i = 0; i < memory.length; i++) memory[i] = (i * 37 + (i >> 5)) & 255;
         let trapped = false;
+        let result;
         try {
-          api[name](dst, a, mask, blocks);
+          result = api[name](dst, a, mask, blocks);
         } catch (error) {
           assert.ok(error instanceof WebAssembly.RuntimeError);
           trapped = true;
         }
-        return [trapped, memory.slice()];
+        return [trapped, result, memory.slice()];
       });
       assert.deepEqual(outcome[1], outcome[0], `${name}/${dst}/${a}/${mask}/${blocks}`);
     }
@@ -35,9 +43,43 @@ const kernels = ["maskedLuma", "maskedPcm"];
 const wat = readFileSync(text, "utf8");
 for (const kernel of kernels) {
   const body = new RegExp(`^ \\(func \\$\\S*/${kernel} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
-  assert.match(body, /\bloop \$[^\s]+-as-simd-fused-map/, kernel);
+  assert.match(body, schedule === "locals" ? /\bloop \$[^\s]+-as-simd-grouped-locals/ : /\bloop \$[^\s]+-as-simd-fused-map/, kernel);
 }
 await compare(binaries, kernels);
+if (schedule === "locals") {
+  // Leave the carry live across iterations and return its final lane.
+  // Grouped loads may move early, but the updates must remain ordered.
+  const m = new b.Module();
+  m.setFeatures(b.Features.SIMD128);
+  m.setMemory(1, 1, "memory");
+  const get = index => m.local.get(index, b.i32);
+  const c = value => m.i32.const(value);
+  const carry = () => m.local.get(5, b.v128);
+  const advance = index => m.local.set(index, m.i32.add(get(index), c(16)));
+  const iteration = [
+    m.local.set(5, m.v128.xor(carry(), m.v128.load(0, 1, get(1)))),
+    m.v128.store(0, 1, get(0), m.v128.xor(carry(), m.v128.load(0, 1, get(2)))),
+    advance(0), advance(1), advance(2),
+  ];
+  const original = m.loop("ordered", m.if(get(3), m.block(null, [
+    ...iteration, m.local.set(3, m.i32.sub(get(3), c(1))), m.br("ordered"),
+  ])));
+  const functionBody = loops => m.block(null, [...loops, m.i32x4.extract_lane(carry(), 0)], b.i32);
+  const fn = m.addFunction("carry", b.createType([b.i32, b.i32, b.i32, b.i32]), b.i32,
+    [b.i32, b.v128], functionBody([original]));
+  m.addFunctionExport("carry", "carry");
+  const before = m.emitBinary();
+  const descending = width.endsWith("r");
+  const fast = groupVectorStores(m, fn, iteration, 3, 4, "grouped", Number.parseInt(width, 10),
+    descending ? "locals-desc" : "locals", expr => m.copyExpression(expr));
+  assert.ok(fast);
+  b._BinaryenFunctionSetBody(fn, functionBody([fast, original]));
+  assert.ok(m.validate());
+  await compare([before, m.emitBinary()], ["carry"]);
+  m.dispose();
+  console.log("Grouped masked maps preserved aliases, traps and bytes around the group cutoff.");
+  process.exit(0);
+}
 
 // Keep both reads of the previous stage explicit in the IR. Binaryen can
 // otherwise merge them before the transform sees the AssemblyScript code.

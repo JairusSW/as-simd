@@ -95,6 +95,37 @@ At 64 KiB, the fused rates were 2.13–2.19× plain SIMD on V8,
 JavaScriptCore version also reached 1.14–1.23× the handwritten loop
 at that size. The handwritten implementation uses one-vector iterations.
 
+### Scheduling reused SIMD inputs
+
+The fused luma and PCM maps read each input vector once and reference
+it in both the arithmetic and the mask. Set `AS_SIMD_GROUPED_LOCALS=2`
+or `4` to group that many iterations of the native loop. Append `r`
+to issue each stream's loads in descending address order. The transform
+checks all participating memory spans and forward overlap before moving
+loads ahead. Vector local updates and stores keep their original
+iteration order, including updates that carry a value to the next
+iteration or out of the loop.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh arm64-$engine masked-locals
+  done
+'
+atock -t bench -d 'as-simd: grouped masked maps' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=masked-locals sh corpora/map-fusion/measure.sh \
+    arm64 build/twitter.min.json build/map-masked-locals/results "$WAGO_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json build/map-masked-locals/results
+```
+
+Set `AS_SIMD_MAP_LOCAL_WIDTH=2` when building to test two iterations,
+or `4r` to test four with descending loads.
+The matched control and candidate both start from the same single-pass
+AssemblyScript loop. The plain build measures the original two-pass
+source and the handwritten build measures the guarded one-pass source.
+[AssemblyScript source](masked.ts).
+
 ## Fusing in-place stages with SIMD disabled
 
 The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. Exact in-place inputs stay on the fused path when all reads of their original contents occur by the first write. Partial overlaps, aliases that expose a write to a subsequent external read, and potentially trapping spans use the original loops.

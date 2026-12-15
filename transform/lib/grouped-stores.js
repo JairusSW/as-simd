@@ -39,6 +39,10 @@ function isEdgeRounding(op) {
     return op === b.CeilVecF32x4 || op === b.FloorVecF32x4 || op === b.CeilVecF64x2 || op === b.FloorVecF64x2;
 }
 const integerSplats = new Set([b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4, b.SplatVecI64x2]);
+function vectorSet(expr) {
+    const set = b.getExpressionInfo(expr);
+    return set.id === b.LocalSetId && b.getExpressionType(set.value) === b.v128 ? set : undefined;
+}
 class EndIndexedAddresses extends ExpressionRewriter {
     cursors;
     position;
@@ -85,7 +89,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return 0;
-    const store = b.getExpressionInfo(body[0]);
+    const stageLocals = kind === "locals" || kind === "locals-desc";
+    let storeIndex = 0;
+    if (stageLocals) {
+        while (storeIndex < body.length && vectorSet(body[storeIndex]))
+            ++storeIndex;
+        if (storeIndex === body.length || storeIndex > 6)
+            return 0;
+    }
+    const store = b.getExpressionInfo(body[storeIndex]);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
         store.isAtomic ||
@@ -118,7 +130,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     else if ((kind === "bitwise-loads-desc" || selection === "bitwise-pair") && bitwiseLoads(store.value) !== 2)
         return 0;
     const strides = new Map();
-    for (const expr of body.slice(1)) {
+    for (const expr of body.slice(storeIndex + 1)) {
         const set = b.getExpressionInfo(expr);
         if (set.id !== b.LocalSetId ||
             set.isTee ||
@@ -178,6 +190,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let edgeInputs = 0;
     let f64Edges = 0;
     let f32Root = false;
+    let writesVectorLocal = storeIndex !== 0;
     const stage = kind === "float-stages" ? isSquareRoot : kind === "float-edges" ? isEdgeRounding : undefined;
     function independent(expr) {
         const n = b.getExpressionInfo(expr);
@@ -199,6 +212,27 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             case b.ConstId:
             case b.LocalGetId:
                 return true;
+            case b.LocalSetId: {
+                if (!stageLocals)
+                    return false;
+                const set = vectorSet(expr);
+                if (!set?.isTee)
+                    return false;
+                writesVectorLocal = true;
+                return independent(set.value);
+            }
+            case b.BlockId: {
+                if (!stageLocals)
+                    return false;
+                const { children, name } = n;
+                return !name && !!children.length && children.slice(0, -1).every(child => {
+                    const set = vectorSet(child);
+                    if (!set || set.isTee)
+                        return false;
+                    writesVectorLocal = true;
+                    return independent(set.value);
+                }) && independent(children[children.length - 1]);
+            }
             case b.UnaryId: {
                 const unary = n;
                 if (isSquareRoot(unary.op)) {
@@ -211,6 +245,16 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                         f64Edges++;
                 }
                 const floatSplat = unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2;
+                if (stageLocals && (floatSplat || integerSplats.has(unary.op))) {
+                    const input = b.getExpressionInfo(unary.value);
+                    if (input.id === b.ConstId)
+                        return true;
+                    if (input.id === b.LocalGetId) {
+                        const { index } = input;
+                        if (index !== count && index !== savedCount && !strides.has(index))
+                            return true;
+                    }
+                }
                 if (((stage || kind === "loads" || singleInput) && floatSplat || singleInput && integerSplats.has(unary.op)) &&
                     b.getExpressionId(unary.value) === b.ConstId)
                     return true;
@@ -244,19 +288,25 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
     const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
-    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
+    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "locals-desc" ||
         kind === "tiles-desc" || endTiles || endPipeline || kind === "pipeline-desc" ||
         kind === "pairs-desc" || kind === "end-pairs-desc";
-    const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
+    const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
     const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
     const ordered = kind === "ordered";
+    const locals = body.slice(0, storeIndex);
+    if (locals.some(expr => !independent(vectorSet(expr).value)))
+        return 0;
     if (interleaveInputs !== undefined)
         for (const input of interleaveInputs)
             reads.set(input, 0);
     else if (!independent(fixed?.input ?? store.value))
         return 0;
     if (singleInput ? loadCount !== 1 || operations !== 1 :
-        !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
+        !reads.size || ((groupLoads || endIndexed) && (loadCount < (stageLocals ? 1 : 2) || loadCount > 3 ||
+            reads.size !== loadCount)))
+        return 0;
+    if (stageLocals && (!writesVectorLocal || operations > 10))
         return 0;
     if (separate && reads.has(dst))
         return 0;
@@ -298,7 +348,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (!singleInput && (factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
-    const staticOffsets = ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
+    const staticOffsets = stageLocals || ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
         process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
     const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
@@ -378,6 +428,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         b.getExpressionId(b.getExpressionInfo(store.value).left) === b.BinaryId;
     const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
     const serialWords = process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === "serial";
+    const original = locals.length ? m.v128.store(store.offset, store.align, m.copyExpression(store.ptr), m.block(null, [...locals.map(expr => m.copyExpression(expr)), m.copyExpression(store.value)], b.v128)) : body[storeIndex];
     for (let i = 0; i < width; ++i) {
         if (interleave && i % interleave.period === 0) {
             const wordIteration = copyAt(interleave.body, strides, i);
@@ -402,7 +453,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             bodySchedule.push(new StreamOffsets(m, i * 16).copy(body[0]));
             continue;
         }
-        let operation = staticOffsets ? new StreamOffsets(m, i * 16).copy(body[0]) : copyAt(body[0], strides, i);
+        let operation = staticOffsets ? new StreamOffsets(m, i * 16).copy(original) : copyAt(original, strides, i);
         if (addresses)
             operation = addresses.rewriteStore(operation);
         const copy = b.getExpressionInfo(operation);
@@ -498,7 +549,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     if (groupLoads && descending && !tiled && !paired) {
         iterationLoads.reverse();
-        stores.reverse();
+        if (!stageLocals)
+            stores.reverse();
     }
     const prefix = [];
     const firstResult = [];

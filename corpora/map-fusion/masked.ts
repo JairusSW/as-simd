@@ -10,7 +10,7 @@
 }
 
 export function maskedLuma(dst: usize, a: usize, b: usize, blocks: u32): void {
-  if (isDefined(HANDWRITTEN) && HANDWRITTEN && fits(dst, a, b, blocks)) {
+  if (isDefined(HANDWRITTEN) && (HANDWRITTEN == 2 || HANDWRITTEN && fits(dst, a, b, blocks))) {
     while (blocks--) {
       const front = v128.load(a);
       const back = v128.load(b);
@@ -36,7 +36,7 @@ export function maskedLuma(dst: usize, a: usize, b: usize, blocks: u32): void {
 }
 
 export function maskedPcm(dst: usize, a: usize, b: usize, blocks: u32): void {
-  if (isDefined(HANDWRITTEN) && HANDWRITTEN && fits(dst, a, b, blocks)) {
+  if (isDefined(HANDWRITTEN) && (HANDWRITTEN == 2 || HANDWRITTEN && fits(dst, a, b, blocks))) {
     while (blocks--) {
       const front = v128.load(a);
       const back = v128.load(b);

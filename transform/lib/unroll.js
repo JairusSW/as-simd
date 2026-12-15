@@ -747,6 +747,12 @@ export class VectorLoopUnroller {
                 return this.module.block(null, [...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
         }
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+        const localGroup = /^([24])(r?)$/.exec(process.env["AS_SIMD_GROUPED_LOCALS"] ?? "");
+        if (this.speedBuild && header && grouped && !tail && body.length && localGroup) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-locals", Number(localGroup[1]), localGroup[2] ? "locals-desc" : "locals", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+            if (fast)
+                return this.module.block(null, [fast, expr]);
+        }
         const widenPreset = target === "arm64" && groupOption === undefined &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
