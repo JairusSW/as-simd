@@ -201,7 +201,9 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         return load?.type === b.v128 && load.bytes === 16 && !load.isAtomic && !load.offset
             ? pointer(load.ptr) : undefined;
     };
-    const operation = binaryMaps ? equalInputOperations.get(pair.op) : undefined;
+    const tunedTerminal = binaryMaps === "terminal" &&
+        (pair.op === b.SubVecI16x8 || pair.op === b.AvgrUVecI8x16 || pair.op === b.AndNotVec128);
+    const operation = binaryMaps === true || tunedTerminal ? equalInputOperations.get(pair.op) : undefined;
     const dst = pointer(store.ptr), left = loadPointer(pair.left), right = loadPointer(pair.right);
     const ternary = bitwiseMaps && equalBitwiseInputs(pair, loadPointer);
     const binaryCase = operation !== undefined && left !== undefined && right !== undefined;

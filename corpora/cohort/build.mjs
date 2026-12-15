@@ -10,6 +10,7 @@ const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const equalInputs = process.env.AS_SIMD_BULK_EQUAL_INPUTS;
+const wagoEqualInputs = process.env.AS_SIMD_COHORT_WAGO_EQUAL_INPUTS;
 const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
 const shiftedUnary = process.env.AS_SIMD_UNARY_SHIFTED_STREAM;
 const shiftedBinary = process.env.AS_SIMD_BINARY_SHIFTED_STREAM;
@@ -26,9 +27,10 @@ for (const profile of profiles) {
   const automatic = profile !== "plain" && profile !== "hand";
   const polyfill = profile === "polyfill";
   const scalar = polyfill || profile.startsWith("swar-");
+  const profileEqualInputs = profile === "wago" ? wagoEqualInputs ?? equalInputs : equalInputs;
   const profileEnv = polyfill ? { ...env, AS_SIMD_OPTIMIZE: "0" } : automatic && !portable ? {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile.replace(/^swar-/, ""),
-    ...(equalInputs === undefined ? {} : { AS_SIMD_BULK_EQUAL_INPUTS: equalInputs }),
+    ...(profileEqualInputs === undefined ? {} : { AS_SIMD_BULK_EQUAL_INPUTS: profileEqualInputs }),
     ...(extremaBorrow === undefined ? {} : { AS_SIMD_WORD_EXTREMA_BORROW: extremaBorrow }),
     ...(shiftedUnary === undefined ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: shiftedUnary }),
     ...(shiftedBinary === undefined ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: shiftedBinary }),

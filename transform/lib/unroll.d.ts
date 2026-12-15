@@ -16,7 +16,8 @@ export declare class VectorLoopUnroller {
     private readonly reversePatterns;
     private readonly equalInputs;
     private readonly equalBitwiseInputs;
-    private readonly equalInputSchedule;
+    private readonly equalInputSchedule?;
+    private readonly tunedTerminalAlias;
     private readonly equalInputHelpers;
     private readonly outlineTail;
     private readonly recordCount?;
@@ -27,6 +28,7 @@ export declare class VectorLoopUnroller {
     rewrite(expr: number, func: number): number;
     private isolateAliasFallback;
     private singleLoopBody;
+    private endsWithLoop;
     private outlineOrderedTail;
     private peelBinaryLoop;
     private rewriteLoop;

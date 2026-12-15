@@ -192,8 +192,9 @@ later reads. The fill remains valid with that overlap because its
 result is constant. Final cursor and count values match the original
 loop. The test suite also checks partial writes before a trap.
 
-ARM64 V8 and JavaScriptCore enable this shortcut at `-O3` when bulk
-memory is available. Wago remains opt-in. At 64 KiB its disjoint PCM
+ARM64 V8 and JavaScriptCore enable the general shortcut at `-O3` when
+bulk memory is available. The original Wago profile left it opt-in.
+At 64 KiB that profile's disjoint PCM
 comparison varied by order, with ratios of 0.90× and 1.00× against the
 prior transform. Disjoint JavaScript comparisons stayed within 2% at
 64 KiB and 1 MiB.
@@ -249,8 +250,8 @@ four profiles. The JavaScript engines paired directly with plain SIMD.
 With separate inputs, the three-kernel geometric means against the
 matched transform control were 1.00–1.02× on the two JavaScript engines
 across both tested sizes. Wago's separate-input PCM residual measured
-0.77× at 64 KiB and 0.76× at 1 MiB, so the binary shortcut stays
-opt-in on Wago. ARM64 V8 and JavaScriptCore default builds matched
+0.77× at 64 KiB and 0.76× at 1 MiB, so that Wago profile kept the
+binary shortcut opt-in. ARM64 V8 and JavaScriptCore default builds matched
 the enabled binaries byte for byte. The M4 ran on AC power with
 background media analysis and indexing activity.
 [Raw samples](equal-indexed-results/arm64.tar.gz),
@@ -310,7 +311,8 @@ Both modes use the same alias and overlap rules.
 Use `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-native-layout` with the
 equal-input build and measurement commands. Set
 `AS_SIMD_NATIVE_ALIAS_CANDIDATE=layout` before building to measure the
-inlined variant, or leave the candidate at `outline`. The build checks
+inlined branch, or set it to `outline` to retain the helper calls. The
+candidate defaults to `terminal`. The build checks
 all variants against plain SIMD for overlaps and memory traps.
 
 The inlined layout reached **69,267 MiB/s for PCM residual**, **53,126
@@ -371,6 +373,13 @@ PCM residual reached **26,314 MiB/s**, or **1.02×** the previous Wago
 profile. The earlier inlined branch had reached **0.70×** in that
 case. The isolated variant reached **26,727 MiB/s** in the new
 comparison. [Full cohort samples and module hashes](equal-native-layout-results/terminal-cohort-arm64.tar.gz).
+
+ARM64 Wago speed builds now select the terminal variant for wrapping
+16-bit subtraction, rounded unsigned byte averages, and bitwise
+`andnot` in terminal loops. The corpus verifies that the default and
+the measured terminal profile emit the same Wasm for the 24 programs.
+The indexed fixture makes the same comparison. Set
+`AS_SIMD_BULK_EQUAL_INPUTS=0` for the earlier profile.
 
 ## Equal inputs in three-stream bitwise maps
 

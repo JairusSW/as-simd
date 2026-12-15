@@ -24,6 +24,7 @@ const run = (command, args, settings = {}) => execFileSync(command, args, {
 });
 run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
   AS_SIMD_COHORT_DIR: out,
+  ...(aliasLayout || aliasDense ? { AS_SIMD_COHORT_WAGO_EQUAL_INPUTS: "0" } : {}),
   ...(useDefaults || parityStream || binaryPeelSelected || ["shifted-selected", "shifted-binary", "shifted-binary-selected", "shifted-binary-late",
     "shifted-binary-peeled"].includes(suite)
     ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
@@ -117,13 +118,29 @@ if (aliasLayout || aliasDense) {
   const affected = ["pcmResidual", "lumaBlend", "bitmapDifference"];
   verify(`${out}/wago.wasm`, candidates, new Set(affected));
   if (aliasDense) {
+    const selected = variant("wago", undefined, "alias-default-wago", {
+      AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+      AS_SIMD_BINARY_PEEL: undefined, AS_SIMD_TERNARY_PARITY_STREAM: undefined,
+    });
+    assert.deepEqual(readFileSync(selected), readFileSync(candidates[0]));
     const functions = wat(candidates[1]);
-    for (const name of affected) {
-      const exported = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
-      assert.ok(exported, name);
-      assert.match(exported, /\breturn\b/);
-      assert.match(exported, /call \$[^\n]+\.as-simd-dense/);
-      assert.doesNotMatch(exported, /\bv128\.(?:load|store)\b/);
+    const before = bodies(readFileSync(`${out}/wago.wasm`));
+    const vectorOperations = /\b(?:v128|i8x16|i16x8|i32x4|i64x2)\.[a-z0-9_]+/g;
+    const named = b.parseText(readFileSync(candidates[1].replace(/\.wasm$/, ".wat"), "utf8"));
+    try {
+      for (const name of affected) {
+        const exported = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
+        const dense = named.getFunction(`corpora/applications/buffers/${name}.as-simd-dense`);
+        assert.ok(exported, name);
+        assert.ok(dense, name);
+        assert.match(exported, /\breturn\b/);
+        assert.match(exported, /call \$[^\n]+\.as-simd-dense/);
+        assert.doesNotMatch(exported, /\bv128\.(?:load|store)\b/);
+        const body = b.emitText(b.getFunctionInfo(dense).body);
+        assert.deepEqual(body.match(vectorOperations), before.get(name).match(vectorOperations), name);
+      }
+    } finally {
+      named.dispose();
     }
   }
 } else if (resultPipeline) {

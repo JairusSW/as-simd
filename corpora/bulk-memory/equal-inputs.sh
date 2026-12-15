@@ -46,7 +46,7 @@ case "$action" in
           early) set -- --transform ./transform; enabled=1; aliasSchedule=early ;;
         esac
         if [ "$suite/$profile" = equal-indexed-native-layout/auto ]; then
-          aliasSchedule=${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-outline}
+          aliasSchedule=${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-terminal}
         fi
         if [ "$suite/$profile" = equal-indexed-cursors/auto ]; then indexed=1; fi
         if [ "$suite" = equal-indexed-selected ]; then
@@ -105,7 +105,7 @@ case "$action" in
         node corpora/stream-order/traps.mjs --large-groups --equal-inputs \
           "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       elif [ "$suite" = equal-indexed-native-layout ]; then
-        if [ "${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-outline}" = outline ]; then
+        if [ "${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-terminal}" = outline ]; then
           rg -q 'call \$as-simd\.equal-input-fill' "$dir/auto.wat"
           rg -q 'call \$as-simd\.equal-input-copy' "$dir/auto.wat"
         fi
@@ -124,13 +124,23 @@ case "$action" in
     test "$arch" = arm64
     for engine in $engines; do
       dir="$root/$arch/$engine"
-      env -u "$flag" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      set -- env -u "$flag"
+      profile=auto
+      case "$suite/$engine" in
+        equal-input-maps/wago|equal-indexed-maps/wago)
+          set -- "$@" AS_SIMD_BULK_EQUAL_INPUTS=0
+          profile=control ;;
+        equal-indexed-selected/wago)
+          set -- "$@" AS_SIMD_BULK_EQUAL_INPUTS=0 ;;
+        equal-indexed-native-layout/wago)
+          if [ "${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-terminal}" != terminal ]; then
+            set -- "$@" AS_SIMD_BULK_EQUAL_INPUTS=0
+            profile=control
+          fi ;;
+      esac
+      "$@" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory \
         --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
-      case "$suite/$engine" in
-        equal-input-maps/wago|equal-indexed-maps/wago|equal-indexed-native-layout/wago) profile=control ;;
-        *) profile=auto ;;
-      esac
       cmp "$dir/default.wasm" "$dir/$profile.wasm"
     done
     ;;

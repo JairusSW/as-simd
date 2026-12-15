@@ -506,7 +506,8 @@ export class VectorLoopUnroller {
   private readonly reversePatterns: boolean;
   private readonly equalInputs: boolean;
   private readonly equalBitwiseInputs: boolean;
-  private readonly equalInputSchedule = process.env["AS_SIMD_NATIVE_ALIAS_SCHEDULE"];
+  private readonly equalInputSchedule?: string;
+  private readonly tunedTerminalAlias: boolean;
   private readonly equalInputHelpers = new Map<"copy" | "fill", string>();
   private readonly outlineTail: boolean;
   private readonly recordCount?: RecordCountSchedule;
@@ -528,8 +529,13 @@ export class VectorLoopUnroller {
     const tunedReverse = speedBuild && arm64 &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunedEqual = tunedReverse && (engine === "v8" || engine === "jsc");
+    const equalSetting = process.env["AS_SIMD_BULK_EQUAL_INPUTS"];
+    const aliasSchedule = process.env["AS_SIMD_NATIVE_ALIAS_SCHEDULE"];
+    this.tunedTerminalAlias = tunedReverse && engine === "wago" && equalSetting === undefined &&
+      aliasSchedule === undefined && process.env["AS_SIMD_BULK_MEMORY"] !== "0";
+    this.equalInputSchedule = aliasSchedule ?? (this.tunedTerminalAlias ? "terminal" : undefined);
     this.equalInputs = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-      (process.env["AS_SIMD_BULK_EQUAL_INPUTS"] ?? (tunedEqual ? "1" : "0")) === "1";
+      (equalSetting ?? (tunedEqual ? "1" : "0")) === "1";
     this.equalBitwiseInputs = speedBuild && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
       (process.env["AS_SIMD_BULK_EQUAL_BITWISE"] ?? (tunedReverse ? "1" : "0")) === "1";
     this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
@@ -545,10 +551,13 @@ export class VectorLoopUnroller {
     const returnAfterAlias = this.equalInputSchedule === "terminal" || isolateAliasFallback;
     const original = this.outlineTail || returnAfterAlias ? b.getFunctionInfo(func) : undefined;
     const terminalLoop = original?.results === b.none &&
-      (original.body === expr || this.singleLoopBody(original.body, expr));
+      (isolateAliasFallback
+        ? original.body === expr || this.singleLoopBody(original.body, expr)
+        : this.endsWithLoop(original.body, expr));
     const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout" || returnAfterAlias;
-    const alias = this.equalInputs || this.equalBitwiseInputs
-      ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs,
+    const binaryAlias = this.tunedTerminalAlias && terminalLoop ? "terminal" : this.equalInputs;
+    const alias = binaryAlias || this.equalBitwiseInputs
+      ? bulkEqualInputLoop(this.module, expr, binaryAlias, this.equalBitwiseInputs,
         useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
       : undefined;
     const fallback = this.rewriteLoop(expr, func);
@@ -601,6 +610,13 @@ export class VectorLoopUnroller {
   private singleLoopBody(body: number, loop: number): boolean {
     const block = node<b.BlockInfo>(body, b.BlockId);
     return !!block && !block.name && block.children.length === 1 && block.children[0] === loop;
+  }
+
+  private endsWithLoop(body: number, loop: number): boolean {
+    if (body === loop) return true;
+    const block = node<b.BlockInfo>(body, b.BlockId);
+    const tail = block?.children.at(-1);
+    return block?.type === b.none && tail !== undefined && this.endsWithLoop(tail, loop);
   }
 
   /** Keep the original ordered loop callable only on the terminal path. */
