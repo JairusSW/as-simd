@@ -16,6 +16,7 @@ import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./group
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { batchDeltaCount } from "./delta-count.js";
 import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
@@ -723,6 +724,14 @@ export class VectorLoopUnroller {
             const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot", guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
             if (dot)
                 return this.module.block(null, [dot, expr]);
+        }
+        if (this.speedBuild && header && grouped && !tail && process.env["AS_SIMD_NATIVE_FLOAT_SCALE"]) {
+            const scaleWidth = Number(process.env["AS_SIMD_NATIVE_FLOAT_SCALE"]);
+            if ([1, 2, 4, 8].includes(scaleWidth)) {
+                const scale = scheduleNativeFloatScale(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-float-scale", scaleWidth);
+                if (scale)
+                    return this.module.block(null, [scale, expr]);
+            }
         }
         if (range?.op === b.GeUInt32)
             return expr;
