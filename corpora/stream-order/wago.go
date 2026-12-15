@@ -291,6 +291,9 @@ func main() {
 		case "sampled-equality-auto-mixed":
 			profiles = []string{"plain", "native-auto", "swar-auto", "mixed4", "words8", "mixed8"}
 			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
+		case "sampled-equality-adaptive":
+			profiles = []string{"plain", "native-auto", "swar-auto", "mixed8", "shuffle4", "narrow8", "field-adaptive"}
+			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}

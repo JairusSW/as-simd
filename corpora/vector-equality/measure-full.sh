@@ -24,6 +24,11 @@ if [ "$profile_set" = sampled-auto-mixed ]; then
   candidate=mixed8
   suite=sampled-equality-auto-mixed
 fi
+if [ "$profile_set" = sampled-adaptive ]; then
+  controls="plain native-auto swar-auto mixed8 shuffle4 narrow8"
+  candidate=field-adaptive
+  suite=sampled-equality-adaptive
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runner=node
@@ -41,11 +46,20 @@ for order in forward reverse; do
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
         > "$out/$engine-native-plain-$order.jsonl"
     fi
-    if [ "$suite" = sampled-equality-auto-mixed ]; then
-      set -- "$modules/native-auto.wasm" "$modules/words8.wasm"
+    if [ "$suite" = sampled-equality-auto-mixed ] || [ "$suite" = sampled-equality-adaptive ]; then
+      alternative=words8
+      capture=words
+      if [ "$suite" = sampled-equality-adaptive ]; then alternative=shuffle4; capture=shuffle4; fi
+      set -- "$modules/native-auto.wasm" "$modules/$alternative.wasm"
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
-        > "$out/$engine-native-words-$order.jsonl"
+        > "$out/$engine-native-$capture-$order.jsonl"
+    fi
+    if [ "$suite" = sampled-equality-adaptive ]; then
+      set -- "$modules/narrow8.wasm" "$modules/mixed8.wasm"
+      if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+      "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
+        > "$out/$engine-mixed-narrow8-$order.jsonl"
     fi
   done
   node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \

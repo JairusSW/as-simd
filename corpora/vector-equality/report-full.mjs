@@ -9,18 +9,26 @@ const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
 const mixed = profileSet === "sampled-mixed";
 const autoMixed = profileSet === "sampled-auto-mixed";
-const sampled = mixed || autoMixed || profileSet === "sampled" || profileSet === "sampled-helpers";
+const adaptive = profileSet === "sampled-adaptive";
+const sampled = mixed || autoMixed || adaptive || profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = autoMixed ? ["plain", "native-auto", "swar-auto", "mixed4", "words8"] :
+const controls = adaptive ? ["plain", "native-auto", "swar-auto", "mixed8", "shuffle4", "narrow8"] :
+  autoMixed ? ["plain", "native-auto", "swar-auto", "mixed4", "words8"] :
   mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
   sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
-const selected = autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
+const selected = adaptive ? "field-adaptive" : autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
 const profiles = [...controls, selected];
 const comparisons = controls.map(baseline => ({ baseline, candidate: selected, capture: baseline }));
-if (sampled && !mixed && !autoMixed)
+if (sampled && !mixed && !autoMixed && !adaptive)
   comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
-if (autoMixed) comparisons.push({ baseline: "native-auto", candidate: "words8", capture: "native-words" });
+if (autoMixed || adaptive) {
+  const candidate = adaptive ? "shuffle4" : "words8";
+  // Keep the filename used by the recorded words8 comparison replayable.
+  const capture = adaptive ? "native-shuffle4" : "native-words";
+  comparisons.push({ baseline: "native-auto", candidate, capture });
+}
+if (adaptive) comparisons.push({ baseline: "narrow8", candidate: "mixed8", capture: "mixed-narrow8" });
 const orders = ["forward", "reverse"];
 const hash = data => createHash("sha256").update(data).digest("hex");
 const read = name => readFileSync(join(directory, `${name}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);

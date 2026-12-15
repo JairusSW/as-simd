@@ -213,7 +213,7 @@ eight-record GP-only loop by 7–25% at 1 MiB across the three engines.
 [Wasm and timing receipts](sampled-auto-mixed-arm64.tar.gz).
 Replay uses the original archive's inputs and the `sampled-auto-mixed` profile.
 
-The `--sampled-adaptive` build compares two further opt-in schedules:
+The `--sampled-adaptive` build compares three further opt-in schedules:
 
 - `AS_SIMD_NATIVE_RECORD_COUNT=field-adaptive` selects the mixed loop
   from 64 KiB on Wago and from 64 through 128 KiB on V8 and
@@ -222,6 +222,33 @@ The `--sampled-adaptive` build compares two further opt-in schedules:
 - `AS_SIMD_NATIVE_RECORD_COUNT=shuffle4` gathers selected bytes from
   record differences into contiguous comparison lanes. Four alpha bytes
   fit in an i32 lane; eight selected bytes fit in an i64 lane.
+- `AS_SIMD_NATIVE_RECORD_COUNT=narrow8` keeps all eight records in
+  SIMD and applies the four-record lane-packing reduction twice per
+  group. Its direct pair against `mixed8` controls for the group size.
 
 The build checks both cutoffs, either input at the end of memory, and
 aliased inputs against plain SIMD.
+
+```sh
+root=build/corpora/vector-equality
+atock -t build -d 'as-simd: adaptive field counts' -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/vector-equality/build.sh --sampled-auto-mixed arm64 "$engine"
+    sh corpora/vector-equality/build.sh --sampled-adaptive arm64 "$engine"
+  done
+  sh corpora/json-as/digit-runs/build-wago.sh "$1/sampled-adaptive-wago" corpora/stream-order/wago.go
+  for size in 4096 32768 65536 131072 262144 1048576; do
+    node corpora/vector-equality/full-input.mjs build/twitter.min.json "$1/sample-inputs/$size.bin" "$size"
+  done
+' sh "$root"
+atock -t bench -d 'as-simd: adaptive field counts' -e 6m -- env AS_SIMD_BUN="$(command -v bun)" sh -eu -c '
+  export AS_SIMD_EQUALITY_WAGO="$1/sampled-adaptive-wago/wago"
+  for size in 4096 32768 65536 131072 262144 1048576; do
+    fixture="$1/sample-inputs/$size.bin"
+    out="$1/sampled-adaptive-arm64-results/$size"
+    sh corpora/vector-equality/measure-full.sh arm64 "$fixture" "$out" "$size" sampled-adaptive
+    node corpora/vector-equality/report-full.mjs arm64 "$fixture" "$out" sampled-adaptive > "$out/summary.jsonl"
+  done
+' sh "$root"
+```

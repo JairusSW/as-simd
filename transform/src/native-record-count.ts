@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { wholeVectorEquality } from "./vector-equality.js";
 
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "words8" | "mixed8";
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4";
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -32,7 +32,7 @@ export function recordCountUpdate(m: b.Module, expr: number) {
 /** Accumulate whole-record equality in SIMD lanes and reduce after the bulk loop. */
 export function batchNativeRecordCount(
   m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string,
-  schedule: RecordCountSchedule,
+  schedule: RecordCountSchedule, range?: { minimum: number; maximum?: number },
 ): number {
   if (body.length < 2 || body.length > 3) return 0;
   const count = recordCountUpdate(m, body[0]);
@@ -46,7 +46,7 @@ export function batchNativeRecordCount(
     pair = sampled === undefined ? undefined :
       as<b.BinaryInfo>(sampled === pair.right ? pair.left : pair.right, b.BinaryId);
   }
-  if (pair?.op !== b.XorVec128) return 0;
+  if (pair?.op !== b.XorVec128 || (range && sampled === undefined)) return 0;
 
   const cursors: number[] = [];
   for (const expr of body.slice(1)) {
@@ -97,11 +97,18 @@ export function batchNativeRecordCount(
   const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
   const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
   if ((mixed || wordsOnly) && (!wordA || !wordB)) return 0;
-  const maskBytes = sampled === undefined ? undefined : as<b.ConstInfo>(sampled, b.ConstId)?.value;
+  const maskValue = sampled === undefined ? undefined : as<b.ConstInfo>(sampled, b.ConstId)?.value;
+  const maskBytes = Array.isArray(maskValue) || maskValue instanceof Uint8Array ? maskValue : undefined;
+  const positions: number[] = [];
+  const shuffle = schedule === "shuffle4";
+  if (shuffle) {
+    if (maskBytes?.length !== 16 || maskBytes.some(byte => byte !== 0 && byte !== 255)) return 0;
+    for (const [byte, value] of maskBytes.entries()) if (value) positions.push(byte);
+    if (!positions.length || positions.length > 8) return 0;
+  }
   let wordMask = -1n;
   if ((mixed || wordsOnly) && sampled !== undefined) {
-    if (!Array.isArray(maskBytes) && !(maskBytes instanceof Uint8Array)) return 0;
-    if (maskBytes.length !== 16) return 0;
+    if (maskBytes?.length !== 16) return 0;
     let bits = 0n;
     for (let byte = 0; byte < 8; ++byte) {
       if (maskBytes[byte] !== maskBytes[byte + 8]) return 0;
@@ -111,7 +118,7 @@ export function batchNativeRecordCount(
   }
   const addVar = (type: number) => (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
     ._BinaryenFunctionAddVar(func, type);
-  const narrow = schedule === "narrow4" || mixed;
+  const narrow = schedule === "narrow4" || schedule === "narrow8" || mixed || (shuffle && positions.length <= 4);
   const stages: number[] = [];
   const masks: number[] = [];
   const wordTests: number[] = [];
@@ -133,6 +140,10 @@ export function batchNativeRecordCount(
     }
     const a = operand(pair.left, 16 * i), c = operand(pair.right, 16 * i);
     if (!a || !c) return 0;
+    if (shuffle) {
+      masks.push(m.v128.xor(a, c));
+      continue;
+    }
     const eq = narrow ? m.i32x4.eq : m.i64x2.eq;
     const mask = sampled === undefined ? eq(a, c) :
       eq(m.v128.and(m.v128.xor(a, c), m.copyExpression(sampled)), m.v128.const(Array(16).fill(0)));
@@ -143,7 +154,9 @@ export function batchNativeRecordCount(
     } else masks.push(mask);
   }
   if (!maxOffsets.size) return 0;
-  const tests = wordsOnly ? [] : packRecordMasks(m, masks, narrow, equal);
+  const tests = wordsOnly ? [] : shuffle ? compareSampledRecords(m, masks, positions, equal) :
+    schedule === "narrow8" ? [...packRecordMasks(m, masks.slice(0, 4), true, equal),
+      ...packRecordMasks(m, masks.slice(4), true, equal)] : packRecordMasks(m, masks, narrow, equal);
   const total = wordsOnly ? 0 : addVar(b.v128);
   const vec = () => m.local.get(total, b.v128);
   const lane = narrow ? m.i32x4 : m.i64x2;
@@ -167,7 +180,10 @@ export function batchNativeRecordCount(
       m.i32.add(m.i32x4.extract_lane(vec(), 0), m.i32x4.extract_lane(vec(), 1)),
       m.i32.add(m.i32x4.extract_lane(vec(), 2), m.i32x4.extract_lane(vec(), 3)))
     : m.i32.wrap(m.i64.add(m.i64x2.extract_lane(vec(), 0), m.i64x2.extract_lane(vec(), 1)));
-  return m.if(m.if(enough(), fits.reduce((a, c) => m.i32.and(a, c)), m.i32.const(0)), m.block(null, [
+  const enter = range?.maximum !== undefined
+    ? m.i32.le_u(m.i32.sub(get(counter), m.i32.const(range.minimum)), m.i32.const(range.maximum - range.minimum))
+    : range ? m.i32.ge_u(get(counter), m.i32.const(range.minimum)) : enough();
+  return m.if(m.if(enter, fits.reduce((a, c) => m.i32.and(a, c)), m.i32.const(0)), m.block(null, [
     ...(wordsOnly ? [] : [m.local.set(total, m.v128.const(new Uint8Array(16)))]),
     m.loop(label, m.block(null, [
       ...stages,
@@ -180,6 +196,23 @@ export function batchNativeRecordCount(
   ]));
 }
 
+/** Pack complete sampled bytes before comparing each record with zero. */
+function compareSampledRecords(m: b.Module, differences: number[], positions: number[], equal: boolean): number[] {
+  const narrow = positions.length <= 4;
+  const selected = Array.from({ length: narrow ? 4 : 8 }, (_, i) => positions[i % positions.length]);
+  const pair = [...selected, ...selected.map(byte => byte + 16)];
+  // Two 4-byte records occupy a half-vector. The upper half is discarded.
+  const mask = narrow ? [...pair, ...pair] : pair;
+  const lo = m.i8x16.shuffle(differences[0], differences[1], mask);
+  const hi = m.i8x16.shuffle(differences[2], differences[3], mask);
+  const zero = () => m.v128.const(new Uint8Array(16));
+  if (!narrow) {
+    const cmp = equal ? m.i64x2.eq : m.i64x2.ne;
+    return [cmp(lo, zero()), cmp(hi, zero())];
+  }
+  const merged = m.i8x16.shuffle(lo, hi, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
+  return [equal ? m.i32x4.eq(merged, zero()) : m.i32x4.ne(merged, zero())];
+}
 
 /** Pack equality masks so each lane describes one complete record. */
 export function packRecordMasks(m: b.Module, masks: number[], narrow: boolean, equal: boolean): number[] {

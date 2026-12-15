@@ -5,21 +5,36 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
-  --sampled-auto-mixed)
+  --sampled-auto-mixed|--sampled-adaptive)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
+  suite=${1#--}
   controls="$out/sampled-mixed-$target-$engine"
-  out="$out/sampled-auto-mixed-$target-$engine"
+  if [ "$suite" = sampled-adaptive ]; then controls="$out/sampled-auto-mixed-$target-$engine"; fi
+  out="$out/$suite-$target-$engine"
   mkdir -p "$out"
-  cp "$controls/plain.wasm" "$controls/native-auto.wasm" "$controls/swar-auto.wasm" "$controls/mixed4.wasm" "$out/"
-  for schedule in words8 mixed8; do
+  cp "$controls/plain.wasm" "$controls/native-auto.wasm" "$controls/swar-auto.wasm" "$out/"
+  if [ "$suite" = sampled-adaptive ]; then
+    cp "$controls/mixed8.wasm" "$out/"
+    schedules="field-adaptive shuffle4 narrow8"
+    reference=mixed8
+  else
+    cp "$controls/mixed4.wasm" "$out/"
+    schedules="words8 mixed8"
+    reference=mixed4
+  fi
+  for schedule in $schedules; do
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$schedule" \
       node_modules/.bin/asc corpora/vector-equality/sampled.ts --config none --enable simd -O3 \
         --use HAND=0 --exportRuntime --transform ./transform -o "$out/$schedule.wasm" -t "$out/$schedule.wat"
-    test "$(rg -c '^ *loop .*as-simd-native-record-count' "$out/$schedule.wat")" -eq 4
+    loops=4
+    if [ "$schedule" = field-adaptive ]; then loops=8; fi
+    test "$(rg -c '^ *loop .*as-simd-native-record-count' "$out/$schedule.wat")" -eq "$loops"
   done
-  node corpora/check.mjs "$out/plain.wasm" "$out/native-auto.wasm" "$out/swar-auto.wasm" \
-    "$out/mixed4.wasm" "$out/words8.wasm" "$out/mixed8.wasm"
+  set -- "$out/plain.wasm" "$out/native-auto.wasm" "$out/swar-auto.wasm" "$out/$reference.wasm"
+  for schedule in $schedules; do set -- "$@" "$out/$schedule.wasm"; done
+  node corpora/check.mjs "$@"
+  if [ "$suite" = sampled-adaptive ]; then node corpora/vector-equality/check-sampled-ranges.mjs "$out"; fi
   exit
   ;;
   --sampled-mixed)

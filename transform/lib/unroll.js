@@ -465,6 +465,7 @@ export class VectorLoopUnroller {
     equalInputHelpers = new Map();
     outlineTail;
     recordCount;
+    mixedRecordRange;
     deltaCount;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
@@ -475,8 +476,13 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const arm64 = simdTarget() === "arm64";
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
+        if (recordCount === "field-adaptive") {
+            this.recordCount = "narrow4";
+            this.mixedRecordRange = { minimum: 4096, maximum: engine === "wago" ? undefined : 8192 };
+        }
         if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4" ||
-            recordCount === "words8" || recordCount === "mixed8")
+            recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
+            recordCount === "shuffle4")
             this.recordCount = recordCount;
         const armDeltaCount = engine === "v8" ? "extract" : "staged";
         const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
@@ -721,9 +727,11 @@ export class VectorLoopUnroller {
                 return this.module.block(null, [fast, expr]);
         }
         if (this.speedBuild && header && grouped && !tail && this.recordCount) {
-            const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-record-count", this.recordCount);
-            if (fast)
-                return this.module.block(null, [fast, expr]);
+            const label = loop.name + "-as-simd-native-record-count";
+            const mixed = this.mixedRecordRange && batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label + "-mixed", "mixed8", this.mixedRecordRange);
+            const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, this.recordCount);
+            if (mixed || fast)
+                return this.module.block(null, [...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
         }
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
         const widenPreset = target === "arm64" && groupOption === undefined &&
