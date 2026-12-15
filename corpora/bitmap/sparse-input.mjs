@@ -7,7 +7,7 @@ const density = Number(densityArg);
 assert.ok(Number.isSafeInteger(length) && length > 0 && length % 64 === 0);
 assert.ok(Number.isInteger(density) && density >= 0 && density <= 100);
 assert.ok(!layout || [
-  "neutral-probes", "dense-tail", "audio", "parity", "parity-dense-tail", "parity-probes", "bitmap", "bitmap-probes",
+  "neutral-probes", "dense-tail", "audio", "audio-runs", "audio-dense-tail", "parity", "parity-dense-tail", "parity-probes", "bitmap", "bitmap-probes",
   "bitmap-intersection", "bitmap-intersection-probes",
 ].includes(layout));
 const payload = readFileSync(payloadPath);
@@ -16,7 +16,7 @@ assert.ok(payload.length);
 // Use the same source offsets as the application and Wago runners.
 const bytes = Buffer.alloc(length * 2 + 16);
 let state = 0x9e3779b9;
-const audio = layout === "audio";
+const audio = layout?.startsWith("audio");
 const parity = layout?.startsWith("parity");
 const bitmap = layout?.startsWith("bitmap");
 const intersection = layout?.startsWith("bitmap-intersection");
@@ -24,7 +24,8 @@ const denseTail = layout === "dense-tail" || layout === "parity-dense-tail";
 if (audio) assert.equal(payload.length % 2, 0);
 for (let offset = 0; offset < length; offset += 64) {
   state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-  const active = state % 100 < density || (denseTail && offset >= length * 3 / 4);
+  const active = layout === "audio-runs" && offset < length / 4 ? false :
+    state % 100 < density || ((denseTail || layout === "audio-dense-tail") && offset >= length * 3 / 4);
   if (!active && !audio && !parity && !bitmap) continue;
   for (let j = 0; j < 64; ++j) {
     const value = payload[(offset + j) % payload.length];

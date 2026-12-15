@@ -18,6 +18,7 @@ case "$suite" in
   bitwise-adaptive) variants="plain adaptive";;
   bitwise-resume) variants="plain adaptive resume";;
   neutral-audio) variants="plain resume";;
+  neutral-copy) variants="plain vector mixed plain-vector plain-mixed";;
   parity-update) variants="plain hand adaptive resume auto plain-auto hand-auto";;
   parity-alias|neutral-bitmap|neutral-intersection|fixed-point-maps) variants=auto;;
   stable-average) variants="equal rounded";;
@@ -42,6 +43,7 @@ for order in forward reverse; do
         case "$variant" in
           plain-auto|hand-auto|polyfill-auto) base=${variant%-*}; candidate=auto ;;
           auto-arithmetic) base=auto; candidate=arithmetic ;;
+          plain-vector|plain-mixed) base=plain; candidate=${variant#plain-} ;;
           *) base=control; candidate=$variant ;;
         esac
         first="$dir/$base.wasm"

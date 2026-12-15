@@ -22,6 +22,7 @@ const schedules = new Map([
   ["bitwise-adaptive", ["adaptive"]],
   ["bitwise-resume", ["adaptive", "resume"]],
   ["neutral-audio", ["resume"]],
+  ["neutral-copy", ["vector", "mixed"]],
   ["neutral-bitmap", ["auto"]],
   ["neutral-intersection", ["auto"]],
   ["fixed-point-maps", ["auto"]],
@@ -34,6 +35,7 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 const moduleHash = (engine, variant) => hash(`${modules}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
 const audio = suite === "neutral-audio";
+const neutralCopy = suite === "neutral-copy";
 const parity = suite === "parity-update";
 const lookup = suite === "packed-nibble-lookup";
 const nativeLookup = suite === "native-nibble-lookup";
@@ -46,10 +48,11 @@ const singlePass = fixedPoint && process.env.AS_SIMD_FIXED_POINT_SINGLE_PASS ===
   stableAverage && process.env.AS_SIMD_STABLE_AVERAGE_SINGLE_PASS === "1";
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
 const variants = parityAlias || bitmap || intersection || fixedPoint || stableAverage ? schedules.get(suite) :
-  sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
+  sparse || neutralCopy ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
 const kernels = lookup || nativeLookup ? ["hexDigits", "utf8Widths", "nibblePopcounts", "paletteIndices",
   ...(nativeLookup ? ["byteDistance"] : [])] :
   fixedPoint ? ["pcmMagnitude", "lumaBrightness", "thresholdImage"] :
+  neutralCopy ? ["bitmapDifference", "pcmMix", "pcmResidual", "bitmapUnion"] :
   stableAverage ? ["lumaBlend", "blendStable16"] :
   intersection ? ["intersectBitmap"] :
   bitmap ? ["bitmapDifference", "setBitmapBits", "toggleBitmapBits"] :
@@ -75,6 +78,7 @@ for (const size of sizes.map(Number)) {
     if (parity || lookup || nativeLookup) comparisons.push(["plain-auto", "plain", "auto"], ["hand-auto", "hand", "auto"]);
     if (lookup) comparisons.push(["polyfill-auto", "polyfill", "auto"]);
     if (nativeLookup) comparisons.push(["auto-arithmetic", "auto", "arithmetic"]);
+    if (neutralCopy) comparisons.push(["plain-vector", "plain", "vector"], ["plain-mixed", "plain", "mixed"]);
     for (const [label, base, variant] of comparisons) {
       const digests = [base, variant].map(value => moduleHash(engine, value));
       const data = orders.map(order => rows(`${runtime}-${label}`, order));
@@ -86,7 +90,7 @@ for (const size of sizes.map(Number)) {
           assert.equal(row.callsPerRound, calls);
           assert.equal(row.inputSha256, inputHash);
           assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-          if (bitmap || intersection || fixedPoint || stableAverage)
+          if (bitmap || intersection || fixedPoint || stableAverage || neutralCopy)
             assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
           assert.equal(row.engine, name);
           assert.equal(row.arch, arch);
@@ -117,7 +121,7 @@ for (const size of sizes.map(Number)) {
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.inputSha256, inputHash);
         assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-        if (bitmap || intersection || fixedPoint || stableAverage) assert.equal(row.bufferPhase, bufferPhase);
+        if (bitmap || intersection || fixedPoint || stableAverage || neutralCopy) assert.equal(row.bufferPhase, bufferPhase);
         assert.equal(row.sha256, moduleHash("wago", variant));
         assert.equal(row.medianNS, median(row.samplesNS));
         return row.medianNS;

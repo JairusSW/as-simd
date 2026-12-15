@@ -15,6 +15,8 @@ const largeCursor = files[0] === "--large-cursor";
 if (largeCursor) files.shift();
 const sparseInputs = files[0] === "--sparse-inputs";
 if (sparseInputs) files.shift();
+const neutralCopy = files[0] === "--neutral-copy";
+if (neutralCopy) files.shift();
 const equalInputs = files[0] === "--equal-inputs";
 if (equalInputs) files.shift();
 const uniformOutput = files[0] === "--uniform-output";
@@ -153,6 +155,20 @@ for (const name of Object.keys(variants[0]).filter(
       [[windowSize - 65536, 70001, 150001], 4097, "uniform-zero"],
     );
   }
+  if (neutralCopy) {
+    const count = 4097;
+    const delta = 140005;
+    const data = ["copy-zero", "copy-short", "copy-islands", "copy-dense-tail"];
+    cases.push(
+      ...[4095, 4096, count, 4104].flatMap(blocks => data.map(kind => [[1, 70003, delta], blocks, kind])),
+      ...[70003, 69995, 70011, delta, delta - 1, delta + 1].map(dst => [[dst, 70003, delta], count, "copy-zero"]),
+      ...[0, 1, 2].flatMap(index => [-1, 0, 1].map(skew => {
+        const offsets = [1, 70003, delta];
+        offsets[index] = windowSize - count * 16 + skew;
+        return [offsets, count, "copy-islands"];
+      })),
+    );
+  }
   if (largeGroups) {
     cases.push(
       ...[1, 2, 4, 7, 8, 15].map(phase => [[phase, 70016 + phase, 140032 + phase], 257]),
@@ -274,6 +290,16 @@ for (const name of Object.keys(variants[0]).filter(
       } else if (sparse === "dense-tail") {
         for (const offset of offsets.slice(1))
           region.fill(0, offset, offset + (count >>> 2) * 48);
+      } else if (typeof sparse === "string" && sparse.startsWith("copy-")) {
+        const delta = offsets[2];
+        const blocks = sparse === "copy-short" ? 63 : sparse === "copy-dense-tail" ? count >>> 1 : count;
+        region.fill(0, delta, delta + 16 * blocks);
+        if (sparse === "copy-islands") {
+          // Exercise a mixed group's GP half, then a SIMD half and the tail.
+          for (const byte of [64 * 16 + 63, 128 * 16 + 127, 256 * 16 + 1, count * 16 - 1]) {
+            if (delta + byte < windowSize) region[delta + byte] = 0x80;
+          }
+        }
       } else if (typeof sparse === "string" && sparse.startsWith("uniform-")) {
         const src = offsets[1];
         if (sparse === "uniform-then-dense") {

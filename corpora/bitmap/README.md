@@ -618,6 +618,34 @@ For x64 also set `AS_SIMD_BITWISE_ENGINES=wago` in the build, capture,
 and report commands. Set `AS_SIMD_SPARSE_UPDATES=0` when compiling an
 application to disable this optimization.
 
+### Copying neutral runs to a separate destination
+
+`AS_SIMD_NEUTRAL_COPY=simd` checks the right-hand input of a disjoint
+integer map for runs of zeros. It recognizes maps where a zero
+right-hand operand preserves the left input, including saturating PCM
+mixing, PCM residuals, bitmap difference and bitmap union. At least
+1 KiB must be neutral at the start before the scan takes over.
+The pass copies each neutral run in bulk and computes active groups
+in the original order. After two consecutive active groups it
+hands back to the ordinary loop. Bounds and overlap checks protect
+the input spans and preserve the original behavior before traps.
+
+`AS_SIMD_NEUTRAL_COPY=mixed` uses four SIMD vectors and eight GP words
+to check each 128-byte group. The two scans use the same output code.
+The suite times silence, sparse 64-byte updates following a silent
+prefix, a dense suffix following silence, and fully dense updates.
+The correctness checks also compare live cursor results, shared input
+pointers, shifted overlap, and groups that end at a memory boundary.
+
+```sh
+export AS_SIMD_BITWISE_SUITE=neutral-copy
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/bitmap/build-sparse.sh arm64
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh build/neutral-copy/wago-build
+atock -t bench -d 'as-simd: separate-buffer neutral runs' -e 30m -- \
+  sh corpora/bitmap/measure-neutral-copy.sh build/neutral-copy/wago-build/wago
+```
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

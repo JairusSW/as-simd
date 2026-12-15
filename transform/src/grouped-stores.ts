@@ -882,6 +882,100 @@ export function uniformOutputPrefix(m: b.Module, func: number, body: number[], c
   ]));
 }
 
+const zeroCopyOperations = new Set([
+  b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
+  b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
+  b.AddSatSVecI8x16, b.AddSatUVecI8x16, b.AddSatSVecI16x8, b.AddSatUVecI16x8,
+  b.SubSatSVecI8x16, b.SubSatUVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI16x8,
+  b.OrVec128, b.XorVec128, b.AndNotVec128,
+]);
+
+/** Copy the unchanged spans of a sparse out-of-place map and hand dense input back. */
+export function copyNeutralRuns(m: b.Module, func: number, body: number[], count: number, saved: number,
+  label: string, mode: "simd" | "mixed"): number {
+  if (!m.hasMemory() || !(m.getFeatures() & b.Features.BulkMemory) ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+      m.getMemoryInfo().shared || body.length !== 4 || b.getExpressionId(body[0]) !== b.StoreId) return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  const dst = local(store.ptr);
+  if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic ||
+      b.getExpressionId(store.value) !== b.BinaryId) return 0;
+  const { op, left, right } = b.getExpressionInfo(store.value) as b.BinaryInfo;
+  if (!zeroCopyOperations.has(op)) return 0;
+  const source = (expr: number) => {
+    const load = b.getExpressionInfo(expr) as b.LoadInfo;
+    return load.id === b.LoadId && load.type === b.v128 && load.bytes === 16 && !load.offset && !load.isAtomic
+      ? local(load.ptr) : undefined;
+  };
+  const src = source(left), delta = source(right);
+  if (src === undefined || delta === undefined) return 0;
+  const cursors = [dst, src, delta];
+  const pending = new Set(cursors);
+  if (pending.size !== 3 || pending.has(count) || pending.has(saved)) return 0;
+  for (const expr of body.slice(1)) {
+    if (b.getExpressionId(expr) !== b.LocalSetId) return 0;
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    const add = binary(set.value, b.AddInt32);
+    if (set.isTee || !add || local(add.left) !== set.index || !constant(add.right, 16) ||
+        !pending.delete(set.index)) return 0;
+  }
+
+  const i = m.i32, l = m.i64;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const wide = (index: number) => l.extend_u(get(index));
+  const span = () => l.shl(wide(count), l.const(4));
+  const end = (index: number) => l.add(wide(index), span());
+  const limit = () => l.shl(l.extend_u(m.memory.size()), l.const(16));
+  const disjoint = (input: number) => i.or(l.le_u(end(dst), wide(input)), l.le_u(end(input), wide(dst)));
+  const valid = [...cursors.map(cursor => l.le_u(end(cursor), limit())), disjoint(src), disjoint(delta),
+    i.ne(get(src), get(delta))].reduce((a, value) => i.and(a, value));
+  const size = i.and(i.ge_u(get(count), i.const(4096)), i.lt_u(get(count), i.const(0x10000000)));
+  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
+  const streak = raw._BinaryenFunctionAddVar(func, b.i32);
+  const width = 8;
+  const bytes = (blocks: number) => i.shl(blocks, i.const(4));
+  const advance = (blocks: () => number) => [
+    ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
+    m.local.set(count, i.sub(get(count), blocks())),
+  ];
+  const address = () => i.add(get(delta), bytes(get(tested)));
+  const vectors = mode === "mixed" ? 4 : width;
+  const lanes = Array.from({ length: vectors }, (_, j) => m.v128.load(j * 16, 1, address()));
+  let changed = anyChanged(m, lanes, false);
+  if (mode === "mixed") {
+    const words = Array.from({ length: 2 * (width - vectors) }, (_, j) => l.load(vectors * 16 + j * 8, 1, address()));
+    changed = i.or(changed, l.ne(words.reduce((a, word) => l.or(a, word)), l.const(0)));
+  }
+  const scan = label + "-scan", active = label + "-active", exit = label + "-end";
+  const scanRun = m.block(active, [m.loop(scan, m.block(null, [
+    m.br(active, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
+    m.br(active, changed),
+    m.local.set(tested, i.add(get(tested), i.const(width))),
+    m.br(scan),
+  ]))]);
+  const update = Array.from({ length: width }, (_, j) => new StreamOffsets(m, j * 16).copy(body[0]));
+  return m.if(m.if(size, valid, i.const(0)), m.block(exit, [
+    m.br(exit, m.v128.any_true(m.v128.load(0, 1, get(delta)))),
+    m.local.set(streak, i.const(0)),
+    m.loop(label, m.block(null, [
+      m.local.set(tested, i.const(0)),
+      scanRun,
+      // Enter the sparse path only after finding a run of at least 1 KiB.
+      m.br(exit, i.and(i.lt_u(get(tested), i.const(64)), i.eqz(get(streak)))),
+      m.if(get(tested), m.block(null, [
+        m.memory.copy(get(dst), get(src), bytes(get(tested))),
+        ...advance(() => get(tested)),
+        m.local.set(streak, i.const(0)),
+      ])),
+      m.br(exit, i.lt_u(get(count), i.const(width))),
+      ...update,
+      ...advance(() => i.const(width)),
+      // Hand off after two active groups with no neutral group between them.
+      m.br(label, i.lt_u(m.local.tee(streak, i.add(get(streak), i.const(1)), b.i32), i.const(2))),
+    ])),
+  ]));
+}
+
 function anyChanged(m: b.Module, values: number[], allOnes: boolean, fixed?: FixedPointMap): number {
   if (allOnes) {
     // All ones leaves AND unchanged and marks a fully saturated byte group.

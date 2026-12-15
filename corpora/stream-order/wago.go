@@ -147,7 +147,7 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-end-tiles" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
-			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
+			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-copy" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
 			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && (os.Args[5] == "swar-byte-counts" || os.Args[5] == "byte-reduction" || os.Args[5] == "byte-batches" || os.Args[5] == "byte-batches-compact" || os.Args[5] == "byte-batches-cursor" || os.Args[5] == "byte-batches-banks")
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
@@ -1029,6 +1029,9 @@ func main() {
 		case "neutral-audio":
 			profiles = []string{"plain", "control", "resume"}
 			kernels = []string{"pcmMix", "pcmResidual"}
+		case "neutral-copy":
+			profiles = []string{"plain", "control", "vector", "mixed"}
+			kernels = []string{"bitmapDifference", "pcmMix", "pcmResidual", "bitmapUnion"}
 		case "neutral-bitmap":
 			profiles = []string{"control", "auto"}
 			kernels = []string{"bitmapDifference", "setBitmapBits", "toggleBitmapBits"}
