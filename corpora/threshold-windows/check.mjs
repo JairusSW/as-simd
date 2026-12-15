@@ -38,7 +38,8 @@ function reference([dst, src, blocks], [taps, signed, reduce, passes]) {
   return [bytes, false];
 }
 
-for (const profile of ["plain", "polyfill", "control", "auto"]) {
+const profiles = process.argv.length > 3 ? process.argv.slice(3) : ["plain", "polyfill", "control", "auto"];
+for (const profile of profiles) {
   const wasm = readFileSync(`${dir}/${profile}.wasm`);
   if (profile === "auto") {
     const module = b.readBinary(wasm);
@@ -53,7 +54,7 @@ for (const profile of ["plain", "polyfill", "control", "auto"]) {
   const { instance: { exports } } = await WebAssembly.instantiate(wasm, {
     env: { abort() { throw Error("unexpected AssemblyScript abort"); } },
   });
-  const owned = profile === "polyfill" || profile === "control";
+  const owned = profile === "polyfill" || (profile === "control" && profiles.includes("polyfill"));
   const base = owned ? exports.__pin(exports.__new(size, 1)) :
     (exports.memory.grow(1) + 1) * 65536 - size;
   for (const [kernel, form] of Object.entries(forms)) {

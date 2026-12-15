@@ -72,3 +72,45 @@ revision, `AS_SIMD_WORD_BINARY_MORPHOLOGY=2` selects the measured
 schedule when compiling without Wasm SIMD.
 [Ryzen Wago report](results/x64-wago-main-report.md) ·
 [Ryzen Wago samples](results/x64-wago-main-samples.tar.gz).
+
+### Native SIMD threshold windows
+
+The native transform can reuse a byte comparison across a window of
+three to five adjacent pixels or samples. The SIMD tree keeps the
+comparison vectors in registers, carries overlapping partial minima
+or maxima, and combines them with Boolean operations. It requires
+matching signedness between the comparison and the extrema. The
+experimental GP-mask schedule instead combines the lane flags in an
+integer register and expands them back to vector bytes before the store.
+
+At 1 MiB the SIMD tree measured as follows across the four fixtures:
+
+| Runtime | Tree MiB/s per input | vs. stock SIMD | vs. previous transform |
+| --- | ---: | ---: | ---: |
+| M4 V8 | 33,386–47,268 | 1.13–1.38× | 1.00–1.36× |
+| M4 JavaScriptCore | 33,386–45,578 | 1.17–1.97× | 1.00–1.23× |
+| Ryzen V8 | 27,278–34,796 | 1.43–1.78× | 1.08–1.58× |
+| Ryzen JavaScriptCore | 15,959–23,426 | 0.81–1.03× | 0.70–0.95× |
+
+The tree is the default for eligible extrema comparisons on Ryzen V8
+and for four- and five-tap comparisons on M4 V8 and JavaScriptCore.
+The existing M4 three-tap schedule stays in place. The Ryzen
+JavaScriptCore profile retains its previous schedule. The GP-mask
+variant measured 0.45–0.76× stock SIMD at this size. Its extra
+conversions between the register classes cost more than the scalar
+Boolean operations saved.
+
+```sh
+arch=arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/threshold-windows/native.sh build "$arch"
+atock -t bench -d 'as-simd: native threshold windows' -e 2m -- \
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/threshold-windows/native.sh measure "$arch"
+node corpora/threshold-windows/report-native.mjs "build/native-threshold-windows/$arch/results"
+```
+
+Use `AS_SIMD_NATIVE_BINARY_MORPHOLOGY=0` to disable the pass or
+`tree4` and `mask4` to select the measured alternatives explicitly.
+The build checks output bytes, aliases, tails, and writes before a trap
+against the independent scalar oracle.
+[M4 native report](results/arm64-native-report.md) · [Ryzen native report](results/x64-native-report.md).

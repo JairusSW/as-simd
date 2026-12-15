@@ -1,0 +1,21 @@
+{
+  "arch": "x64",
+  "atockTask": 952,
+  "inputSha256": "e9af5b4a5349df1e29fe247a85a4a39ecf008a5bb14a911abf98415b1e9700fd",
+  "modules": {
+    "v8": {
+      "plain": "2ad676b29e8a0913688c221e2625b4320de0561538cb9acdb2fe2eead40d4d8a",
+      "control": "90b01ba701c42fb48b16b90d8582de22f2d1a7809ec50586d4324087a394994f",
+      "tree": "a71891773ccc5536849089e60ef96afc180d27bfd8c995484b7d5372cbe7a713",
+      "mask": "796184c5e862199391255e05bae2d8b86515452dc8f471ae0e4267c3f65e3a40"
+    },
+    "jsc": {
+      "plain": "2ad676b29e8a0913688c221e2625b4320de0561538cb9acdb2fe2eead40d4d8a",
+      "control": "90b01ba701c42fb48b16b90d8582de22f2d1a7809ec50586d4324087a394994f",
+      "tree": "a71891773ccc5536849089e60ef96afc180d27bfd8c995484b7d5372cbe7a713",
+      "mask": "796184c5e862199391255e05bae2d8b86515452dc8f471ae0e4267c3f65e3a40"
+    }
+  },
+  "sampleSha256": "29c2099d8630c49d95fbf423b9105cc57031d545293e546ef96d20c74fabea0b",
+  "sampleFiles": 32
+}
