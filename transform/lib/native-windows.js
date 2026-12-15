@@ -167,11 +167,11 @@ export function nativeWindowSchedule(speedBuild) {
         rowLayouts, rowMinimum: minimumOverride ?? 64,
     };
 }
-function separableExtrema(m, slot, combine, column, destination, width, taps, laneBytes, seeded) {
+function separableExtrema(m, slot, combine, column, destination, width, taps, tapStride, seeded) {
     const sizes = [taps];
     while (sizes[0] > (seeded ? 2 : 1))
         sizes.unshift(Math.ceil(sizes[0] / 2));
-    const shifts = sizes.slice(1).map((size, i) => (size - sizes[i]) * laneBytes);
+    const shifts = sizes.slice(1).map((size, i) => (size - sizes[i]) * tapStride);
     const halo = shifts.length;
     const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, slot));
     const vector = (level, i) => m.local.get(slots[level][i], b.v128);
@@ -186,7 +186,7 @@ function separableExtrema(m, slot, combine, column, destination, width, taps, la
         if (level)
             return reduced(level - 1, i);
         const offset = i * 16;
-        return seeded ? combine(column(offset), column(offset + laneBytes)) : column(offset);
+        return seeded ? combine(column(offset), column(offset + tapStride)) : column(offset);
     };
     const seed = [];
     const steps = [];
@@ -315,11 +315,21 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         offsets.get(source).push(offset);
     }
     const sources = [...offsets.keys()];
-    const taps = rectangular ? offsets.get(sources[0]).length : rows ? 3 : inputs.length;
+    const firstRow = offsets.get(sources[0]);
+    for (const row of offsets.values())
+        row.sort((a, d) => a - d);
+    const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
+    const tapStride = firstRow[1] - firstRow[0];
+    const tapBytes = tapStride * (taps - 1);
+    const strided = tapStride !== laneBytes;
+    if (strided && (process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1" ||
+        !extremaWidth.has(operation) || mask || layout.includes("overlap") || layout === "zero" ||
+        tapStride <= 0 || tapStride % laneBytes || tapBytes > 16))
+        return 0;
     if ((rectangular && (taps < 4 || taps > 9)) ||
         (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
         [...offsets.values()].some(row => row.length !== taps ||
-            row.sort((a, d) => a - d).some((x, i) => x !== row[0] + i * laneBytes)))
+            row.some((x, i) => x !== row[0] + i * tapStride)))
         return 0;
     const src = sources[0];
     const cursors = new Set();
@@ -363,7 +373,6 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const limit = slot(b.i64);
     const end = (p, extra) => m.i64.add(m.i64.extend_u(at(p)), m.i64.add(m.local.get(span, b.i64), m.i64.const(extra)));
     const fits = (p, extra) => m.i64.le_u(end(p, extra), m.local.get(limit, b.i64));
-    const tapBytes = laneBytes * (taps - 1);
     const halo = (source) => offsetOf(source) + tapBytes;
     const nonInterfering = (source) => {
         const first = offsetOf(source);
@@ -443,7 +452,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         const output = (i, [a, x, y]) => m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0], a, x, y), reduce(extrema[1], a, x, y)));
         if (layout.includes("-load") || layout.includes("-preload")) {
             const preload = layout.includes("-preload");
-            const taps = [0, laneBytes, tapBytes];
+            const taps = [0, tapStride, tapBytes];
             const slots = Array.from({ length: preload ? width : 1 }, () => taps.map(() => slot(b.v128)));
             const inputs = (i, locals) => taps.map((offset, tap) => m.local.set(locals[tap], column(i * 16 + offset)));
             const steps = [];
@@ -461,7 +470,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         }
         const columns = Array.from({ length: width + 1 }, () => slot(b.v128));
         const shifted = [slot(b.v128), slot(b.v128)];
-        const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+        const masks = [tapStride, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
         const get = (index) => m.local.get(index, b.v128);
         const load = (i) => m.local.set(columns[i], column(i * 16));
         const steps = [];
@@ -479,7 +488,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         const max = Array.from({ length: width + 1 }, () => slot(b.v128));
         const min = Array.from({ length: width + 1 }, () => slot(b.v128));
         const v = (index) => m.local.get(index, b.v128);
-        const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+        const masks = [tapStride, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
         const reduce = (kind, a, d) => raw._BinaryenBinary(m.ptr, kind, a, d);
         const load = (i) => [
             ...sources.map((source, j) => m.local.set(sourceSlots[j], loadAt(source, i * 16))),
@@ -506,15 +515,15 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return finish(steps, load(0), width + 1);
     }
     if (tree) {
-        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, column, () => address(dst), width, taps, laneBytes, layout === "tree-load4");
+        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, column, () => address(dst), width, taps, tapStride, layout === "tree-load4");
         return finish(steps, seed, needed);
     }
-    const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+    const masks = [tapStride, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
     const vectors = Array.from({ length: provisionalBytes ? 1 : width + 1 }, () => slot(b.v128));
     const vector = (i) => m.local.get(vectors[i], b.v128);
     const inputAt = (offset) => {
         const first = column(offset);
-        return paired ? combine(first, column(offset + laneBytes)) : first;
+        return paired ? combine(first, column(offset + tapStride)) : first;
     };
     const load = (i) => m.local.set(vectors[i], inputAt(i * 16));
     const output = (offset, first, second) => {

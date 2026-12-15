@@ -4,6 +4,7 @@ export type WordWindow = {
     source: string;
     lane: string;
     laneBytes: number;
+    tapStride: number;
     max: boolean;
     start: number;
     taps: number;

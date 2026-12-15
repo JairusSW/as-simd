@@ -1246,3 +1246,37 @@ For the M4 size sweep and complete 24-program comparison, use `arch=arm64`
 and pass `adaptive` or `cohort` as the fifth argument to the same measurement
 script. The build checks the selected ARM64 JavaScriptCore default against
 the measured Wasm byte for byte.
+
+## Interleaved RGB, RGBA, and stereo windows
+
+[The corpus](strided.ts) computes horizontal extrema within each channel.
+Its tap distances are three bytes for RGB8, four for RGBA8 and stereo
+PCM16, and eight for stereo PCM32. The RGBA8 fixtures include both a
+three-tap minimum and a five-tap maximum. Each loop returns its updated
+cursors, so checks cover both output bytes and loop state.
+
+The transform infers tap stride separately from lane width. It checks the
+complete source halo and output span before moving reads across stores.
+A source overlap that can affect a later read uses the ordered loop.
+The native schedules compare a carried pair, a streamed pair, a streamed
+input vector, and a tree seeded by adjacent extrema. The SIMD-free
+schedule carries partial extrema in GP words with lane-width-specific
+comparisons and tap-stride-specific shifts. [The handwritten control](strided-hand.ts)
+uses four ordered stores per loop iteration.
+
+Build the native and SIMD-free variants and the pinned Linux Wago runner
+from the repository root. Use the [pinned input](../README.md#build-the-24-standalone-programs)
+as `build/twitter.min.json`. Stage the resulting `build/strided-windows/x64`
+directory, input file, and measurement scripts on the AMD64 host.
+
+```sh
+atock -t build -d 'as-simd: interleaved windows' -- sh -eu -c '
+  npm run build:transform
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 sh corpora/byte-windows/strided.sh build x64
+'
+# Run on the AMD64 host with Node and Bun on PATH.
+atock -t bench -d 'as-simd: interleaved windows' -e 4m -- \
+  sh corpora/byte-windows/strided.sh measure x64 build/twitter.min.json
+node corpora/byte-windows/report-three-tap-lanes.mjs x64 build/twitter.min.json \
+  build/strided-windows/x64 --strided
+```

@@ -593,8 +593,11 @@ function widerWordWindow(expr: Expression, injected: readonly string[], minTaps 
   const { source, offsets } = window;
   offsets.sort((a, b) => a - b);
   const start = offsets[0];
-  if (offsets.some((offset, i) => offset !== start + i * laneBytes)) return;
-  return { source, lane, laneBytes, max, start, taps: offsets.length };
+  const tapStride = offsets[1] - start;
+  if (tapStride !== laneBytes && (process.env["AS_SIMD_WORD_STRIDED_WINDOWS"] !== "1" ||
+      tapStride <= 0 || tapStride % laneBytes || (offsets.length - 1) * tapStride > 16)) return;
+  if (offsets.some((offset, i) => offset !== start + i * tapStride)) return;
+  return { source, lane, laneBytes, tapStride, max, start, taps: offsets.length };
 }
 
 function rowWordWindow(expr: Expression, injected: readonly string[],
@@ -629,7 +632,7 @@ function rowWordWindow(expr: Expression, injected: readonly string[],
     offsets.sort((a, b) => a - b);
     if (offsets.length !== taps || offsets.some((offset, i) => offset !== start + i * laneBytes)) return;
   }
-  return { source: rows[0], rows, lane, laneBytes, max, start, taps };
+  return { source: rows[0], rows, lane, laneBytes, tapStride: laneBytes, max, start, taps };
 }
 
 function selectedStreamWindow(window: WordWindow, engine: string | undefined): boolean {
@@ -643,17 +646,17 @@ function widerWindowStore(
   window: NonNullable<ReturnType<typeof widerWordWindow>>,
   prefix: string, result: string, store: string, seeded: boolean, borrow: string | undefined,
 ): string {
-  const { lane, laneBytes, max, start, taps } = window;
+  const { lane, tapStride, max, start, taps } = window;
   const output = max ? "bool" : "i32";
   const method = borrow ? `borrowExtremum<${lane}, ${output}, ${borrow}>` :
     lane === "u8" ? `byteExtremum<${output}>` : `laneExtremum<${lane}, ${output}>`;
   const combine = (a: string, b: string) => `${prefix}.${method}(${a}, ${b})`;
-  const end = 16 + (taps - 1) * laneBytes;
+  const end = 16 + (taps - 1) * tapStride;
   // Build each window from two overlapping windows of the preceding width.
   const sizes = [taps];
   while (sizes[0] > (seeded ? 2 : 1)) sizes.unshift(Math.ceil(sizes[0] / 2));
   const names = sizes.map((size, level) =>
-    Array.from({ length: 2 + Math.ceil((taps - size) * laneBytes / 8) }, (_, i) => `part${level}_${i}`));
+    Array.from({ length: 2 + Math.ceil((taps - size) * tapStride / 8) }, (_, i) => `part${level}_${i}`));
   const load = (at: number) => {
     // Shift a final in-bounds load down to expose the partial word at the end.
     const offset = Math.min(at, end - 8);
@@ -662,12 +665,12 @@ function widerWindowStore(
   };
   const body = names[0].map((name, i) => {
     const at = 8 * i;
-    const value = seeded ? combine(load(at), load(at + laneBytes)) : load(at);
+    const value = seeded ? combine(load(at), load(at + tapStride)) : load(at);
     return `const ${name} = ${value};`;
   });
   for (let level = 1; level < sizes.length; level++) {
     const previous = names[level - 1];
-    const shift = (sizes[level] - sizes[level - 1]) * laneBytes;
+    const shift = (sizes[level] - sizes[level - 1]) * tapStride;
     const offset = Math.floor(shift / 8);
     const bits = shift % 8 * 8;
     for (const [i, name] of names[level].entries()) {

@@ -78,6 +78,35 @@ func threeTapLaneReference(kernel string, input, output []byte) {
 	}
 }
 
+func stridedReference(kernel string, input, output []byte) {
+	switch kernel {
+	case "stereoMin":
+		sample := func(i int) int16 { return int16(binary.LittleEndian.Uint16(input[i:])) }
+		for i := 0; i < len(output); i += 2 {
+			binary.LittleEndian.PutUint16(output[i:], uint16(min(sample(i), sample(i+4), sample(i+8))))
+		}
+	case "stereoPeak":
+		sample := func(i int) int32 { return int32(binary.LittleEndian.Uint32(input[i:])) }
+		for i := 0; i < len(output); i += 4 {
+			binary.LittleEndian.PutUint32(output[i:], uint32(max(sample(i), sample(i+8), sample(i+16))))
+		}
+	case "rgbDilate":
+		for i := range output {
+			output[i] = max(input[i], input[i+3], input[i+6])
+		}
+	case "rgbaErode":
+		for i := range output {
+			output[i] = min(input[i], input[i+4], input[i+8])
+		}
+	case "rgbaDilate5":
+		for i := range output {
+			output[i] = max(input[i], input[i+4], input[i+8], input[i+12], input[i+16])
+		}
+	default:
+		panic("unknown interleaved window kernel: " + kernel)
+	}
+}
+
 func rowReference(kernel string, width int, input, output []byte) {
 	const pitch = 256
 	if kernel == "signedPeak3x3" || kernel == "signedPeak5x5" {
@@ -229,9 +258,13 @@ func main() {
 	out := json.NewEncoder(os.Stdout)
 	wide := windowSuite == "wide"
 	laneWindows := windowSuite == "three-tap-lanes"
+	stridedWindows := windowSuite == "strided"
 	kernels := []string{"maximum", "minimum", "parity"}
 	if laneWindows {
 		kernels = []string{"byte", "pcm", "depth"}
+	}
+	if stridedWindows {
+		kernels = []string{"rgbDilate", "rgbaErode", "stereoMin", "stereoPeak", "rgbaDilate5"}
 	}
 	if windowSuite == "binary-morphology" {
 		kernels = []string{"dilateMask", "erodeMask"}
@@ -263,6 +296,8 @@ func main() {
 			wideReference(kernel, input, expected)
 		} else if laneWindows {
 			threeTapLaneReference(kernel, input, expected)
+		} else if stridedWindows {
+			stridedReference(kernel, input, expected)
 		} else {
 			for i := range expected {
 				a, b, c := input[i], input[i+1], input[i+2]

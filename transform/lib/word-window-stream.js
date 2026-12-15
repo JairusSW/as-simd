@@ -1,9 +1,9 @@
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, } from "./word-stream-loop.js";
 export function qualifiedPairedWindow(window) {
-    return window.taps === 3 && window.lane === "u8" && window.start === 0;
+    return window.taps === 3 && window.lane === "u8" && window.start === 0 && window.tapStride === window.laneBytes;
 }
 const pairedMinimumBlocks = 4096;
-function rollingSteps({ laneBytes, taps }, combine, loadWord = (word) => `load<u64>(src, ${8 * word})`) {
+function rollingSteps({ tapStride, taps }, combine, loadWord = (word) => `load<u64>(src, ${8 * word})`) {
     const sizes = [taps];
     while (sizes[0] > 1)
         sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -18,7 +18,7 @@ function rollingSteps({ laneBytes, taps }, combine, loadWord = (word) => `load<u
             const output = slot(level, word);
             let value;
             if (level) {
-                const bits = (sizes[level] - sizes[level - 1]) * laneBytes * 8;
+                const bits = (sizes[level] - sizes[level - 1]) * tapStride * 8;
                 const left = slot(level - 1, word), right = slot(level - 1, word + 1);
                 const shifted = bits === 64 ? right : `((${left} >> ${bits}) | (${right} << ${64 - bits}))`;
                 value = `${combine}(${left}, ${shifted})`;
@@ -115,7 +115,7 @@ function wordExtremum({ lane, max }, prefix, borrow) {
     return `${prefix}.${operation}`;
 }
 function streamBody(window, helper, prefix, borrow, paired) {
-    const { laneBytes, start, taps } = window;
+    const { laneBytes, tapStride, start, taps } = window;
     const combine = wordExtremum(window, prefix, borrow);
     function run({ seed, loop, carry, lo, hi }) {
         return `${seed.join("\n")}
@@ -127,7 +127,7 @@ function streamBody(window, helper, prefix, borrow, paired) {
         dst += 16;
       }`;
     }
-    const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 : paired !== undefined && qualifiedPairedWindow(window);
+    const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 && tapStride === laneBytes : paired !== undefined && qualifiedPairedWindow(window);
     const rolling = () => run(rollingSteps(window, combine));
     const loop = usePairs ? run(pairedSteps(window, prefix, combine)) : rolling();
     const dispatch = usePairs && paired === "v8"
@@ -142,7 +142,7 @@ function streamBody(window, helper, prefix, borrow, paired) {
       if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < ${minimum}) return 0;
       const span = u64(blocks) << 4;
       const srcStart = u64(src) + ${start};
-      const srcEnd = srcStart + span + ${(taps - 1) * laneBytes};
+      const srcEnd = srcStart + span + ${(taps - 1) * tapStride};
       const limit = u64(memory.size()) << 16;
       if (srcEnd > limit || u64(dst) + span > limit ||
           (u64(dst) > srcStart && u64(dst) < srcEnd)) return 0;
@@ -155,8 +155,8 @@ function streamBody(window, helper, prefix, borrow, paired) {
   `;
 }
 function orderedWindowBody(window, helper, prefix, borrow) {
-    const { laneBytes, start, taps } = window;
-    const end = 16 + (taps - 1) * laneBytes;
+    const { tapStride, start, taps } = window;
+    const end = 16 + (taps - 1) * tapStride;
     const { seed, loop, lo, hi } = rollingSteps(window, wordExtremum(window, prefix, borrow), word => {
         const at = word * 8;
         if (at >= end)
@@ -186,7 +186,7 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
     for (const stream of wordStreamLoops(fn, 2)) {
         const window = match(stream.call);
         if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
-            Math.floor(window.taps / 2) * window.laneBytes > 8)
+            Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired));
@@ -201,7 +201,7 @@ export function streamIndexedWordWindows(fn, prefix, borrow, match, definitions,
         if (!resolve)
             continue;
         const window = match(stream.call, resolve, stream.pointer);
-        if (!window || window.source === stream.dst || Math.floor(window.taps / 2) * window.laneBytes > 8)
+        if (!window || window.source === stream.dst || Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired));
