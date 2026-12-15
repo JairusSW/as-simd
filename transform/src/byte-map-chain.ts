@@ -7,6 +7,7 @@ export const zeroByte: MappedByte = { source: 0, keep: 0, flip: 0 };
 export const identityBytes = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
 export const byteMaskOperations = ["and", "andnot", "or", "xor"] as const;
 const bitwise = [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128];
+export type ByteMapPermutation = "1" | "swizzle" | "shuffle";
 
 export function maskBytes(input: readonly MappedByte[], constant: readonly number[],
   operation: typeof byteMaskOperations[number]): MappedByte[] {
@@ -20,7 +21,7 @@ export function maskBytes(input: readonly MappedByte[], constant: readonly numbe
 }
 
 /** Compose pointwise byte maps after the caller has checked every access. */
-export function byteMapChain(m: b.Module, values: readonly number[], swizzle: boolean) {
+export function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation) {
   let previous = identityBytes;
   let operations = 0;
   let budget = 64;
@@ -72,19 +73,26 @@ export function byteMapChain(m: b.Module, values: readonly number[], swizzle: bo
   const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
   if (previous.every(byte => byte.keep === 0)) return (_input: number) => m.v128.const(constant);
   const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
-  // A following OR with 255 supplies this byte regardless of the table
-  // result. Keep the original in-range index when selecting from one input.
-  const order = previous.map((byte, i) => byte.keep || swizzle && onlyOr && byte.flip === 255
-    ? byte.source : swizzle ? 255 : i + 16);
-  const keep = previous.map(byte => byte.keep || 255);
-  const flip = previous.map(byte => swizzle || byte.keep ? byte.flip : 0);
+  const fromOneInput = permutation !== "1";
+  // A following OR with 255 supplies this byte regardless of the input.
+  const opaque = (byte: MappedByte) => !byte.keep && onlyOr && byte.flip === 255;
+  const order = previous.map((byte, i) => {
+    if (byte.keep || fromOneInput && opaque(byte)) return byte.source;
+    if (permutation === "shuffle") return i;
+    return permutation === "swizzle" ? 255 : i + 16;
+  });
+  // The fixed single-input shuffle picks an in-range byte at every lane.
+  // Clear the constant lanes that an OR cannot supply on its own.
+  const keep = previous.map(byte => permutation === "shuffle" && !opaque(byte) ? byte.keep : byte.keep || 255);
+  const flip = previous.map(byte => fromOneInput || byte.keep ? byte.flip : 0);
   const shuffle = order.some((source, i) => source !== i);
   const mask = keep.some(bits => bits !== 255);
   const mix = flip.some(Boolean);
   if (Number(shuffle) + Number(mask) + Number(mix) >= operations) return;
+  const fill = permutation === "shuffle" ? identityBytes.map(() => 0) : constant;
   return (input: number) => {
-    let result = !shuffle ? input : swizzle ? m.i8x16.swizzle(input, m.v128.const(order))
-      : m.i8x16.shuffle(input, m.v128.const(constant), order);
+    let result = !shuffle ? input : permutation === "swizzle" ? m.i8x16.swizzle(input, m.v128.const(order))
+      : m.i8x16.shuffle(input, m.v128.const(fill), order);
     if (mask) result = m.v128.and(result, m.v128.const(keep));
     if (mix) result = onlyOr ? m.v128.or(result, m.v128.const(flip)) : m.v128.xor(result, m.v128.const(flip));
     return result;

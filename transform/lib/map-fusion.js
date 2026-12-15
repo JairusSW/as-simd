@@ -1940,10 +1940,12 @@ export class VectorMapFusion extends ExpressionRewriter {
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
         const readsPrevious = (source) => source === dst || exact.includes(source);
-        const composed = (this.composeByteMaps === "1" || this.composeByteMaps === "swizzle") && later.length && !packedInput &&
+        const permutation = this.composeByteMaps;
+        const composed = (permutation === "1" || permutation === "swizzle" || permutation === "shuffle") &&
+            later.length && !packedInput &&
             first.sources.every(source => source === first.sources[0]) &&
             later.every(stage => stage.sources.every(readsPrevious))
-            ? byteMapChain(m, stages.map(stage => stage.value), this.composeByteMaps === "swizzle") : undefined;
+            ? byteMapChain(m, stages.map(stage => stage.value), permutation) : undefined;
         const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
         const auxiliary = new Set(laterReads);
         const readCounts = new Map();

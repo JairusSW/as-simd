@@ -16,7 +16,7 @@ export function maskBytes(input, constant, operation) {
         return { source, keep: keep & mask, flip: flip & mask };
     });
 }
-export function byteMapChain(m, values, swizzle) {
+export function byteMapChain(m, values, permutation) {
     let previous = identityBytes;
     let operations = 0;
     let budget = 64;
@@ -79,18 +79,26 @@ export function byteMapChain(m, values, swizzle) {
     if (previous.every(byte => byte.keep === 0))
         return (_input) => m.v128.const(constant);
     const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
-    const order = previous.map((byte, i) => byte.keep || swizzle && onlyOr && byte.flip === 255
-        ? byte.source : swizzle ? 255 : i + 16);
-    const keep = previous.map(byte => byte.keep || 255);
-    const flip = previous.map(byte => swizzle || byte.keep ? byte.flip : 0);
+    const fromOneInput = permutation !== "1";
+    const opaque = (byte) => !byte.keep && onlyOr && byte.flip === 255;
+    const order = previous.map((byte, i) => {
+        if (byte.keep || fromOneInput && opaque(byte))
+            return byte.source;
+        if (permutation === "shuffle")
+            return i;
+        return permutation === "swizzle" ? 255 : i + 16;
+    });
+    const keep = previous.map(byte => permutation === "shuffle" && !opaque(byte) ? byte.keep : byte.keep || 255);
+    const flip = previous.map(byte => fromOneInput || byte.keep ? byte.flip : 0);
     const shuffle = order.some((source, i) => source !== i);
     const mask = keep.some(bits => bits !== 255);
     const mix = flip.some(Boolean);
     if (Number(shuffle) + Number(mask) + Number(mix) >= operations)
         return;
+    const fill = permutation === "shuffle" ? identityBytes.map(() => 0) : constant;
     return (input) => {
-        let result = !shuffle ? input : swizzle ? m.i8x16.swizzle(input, m.v128.const(order))
-            : m.i8x16.shuffle(input, m.v128.const(constant), order);
+        let result = !shuffle ? input : permutation === "swizzle" ? m.i8x16.swizzle(input, m.v128.const(order))
+            : m.i8x16.shuffle(input, m.v128.const(fill), order);
         if (mask)
             result = m.v128.and(result, m.v128.const(keep));
         if (mix)

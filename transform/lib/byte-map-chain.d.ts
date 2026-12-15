@@ -11,5 +11,6 @@ export declare const identityBytes: {
     flip: number;
 }[];
 export declare const byteMaskOperations: readonly ["and", "andnot", "or", "xor"];
+export type ByteMapPermutation = "1" | "swizzle" | "shuffle";
 export declare function maskBytes(input: readonly MappedByte[], constant: readonly number[], operation: typeof byteMaskOperations[number]): MappedByte[];
-export declare function byteMapChain(m: b.Module, values: readonly number[], swizzle: boolean): ((_input: number) => number) | undefined;
+export declare function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation): ((_input: number) => number) | undefined;

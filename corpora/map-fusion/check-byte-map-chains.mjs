@@ -30,10 +30,10 @@ for (let i = 0; i < 128; i++) {
     m.v128.or(m.v128.const(set), load()),
     m.i8x16.swizzle(load(), m.v128.const(select)),
   ];
-  for (const swizzle of [false, true]) {
-    const map = byteMapChain(m, sequence, swizzle);
-    assert.equal(typeof map, "function", `uncomposed case ${i}/${swizzle}`);
-    const name = `map${i}_${Number(swizzle)}`;
+  for (const permutation of ["1", "swizzle", "shuffle"]) {
+    const map = byteMapChain(m, sequence, permutation);
+    assert.equal(typeof map, "function", `uncomposed case ${i}/${permutation}`);
+    const name = `map${i}_${permutation}`;
     m.addFunction(name, b.none, b.none, [], m.v128.store(0, 1, m.i32.const(16), map(load())));
     m.addFunctionExport(name, name);
     cases.push({ name, literal, order, invert, clear, set, select });
@@ -54,4 +54,4 @@ for (const { name, literal, order, invert, clear, set, select } of cases) {
     assert.deepEqual([...io.subarray(16)], expected, `${name}, sample ${sample}`);
   }
 }
-console.log("Verified both Wasm schedules on 128 literal byte map chains.");
+console.log("Verified three Wasm schedules on 128 literal byte map chains.");
