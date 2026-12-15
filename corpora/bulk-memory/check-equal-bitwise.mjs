@@ -46,6 +46,15 @@ for (const [name, fn] of Object.entries(apis[0])) {
     cases.push([offsets.map(value => value === offsets.at(-1) ? size - 16 * 65 + skew : value), 65]);
     cases.push([offsets.map(value => value === offsets[0] ? size - 40 : value), 0x10000000]);
   }
+  if (arity === 5) {
+    // A zero result from equal update streams still requires both mask loads.
+    for (const mask of [3, 4]) {
+      const offsets = disjoint.slice();
+      offsets[2] = offsets[1];
+      offsets[mask] = size - 16 * 65 + 1;
+      cases.push([offsets, 65]);
+    }
+  }
 
   for (const [offsets, count] of cases) {
     const results = apis.map(api => {

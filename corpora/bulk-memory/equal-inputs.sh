@@ -11,6 +11,7 @@ case "$suite" in
     hand=corpora/bulk-memory/equal-inputs-hand.ts
     flag=AS_SIMD_BULK_EQUAL_INPUTS ;;
   equal-bitwise-maps|equal-bitwise-swar) source=corpora/stream-cursors/ternary.ts; hand=corpora/stream-cursors/ternary-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
+  equal-mask-trees) source=corpora/bulk-memory/mask-alias.ts; hand=corpora/bulk-memory/mask-alias-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
   *) exit 2 ;;
 esac
 root=${AS_SIMD_EQUAL_INPUT_MODULES:-build/$suite}
@@ -48,6 +49,9 @@ case "$action" in
         if [ "$suite/$profile" = equal-indexed-native-layout/auto ]; then
           aliasSchedule=${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-terminal}
         fi
+        if [ "$suite" = equal-mask-trees ]; then
+          case "$profile" in control) enabled=1 ;; auto) enabled=tree ;; esac
+        fi
         if [ "$suite/$profile" = equal-indexed-cursors/auto ]; then indexed=1; fi
         if [ "$suite" = equal-indexed-selected ]; then
           case "$profile" in control) indexed=0 ;; auto) enabled=0 ;; esac
@@ -82,7 +86,7 @@ case "$action" in
       done
       fill_count=$(awk '$1 == "memory.fill" { ++n } END { print n+0 }' "$dir/control.wat")
       copy_count=$(awk '$1 == "memory.copy" { ++n } END { print n+0 }' "$dir/control.wat")
-      if [ "$suite" = equal-bitwise-maps ]; then
+      if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-mask-trees ]; then
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -gt "$fill_count"
         test "$(rg -c '^ +memory.copy$' "$dir/auto.wat")" -gt "$copy_count"
         node corpora/bulk-memory/check-equal-bitwise.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
@@ -120,7 +124,7 @@ case "$action" in
     done
     ;;
   verify-default)
-    if [ "$suite" = equal-indexed-cursors ] || [ "$word" = 1 ]; then exit 2; fi
+    if [ "$suite" = equal-indexed-cursors ] || [ "$suite" = equal-mask-trees ] || [ "$word" = 1 ]; then exit 2; fi
     test "$arch" = arm64
     for engine in $engines; do
       dir="$root/$arch/$engine"
@@ -148,7 +152,7 @@ case "$action" in
     input=${3:?payload}
     wago=${4:?Wago stream runner}
     export AS_SIMD_BUFFER_PHASE=0
-    if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-bitwise-swar ]; then
+    if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-bitwise-swar ] || [ "$suite" = equal-mask-trees ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
     elif [ "$suite" != equal-input-maps ]; then
       sizes="65536 1048576"; round=33554432; pairs="auto auto-plain auto-hand"

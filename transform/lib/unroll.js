@@ -478,8 +478,9 @@ export class VectorLoopUnroller {
         this.equalInputSchedule = aliasSchedule ?? (this.tunedTerminalAlias ? "terminal" : undefined);
         this.equalInputs = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
             (equalSetting ?? (tunedEqual ? "1" : "0")) === "1";
+        const bitwiseAlias = process.env["AS_SIMD_BULK_EQUAL_BITWISE"] ?? (tunedReverse ? "1" : "0");
         this.equalBitwiseInputs = speedBuild && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-            (process.env["AS_SIMD_BULK_EQUAL_BITWISE"] ?? (tunedReverse ? "1" : "0")) === "1";
+            (bitwiseAlias === "tree" ? "tree" : bitwiseAlias === "1");
         this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
             (process.env["AS_SIMD_REVERSE_BULK"] ?? (tunedReverse ? "1" : "0")) === "1";
         const patterns = process.env["AS_SIMD_BULK_MEMORY"] === "0" ? "0" :
@@ -506,6 +507,12 @@ export class VectorLoopUnroller {
             if (alias.usesHelper && returnAfterAlias && terminalLoop) {
                 const dense = isolateAliasFallback ? this.isolateAliasFallback(func, fallback) : fallback;
                 result = this.module.block(null, [this.module.if(alias.condition, this.module.return()), dense]);
+            }
+            else if (this.equalBitwiseInputs === "tree" && returnAfterAlias && terminalLoop) {
+                result = this.module.block(null, [
+                    this.module.if(alias.condition, this.module.block(null, [alias.fast, this.module.return()])),
+                    fallback,
+                ]);
             }
             else if (this.equalInputSchedule === "early" || alias.usesHelper) {
                 const label = b.getExpressionInfo(expr).name + "-as-simd-equal-exit";

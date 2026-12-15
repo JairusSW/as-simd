@@ -33,38 +33,58 @@ const bitwiseTruth = new Map([
     [b.OrVec128, (left, right) => left | right],
     [b.XorVec128, (left, right) => left ^ right],
 ]);
-function equalBitwiseInputs(value, load) {
-    const op = bitwiseTruth.get(value.op);
-    if (!op)
-        return;
-    const columns = [0xaa, 0xcc, 0xf0];
+function equalBitwiseInputs(value, load, tree) {
+    const columns = [0xaaaa, 0xcccc, 0xf0f0, 0xff00];
+    const all = 0xffff;
     const inputs = [];
-    const read = (expr) => {
-        const input = load(expr);
-        if (input === undefined)
+    let budget = 24;
+    function term(expr, depth) {
+        if (--budget < 0)
             return;
-        return columns[inputs.push(input) - 1];
-    };
-    const term = (expr) => {
+        const input = load(expr);
+        if (input !== undefined) {
+            const prior = tree ? inputs.indexOf(input) : -1;
+            return columns[prior < 0 ? inputs.push(input) - 1 : prior];
+        }
+        if (!tree && depth >= 2)
+            return;
         const pair = node(expr, b.BinaryId);
-        if (!pair)
-            return read(expr);
-        const combine = bitwiseTruth.get(pair.op);
-        const left = read(pair.left), right = read(pair.right);
-        return combine && left !== undefined && right !== undefined ? combine(left, right) : undefined;
-    };
-    const left = term(value.left), right = term(value.right);
-    if (left === undefined || right === undefined || inputs.length !== 3)
+        if (pair) {
+            const combine = bitwiseTruth.get(pair.op);
+            if (!combine)
+                return;
+            const left = term(pair.left, depth + 1), right = term(pair.right, depth + 1);
+            return left !== undefined && right !== undefined ? combine(left, right) & all : undefined;
+        }
+        if (!tree)
+            return;
+        const unary = node(expr, b.UnaryId);
+        if (unary?.op === b.NotVec128) {
+            const operand = term(unary.value, depth + 1);
+            return operand === undefined ? undefined : operand ^ all;
+        }
+        const select = node(expr, b.SIMDTernaryId);
+        if (select?.op === b.BitselectVec128) {
+            const left = term(select.a, depth + 1), right = term(select.b, depth + 1);
+            const mask = term(select.c, depth + 1);
+            if (left !== undefined && right !== undefined && mask !== undefined)
+                return (left & mask) | (right & ~mask);
+        }
+        return undefined;
+    }
+    const table = term(value, 0);
+    if (table === undefined || (tree ? inputs.length < 3 || inputs.length > columns.length : inputs.length !== 3))
         return;
-    const table = op(left, right);
     const alternatives = [];
-    for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
-        const agree = ~(columns[i] ^ columns[j]) & 255;
-        const result = table & agree;
-        const column = columns.findIndex(value => (value & agree) === result);
-        if (result === 0 || result === agree || column >= 0)
-            alternatives.push({ left: inputs[i], right: inputs[j],
-                result: result === 0 ? 0 : result === agree ? 255 : { source: inputs[column] } });
+    for (let i = 0; i < inputs.length; ++i) {
+        for (let j = i + 1; j < inputs.length; ++j) {
+            const agree = (columns[i] ^ columns[j]) ^ all;
+            const result = table & agree;
+            const column = inputs.findIndex((_, k) => (columns[k] & agree) === result);
+            if (result === 0 || result === agree || column >= 0)
+                alternatives.push({ left: inputs[i], right: inputs[j],
+                    result: result === 0 ? 0 : result === agree ? 255 : { source: inputs[column] } });
+        }
     }
     return alternatives.length ? { inputs, alternatives } : undefined;
 }
@@ -102,7 +122,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
     if (!guard || guard.ifFalse)
         return;
     const block = node(guard.ifTrue, b.BlockId);
-    if (!block || block.children.length < 3 || block.children.length > 6)
+    if (!block || block.children.length < 3 || block.children.length > (bitwiseMaps === "tree" ? 7 : 6))
         return;
     const store = node(block.children[0], b.StoreId);
     const jump = node(block.children.at(-1), b.BreakId);
@@ -110,7 +130,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         !jump || jump.name !== loop.name || jump.condition || jump.value)
         return;
     const pair = node(store.value, b.BinaryId);
-    if (!pair)
+    if (!pair && bitwiseMaps !== "tree")
         return;
     const get = (index) => m.local.get(index, b.i32);
     const int = (value) => m.i32.const(value);
@@ -202,10 +222,10 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
             ? pointer(load.ptr) : undefined;
     };
     const tunedTerminal = binaryMaps === "terminal" &&
-        (pair.op === b.SubVecI16x8 || pair.op === b.AvgrUVecI8x16 || pair.op === b.AndNotVec128);
-    const operation = binaryMaps === true || tunedTerminal ? equalInputOperations.get(pair.op) : undefined;
-    const dst = pointer(store.ptr), left = loadPointer(pair.left), right = loadPointer(pair.right);
-    const ternary = bitwiseMaps && equalBitwiseInputs(pair, loadPointer);
+        (pair?.op === b.SubVecI16x8 || pair?.op === b.AvgrUVecI8x16 || pair?.op === b.AndNotVec128);
+    const operation = pair && (binaryMaps === true || tunedTerminal) ? equalInputOperations.get(pair.op) : undefined;
+    const dst = pointer(store.ptr), left = pair && loadPointer(pair.left), right = pair && loadPointer(pair.right);
+    const ternary = bitwiseMaps && equalBitwiseInputs(store.value, loadPointer, bitwiseMaps === "tree");
     const binaryCase = operation !== undefined && left !== undefined && right !== undefined;
     if (dst === undefined || !binaryCase && !ternary)
         return;
@@ -226,10 +246,14 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         const matches = ({ left, right }) => equal(left, right);
         const matched = ternary.alternatives.map(matches).reduce((a, d) => m.i32.or(a, d));
         const safe = [...cursors].map(inside).reduce((a, d) => m.i32.and(a, d));
-        const forwardOrder = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), typeof alternative.result === "number" ? int(1) : forward(alternative.result.source), otherwise), int(0));
+        const validOrder = (result) => typeof result === "number" ? int(1) : forward(result.source);
+        const replace = (result) => typeof result === "number"
+            ? m.memory.fill(getPointer(dst), int(result), bytes()) : copy(result.source);
+        const first = ternary.alternatives[0].result;
+        const sameResult = bitwiseMaps === "tree" && ternary.alternatives.every(({ result }) => typeof first === "number" ? first === result : typeof result !== "number" && first.source === result.source);
+        const forwardOrder = sameResult ? validOrder(first) : ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), validOrder(alternative.result), otherwise), int(0));
         condition = m.if(matched, m.if(size, m.i32.and(safe, forwardOrder), int(0)), int(0));
-        write = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), typeof alternative.result === "number" ? m.memory.fill(getPointer(dst), int(alternative.result), bytes()) :
-            copy(alternative.result.source), otherwise), m.nop());
+        write = sameResult ? replace(first) : ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), replace(alternative.result), otherwise), m.nop());
     }
     else if (helpers) {
         const isCopy = operation === "copy";

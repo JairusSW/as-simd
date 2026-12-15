@@ -512,3 +512,36 @@ Use the [pinned Twitter payload](../cohort#reproduce). Set
 `AS_SIMD_BULK_EQUAL_INPUTS=0` to disable the shortcut or `1` to try it on
 another runtime. Replay the archive using the corresponding layout
 directory and the same reporting environment.
+
+## Equal inputs in nested SIMD masks
+
+`AS_SIMD_BULK_EQUAL_BITWISE=tree` evaluates nested bitwise expressions,
+including `v128.not` and `v128.bitselect`, as truth tables over up to
+four distinct input streams. Repeated loads from one cursor share a
+truth-table column. For every pair of equal pointers, the pass checks
+whether the restricted table is constant or equals an input column.
+Equal foreground and background turn the compositing loop into a copy.
+Equal versions of a bitmap turn its masked change loop into a zero fill.
+All original spans must be in bounds, including streams that the bulk
+operation no longer reads. The copy guard preserves forward overlap.
+
+The corpus compares the opt-in pass with plain SIMD, the previous
+three-stream transform, and handwritten copy and fill branches.
+Both timing orders cover equal and separate inputs at 64 KiB and 1 MiB.
+The transform tests also cover a four-source mask, shifted overlap,
+and partial output before a trap in a dropped input stream.
+
+```sh
+export AS_SIMD_EQUAL_INPUT_SUITE=equal-mask-trees
+root=build/$AS_SIMD_EQUAL_INPUT_SUITE
+input=build/twitter.min.json
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 build
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+atock -t bench -d 'as-simd: nested SIMD mask alias folding' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/equal"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/separate"
+```

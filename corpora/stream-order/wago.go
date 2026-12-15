@@ -98,7 +98,7 @@ func main() {
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
-	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps")
+	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
 	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
 	if inputAlias != "" && (!equalInputMaps || inputAlias != "equal") {
@@ -651,6 +651,9 @@ func main() {
 		case "equal-bitwise-maps":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"raidParity", "maskedDelta", "bitmapClear"}
+		case "equal-mask-trees":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"composite", "maskedChange"}
 		case "word-gain", "word-widened-gain":
 			profiles = []string{"plain", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"pcmGain2", "pcmGain4", "lumaGain2", "lumaGain4"}
@@ -1228,7 +1231,7 @@ func main() {
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}
-	if channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && os.Args[5] == "equal-bitwise-maps" {
+	if channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
 function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true,
-  forwardWords = false, equalInputs = false, aliasSchedule = "branch") {
+  forwardWords = false, equalInputs = false, aliasSchedule = "branch", bitwise = equalInputs ? "1" : "0") {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
@@ -28,13 +28,28 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
         AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
         AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0",
         AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0", AS_SIMD_BULK_EQUAL_INPUTS: equalInputs ? "1" : "0",
-        AS_SIMD_BULK_EQUAL_BITWISE: equalInputs ? "1" : "0", AS_SIMD_NATIVE_ALIAS_SCHEDULE: aliasSchedule },
+        AS_SIMD_BULK_EQUAL_BITWISE: bitwise, AS_SIMD_NATIVE_ALIAS_SCHEDULE: aliasSchedule },
     },
   );
   return readFileSync(path + ".wat", "utf8");
 }
 compile("plain", []);
 const flags = ["--transform", "./transform"];
+const maskFixture = "corpora/bulk-memory/equal-bitwise.ts";
+compile("mask-plain", [], maskFixture);
+const maskControl = compile("mask-control", flags, maskFixture, true, true, false, false, "branch", "1");
+const maskTree = compile("mask-tree", flags, maskFixture, true, true, false, false, "branch", "tree");
+for (const [name, instruction] of [
+  ["composite", "memory.copy"], ["maskedChange", "memory.fill"], ["unmaskedChanges", "memory.fill"],
+]) {
+  const body = wat => wat.split("\n (func ").find(func => func.startsWith(`$corpora/bulk-memory/${name === "unmaskedChanges" ? "equal-bitwise" : "mask-alias"}/${name} (`));
+  assert.ok(body(maskTree)?.includes(instruction), name);
+  assert.ok(!body(maskControl)?.includes(instruction), name);
+}
+execFileSync(process.execPath, [
+  "corpora/bulk-memory/check-equal-bitwise.mjs",
+  out + "/mask-plain.wasm", out + "/mask-control.wasm", out + "/mask-tree.wasm",
+], { stdio: "inherit" });
 const equalFixture = "transform/__tests__/equal-input-fixture.ts";
 compile("equal-plain", [], equalFixture);
 assert.match(compile("equal-auto", flags, equalFixture, true, true, false, true), /memory\.fill/);

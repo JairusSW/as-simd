@@ -1,4 +1,19 @@
 export { raidParity, maskedDelta, bitmapClear } from "../stream-cursors/ternary";
+export { composite, maskedChange } from "./mask-alias";
+
+export function unmaskedChanges(dst: usize, before: usize, after: usize, maskA: usize, maskB: usize, blocks: u32): void {
+  while (blocks--) {
+    v128.store(dst, v128.andnot(
+      v128.xor(v128.load(before), v128.load(after)),
+      v128.xor(v128.load(maskA), v128.load(maskB)),
+    ));
+    dst += 16;
+    before += 16;
+    after += 16;
+    maskA += 16;
+    maskB += 16;
+  }
+}
 
 export function restoreParity(dst: usize, a: usize, b: usize, c: usize, blocks: u32): u32 {
   while (blocks--) {
