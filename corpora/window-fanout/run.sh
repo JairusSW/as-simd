@@ -23,8 +23,25 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         --config none --enable simd --exportRuntime --use "HAND=$hand" -O3 "$@" \
         -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
     done
-    test "$(rg -c 'loop .*as-simd-forward-window-outputs-8' "$dir/auto.wat")" = 3
-    test "$(rg -c 'loop .*as-simd-forward-window-8' "$dir/control.wat")" = 3
+    test "$(awk '/loop .*as-simd-forward-window-outputs-8/{n++} END {print n+0}' "$dir/auto.wat")" = 3
+    test "$(awk '/loop .*as-simd-forward-window-8/{n++} END {print n+0}' "$dir/control.wat")" = 3
+    if [ "$action" = verify ]; then
+      (
+        unset AS_SIMD_MAP_FORWARD_WINDOW AS_SIMD_MAP_WINDOW_FANOUT
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= node_modules/.bin/asc corpora/window-fanout/kernels.ts \
+          --config none --enable simd --exportRuntime --use "HAND=0" -O3 --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/auto.wasm" "$dir/default.wasm"
+        if [ "$arch" = x64 ]; then
+          for mode in 0 default; do
+            if [ "$mode" = 0 ]; then export AS_SIMD_MAP_FORWARD_WINDOW=0; else unset AS_SIMD_MAP_FORWARD_WINDOW; fi
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= node_modules/.bin/asc \
+              corpora/map-fanout/forward-windows.ts --config none --enable simd --exportRuntime --use "HAND=0" \
+              -O3 --transform ./transform -o "$dir/single-$mode.wasm"
+          done
+          cmp "$dir/single-0.wasm" "$dir/single-default.wasm"
+        fi
+      )
+    fi
     node corpora/window-fanout/check.mjs "$dir"
   done
   if [ "$action" = verify ]; then exit; fi
@@ -51,7 +68,7 @@ for length in 65536 1048576; do
       for baseline in plain control hand; do
         if [ "$order" = forward ]; then set -- "$baseline" auto; else set -- auto "$baseline"; fi
         "$runtime" corpora/applications/run.mjs "$out/$engine/$1.wasm" "$out/$engine/$2.wasm" \
-          "$out/input.bin" "$length" 4194304 3 > "$out/results/$engine-$length-$baseline-$order.jsonl"
+          "$out/input.bin" "$length" 4194304 3 > "$out/results/$engine-$length-$baseline-auto-$order.jsonl"
       done
     done
     AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \

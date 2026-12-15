@@ -994,11 +994,16 @@ export class VectorMapFusion extends ExpressionRewriter {
             target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined;
         this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ?? (speedBuild ? defaultByteMap : undefined);
         this.byteMapBatch = speedBuild ? process.env["AS_SIMD_MAP_BYTE_BATCH"] : undefined;
-        const selectedWindow = target === "arm64" && knownEngine ? "register8-large" : "";
-        const window = /^(register|memory)([1248])(-large)?$/.exec(process.env["AS_SIMD_MAP_FORWARD_WINDOW"] ?? selectedWindow);
+        const fanout = process.env["AS_SIMD_MAP_WINDOW_FANOUT"];
+        const measuredFanout = fanout === undefined && knownEngine && (target === "arm64" || target === "x64");
+        const x64Fanout = target === "x64" && (measuredFanout || fanout === "1");
+        const windowSetting = process.env["AS_SIMD_MAP_FORWARD_WINDOW"];
+        const selectedWindow = (target === "arm64" && knownEngine || x64Fanout) ? "register8-large" : "";
+        const window = /^(register|memory)([1248])(-large)?$/.exec(windowSetting ?? selectedWindow);
         if (speedBuild && window) {
             const width = Number(window[2]);
-            this.forwardWindow = { width, registers: window[1] === "register", minBlocks: window[3] ? 256 : width + 1 };
+            this.forwardWindow = { width, registers: window[1] === "register", minBlocks: window[3] ? 256 : width + 1,
+                consumerLimit: fanout === "1" ? 3 : measuredFanout ? 2 : 1, requireFanout: x64Fanout && windowSetting === undefined };
         }
         const wagoArmSpeed = speedBuild && target === "arm64" && engine === "wago";
         this.tuneReductionLoads = wagoArmSpeed;
@@ -1112,7 +1117,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             const first = mapLoop(children[i], children[i + 1], close);
             if (this.forwardWindow && first && !first.temporaries.size && i + 3 < children.length) {
                 const consumers = [];
-                const limit = process.env["AS_SIMD_MAP_WINDOW_FANOUT"] === "1" ? 3 : 1;
+                const limit = this.forwardWindow.consumerLimit;
                 for (let j = i + 2; consumers.length < limit && j + 1 < children.length; j += 2) {
                     const next = mapLoop(children[j], children[j + 1], undefined, false, 15);
                     if (!next || next.dst === first.dst || next.blocks !== first.blocks ||
@@ -1121,7 +1126,8 @@ export class VectorMapFusion extends ExpressionRewriter {
                         break;
                     consumers.push(next);
                 }
-                if (consumers.some(stage => stage.loads.some(load => load.offset))) {
+                if ((!this.forwardWindow.requireFanout || consumers.length > 1) &&
+                    consumers.some(stage => stage.loads.some(load => load.offset))) {
                     const end = i + 2 * (consumers.length + 1);
                     merged.push(this.fuseWindow(first, consumers, children.slice(i, end), this.forwardWindow));
                     this.rewrites++;

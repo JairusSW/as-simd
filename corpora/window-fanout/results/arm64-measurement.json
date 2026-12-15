@@ -1,0 +1,30 @@
+{
+  "revision": "cd4c2128",
+  "arch": "arm64",
+  "atockTask": 1721,
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "inputSha256": "e9af5b4a5349df1e29fe247a85a4a39ecf008a5bb14a911abf98415b1e9700fd",
+  "runnerSha256": "983e7a78f9da5ff1558cdc867288e315dea986676460150eb66e61dec58980e8",
+  "sampleSha256": "58ff55b2af49aac0eefa948d4121595cdd725333e85022cab8085397ed6ab2d5",
+  "sampleFiles": 28,
+  "modules": {
+    "v8": {
+      "plain": "85c846871f90a0d014d4ac81301d1584d1575c4827862dcce6a57296576aa395",
+      "control": "bd436652816f1f78880787660b47742faf7ae8f97cefa01306dc626637725d6b",
+      "hand": "aa03d353a67a107deaf976ed2abd49f879c12cb2c436cb9cd59f79fdaa59ea86",
+      "auto": "3ce1a14eafe5011bbd6627e30a2d436e871ed52cf15974db7bfd65a2163e4563"
+    },
+    "jsc": {
+      "plain": "85c846871f90a0d014d4ac81301d1584d1575c4827862dcce6a57296576aa395",
+      "control": "bd436652816f1f78880787660b47742faf7ae8f97cefa01306dc626637725d6b",
+      "hand": "aa03d353a67a107deaf976ed2abd49f879c12cb2c436cb9cd59f79fdaa59ea86",
+      "auto": "3ce1a14eafe5011bbd6627e30a2d436e871ed52cf15974db7bfd65a2163e4563"
+    },
+    "wago": {
+      "plain": "85c846871f90a0d014d4ac81301d1584d1575c4827862dcce6a57296576aa395",
+      "control": "f149b56257f78e4e6050f61ece581d4e4334608a1f1582edc5d9add56d3d1538",
+      "hand": "aa03d353a67a107deaf976ed2abd49f879c12cb2c436cb9cd59f79fdaa59ea86",
+      "auto": "d05caa1bbe9029546e7673bd73988d040f3c326fd187520f166a87e31ce05930"
+    }
+  }
+}
