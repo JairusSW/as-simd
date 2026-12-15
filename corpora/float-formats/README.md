@@ -1733,8 +1733,8 @@ and desktop activity. [Both sizes and all schedules](results/arm64-decode-schedu
 ### Decoding two compact values per lookup
 
 The ARM64 V8, JavaScriptCore, and Wago speed profiles select FP4 pair
-lookup when Wasm SIMD is disabled and memory is private. FP4 reads both
-signed FP32 results from a 2 KiB table. Set
+lookup and signed FP6/FP8 lookups when Wasm SIMD is disabled and memory
+is private. FP4 reads both signed FP32 results from a 2 KiB table. Set
 `AS_SIMD_COMPACT_DECODE_PAIRS=0` to restore the previous schedule.
 
 The experimental `all` setting also selects FP6 and FP8. Select
@@ -1759,7 +1759,7 @@ VM, indexing, and compilation activity.
 [Per-kernel rates](results/arm64-pair-lookup.jsonl) and
 [raw receipts and host snapshot](results/arm64-pair-lookup.tar.gz).
 
-The actual FP4-only default produced these rates in packed input MiB/s.
+The earlier FP4-only default produced these rates in packed input MiB/s.
 The decoded output sizes of 64 KiB and 1 MiB correspond to 8 KiB and
 128 KiB of packed FP4 input.
 
@@ -1769,12 +1769,12 @@ The decoded output sizes of 64 KiB and 1 MiB correspond to 8 KiB and
 | JavaScriptCore | 972 → 3,114 (3.20×) | 895 → 2,968 (3.32×) |
 | Wago | 565 → 1,534 (2.72×) | 572 → 1,712 (2.99×) |
 
-The FP4-only corpus module grew from 7,094 to 9,004 bytes. FP6 and FP8
-use the prior lookup algorithm. Their measured ratios across both sizes
+The FP4-only corpus module grew from 7,094 to 9,004 bytes. This profile
+used the prior FP6 and FP8 lookup algorithm. Their ratios across both sizes
 were 0.95–1.07×, with the largest V8 FP8 loss confined to one process
 order. The confirmation ran on AC with a busy background VM and build
-activity. The build verifies that the default and explicit `fp4` Wasm
-are identical, and that the SIMD builds match across all settings.
+activity. The corpus retains the explicit `fp4` build under the receipt's
+original `default` name for replay.
 [Default profile rates](results/arm64-pair-lookup-default.jsonl) and
 [raw receipts and host snapshot](results/arm64-pair-lookup-default.tar.gz).
 
@@ -1791,7 +1791,7 @@ node corpora/float-formats/report.mjs "$root/$mode-results" arm64 "$mode"
 
 #### Signed lookup tables for FP6 and FP8
 
-The `signed` experiment stores the final binary32 bits for each code,
+The `signed` layout stores the final binary32 bits for each code,
 including its sign. It combines two independent 32-bit lookups with
 one shift and OR. The `signed-padded` experiment places a zero word
 before each entry and after the final entry. Two overlapping 64-bit
@@ -1799,8 +1799,29 @@ loads then place the two results in their destination lanes, with an
 OR to combine them. The four tables total 2.5 KiB for `signed` and
 just over 5 KiB for `signed-padded`. Both keep the FP4 pair lookup.
 
-Set `AS_SIMD_COMPACT_DECODE_PAIRS` to either experiment name to select
-it. The build also checks the signed candidates against the bit oracle
-and matches the SIMD builds byte for byte. Use `pair-lookup-signed` or
+ARM64 selects `signed-padded` for V8 and `signed` for JavaScriptCore
+and Wago. The table gives throughput in packed input MiB/s at 1 MiB
+decoded output, with the ratio to the FP4-only control in parentheses.
+
+| Format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 | 2,546 (1.44×) | 2,758 (1.53×) | 2,193 (1.36×) |
+| FP6 E3M2 | 2,577 (1.47×) | 2,706 (1.52×) | 2,071 (1.33×) |
+| FP8 E4M3FN | 4,029 (1.56×) | 4,817 (1.74×) | 3,271 (1.43×) |
+| FP8 E5M2 | 4,084 (1.57×) | 4,679 (1.70×) | 3,319 (1.44×) |
+
+All four formats improved in both process orders at both sizes on all
+three engines with the selected profiles. FP4 measured 0.98–1.02×
+the control. The M4 Max ran on AC with a busy background VM and a build
+process. The benchmark module sizes were 9,004 bytes for `fp4`, 11,302
+for `signed`, and 13,880 for `signed-padded`.
+[Signed rates](results/arm64-pair-lookup-signed.jsonl),
+[padded rates](results/arm64-pair-lookup-signed-padded.jsonl),
+and [raw results and host snapshots](results/arm64-pair-lookup-signed.tar.gz).
+
+Set `AS_SIMD_COMPACT_DECODE_PAIRS` to either layout name to select it.
+The build checks each layout against the bit oracle, confirms the tuned
+defaults emit the measured Wasm byte for byte, and compares the native
+SIMD builds across all settings. Use `pair-lookup-signed` or
 `pair-lookup-signed-padded` as `mode` in the commands above. Both
 measure against the explicit `fp4` profile.

@@ -22,17 +22,23 @@ for engine in v8 jsc wago; do
   build corpora/float-formats/bench-pair-decode.ts "$dir/prior.wasm" --disable "$engine" 0
   build corpora/float-formats/bench-pair-decode.ts "$dir/packed.wasm" --disable "$engine" all
   if cmp -s "$dir/prior.wasm" "$dir/packed.wasm"; then exit 1; fi
-  build corpora/float-formats/bench-pair-decode.ts "$dir/default.wasm" --disable "$engine" default
+  build corpora/float-formats/bench-pair-decode.ts "$dir/selected.wasm" --disable "$engine" default
   build corpora/float-formats/bench-pair-decode.ts "$dir/fp4.wasm" --disable "$engine" fp4
   for mode in signed signed-padded; do
     build corpora/float-formats/bench-pair-decode.ts "$dir/$mode.wasm" --disable "$engine" "$mode"
     if cmp -s "$dir/fp4.wasm" "$dir/$mode.wasm"; then exit 1; fi
   done
+  # Keep the module name used by the original FP4-only default receipts.
   if [ "$arch" = arm64 ]; then
-    cmp "$dir/default.wasm" "$dir/fp4.wasm"
+    cp "$dir/fp4.wasm" "$dir/default.wasm"
     if cmp -s "$dir/prior.wasm" "$dir/default.wasm"; then exit 1; fi
+    case "$engine" in
+      v8) cmp "$dir/selected.wasm" "$dir/signed-padded.wasm" ;;
+      *) cmp "$dir/selected.wasm" "$dir/signed.wasm" ;;
+    esac
   else
-    cmp "$dir/default.wasm" "$dir/prior.wasm"
+    cp "$dir/prior.wasm" "$dir/default.wasm"
+    cmp "$dir/selected.wasm" "$dir/prior.wasm"
   fi
 done
 for mode in 0 all default signed signed-padded; do

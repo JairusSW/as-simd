@@ -417,8 +417,10 @@ export default class AsSimdTransform extends Transform {
             this.wordScratchPreset ??= "private";
         const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
             (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
+        const tunedDecodePairs = speedProfile && (armJs || armWago)
+            ? (engine === "v8" ? "signed-padded" : "signed") : undefined;
         const decodePairs = process.env["AS_SIMD_COMPACT_DECODE_PAIRS"] ??
-            (speedProfile && (armJs || (arm64 && engine === "wago")) ? "fp4" : undefined);
+            tunedDecodePairs;
         if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
             const formats = decodePairs.split(",");
             const signed = decodePairs === "signed" || decodePairs === "signed-padded" ? decodePairs : undefined;
