@@ -780,13 +780,19 @@ export class VectorLoopUnroller {
                 const fallback = () => this.module.block(null, [
                     ...schedules, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
-                const peel = /^(pairs|pipe)(4|8)$/.exec(process.env["AS_SIMD_BINARY_PEEL"] ?? "");
+                const peelSetting = process.env["AS_SIMD_BINARY_PEEL"];
+                const tunedPeel = peelSetting === undefined && measuredShift;
+                const peel = /^(pairs|pipe)(4|8)$/.exec(peelSetting ?? (tunedPeel ? "pipe8" : ""));
                 if (this.speedBuild && align && peel) {
                     const label = loop.name + "-as-simd-binary-peel";
                     const width = Number(peel[2]);
+                    const phaseMinimums = !tunedPeel ? undefined :
+                        pipelineOp === b.AndNotVec128 ? [[1, 4096], [2, 4096], [8, 4096]] :
+                            pipelineOp === b.AddSatSVecI16x8 ? [[2, 4096], [8, 4096]] :
+                                [[2, 65536], [8, 4096]];
                     const aligned = alignLaneMap(this.module, func, body, counterIndex, savedIndex, label, {
                         width, minBlocks: 4096, maxSources: 2, wideLanes: true, unaryOps: false,
-                        side: "shared", aliasMode: "disjoint",
+                        side: "shared", aliasMode: "disjoint", phaseMinimums,
                     }, fallback, () => groupVectorStores(this.module, func, body, counterIndex, savedIndex, label + "-interior", width, peel[1] === "pairs" ? "end-pairs-desc" : "end-pipeline", copyAt, "paired-binary", undefined, width * 2));
                     if (aligned)
                         return aligned;

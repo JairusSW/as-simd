@@ -74,7 +74,7 @@ class ByteOffset extends ExpressionRewriter {
         return m.i32.add(expr, this.displacement ? m.i32.add(position, m.i32.const(this.displacement)) : position);
     }
 }
-export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }, fallback, scheduleInterior) {
+export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode, phaseMinimums }, fallback, scheduleInterior) {
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
         return 0;
@@ -184,7 +184,14 @@ export function alignLaneMap(m, func, body, count, saved, label, { width, minBlo
             ? m.i32.and(m.i32.eq(phaseOf(src), phase()), allowed) : allowed;
         safe = m.i32.and(safe, m.i32.and(fits(src), compatible));
     }
-    const enough = m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest());
+    let enough = m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest());
+    if (phaseMinimums?.length) {
+        const selected = phaseMinimums.map(([offset, minimum]) => {
+            const matches = m.i32.eq(phase(), c(offset));
+            return minimum <= minBlocks ? matches : m.i32.and(matches, m.i32.ge_u(get(count), c(minimum)));
+        }).reduce((a, b) => m.i32.or(a, b));
+        enough = m.i32.and(enough, selected);
+    }
     const guard = m.if(aliasMode === "require" ? m.i32.and(enough, hasAliasedInput()) : enough, m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(get(count)), m.i64.const(4))),
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),

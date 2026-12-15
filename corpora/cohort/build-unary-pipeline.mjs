@@ -7,16 +7,20 @@ import b from "assemblyscript/binaryen";
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
-  "shifted-binary-late", "shifted-binary-peeled"].includes(suite));
+  "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected"].includes(suite));
+const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
 });
 run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
   AS_SIMD_COHORT_DIR: out,
-  ...(["shifted-selected", "shifted-binary", "shifted-binary-selected", "shifted-binary-late", "shifted-binary-peeled"].includes(suite)
+  ...(binaryPeelSelected || ["shifted-selected", "shifted-binary", "shifted-binary-selected", "shifted-binary-late",
+    "shifted-binary-peeled"].includes(suite)
     ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
-  ...(["shifted-binary-selected", "shifted-binary-peeled"].includes(suite) ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: "0" }),
+  ...(binaryPeelSelected || ["shifted-binary-selected", "shifted-binary-peeled"].includes(suite)
+    ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: "0" }),
+  ...(binaryPeelSelected ? {} : { AS_SIMD_BINARY_PEEL: "0" }),
 });
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -42,7 +46,7 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   const file = `${out}/${name}.wasm`;
   const settings = Object.fromEntries(Object.entries({
     AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
-    AS_SIMD_UNARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_SHIFTED_STREAM: "0", ...extra,
+    AS_SIMD_UNARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_PEEL: "0", ...extra,
   }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
@@ -64,17 +68,21 @@ function verify(control, candidates, changed = expected) {
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", `${out}/plain.wasm`, ...candidates]);
 }
 
+function normalizeLocals(loop) {
+  const locals = new Map();
+  return loop.replace(/(\blocal\.(?:get|set|tee) )\$?\d+/g, (match, op) => {
+    const key = match.slice(op.length);
+    if (!locals.has(key)) locals.set(key, locals.size);
+    return op + locals.get(key);
+  });
+}
+
 function shiftedLoop(functions, name, index = 0) {
   const body = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
   assert.ok(body, name);
   const loop = [...body.matchAll(/^( +)loop (\$[^\n]+-shifted-windows)\n([\s\S]*?)^\1end$/gm)][index];
   assert.ok(loop, `${name} loop ${index}`);
-  const locals = new Map();
-  return loop[3].replaceAll(loop[2], "$shifted").replace(/(\blocal\.(?:get|set|tee) )\$?\d+/g, (match, op) => {
-    const key = match.slice(op.length);
-    if (!locals.has(key)) locals.set(key, locals.size);
-    return op + locals.get(key);
-  });
+  return normalizeLocals(loop[3].replaceAll(loop[2], "$shifted"));
 }
 
 const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
@@ -101,24 +109,35 @@ if (suite === "shifted-binary-selected") {
     assert.equal(shiftedLoop(defaults, name, 1), shiftedLoop(wat(late[1]), name), name);
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
     `${out}/plain.wasm`, compiledDefault]);
-} else if (suite === "shifted-binary-peeled") {
+} else if (suite === "shifted-binary-peeled" || binaryPeelSelected) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
-  const candidates = ["pairs4", "pipe4", "pipe8"].map(mode =>
+  const modes = binaryPeelSelected ? ["pipe8"] : ["pairs4", "pipe4", "pipe8"];
+  const candidates = modes.map(mode =>
     variant("wago", undefined, `binary-peel-${mode}-wago`, {
       AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_PEEL: mode,
     }));
-  verify(`${out}/wago.wasm`, candidates, paired);
-  for (const candidate of candidates) {
-    const functions = wat(candidate);
-    for (const name of paired) {
-      const body = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
-      const interior = /^( +)loop \$[^\n]*-binary-peel-interior\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
-      assert.ok(interior, `${candidate} ${name}`);
-      assert.doesNotMatch(interior, /i8x16\.shuffle/);
-    }
+  const compiledDefault = binaryPeelSelected && variant("wago", undefined, "binary-peel-selected-wago", {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_PEEL: undefined,
+  });
+  const control = binaryPeelSelected ? variant("wago", undefined, "binary-peel-control-wago", {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+  }) : `${out}/wago.wasm`;
+  verify(control, compiledDefault ? [...candidates, compiledDefault] : candidates, paired);
+  function interior(functions, name) {
+    const body = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
+    const loop = /^( +)loop \$[^\n]*-binary-peel-interior\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
+    assert.ok(loop, name);
+    assert.doesNotMatch(loop, /i8x16\.shuffle/);
+    return normalizeLocals(loop);
+  }
+  for (const candidate of candidates) for (const name of paired) interior(wat(candidate), name);
+  if (compiledDefault) {
+    assert.deepEqual(readFileSync(compiledDefault), readFileSync(`${out}/wago.wasm`));
+    const measured = wat(candidates[0]), selected = wat(compiledDefault);
+    for (const name of paired) assert.equal(interior(selected, name), interior(measured, name), name);
   }
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
-    `${out}/plain.wasm`, ...candidates]);
+    `${out}/plain.wasm`, ...candidates, ...(compiledDefault ? [compiledDefault] : [])]);
 } else if (suite === "shifted-binary-late") {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   const byteMaps = new Set(["lumaBlend", "bitmapDifference"]);

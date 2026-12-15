@@ -1528,3 +1528,48 @@ results favored the unshifted schedule. The build check for
 `shifted-binary-selected` compares the inner loops with the measured
 profiles. The host ran on AC with a busy background VM.
 [Receipts, build manifest, and summaries](results/arm64-wago-binary-shift-late.tar.gz).
+
+### Peeling binary maps to aligned interiors
+
+The ARM64 Wago transform can run the first and last vectors at their
+original addresses and move the intervening computation to aligned
+addresses. The two inputs and output must share a nonzero phase that
+preserves whole lanes. All three spans must be in bounds, and the
+output must be disjoint from both inputs. The original edge vectors
+may write some bytes a second time with identical values. The peeled
+interior processes one fewer vector than the original span.
+
+`AS_SIMD_BINARY_PEEL=pairs4` uses descending pairs in the interior.
+`pipe4` and `pipe8` use pipelined groups. Mismatched phases, partial
+overlaps, exact destination aliases, and possible traps use the prior
+schedule. The build checks that the interior uses no shuffles and
+compares all output bytes, including writes before memory traps.
+
+Run `node corpora/cohort/build-unary-pipeline.mjs shifted-binary-peeled`
+with the build directory set in `AS_SIMD_COHORT_DIR`. Use the timing and
+reporting commands above with
+`AS_SIMD_COHORT_ALTERNATIVES=binary-peel-pairs4-wago,binary-peel-pipe4-wago,binary-peel-pipe8-wago`.
+
+On M4 Max Wago, the eight-vector pipeline gave these 1 MiB rates in
+MiB/s of input. Ratios compare directly with same-source plain SIMD.
+
+| Map | Two-byte phase, previous → peeled | Eight-byte phase, previous → peeled |
+| --- | ---: | ---: |
+| PCM mix | 32,425 → 34,333 (1.53×) | 33,357 → 34,121 (1.55×) |
+| PCM residual | 32,098 → 34,122 (1.52×) | 26,803 → 33,602 (1.51×) |
+| Luma blend | 32,005 → 33,883 (1.53×) | 26,074 → 33,666 (1.55×) |
+| Bitmap difference | 30,842 → 33,664 (1.55×) | 32,880 → 34,387 (1.53×) |
+
+At one byte, bitmap difference reached 25,379 MiB/s at 64 KiB
+and 33,019 MiB/s at 1 MiB. At two bytes, 64 KiB residual and luma lost
+3.6% and 2.0% against the previous defaults. The tuned profile uses the
+eight-vector pipeline at an eight-byte phase for all four maps, at
+one byte for bitmap difference, and at two bytes for PCM mix and
+bitmap difference. At two bytes, residual and luma retain the previous
+schedule below 1 MiB. Set `AS_SIMD_BINARY_PEEL=0` to disable peeling.
+
+The capture ran on AC with a busy background VM and media analysis.
+The rates are from the explicit pipeline variant. The
+`shifted-binary-peel-selected` build verifies that the default emits the
+same interior loops and that only the four eligible corpus functions
+change. [Raw captures and replay summaries](results/arm64-wago-binary-shift-peel.tar.gz).

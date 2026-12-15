@@ -73,11 +73,12 @@ class ByteOffset extends ExpressionRewriter {
 
 /** Align the interior of a lane map while preserving the original edge bytes. */
 export function alignLaneMap(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }: {
+  label: string, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode, phaseMinimums }: {
     width: number; minBlocks: number; maxSources: number; wideLanes: boolean;
     unaryOps: boolean;
     side: "shared" | "load" | "store" | "either"; unarySide?: "store" | "either";
     aliasMode: "disjoint" | "allow" | "require";
+    phaseMinimums?: readonly (readonly [phase: number, minBlocks: number])[];
   },
   fallback: () => number, scheduleInterior?: () => number): number {
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -179,7 +180,14 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
       ? m.i32.and(m.i32.eq(phaseOf(src), phase()), allowed) : allowed;
     safe = m.i32.and(safe, m.i32.and(fits(src), compatible));
   }
-  const enough = m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest());
+  let enough = m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest());
+  if (phaseMinimums?.length) {
+    const selected = phaseMinimums.map(([offset, minimum]) => {
+      const matches = m.i32.eq(phase(), c(offset));
+      return minimum <= minBlocks ? matches : m.i32.and(matches, m.i32.ge_u(get(count), c(minimum)));
+    }).reduce((a, b) => m.i32.or(a, b));
+    enough = m.i32.and(enough, selected);
+  }
   const guard = m.if(aliasMode === "require" ? m.i32.and(enough, hasAliasedInput()) : enough, m.block(null, [
     m.local.set(bytes, m.i64.shl(m.i64.extend_u(get(count)), m.i64.const(4))),
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
