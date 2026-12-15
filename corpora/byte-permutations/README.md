@@ -136,3 +136,71 @@ for width in 4 4-serial 8; do
   node corpora/stream-cursors/report-tiles.mjs "$input" "$AS_SIMD_UNARY_MODULES/results/arm64"
 done
 ```
+
+## Packed channel permutations
+
+The [channel fixtures](channel-streams.ts) cover swapping red and blue
+in RGBA pixels, moving alpha from the first byte to the last, and
+separating the two channels within four stereo byte frames at a time.
+Each output word reads only its corresponding input word. The
+transform checks that property before using the grouped word loop.
+
+`AS_SIMD_WORD_PERMUTE_STREAM=4` or `8` chooses the group width. The
+optimizer compares shifts and masks with masked rotations and can
+exchange disjoint byte pairs using one shared mask. It also reuses
+the packed gather for stereo separation. `8-shifts` uses the same
+eight-vector group with ordinary shifts and masks. The handwritten
+SWAR build computes the same maps independently.
+
+At 1 MiB on M4 Max, the selected schedules improved in both run
+orders on all three engines. Rates are MiB/s of input. The ratios
+compare with the previous SIMD-free optimizer.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Swap red and blue | 29,540 (1.37×) | 31,605 (1.38×) | 19,211 (1.24×) |
+| Move alpha to the end | 35,701 (1.44×) | 38,702 (1.76×) | 21,506 (1.23×) |
+| Separate stereo bytes | 12,835 (1.20×) | 13,210 (1.16×) | 9,441 (1.11×) |
+
+The selected schedules reached 1.04–2.11× handwritten SWAR across
+these 1 MiB comparisons. V8's alpha relocation also reached 1.18×
+plain SIMD in its direct comparison. The other selected builds reached
+22–94% of plain SIMD. The eight-vector shift-and-mask control
+improved alpha relocation similarly. Stereo benefited more from the
+packed gather. Red/blue exchange performed better in four-vector
+groups than in eight-vector groups.
+
+The ARM64 speed profiles select four vectors for two-channel swaps
+within 32-bit records and eight for 32-bit rotations and the measured
+stereo separation pattern. Other in-word permutations are opt-in.
+Set `AS_SIMD_WORD_PERMUTE_STREAM=0` to disable the rule. The tests
+check both emitted plans for every permutation of eight bytes and
+compare generated Wasm against SIMD for overlapping spans, tails,
+and bytes written before traps.
+[Raw receipts and verified summaries](channel-streams-arm64.tar.gz)
+
+```sh
+export AS_SIMD_UNARY_KIND=permutation
+input=build/twitter.min.json
+runner=build/swar-permutation/runner
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+atock -t test -- sh -eu -c '
+  node corpora/byte-permutations/check-word-plans.mjs
+  for width in 4 8 8-shifts; do
+    AS_SIMD_WORD_UNARY_WIDTH="$width" AS_SIMD_UNARY_MODULES="build/swar-permutation-$width" sh corpora/cohort/word-unary.sh arm64 build
+  done
+  AS_SIMD_UNARY_MODULES=build/swar-permutation-selected sh corpora/cohort/word-unary.sh arm64 verify-permutation
+  node corpora/byte-permutations/check-channel-default.mjs build/swar-permutation-selected/arm64 build/swar-permutation-4/arm64 build/swar-permutation-8/arm64
+'
+atock -t bench -d 'as-simd: packed color and stereo permutations' -e 4m -- sh -eu -c '
+  for width in 4 8 8-shifts; do
+    export AS_SIMD_UNARY_MODULES="build/swar-permutation-$width" AS_SIMD_BUFFER_PHASE=0
+    sh corpora/cohort/word-unary.sh arm64 measure "$1" "$2"
+  done
+' sh "$input" "$runner/wago"
+for width in 4 8 8-shifts; do
+  export AS_SIMD_UNARY_MODULES="build/swar-permutation-$width" AS_SIMD_BUFFER_PHASE=0
+  node corpora/stream-cursors/report-tiles.mjs "$input" "$AS_SIMD_UNARY_MODULES/results/arm64"
+done
+```
