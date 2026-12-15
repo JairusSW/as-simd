@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 import { lateRuns } from "../late-runs.mjs";
 import { twoByteProfiles } from "./two-byte-profiles.mjs";
-import { bmpAfterHeading, bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpAfterHeading, bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
@@ -17,7 +17,7 @@ const wrapped = process.argv.includes("--encode-entry-wrap");
 const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
-const bmpStores = process.argv.includes("--encode-bmp-stores");
+const bmpStores = bmpStoreCapture(process.argv);
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
@@ -50,7 +50,7 @@ const variants = new Map();
 const profile = fullMasks ? "full-masks" : split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : swarBmp ? "swar-bmp" : scalar ? "scalar-transcode" :
   two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" :
-  bmpStores ? "encode-bmp-stores" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
+  bmpStores ? bmpStores.id : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
@@ -65,7 +65,7 @@ if (scalar) files.push(["Packed SWAR", swarBmp ? "scalar-packed.wasm" : `scalar-
 if (swarBmp) files.push(["Packed BMP", "scalar-bmp.wasm"]);
 if (swarBmpEntry) files.push(["Packed BMP entry", "scalar-bmp-entry.wasm"]);
 if (swarBmpHeading) files.push(["Packed BMP heading", "scalar-bmp-heading.wasm"]);
-if (bmpStores) files.push(...bmpStoreProfiles.map(([name, width, mode]) => [name, bmpStoreFile(width, mode, engine) + ".wasm"]));
+if (bmpStores) files.push(...bmpStores.profiles.map(([name, width, mode]) => [name, bmpStoreFile(width, mode, engine) + ".wasm"]));
 else if (two) files.push(...two.modes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (highMasks) files.push(["Unsigned range", `encode-high-compare-${engine}.wasm`],
   ["High-bit shift", `encode-high-shift-${engine}.wasm`]);

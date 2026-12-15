@@ -604,8 +604,11 @@ export function scheduleSupplementaryUtf(
     scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
   if (sampled && encoded) scheduleUtfSampledEncoder(parser, owner);
   const prefix = wrappedPrefix && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
-  if (bmp && bmpEncode !== "single" && (bmpStores === "cold-tile" || bmpStores === "cold-overlap"))
-    wrapUtfBmpPrefix(parser, owner);
+  if (bmp && bmpEncode !== "single" &&
+      (bmpStores === "cold-tile" || bmpStores === "cold-overlap" || bmpStores === "public-overlap" ||
+        bmpStores === "public-entry" || bmpStores === "public-tail"))
+    wrapUtfBmpPrefix(parser, owner, bmpStores === "public-tail" ? "tail" :
+      bmpStores === "public-entry" ? "entry" : bmpStores === "public-overlap" ? "fallback" : undefined);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
     return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;

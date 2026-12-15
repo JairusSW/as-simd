@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
@@ -12,7 +12,9 @@ const swarBmp = swarBmpEntry || options.includes("--swar-bmp");
 const tunedBmpEntry = swarBmpEntry && options.includes("--tuned-wago");
 assert.ok(!tunedBmpEntry || arch === "arm64");
 const groups = options.includes("--bmp-groups");
-const stores = options.includes("--bmp-stores");
+const stores = bmpStoreCapture(options, true);
+const entryProbe = stores?.entry;
+const storesProbe = stores?.probe;
 const storesPublic = options.includes("--bmp-public");
 assert.ok(!storesPublic || stores);
 const fields = options.includes("--fields");
@@ -27,7 +29,7 @@ const inline = options.includes("--two-inline");
 const publicEntry = options.includes("--two-public");
 const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-probe", "--bmp-entry-probe", "--bmp-tail-probe", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -81,19 +83,26 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
 }, stdio: "inherit" });
 build(root, "stock", {}, entry);
 if (stores) {
+  const profiles = stores.profiles;
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
     const flags = { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
     build(root, `bmp-store-control-${engine}`, { ...flags, AS_SIMD_UTF_BMP_STORES: "overlap" }, entry);
-    for (const [, width, mode] of bmpStoreProfiles) build(root, bmpStoreFile(width, mode, engine), {
+    for (const [, width, mode] of profiles) build(root, bmpStoreFile(width, mode, engine), {
       ...flags, AS_SIMD_UTF_ENCODE_BMP: width, AS_SIMD_UTF_BMP_STORES: mode,
     }, entry);
-    const modules = bmpStoreProfiles.map(([, width, mode]) =>
+    const modules = profiles.map(([, width, mode]) =>
       readFileSync(`${root}/${bmpStoreFile(width, mode, engine)}.wasm`).toString("base64"));
-    assert.equal(new Set(modules).size, modules.length, engine);
+    assert.equal(new Set(modules).size, entryProbe && !storesPublic ? 1 : modules.length, engine);
     build(root, `bmp-store-selected-${engine}`, flags, entry);
     const selected = arch !== "arm64" || engine === "wago" ? `bmp-store-control-${engine}` :
       engine === "v8" ? bmpStoreFile("quad", "cold-tile", engine) : bmpStoreFile("pair", "cold-overlap", engine);
+    if (storesProbe && !storesPublic && engine === "wago" && arch === "arm64") {
+      for (const [, width, mode] of profiles.filter(([, , mode]) => mode.startsWith("public-")))
+        assert.deepEqual(readFileSync(`${root}/${bmpStoreFile(width, mode, engine)}.wasm`),
+          readFileSync(`${root}/bmp-store-control-${engine}.wasm`), `${mode} preserves the direct Wago encoder`);
+    }
+    if (storesProbe && arch === "arm64" && (engine === "v8" || (entryProbe && engine === "jsc"))) continue;
     assert.deepEqual(readFileSync(`${root}/bmp-store-selected-${engine}.wasm`), readFileSync(`${root}/${selected}.wasm`),
       `${arch}/${engine} deployed BMP stores`);
   }

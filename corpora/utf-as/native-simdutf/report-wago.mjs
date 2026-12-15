@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { twoByteProfiles } from "./two-byte-profiles.mjs";
-import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
@@ -21,7 +21,7 @@ const resumed = process.argv.includes("--encode-entry-resume");
 const wrapped = process.argv.includes("--encode-entry-wrap");
 const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
-const bmpStores = process.argv.includes("--encode-bmp-stores");
+const bmpStores = bmpStoreCapture(process.argv);
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
@@ -34,7 +34,7 @@ assert.ok([fullMasks, gates, groups, scalar, bmp, hybrid, leading].filter(Boolea
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = fullMasks ? ["full-mask-stock", "full-mask-0-wago", "full-mask-1-wago"] :
-  bmpStores ? ["stock", "bmp-store-control-wago", ...bmpStoreProfiles.map(([, width, mode]) => bmpStoreFile(width, mode, "wago"))] :
+  bmpStores ? ["stock", "bmp-store-control-wago", ...bmpStores.profiles.map(([, width, mode]) => bmpStoreFile(width, mode, "wago"))] :
   groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   swarBmp ? ["stock", "scalar-control", "scalar-packed", "scalar-bmp"] :

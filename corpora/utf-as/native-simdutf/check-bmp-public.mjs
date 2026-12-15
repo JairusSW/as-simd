@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { bmpAfterHeading, bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpAfterHeading, bmpStoreCapture, bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-bmp-public";
 const engines = ["v8", "jsc", "wago"];
+const capture = bmpStoreCapture(process.argv, true);
+const profiles = capture?.profiles ?? bmpStoreProfiles;
 const modules = ["stock", ...engines.flatMap(engine => [
   `bmp-store-control-${engine}`, `bmp-store-selected-${engine}`,
-  ...bmpStoreProfiles.map(([, width, mode]) => bmpStoreFile(width, mode, engine)),
+  ...profiles.map(([, width, mode]) => bmpStoreFile(width, mode, engine)),
 ])];
 const implementations = await Promise.all(modules.map(async name => {
   const { instance } = await WebAssembly.instantiate(readFileSync(`${root}/${name}.wasm`), {
@@ -47,6 +49,36 @@ for (const text of [...valid, ...malformed]) for (const terminated of [false, tr
   for (const implementation of implementations.slice(1)) {
     assert.deepEqual(invoke(implementation, text, terminated, mode), reference,
       `${implementation.name}, mode ${mode}, terminated ${terminated}, length ${text.length}`);
+  }
+}
+if (capture?.probe) {
+  const text = "世界漢字中文".repeat(24), input = Buffer.from(text, "utf16le");
+  const pageSize = 65536;
+  const snapshot = ({ api, base }, source, dest) => {
+    const page = Buffer.from(api.memory.buffer, base, pageSize);
+    page.fill(0xa5);
+    input.copy(page, source);
+    let result;
+    try {
+      result = api.encodeMode(base + source, text.length, base + dest, false, 0);
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+      result = "trap";
+    }
+    return [result, Buffer.from(page)];
+  };
+  const byName = new Map(implementations.map(implementation => [implementation.name, implementation]));
+  for (const engine of engines) {
+    const control = byName.get(`bmp-store-control-${engine}`);
+    const candidates = profiles.filter(([, , stores]) => stores.startsWith("public-"));
+    for (const [, width, stores] of candidates) {
+      const name = bmpStoreFile(width, stores, engine);
+      for (const [src, dst] of [[35, 37], [37, 35], [35, pageSize - text.length * 3],
+        [35, pageSize - text.length * 3 + 1], [pageSize - input.length + 1, 35]]) {
+        assert.deepEqual(snapshot(byName.get(name), src, dst), snapshot(control, src, dst),
+          `${name}, overlapping or boundary span ${src} -> ${dst}`);
+      }
+    }
   }
 }
 console.log("Public UTF8 encoding matched stock valid, WTF-8, replacement, error, and termination behavior.");

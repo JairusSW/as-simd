@@ -10,10 +10,15 @@ const prefixFallback = "__asSimdEncodeAfterTwoBytePrefix";
 const prefixRun = "__asSimdRunTwoBytePrefix";
 const publicPrefix = "__asSimdEncodePublicTwoBytePrefix";
 const bmpFallback = "__asSimdEncodeAfterBmpPrefix";
+const publicBmpProbe = "__asSimdProbePublicBmpPrefix";
+const publicBmpFallback = "__asSimdEncodeUnsafeAfterBmpPrefix";
+const publicBmpTail = "__asSimdBmpBeforeScalarEncode";
 const encoderName = "utf16le_to_utf8";
 export function preserveUtfLeadingHelper(module) {
-    preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun, bmpFallback]
+    preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder,
+        prefixFallback, prefixRun, bmpFallback, publicBmpProbe, publicBmpTail]
         .map(name => "~lib/utf-as/assembly/utf/utf8/" + name));
+    preserveFunctions(module, ["~lib/utf-as/assembly/utf/utf8/UTF8." + publicBmpFallback]);
 }
 const points = `
   const hi = v128.and(input, i32x4.splat(0x3ff));
@@ -499,14 +504,15 @@ function __asSimdBmpResume(): void {
         parser.currentSource = previous;
     }
 }
-export function wrapUtfBmpPrefix(parser, owner) {
+export function wrapUtfBmpPrefix(parser, owner, publicMode) {
+    const publicOnly = publicMode !== undefined;
     const encoder = owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
     if (!encoder || !owner.statements.some(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdBmpRun"))
         return false;
     const namespace = owner.statements.find((stmt) => stmt instanceof NamespaceDeclaration && stmt.name.text === "UTF8");
     const publicEncoder = namespace?.members.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === "encodeUnsafe");
     const publicBody = publicEncoder?.body;
-    if (!(publicBody instanceof BlockStatement))
+    if (!(publicBody instanceof BlockStatement) || !publicEncoder || !namespace)
         return false;
     const scalarFallback = publicBody.statements.at(-1);
     if (!(scalarFallback instanceof ReturnStatement) ||
@@ -514,6 +520,7 @@ export function wrapUtfBmpPrefix(parser, owner) {
         !(scalarFallback.value.expression instanceof IdentifierExpression) ||
         scalarFallback.value.expression.text !== "scalarEncode")
         return false;
+    const probeName = publicOnly ? publicBmpProbe : "__asSimdProbeBmpPrefix";
     const source = new Source(0, owner.normalizedPath, `
 function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32 {
   const sourceEnd = <u64>src + <u64>len * 2;
@@ -543,16 +550,23 @@ function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32
   }
   const bytes = warmBytes + units * 3;
   const converted = warm + units;
-  const tail = ${bmpFallback}(src + (<usize>converted << 1), len - converted, dst + <usize>bytes);
+  ${publicMode === "entry" || publicMode === "tail" ? `
+  return bytes + <i32>scalarEncode(src + (<usize>converted << 1), len - converted,
+    dst + <usize>bytes, false, UTF8.ErrorMode.WTF8);
+  ` : `
+  const tail = ${publicOnly ? encoderName : bmpFallback}(src + (<usize>converted << 1), len - converted, dst + <usize>bytes);
   return tail < 0 ? -1 : bytes + tail;
+  `}
 }
 
-@inline function __asSimdProbeBmpPrefix(src: usize, len: i32, dst: usize): i32 {
+${publicOnly ? "" : "@inline "}function ${probeName}(src: usize, len: i32, dst: usize): i32 {
   if (len >= 68 && len <= 0x2aaaaaaa) {
     const first = load<u16>(src);
     let tag = first & 0xf800;
+    ${publicMode === "entry" ? "" : `
     if (first <= 0x7f && <u64>src + 34 <= (<u64>memory.size() << 16))
       tag = load<u16>(src, 32) & 0xf800;
+    `}
     if (tag != 0 && tag != 0xd800) {
       return __asSimdTryBmpPrefix(src, len, dst, first);
     }
@@ -560,17 +574,44 @@ function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32
   return 0;
 }
 
+${publicOnly ? "" : `
 export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
   const bytes = __asSimdProbeBmpPrefix(src, len, dst);
   return bytes != 0 ? bytes : ${bmpFallback}(src, len, dst);
 }
+`}
 
 function __asSimdBmpPublicFallback(): void {
   if (ASC_FEATURE_SIMD && !nullTerminated && errorMode == ErrorMode.WTF8) {
-    const bytes = __asSimdProbeBmpPrefix(str, len, buf);
+    const bytes = ${probeName}(str, len, buf);
     if (bytes > 0) return <usize>bytes;
   }
 }
+${publicMode === "entry" ? `
+@unsafe export function encodeUnsafe(str: usize, len: i32, buf: usize,
+    nullTerminated: bool = false, errorMode: ErrorMode = ErrorMode.WTF8): usize {
+  if (ASC_FEATURE_SIMD && !nullTerminated && errorMode == ErrorMode.WTF8 &&
+      len >= 68 && len <= 0x2aaaaaaa) {
+    const tags = load<u32>(str) & 0xf800f800;
+    const first = tags & 0xffff;
+    const second = tags >> 16;
+    if (first != 0 && first != 0xd800 && second != 0 && second != 0xd800) {
+      const bytes = ${probeName}(str, len, buf);
+      if (bytes > 0) return <usize>bytes;
+    }
+  }
+  return ${publicBmpFallback}(str, len, buf, nullTerminated, errorMode);
+}
+` : ""}
+${publicMode === "tail" ? `
+function ${publicBmpTail}(str: usize, len: i32, buf: usize, nullTerminated: bool, errorMode: UTF8.ErrorMode): usize {
+  if (!nullTerminated && errorMode == UTF8.ErrorMode.WTF8) {
+    const bytes = ${probeName}(str, len, buf);
+    if (bytes > 0) return <usize>bytes;
+  }
+  return scalarEncode(str, len, buf, nullTerminated, errorMode);
+}
+` : ""}
 `);
     const previous = parser.currentSource;
     parser.currentSource = owner;
@@ -578,16 +619,34 @@ function __asSimdBmpPublicFallback(): void {
         const tokenizer = new Tokenizer(source);
         const prefix = parser.parseTopLevelStatement(tokenizer);
         const probe = parser.parseTopLevelStatement(tokenizer);
-        const entry = parser.parseTopLevelStatement(tokenizer);
+        const entry = publicOnly ? undefined : parser.parseTopLevelStatement(tokenizer);
         const publicFallback = parser.parseTopLevelStatement(tokenizer);
+        const publicEntry = publicMode === "entry" ? parser.parseTopLevelStatement(tokenizer) : undefined;
+        const publicTail = publicMode === "tail" ? parser.parseTopLevelStatement(tokenizer) : undefined;
         if (!(prefix instanceof FunctionDeclaration) || !(probe instanceof FunctionDeclaration) ||
-            !(entry instanceof FunctionDeclaration) || !(publicFallback instanceof FunctionDeclaration) ||
-            !(publicFallback.body instanceof BlockStatement))
+            (!publicOnly && !(entry instanceof FunctionDeclaration)) || !(publicFallback instanceof FunctionDeclaration) ||
+            !(publicFallback.body instanceof BlockStatement) ||
+            (publicMode === "entry" && !(publicEntry instanceof FunctionDeclaration)) ||
+            (publicMode === "tail" && !(publicTail instanceof FunctionDeclaration)))
             return false;
-        encoder.name = Node.createIdentifierExpression(bmpFallback, encoder.name.range);
-        encoder.flags &= ~2;
-        owner.statements.push(prefix, probe, entry);
-        publicBody.statements.splice(publicBody.statements.length - 1, 0, ...publicFallback.body.statements);
+        owner.statements.push(prefix, probe);
+        if (entry) {
+            encoder.name = Node.createIdentifierExpression(bmpFallback, encoder.name.range);
+            encoder.flags &= ~2;
+            owner.statements.push(entry);
+        }
+        if (publicEntry instanceof FunctionDeclaration) {
+            publicEncoder.name = Node.createIdentifierExpression(publicBmpFallback, publicEncoder.name.range);
+            publicEncoder.flags &= ~2;
+            namespace.members.push(publicEntry);
+        }
+        else if (publicTail instanceof FunctionDeclaration) {
+            scalarFallback.value.expression = Node.createIdentifierExpression(publicBmpTail, scalarFallback.value.expression.range);
+            owner.statements.push(publicTail);
+        }
+        else {
+            publicBody.statements.splice(publicBody.statements.length - 1, 0, ...publicFallback.body.statements);
+        }
         return true;
     }
     finally {

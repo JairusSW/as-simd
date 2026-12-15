@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { twoByteProfiles } from "./two-byte-profiles.mjs";
-import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
@@ -15,7 +15,7 @@ const wrapped = process.argv.includes("--encode-entry-wrap");
 const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
-const bmpStores = process.argv.includes("--encode-bmp-stores");
+const bmpStores = bmpStoreCapture(process.argv);
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
@@ -39,7 +39,7 @@ if (scalar) names.push("Packed SWAR");
 if (swarBmp) names.push("Packed BMP");
 if (swarBmpEntry) names.push("Packed BMP entry");
 if (swarBmpHeading) names.push("Packed BMP heading");
-if (bmpStores) names.push(...bmpStoreProfiles.map(([name]) => name));
+if (bmpStores) names.push(...bmpStores.profiles.map(([name]) => name));
 else if (two) names.push(...two.modes);
 else if (highMasks) names.push("Unsigned range", "High-bit shift");
 else if (probes) names.push("Lazy surrogate mask", "Reused ASCII mask");
@@ -84,8 +84,8 @@ function read(engine, order) {
   if (hybrid) assert.ok(rows.every(row => row.profile === "encode-hybrid" && /^[0-9a-f]{64}$/.test(row.hybridSha256) &&
     /^[0-9a-f]{64}$/.test(row.hybridMultiplySha256)));
   if (bmp) assert.ok(rows.every(row =>
-    row.profile === (bmpStores ? "encode-bmp-stores" : two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
-      row.bmpSha256?.length === (bmpStores ? bmpStoreProfiles.length : two ? two.modes.length : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
+    row.profile === (bmpStores ? bmpStores.id : two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
+      row.bmpSha256?.length === (bmpStores ? bmpStores.profiles.length : two ? two.modes.length : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
   return rows;
 }
 const median = values => {
@@ -118,7 +118,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
     }
     if (bmpStores) {
-      const hashes = bmpStoreProfiles.map(([, width, mode]) => createHash("sha256")
+      const hashes = bmpStores.profiles.map(([, width, mode]) => createHash("sha256")
         .update(readFileSync(join(modules, bmpStoreFile(width, mode, engine) + ".wasm"))).digest("hex"));
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
     }
