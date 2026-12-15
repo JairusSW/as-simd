@@ -73,7 +73,7 @@ for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
     for (const profile of profiles.filter(profile => profile !== "control")) {
       const series = directions.map(order => rows([engine, model, profile, order].join("-")));
       for (const phase of model === "raw" ? ["short"] : modelOnly ? ["serialize"] : ["parse", "serialize"]) {
-        const modules = profile === "quoted-plain" ? [moduleHash(engine, model, "plain"), moduleHash(engine, model, "quoted")] :
+        const modules = profile.endsWith("-plain") ? [moduleHash(engine, model, "plain"), moduleHash(engine, model, profile.slice(0, -6))] :
           [moduleHash(engine, model, "control"), moduleHash(engine, model, profile)];
         const data = series.map((group, i) => {
           if (modelOnly) assert.equal(group.length, 1);

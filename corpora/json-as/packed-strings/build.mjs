@@ -6,15 +6,20 @@ import { resolve } from "node:path";
 
 const [arch, modeFlag] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
-assert.ok(modeFlag === undefined || modeFlag === "--quoted");
+assert.ok(modeFlag === undefined || modeFlag === "--quoted" || modeFlag === "--source-ranges");
 const quoted = modeFlag === "--quoted";
+const sourceRanges = modeFlag === "--source-ranges";
+const objectForwarding = process.env.JSON_PACKED_OBJECT === "1";
 const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
+assert.ok(!sourceRanges || modelOnly);
+assert.ok(!objectForwarding || sourceRanges);
 const classic = process.env.JSON_PACKED_CLASSIC === "1";
 const sibling = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const out = resolve(process.env.JSON_PACKED_ROOT ?? (quoted ? "build/json-packed-quotes" : "build/json-packed-strings"));
 const upstream = out + "/upstream";
 const models = out + "/models";
-const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
+const revision = process.env.JSON_PACKED_REVISION ?? "05a114f0f7223ee59513ea6c56a856933496fa58";
+assert.match(revision, /^[a-f0-9]{40}$/);
 mkdirSync(upstream, { recursive: true });
 const modelsToBuild = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter").trim().split(/\s+/);
 assert.ok(modelsToBuild.every(name => /^[a-z][a-z0-9_-]*$/.test(name)));
@@ -49,6 +54,18 @@ execFileSync(process.execPath, ["corpora/json-as/build-models.mjs", ...modelsToB
     AS_SIMD_CLASSIC: classic ? "1" : "0" },
   stdio: "inherit",
 });
+if (objectForwarding) for (const name of modelsToBuild) {
+  writeFileSync(`${models}/${name}.ts`, `
+import { JSON } from "../upstream/assembly/index";
+export function parse(text: string): JSON.Obj {
+  const value = JSON.parse<JSON.Obj>(text);
+  if (!value._rawStart || value._rawEnd <= value._rawStart) throw new Error("expected retained JSON source");
+  return value;
+}
+export function serialize(value: JSON.Obj): string { return JSON.stringify<JSON.Obj>(value); }
+`);
+  writeFileSync(`${models}/${name}.schema.json`, JSON.stringify({ root: "JSON.Raw", classes: {} }));
+}
 const fixture = models + "/raw.ts";
 writeFileSync(fixture, `
 import { serializeShortStringReservedAt_SIMD } from "../upstream/assembly/serialize/simd/string";
@@ -81,7 +98,9 @@ function compile(args, env) {
 }
 const engines = ["v8", "jsc", "wago"];
 for (const engine of engines) mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
-for (const mode of quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "control", "gp", "simd", "both"]) {
+const modes = sourceRanges ? [...(objectForwarding ? ["plain", "control"] : []), "scan", "fast", "signed"] :
+  quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "control", "gp", "simd", "both"];
+for (const mode of modes) {
   const handMode = quoted ? undefined : { gp: 1, simd: 2, both: 3 }[mode];
   for (const name of modelOnly ? modelsToBuild : ["raw", ...modelsToBuild]) {
     const output = engine => out + "/" + arch + "/" + engine + "/" + name + "-" + mode + ".wasm";
@@ -94,7 +113,8 @@ for (const mode of quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "
         ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
         "-o", output(engine)];
       await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
-        ...(quoted && { AS_SIMD_PACKED_JSON_STRINGS: mode }) });
+        ...(quoted && { AS_SIMD_PACKED_JSON_STRINGS: mode }),
+        ...(sourceRanges && { AS_SIMD_JSON_RAW_RANGES: mode === "scan" ? "1" : mode }) });
       if (classic) {
         const optimized = `${output(engine)}.optimized`;
         execFileSync("wasm-opt", [output(engine), "-o", optimized, "-O4", "-tnh", "-iit", "-ifwl", "-s", "0",
@@ -112,4 +132,10 @@ if (quoted && !modelOnly) for (const engine of engines) {
   for (const mode of ["simd", "quoted"])
     assert.ok(!readFileSync(`${dir}/raw-${mode}.wasm`).equals(readFileSync(`${dir}/raw-control.wasm`)),
       `${engine}/${mode} must change the raw serializer`);
+}
+if (objectForwarding) for (const engine of engines) for (const name of modelsToBuild) {
+  const dir = out + "/" + arch + "/" + engine;
+  const control = readFileSync(`${dir}/${name}-control.wasm`);
+  for (const mode of ["scan", "fast", "signed"])
+    assert.ok(!control.equals(readFileSync(`${dir}/${name}-${mode}.wasm`)), `${engine}/${name}/${mode} must reach the source scanner`);
 }

@@ -376,7 +376,8 @@ OTFCC's source contains 46,176 short string values, but its generated
 model stores the containing sections as `JSON.Raw`. The control,
 separate-store SIMD, and fused-store binaries matched byte-for-byte on
 all three runtimes. Their timing differences do not measure the quote
-rewrite. The relevant optimization target is the retained-source
+rewrite. Typed `JSON.Raw` fields copy bytes verbatim. The separate
+Classic `JSON.Obj` forwarding workload can exercise the retained-source
 scanner. [Source scanner experiment](../source-ranges).
 
 All three models matched the reference output on Wago as well as the

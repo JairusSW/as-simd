@@ -23,13 +23,10 @@ if [ "${JSON_MEASURE:-both}" != wago ]; then
       dir="$root/$arch/$engine"
       for mode in ${JSON_PACKED_PROFILES:-plain gp simd both}; do
         for model in $jsFixtures; do
-          if [ "$mode" = quoted-plain ]; then
-            control="$dir/$model-plain.wasm"
-            candidate="$dir/$model-quoted.wasm"
-          else
-            control="$dir/$model-control.wasm"
-            candidate="$dir/$model-$mode.wasm"
-          fi
+          case "$mode" in
+            *-plain) control="$dir/$model-plain.wasm"; candidate="$dir/$model-${mode%-plain}.wasm" ;;
+            *) control="$dir/$model-control.wasm"; candidate="$dir/$model-$mode.wasm" ;;
+          esac
           if [ "$order" = forward ]; then set -- "$control" "$candidate"
           else set -- "$candidate" "$control"; fi
           if [ "$model" = raw ]; then
