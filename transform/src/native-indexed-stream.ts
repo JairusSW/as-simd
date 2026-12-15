@@ -10,13 +10,30 @@ const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
 const arithmetic = /^(?:abs|neg|splat|add|sub|mul|div|avgr_u|(?:add|sub)_sat_[su]|(?:lt|le|gt|ge)(?:_[su])?|eq|ne)$/;
+const extrema = /^(?:min|max)_[su]$/;
 export type NativeIndexedProfile = "all" | "v8" | "jsc" | "wago";
+type IndexedLoad = { base: string; offset: number };
 
 function intrinsic(call: CallExpression): [string, string] | undefined {
   const target = call.expression;
   if (call.typeArguments?.length || !(target instanceof PropertyAccessExpression) ||
       !(target.expression instanceof IdentifierExpression)) return;
   return [target.expression.text, target.property.text];
+}
+
+function contiguousTaps(root: string, reads: readonly IndexedLoad[]): number {
+  const lane = /^i(8|16|32)x\d+\.(?:min|max)_[su]$/.exec(root);
+  if (!lane) return 0;
+  const bytes = Number(lane[1]) >> 3;
+  const rows = new Map<string, number[]>();
+  for (const { base, offset } of reads) {
+    const offsets = rows.get(base);
+    if (offsets) offsets.push(offset);
+    else rows.set(base, [offset]);
+  }
+  const taps = reads.length / rows.size;
+  return rows.size <= 3 && taps >= 3 && taps <= 9 && [...rows.values()].every(offsets =>
+    offsets.length === taps && offsets.sort((a, b) => a - b).every((offset, i) => offset === i * bytes)) ? taps : 0;
 }
 
 /** Expose indexed vector maps to the native backend's existing cursor schedulers. */
@@ -41,9 +58,9 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const { loop, call, dst, blocks, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
-      const loads = new Map<CallExpression, string>();
+      const loads = new Map<CallExpression, IndexedLoad>();
       const declared = new Map<string, Expression>();
-      let budget = 24;
+      let budget = 56;
       function closed(expr: Expression): boolean {
         if (--budget < 0) return false;
         if (expr instanceof ParenthesizedExpression) return closed(expr.expression);
@@ -54,34 +71,43 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
         const target = intrinsic(expr);
         if (!target) return false;
         const [ns, method] = target;
-        if (ns === "v128" && method === "load" && expr.args.length === 1) {
+        if (ns === "v128" && method === "load" && expr.args.length <= 2 && expr.args.length >= 1) {
           const from = pointer(expr.args[0]);
           if (!from) return false;
-          loads.set(expr, from);
+          const immediate = expr.args[1];
+          const offset = immediate instanceof IntegerLiteralExpression ? i64_to_f64(immediate.value) : immediate ? -1 : 0;
+          if (offset < 0 || offset > 32) return false;
+          loads.set(expr, { base: from, offset });
           return true;
         }
-        return (ns === "v128" ? bitwise.has(method) : lanes.has(ns) && arithmetic.test(method)) && expr.args.every(closed);
+        return (ns === "v128" ? bitwise.has(method) : lanes.has(ns) &&
+          (arithmetic.test(method) || extrema.test(method))) && expr.args.every(closed);
       }
       for (const { name, initializer } of locals) {
         if (!closed(initializer)) break;
         declared.set(name, initializer);
       }
-      if (declared.size !== locals.length || !closed(call.args[1]) || !loads.size || loads.size > 3) continue;
-      if (profile !== "all") {
-        let value = call.args[1];
-        while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
-          value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text)!;
-        const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
+      if (declared.size !== locals.length || !closed(call.args[1]) || !loads.size) continue;
+      const reads = [...loads.values()];
+      let value = call.args[1];
+      while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
+        value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text)!;
+      const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
+      if (reads.some(({ offset }) => offset !== 0)) {
+        const window = process.env["AS_SIMD_NATIVE_INDEXED_WINDOWS"];
+        if (!(window === "1" || (window === undefined && profile === "all")) || !contiguousTaps(root ?? "", reads)) continue;
+      } else if (loads.size > 3 || budget < 32) continue;
+      else if (profile !== "all") {
         const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
           root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
         const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s");
-        const parity = loads.size === 3 && root === "v128.xor" && [...loads.values()].includes(dst);
+        const parity = loads.size === 3 && root === "v128.xor" && reads.some(({ base }) => base === dst);
         if (!unary && !(profile !== "v8" && (binary || parity))) continue;
       }
 
       // The ordered loop visits identical addresses even when a cursor wraps.
       // The native scheduler still performs its usual bounds and alias checks.
-      const bases = new Set([dst, ...loads.values()]);
+      const bases = new Set([dst, ...reads.map(({ base }) => base)]);
       const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
       const count = `${prefix}Remaining`;
       const setup = statement(`{
@@ -92,7 +118,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
         }
       }`) as BlockStatement;
       const body = (setup.statements.at(-1) as WhileStatement).body as BlockStatement;
-      for (const [access, base] of [[call, dst] as const, ...loads])
+      for (const [access, base] of [[call, dst] as const, ...[...loads].map(([load, { base }]) => [load, base] as const)])
         access.args[0] = Node.createIdentifierExpression(cursors.get(base)!, access.args[0].range);
       body.statements.unshift(...locals.map(local => local.statement), Node.createExpressionStatement(call));
       fn.body.statements[fn.body.statements.indexOf(loop)] = setup;

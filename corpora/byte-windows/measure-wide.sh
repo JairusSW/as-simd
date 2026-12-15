@@ -12,11 +12,16 @@ if [ "${1:-}" = --preset ]; then
   profiles="plain hand current default portable"
   pairs="plain:default hand:default current:default plain:portable"
 fi
+if [ "${1:-}" = --indexed ]; then
+  shift
+  profiles="plain hand current auto"
+  pairs="plain:auto hand:auto current:auto"
+fi
 if [ "$#" -eq 0 ]; then set -- 1024 65536 1048576; fi
 mkdir -p "$out"
 for engine in v8 jsc wago; do
   target=$arch-$engine
-  dir=build/wide-windows/$target
+  dir="${AS_SIMD_WIDE_DIR:-build/wide-windows}/$target"
   case "$engine" in v8) command=node;; jsc) command=bun;; wago) [ -n "$wago" ] || continue;; esac
   for size in "$@"; do
     for order in forward reverse; do

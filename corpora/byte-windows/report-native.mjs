@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "wide-swar-cutoff", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "wide-swar-cutoff", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -58,6 +58,7 @@ for (const file of captures) {
       pairs: ["current", "plain", "roll4", "pairs4", "pairs8", "pairs-overlap", "hand5", "hand6", "hand7"],
       wide: ["plain", "hand", "current", "tree2", "tree4", "tree-load4"],
       "wide-default": ["plain", "hand", "current", "default", "portable"],
+      "wide-indexed": ["plain", "hand", "current", "auto"],
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       "wide-swar-borrow": ["native", "fallback", "packed", "hand", "borrow", "shift"],
       "wide-swar-stream": ["native", "control", "hand", "stream"],
