@@ -183,9 +183,19 @@ case "$suite" in
       AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" \
       "$asc" corpora/map-fusion/channel-chain-live.ts --config none --disable simd -O3 --transform ./transform \
       -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
-    test "$(rg -c "$helper" "$dir/live-auto.wat")" -eq 1
+    test "$(rg -c "$helper" "$dir/live-auto.wat")" -eq 2
     node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
-    node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap,constantChannelMap \
+      "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    if [ "$target" = arm64 ] && [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ]; then
+      (
+        unset AS_SIMD_WORD_BYTE_MAP_CHAIN
+        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
+          --config none --disable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
+          -o "$dir/default.wasm"
+      )
+      cmp "$dir/default.wasm" "$dir/auto.wasm"
+    fi
     exit 0;;
   word-chain|word-uniform) exit 0;;
   masked)

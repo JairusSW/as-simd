@@ -736,8 +736,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
-    const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"]);
+    const channelEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+    const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"] ??
+        (target === "arm64" && channelEngine ? "4" : "0"));
     let streamByteMap = allowStream && [2, 4, 8].includes(byteMapWidth) &&
+        (source.text.includes("swizzle") || source.text.includes("shuffle")) &&
         ![...streamMemoryNames, ...injected].some(name => globalAliases?.has(name));
     const biasMapWidth = Number(process.env["AS_SIMD_WORD_BIAS_MAP"] ?? "4");
     let streamBias = allowStream && fuseStores && [1, 4].includes(biasMapWidth) &&

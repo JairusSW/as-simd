@@ -41,3 +41,16 @@ export function crossWordChannelMap(dst: usize, src: usize, unused: usize, block
     v128.store(dst + pos, v128.xor(i32x4.splat(0x05f0336c), v128.load(dst + pos)));
   }
 }
+
+// Constant output still requires the original load to trap if it crosses
+// linear memory, even though no input byte contributes to the result.
+export function constantChannelMap(dst: usize, src: usize, unused: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, i8x16.swizzle(v128.load(src + pos), i8x16.splat(-1)));
+  }
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, v128.not(v128.load(dst + pos)));
+  }
+}
