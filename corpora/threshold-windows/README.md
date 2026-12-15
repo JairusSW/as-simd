@@ -32,3 +32,23 @@ scripts on an AMD64 host with Node and Bun. The build validates the
 SIMD-free artifacts with Wasm SIMD disabled. The native and new packed
 profiles run the end-of-memory trap tests. The boxed profiles use
 owned memory to keep tested bytes separate from their heap allocations.
+
+The V8 and JavaScriptCore speed profiles on ARM64 and AMD64 and the ARM64
+Wago profile select the packed schedule automatically for these expressions
+in SIMD-free builds. `AS_SIMD_WORD_BINARY_MORPHOLOGY=0` disables it. AMD64
+Wago retains its previous lowering for extrema followed by a threshold. The pinned Ryzen
+Wago run produced different output on the five-tap shadow mask at group
+widths 1, 2, and 4, so those runs supply correctness evidence only.
+
+At 1 MiB on Ryzen, the four packed kernels reached 4,546–7,020 MiB/s on
+V8 and 3,541–5,259 MiB/s on JavaScriptCore in the direct stock SIMD
+comparisons. The packed path reached 74–179× the previous SIMD-free
+optimizer in separate paired runs. Stock SIMD still leads these
+SIMD-free builds.
+[Ryzen report](results/x64-report.md) · [Ryzen samples](results/x64-samples.tar.gz).
+
+At 1 MiB on M4 Max, the packed kernels reached 6,245–10,347 MiB/s on V8,
+7,299–11,180 MiB/s on JavaScriptCore, and 5,508–9,523 MiB/s on Wago in
+direct comparisons with stock SIMD. On Wago that reached 0.79–0.86×
+stock SIMD and 156–167× the previous SIMD-free optimizer.
+[M4 report](results/arm64-report.md) · [M4 samples](results/arm64-samples.tar.gz).

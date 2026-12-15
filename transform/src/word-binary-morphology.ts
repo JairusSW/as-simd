@@ -60,11 +60,11 @@ function matchExtremaComparison(expr: Expression, aliases: ReadonlyMap<string, E
   return undefined;
 }
 
-function match(expr: Expression, aliases: ReadonlyMap<string, Expression>): MaskWindow | undefined {
+function match(expr: Expression, aliases: ReadonlyMap<string, Expression>, extremaOnly: boolean): MaskWindow | undefined {
   if (aliases.size > 1) return;
   const extrema = matchExtremaComparison(expr, aliases);
   if (extrema) return extrema;
-  if (aliases.size) return;
+  if (aliases.size || extremaOnly) return;
   for (const op of ["or", "and"] as const) {
     const outer = call(expr, "v128", op);
     if (!outer || outer.args.length !== 2) continue;
@@ -166,12 +166,12 @@ function streamBody(helper: string, prefix: string, { bound, combine, taps, sign
 
 /** Carry byte comparison flags across neighboring windows before widening the stored mask. */
 export function streamBinaryMorphology(fn: FunctionDeclaration, prefix: string, width: number,
-  definitions: string[], parse: (text: string) => Statement,
+  definitions: string[], parse: (text: string) => Statement, extremaOnly = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of wordStreamLoops(fn, 2, true)) {
     const store = call(stream.call, "v128", "store");
-    const form = store && match(store.args[1], stream.aliases);
+    const form = store && match(store.args[1], stream.aliases, extremaOnly);
     if (!form || form.src === stream.dst || !stream.cursors.includes(form.src)) continue;
     const helper = `${prefix}BinaryMorphology${definitions.length}`;
     definitions.push(streamBody(helper, prefix, form, width));

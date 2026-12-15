@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify or measure}
+action=${1:?build, verify, verify-default or measure}
 arch=${2:?arm64 or x64}
 out=build/threshold-windows/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -40,10 +40,29 @@ NODE
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
   exit
 fi
+if [ "$action" = verify-default ]; then
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    expected=auto
+    if [ "$arch" = x64 ] && [ "$engine" = wago ]; then expected=control; fi
+    (
+      unset AS_SIMD_WORD_BINARY_MORPHOLOGY AS_SIMD_OPTIMIZE
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= node_modules/.bin/asc \
+        corpora/threshold-windows/kernels.ts --config none --disable simd --exportRuntime -O3 \
+        --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+    )
+  done
+  exit
+fi
 test "$action" = measure
 export AS_SIMD_BUFFER_PHASE=0
 mkdir -p "$out/results"
-"$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" threshold-windows
+wago=0
+if [ "${AS_SIMD_SKIP_WAGO:-0}" = 0 ] &&
+  "$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" threshold-windows; then
+  wago=1
+fi
 for length in 65536 1048576; do
   for order in forward reverse; do
     for engine in v8 jsc; do
@@ -55,7 +74,9 @@ for length in 65536 1048576; do
           "$out/input.bin" "$length" 4194304 > "$out/results/$engine-$length-$baseline-auto-$order.jsonl"
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \
-      threshold-windows > "$out/results/wago-$length-$order.jsonl"
+    if [ "$wago" = 1 ]; then
+      AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \
+        threshold-windows > "$out/results/wago-$length-$order.jsonl"
+    fi
   done
 done

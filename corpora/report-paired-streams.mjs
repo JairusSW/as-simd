@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"] }) {
   const orders = ["forward", "reverse"];
   const read = (base) =>
     readFileSync(`${dir}/${base}.jsonl`, "utf8")
@@ -19,7 +19,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles })
     "| Engine | KiB | Kernel | Schedule | Baseline | Baseline MiB/s | Candidate MiB/s | Speedup |",
   );
   console.log("|---|---:|---|---|---|---:|---:|---:|");
-  for (const engine of ["v8", "jsc", "wago"]) {
+  for (const engine of engines) {
     for (const length of [65536, 1048576]) {
       const calls = 4194304 / length;
       const wago =

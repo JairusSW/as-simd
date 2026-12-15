@@ -56,13 +56,13 @@ function matchExtremaComparison(expr, aliases) {
     }
     return undefined;
 }
-function match(expr, aliases) {
+function match(expr, aliases, extremaOnly) {
     if (aliases.size > 1)
         return;
     const extrema = matchExtremaComparison(expr, aliases);
     if (extrema)
         return extrema;
-    if (aliases.size)
+    if (aliases.size || extremaOnly)
         return;
     for (const op of ["or", "and"]) {
         const outer = call(expr, "v128", op);
@@ -164,11 +164,11 @@ function streamBody(helper, prefix, { bound, combine, taps, signed, invert }, wi
     }
   `;
 }
-export function streamBinaryMorphology(fn, prefix, width, definitions, parse) {
+export function streamBinaryMorphology(fn, prefix, width, definitions, parse, extremaOnly = false) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2, true)) {
         const store = call(stream.call, "v128", "store");
-        const form = store && match(store.args[1], stream.aliases);
+        const form = store && match(store.args[1], stream.aliases, extremaOnly);
         if (!form || form.src === stream.dst || !stream.cursors.includes(form.src))
             continue;
         const helper = `${prefix}BinaryMorphology${definitions.length}`;
