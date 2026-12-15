@@ -71,7 +71,7 @@ export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statemen
     setup.ifFalse = advance;
     return { loop, setup, replace: true };
 }
-export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) {
+export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, allowByteStride = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
@@ -84,7 +84,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) 
     for (const loop of fn.body.statements) {
         if (!(loop instanceof ForStatement))
             continue;
-        const form = wordFor(loop, true, allowRange);
+        const form = wordFor(loop, true, allowRange, allowByteStride);
         if (!form || !simpleType(params.get(form.blocks), form.type) || params.has(form.i) ||
             (form.first !== undefined && !simpleType(params.get(form.first), form.type)) ||
             form.statements.length < 1 || form.statements.length > (allowLocals ? 9 : 2))
@@ -97,6 +97,8 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) 
                 !value.typeArguments?.length && value.args.length === 1 && wordStreamName(unwrap(value.args[0])) === form.i;
         };
         const offset = (expr) => {
+            if (form.byteStride)
+                return index(expr);
             const value = unwrap(expr);
             if (!(value instanceof BinaryExpression))
                 return false;
@@ -149,7 +151,10 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) 
         };
         const dst = pointer(call.args[0]);
         if (dst)
-            result.push({ loop, index: form.i, first: form.first, type: form.type, call, dst, blocks: form.blocks, pointer, locals });
+            result.push({
+                loop, index: form.i, first: form.first, type: form.type, byteStride: form.byteStride,
+                call, dst, blocks: form.blocks, pointer, locals,
+            });
     }
     return result;
 }

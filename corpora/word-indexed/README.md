@@ -221,6 +221,21 @@ and measurement commands above. For replay,
 set `AS_SIMD_UNARY_MODULES="$root/native-ranges"` and pass the directory
 containing the extracted samples to the reporter.
 
+### Byte offsets
+
+Set `AS_SIMD_NATIVE_BYTE_STRIDE=1` to try the same native scheduler on
+`for (let offset: u32 = start; offset < end; offset += 16)` and equivalent
+`usize` loops on wasm32. The pass rounds the byte distance up to the number
+of complete vector accesses performed by the original loop. An end above
+`0xfffffff0` uses the original loop because its offset can wrap. The usual
+cursor bounds and overlap checks also apply.
+[AssemblyScript kernels](native-byte-kernels.ts) · [Benchmark wrappers](native-bytes.ts).
+
+Build and check the fixture with `sh corpora/word-indexed/build-native.sh arm64 native-bytes`
+after `npm run build:transform`. Append `native-bytes` to the measurement
+command above. For replay, set `AS_SIMD_UNARY_MODULES="$root/native-bytes"`
+and pass `"$root/native-bytes/results/arm64"` to the reporter.
+
 ### SIMD-free buffer subranges
 
 The packed unary, floating-point, and multi-input maps use the same

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const modules = process.argv.slice(2).map(path => new WebAssembly.Module(readFileSync(path)));
+const [plain, automatic, fixture] = process.argv.slice(2);
+const modules = [plain, automatic].map(path => new WebAssembly.Module(readFileSync(path)));
+const byteStride = fixture === "native-bytes";
 function instantiate(module) {
   return new WebAssembly.Instance(module, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -11,10 +13,12 @@ assert.equal(modules.length, 2);
 
 const unsigned = new Set(["rangePcmMagnitude", "rangeLumaBrightness", "rangeVectorGain", "rangeBitmapDifference"]);
 const arithmetic = new Set(["rangeByteResidual", "rangeDepthBlend", "rangePixelBlend", "rangeCounterAdd", "rangeTimestampDelta"]);
-for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) => name.startsWith("range"))) {
+for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) => name.startsWith(byteStride ? "bytes" : "range"))) {
   const ranges = [[17, 17], [18, 17], [17, 18], [17, 80], [17, 81], [17, 82],
     [0x10000000, 0x10000041]];
-  if (unsigned.has(name)) ranges.push([0xffffffc0, 0xffffffff], [0xffffffff, 0]);
+  if (byteStride) ranges.push([0, 17], [13, 13 + 16 * 4097 - 1], [0xffffffd3, 0xfffffff0],
+    [0xfffffff1, 0xffffffff], [0xffffffff, 0]);
+  else if (unsigned.has(name)) ranges.push([0xffffffc0, 0xffffffff], [0xffffffff, 0]);
   else ranges.push([-45, 22], [0, -1], [-0x80000000, -0x7fffffbf],
     [0x7fffffbf, 0x7fffffff], [-0x80000000, 0x7fffffff]);
   for (const [first, end] of ranges) {
@@ -29,7 +33,7 @@ for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) 
         const api = instantiate(module);
         const base = api.memory.buffer.byteLength - 131072;
         const bytes = new Uint8Array(api.memory.buffer, base);
-        if (name.startsWith("rangeVector")) {
+        if (name.includes("Vector")) {
           const view = new DataView(bytes.buffer);
           for (let i = 0; i < bytes.length; i += 4)
             view.setFloat32(i, ((i * 109) % 1003 - 501) * 0.125, true);
@@ -44,7 +48,7 @@ for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) 
         }
         const bases = addresses.map(address => {
           const effective = address < 0 ? bytes.length + address : address;
-          return (base + effective - (first << 4)) >>> 0;
+          return (base + effective - (byteStride ? first : first << 4)) >>> 0;
         });
         let trapped = false;
         try { api[name](...bases, first, end); }
@@ -63,4 +67,4 @@ for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) 
     }
   }
 }
-console.log("Signed and unsigned subranges preserve overlap, wrapped addresses, empty spans, and trap prefixes.");
+console.log("Indexed subranges preserve overlap, wrapped addresses, empty spans, and trap prefixes.");

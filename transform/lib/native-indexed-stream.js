@@ -48,11 +48,12 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
     let prefix = "__as_simd_indexed";
     while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`)))
         prefix += "_";
+    const allowByteStride = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"] === "1";
     for (const fn of source.statements) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
-        for (const stream of wordIndexedStreams(fn, true, true)) {
-            const { loop, call, dst, blocks, first, pointer, locals } = stream;
+        for (const stream of wordIndexedStreams(fn, true, true, allowByteStride)) {
+            const { loop, call, dst, blocks, first, pointer, locals, byteStride } = stream;
             const op = intrinsic(call);
             if (op?.[0] !== "v128" || op[1] !== "store")
                 continue;
@@ -124,8 +125,9 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             const bases = new Set([dst, ...reads.map(({ base }) => base)]);
             const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
             const count = `${prefix}Remaining`;
-            const remaining = wordRangeCount(first, blocks);
-            const displacement = first === undefined ? "" : ` + (usize(${first}) << 4)`;
+            const distance = wordRangeCount(first, blocks);
+            const remaining = byteStride ? `((${distance} + 15) >>> 4)` : distance;
+            const displacement = first === undefined ? "" : byteStride ? ` + usize(${first})` : ` + (usize(${first}) << 4)`;
             const setup = statement(`{
         let ${count} = ${remaining};
         ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base}${displacement};`).join("\n")}
@@ -134,10 +136,31 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
         }
       }`);
             const body = setup.statements.at(-1).body;
-            for (const [access, base] of [[call, dst], ...[...loads].map(([load, { base }]) => [load, base])])
-                access.args[0] = Node.createIdentifierExpression(cursors.get(base), access.args[0].range);
-            body.statements.unshift(...locals.map(local => local.statement), Node.createExpressionStatement(call));
-            fn.body.statements[fn.body.statements.indexOf(loop)] = setup;
+            function withCursors(expr) {
+                if (expr instanceof ParenthesizedExpression)
+                    return Node.createParenthesizedExpression(withCursors(expr.expression), expr.range);
+                if (expr instanceof UnaryPrefixExpression)
+                    return Node.createUnaryPrefixExpression(expr.operator, withCursors(expr.operand), expr.range);
+                if (!(expr instanceof CallExpression))
+                    return expr;
+                const base = expr === call ? dst : loads.get(expr)?.base;
+                const args = expr.args.map((arg, i) => i === 0 && base !== undefined ? Node.createIdentifierExpression(cursors.get(base), arg.range) : withCursors(arg));
+                return Node.createCallExpression(expr.expression, expr.typeArguments, args, expr.range);
+            }
+            body.statements.unshift(...locals.map(({ initializer, statement: original }) => {
+                const [decl] = original.declarations;
+                return Node.createVariableStatement(original.decorators, [
+                    Node.createVariableDeclaration(decl.name, decl.decorators, decl.flags, decl.type, withCursors(initializer), decl.range),
+                ], original.range);
+            }), Node.createExpressionStatement(withCursors(call)));
+            let replacement = setup;
+            if (byteStride) {
+                const guard = statement(`if (${blocks} <= 0xfffffff0) {} else {}`);
+                guard.ifTrue = setup;
+                guard.ifFalse = loop;
+                replacement = guard;
+            }
+            fn.body.statements[fn.body.statements.indexOf(loop)] = replacement;
         }
     }
 }

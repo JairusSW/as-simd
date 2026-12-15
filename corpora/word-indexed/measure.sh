@@ -11,7 +11,7 @@ case "${4:-0}" in
   locals) root="$root/locals"; sizes='128 65536 1048576' ;;
   multi) root="$root/multi"; sizes='128 65536 1048576'; export AS_SIMD_INDEXED_NATIVE=1 ;;
   ranges) root="$root/ranges"; export AS_SIMD_INDEXED_NATIVE=1 ;;
-  native|native-locals|native-ranges) root="$root/$4"; export AS_SIMD_INDEXED_NATIVE=1 ;;
+  native|native-locals|native-ranges|native-bytes) root="$root/$4"; export AS_SIMD_INDEXED_NATIVE=1 ;;
 esac
 out="$root/results/$arch"
 suite=word-indexed-stream

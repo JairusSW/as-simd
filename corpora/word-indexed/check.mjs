@@ -72,7 +72,7 @@ if (native) {
   const defaults = readFileSync(`${dir}/default.wat`, "utf8").split(/^ \(func /m);
   for (const name of names) {
     const multi = ["pcmMix", "bitmapDifference", "raidParity"].includes(name);
-    const source = multi || fixture === "native-locals" || fixture === "native-ranges" ? fixture : "index";
+    const source = multi || fixture !== "native" ? fixture : "index";
     const start = `$corpora/word-indexed/${source}/${name} `;
     assert.match(control.find(part => part.startsWith(start)), /loop \$[^\n]*for-loop/);
     assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);

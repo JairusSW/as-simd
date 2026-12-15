@@ -19,11 +19,12 @@ export type WordMapStore = {
     packedLoads?: PackedMapLoad[];
 };
 export declare function wordMapOffset(expr: Expression | null | undefined, index?: string, shift?: number): boolean;
-export declare function wordFor(loop: Statement, allowSingleStore?: boolean, allowRange?: boolean): {
+export declare function wordFor(loop: Statement, allowSingleStore?: boolean, allowRange?: boolean, allowByteStride?: boolean): {
     i: string;
     blocks: string;
     first: string | undefined;
-    type: "i32" | "u32";
+    type: "i32" | "u32" | "usize";
+    byteStride: boolean;
     statements: Statement[];
 } | undefined;
 type LaneCount = {

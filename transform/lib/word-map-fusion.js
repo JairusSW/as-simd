@@ -39,28 +39,31 @@ function shiftedPointer(expr, index, shift, pointers, offset) {
     }
     return undefined;
 }
-export function wordFor(loop, allowSingleStore = false, allowRange = false) {
+export function wordFor(loop, allowSingleStore = false, allowRange = false, allowByteStride = false) {
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement ||
         allowSingleStore && loop.body instanceof ExpressionStatement))
         return;
     const index = oneDeclaration(loop.initializer);
     if (!index || !(index.flags & 16))
         return;
-    const first = allowRange ? name(index.initializer) : undefined;
-    const type = simpleType(index.type ?? undefined, "u32") ? "u32" :
-        first && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
-    if (!type || first === undefined && !literal(index.initializer, 0))
-        return;
     const i = index.name.text;
     const { condition, incrementor } = loop;
+    const byteStride = allowByteStride && incrementor instanceof BinaryExpression &&
+        incrementor.operator === 102 && name(incrementor.left) === i && literal(incrementor.right, 16);
+    const first = allowRange ? name(index.initializer) : undefined;
+    const type = simpleType(index.type ?? undefined, "u32") ? "u32" :
+        byteStride && simpleType(index.type ?? undefined, "usize") ? "usize" :
+            !byteStride && first && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
+    if (!type || first === undefined && !literal(index.initializer, 0))
+        return;
     if (!(condition instanceof BinaryExpression) || condition.operator !== 72 || name(condition.left) !== i ||
-        !((incrementor instanceof UnaryPostfixExpression || incrementor instanceof UnaryPrefixExpression) &&
+        !byteStride && !((incrementor instanceof UnaryPostfixExpression || incrementor instanceof UnaryPrefixExpression) &&
             incrementor.operator === 87 && name(incrementor.operand) === i))
         return;
     const blocks = name(condition.right);
     if (blocks === undefined)
         return;
-    return { i, blocks, first, type,
+    return { i, blocks, first, type, byteStride,
         statements: loop.body instanceof BlockStatement ? loop.body.statements : [loop.body] };
 }
 function mapLoop(loop, pointers, bounds, stores, packedBounds = bounds) {
