@@ -321,6 +321,13 @@ maps measured 0.98–1.01× the current Wago default across 64 KiB and
 1 MiB. The previous inline branch structure had measured 0.76× for
 separate-input PCM residual at 1 MiB in an earlier capture.
 
+Retaining the calls increased the equal-input rates over the Wago
+default by 1.52–1.92× at 1 MiB. With separate inputs at that size, the
+same profile reached 0.39–0.74× the default. The inlined layout keeps
+the equal-input gains with near-parity separate-input throughput.
+[Inlined samples](equal-native-layout-results/inlined-arm64.tar.gz) ·
+[Outlined samples](equal-native-layout-results/outlined-arm64.tar.gz).
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
