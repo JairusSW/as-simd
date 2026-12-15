@@ -5,7 +5,7 @@ arch=$1
 action=$2
 suite=${AS_SIMD_EQUAL_INPUT_SUITE:-equal-input-maps}
 case "$suite" in
-  equal-input-maps|equal-indexed-maps|equal-indexed-cursors|equal-indexed-selected|equal-indexed-swar|equal-cursor-swar|equal-indexed-swar-bulk)
+  equal-input-maps|equal-indexed-maps|equal-indexed-cursors|equal-indexed-selected|equal-indexed-swar|equal-cursor-swar|equal-indexed-swar-bulk|equal-indexed-native-layout)
     source=corpora/bulk-memory/equal-inputs.ts
     case "$suite" in equal-indexed-*) source=corpora/bulk-memory/equal-indexed.ts ;; esac
     hand=corpora/bulk-memory/equal-inputs-hand.ts
@@ -13,7 +13,7 @@ case "$suite" in
   equal-bitwise-maps|equal-bitwise-swar) source=corpora/stream-cursors/ternary.ts; hand=corpora/stream-cursors/ternary-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
   *) exit 2 ;;
 esac
-root="build/$suite"
+root=${AS_SIMD_EQUAL_INPUT_MODULES:-build/$suite}
 word=0
 wordBulk=0
 case "$suite" in
@@ -21,25 +21,33 @@ case "$suite" in
   equal-indexed-swar-bulk|equal-bitwise-swar) word=1; wordBulk=1 ;;
 esac
 engines="v8 jsc wago"
-if [ "$suite" = equal-indexed-selected ]; then engines="wago"; fi
+case "$suite" in equal-indexed-selected|equal-indexed-native-layout) engines=wago ;; esac
 case "$action" in
   build)
     for engine in $engines; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
-      for profile in plain control hand auto; do
+      profiles="plain control hand auto"
+      if [ "$suite" = equal-indexed-native-layout ]; then profiles="$profiles legacy early"; fi
+      for profile in $profiles; do
         entry=$source
         enabled=0
         indexed=
         multi=
         cursor=
+        aliasSchedule=
         feature=--enable
         case "$profile" in
           hand) entry=$hand; set -- ;;
           plain) set -- ;;
           control) set -- --transform ./transform ;;
           auto) set -- --transform ./transform; enabled=1 ;;
+          legacy) set -- --transform ./transform; enabled=1; aliasSchedule=branch ;;
+          early) set -- --transform ./transform; enabled=1; aliasSchedule=early ;;
         esac
+        if [ "$suite/$profile" = equal-indexed-native-layout/auto ]; then
+          aliasSchedule=${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-outline}
+        fi
         if [ "$suite/$profile" = equal-indexed-cursors/auto ]; then indexed=1; fi
         if [ "$suite" = equal-indexed-selected ]; then
           case "$profile" in control) indexed=0 ;; auto) enabled=0 ;; esac
@@ -67,6 +75,7 @@ case "$action" in
           ${multi:+AS_SIMD_WORD_INDEXED_MULTI=$multi} ${cursor:+AS_SIMD_WORD_CURSOR_ARITHMETIC=$cursor} \
           ${equalWord:+AS_SIMD_WORD_EQUAL_INPUTS=$equalWord} \
           ${wordWidth:+AS_SIMD_WORD_UNARY_STREAM=$wordWidth} ${wordIndex:+AS_SIMD_WORD_INDEXED_STREAMS=$wordIndex} \
+          ${aliasSchedule:+AS_SIMD_NATIVE_ALIAS_SCHEDULE=$aliasSchedule} \
           node_modules/.bin/asc "$entry" --config none "$feature" simd --enable bulk-memory --exportRuntime \
           -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$feature" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"; fi
@@ -95,6 +104,13 @@ case "$action" in
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -eq "$fill_count"
         node corpora/stream-order/traps.mjs --large-groups --equal-inputs \
           "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      elif [ "$suite" = equal-indexed-native-layout ]; then
+        if [ "${AS_SIMD_NATIVE_ALIAS_CANDIDATE:-outline}" = outline ]; then
+          rg -q 'call \$as-simd\.equal-input-fill' "$dir/auto.wat"
+          rg -q 'call \$as-simd\.equal-input-copy' "$dir/auto.wat"
+        fi
+        node corpora/stream-order/traps.mjs --large-groups --equal-inputs \
+          "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm" "$dir/legacy.wasm" "$dir/early.wasm"
       else
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -eq "$((fill_count + 2))"
         test "$(rg -c '^ +memory.copy$' "$dir/auto.wat")" -eq "$((copy_count + 1))"
@@ -111,7 +127,10 @@ case "$action" in
       env -u "$flag" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory \
         --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
-      case "$suite/$engine" in equal-input-maps/wago|equal-indexed-maps/wago) profile=control ;; *) profile=auto ;; esac
+      case "$suite/$engine" in
+        equal-input-maps/wago|equal-indexed-maps/wago|equal-indexed-native-layout/wago) profile=control ;;
+        *) profile=auto ;;
+      esac
       cmp "$dir/default.wasm" "$dir/$profile.wasm"
     done
     ;;

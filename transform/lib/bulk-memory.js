@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
 import { fillPattern, invariantPattern, patternFillMinimum, uniformByte } from "./pattern-fill.js";
+import { preserveFunctions } from "./no-inline.js";
 function localIndex(expr) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LocalGetId)
@@ -67,7 +68,29 @@ function equalBitwiseInputs(value, load) {
     }
     return alternatives.length ? { inputs, alternatives } : undefined;
 }
-export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps) {
+function equalInputBulkHelper(m, kind, helpers) {
+    const existing = helpers.names.get(kind);
+    if (existing)
+        return existing;
+    let name = `as-simd.equal-input-${kind}`;
+    while (m.getFunction(name))
+        name += ".";
+    const get = (index) => m.local.get(index, b.i32);
+    const dst = () => get(0), src = () => get(1), bytes = () => get(2);
+    const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
+    const inside = (pointer) => m.i64.le_u(m.i64.add(m.i64.extend_u(get(pointer)), m.i64.extend_u(bytes())), limit());
+    const forward = m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(m.i32.sub(dst(), src()), bytes()));
+    const inBounds = m.i32.and(inside(0), inside(1));
+    const checked = kind === "copy" ? m.i32.and(inBounds, forward) : inBounds;
+    const bulk = kind === "copy" ? m.if(m.i32.ne(dst(), src()), m.memory.copy(dst(), src(), bytes()))
+        : m.memory.fill(dst(), get(3), bytes());
+    m.addFunction(name, b.createType(Array(kind === "copy" ? 3 : 4).fill(b.i32)), b.i32, [], m.if(checked, m.block(null, [bulk, m.i32.const(1)], b.i32), m.i32.const(0)));
+    if (helpers.preserveCalls)
+        preserveFunctions(m, [name]);
+    helpers.names.set(kind, name);
+    return name;
+}
+export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
     const loop = node(expr, b.LoopId);
     if (!loop || loop.type !== b.none || !m.hasMemory() ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
@@ -205,6 +228,15 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps) {
         condition = m.if(matched, m.if(size, m.i32.and(safe, forwardOrder), int(0)), int(0));
         write = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), typeof alternative.result === "number" ? m.memory.fill(getPointer(dst), int(alternative.result), bytes()) :
             copy(alternative.result.source), otherwise), m.nop());
+    }
+    else if (helpers) {
+        const isCopy = operation === "copy";
+        const helper = equalInputBulkHelper(m, isCopy ? "copy" : "fill", helpers);
+        const args = [getPointer(dst), getPointer(left), bytes()];
+        if (!isCopy)
+            args.push(int(operation));
+        condition = m.if(equal(left, right), m.if(size, m.call(helper, args, b.i32), int(0)), int(0));
+        write = m.nop();
     }
     else {
         const safe = m.i32.and(inside(dst), inside(left));

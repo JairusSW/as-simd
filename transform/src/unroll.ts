@@ -505,6 +505,8 @@ export class VectorLoopUnroller {
   private readonly reversePatterns: boolean;
   private readonly equalInputs: boolean;
   private readonly equalBitwiseInputs: boolean;
+  private readonly equalInputSchedule = process.env["AS_SIMD_NATIVE_ALIAS_SCHEDULE"];
+  private readonly equalInputHelpers = new Map<"copy" | "fill", string>();
   private readonly outlineTail: boolean;
   private readonly recordCount?: RecordCountSchedule;
   private readonly deltaCount?: DeltaCountSchedule;
@@ -539,10 +541,24 @@ export class VectorLoopUnroller {
 
   rewrite(expr: number, func: number): number {
     const original = this.outlineTail ? b.getFunctionInfo(func) : undefined;
+    const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout";
     const alias = this.equalInputs || this.equalBitwiseInputs
-      ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs) : undefined;
+      ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs,
+        useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
+      : undefined;
     const fallback = this.rewriteLoop(expr, func);
-    let result = alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
+    let result = fallback;
+    if (alias) {
+      if (this.equalInputSchedule === "early" || useHelper) {
+        const label = (b.getExpressionInfo(expr) as b.LoopInfo).name + "-as-simd-equal-exit";
+        result = this.module.block(label, [
+          this.module.if(alias.condition, this.module.block(null, [alias.fast, this.module.br(label)])),
+          fallback,
+        ]);
+      } else {
+        result = this.module.if(alias.condition, alias.fast, fallback);
+      }
+    }
     if (this.speedBuild && process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1" &&
         process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
       const loop = node<b.LoopInfo>(expr, b.LoopId);

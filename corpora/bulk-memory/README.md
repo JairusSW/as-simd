@@ -299,6 +299,28 @@ the experiment. For the Wago-only default capture, use
 `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-selected` and
 `root=build/equal-indexed-selected` at revision `0719d2f7`.
 
+### Wago native alias branch layout
+
+The Wago experiment moves the binary alias path's bounds checks and
+bulk operation into shared helpers. The ordinary separate-input loop
+falls through from the pointer comparison. `AS_SIMD_NATIVE_ALIAS_SCHEDULE=layout`
+allows Binaryen to inline the helper, and `outline` retains the calls.
+Both modes use the same alias and overlap rules.
+
+Use `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-native-layout` with the
+equal-input build and measurement commands. Set
+`AS_SIMD_NATIVE_ALIAS_CANDIDATE=layout` before building to measure the
+inlined variant, or leave the candidate at `outline`. The build checks
+all variants against plain SIMD for overlaps and memory traps.
+
+The inlined layout reached **69,267 MiB/s for PCM residual**, **53,126
+MiB/s for luma blend**, and **69,114 MiB/s for bitmap difference** with
+equal inputs at 1 MiB on M4 Max Wago. Those were **2.68×**, **2.03×**,
+and **2.70×** plain SIMD, respectively. With separate inputs, the three
+maps measured 0.98–1.01× the current Wago default across 64 KiB and
+1 MiB. The previous inline branch structure had measured 0.76× for
+separate-input PCM residual at 1 MiB in an earlier capture.
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit

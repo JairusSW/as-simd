@@ -1,5 +1,10 @@
 import b from "assemblyscript/binaryen";
-export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean, bitwiseMaps: boolean): {
+type EqualInputBulkKind = "copy" | "fill";
+type EqualInputBulkHelpers = {
+    names: Map<EqualInputBulkKind, string>;
+    preserveCalls: boolean;
+};
+export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean, bitwiseMaps: boolean, helpers?: EqualInputBulkHelpers): {
     condition: number;
     fast: number;
 } | undefined;
@@ -11,3 +16,4 @@ export declare function bulkVectorMemory(m: b.Module, body: number[], strides: M
     replacesLoop: boolean;
 } | undefined;
 export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number): number | undefined;
+export {};
