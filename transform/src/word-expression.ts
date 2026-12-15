@@ -2883,10 +2883,11 @@ export function lowerWordExpressions(
         (call, packed, input) => rewrite(call, undefined, undefined, packed, input),
         () => {
           const count = definitions.length;
+          const helperCount = helpers.size;
           return () => {
             definitions.length = count;
             for (const [key, helper] of helpers)
-              if (Number(helper.slice(prefix.length)) >= count) helpers.delete(key);
+              if (Number(helper.slice(prefix.length)) >= helperCount) helpers.delete(key);
           };
         },
         splitConditionalLocals,

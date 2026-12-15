@@ -2844,10 +2844,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }
             const lowered = lowerWordLocals(block, candidates, prefix, statement, (call, packed, input) => rewrite(call, undefined, undefined, packed, input), () => {
                 const count = definitions.length;
+                const helperCount = helpers.size;
                 return () => {
                     definitions.length = count;
                     for (const [key, helper] of helpers)
-                        if (Number(helper.slice(prefix.length)) >= count)
+                        if (Number(helper.slice(prefix.length)) >= helperCount)
                             helpers.delete(key);
                 };
             }, splitConditionalLocals, scalarReads && predicateCounters && process.env["AS_SIMD_WORD_COUNTER_SUMS"] !== "0"
