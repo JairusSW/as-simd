@@ -506,9 +506,11 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   const prefix = schedule === "prefix" || mixed;
   const deferPadding = prefix && process.env["AS_SIMD_UTF_DEFER_PADDING"] === "1";
   const wide = deferPadding && process.env["AS_SIMD_UTF_TWO_BYTE_WIDTH"] === "32";
-  const exported = prefix ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
+  const dispatchMode = process.env["AS_SIMD_UTF_TWO_BYTE_DISPATCH"];
+  const inline = prefix && (dispatchMode === "inline" || dispatchMode === "inline-word");
+  const exported = prefix && !inline ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
-  if (prefix && !exported) return false;
+  if (prefix && !inline && !exported) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
   const statements = loop.body.statements;
@@ -517,7 +519,7 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   const index = find(schedule === "fields" ? "s4" : "surrMask");
   if (index < 0) return false;
   if (schedule === "compact") return scheduleUtfTwoBytePack(parser, owner, encoder.body, loop, loop.body, index);
-  const runName = exported ? prefixRun : "__asSimdRunTwoBytes";
+  const runName = prefix ? prefixRun : "__asSimdRunTwoBytes";
   const wideLoop = wide ? `
   // Keep the 16-unit loop below to find the exact exit after a failed tile.
   while (len - i >= remaining + 16) {
@@ -574,6 +576,22 @@ export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
     }
   }
   return ${prefixFallback}(src, len, dst);
+}
+` : inline ? `
+function __asSimdTwoByteDispatch(): void {
+  const remaining = 24 + SAFE_MARGIN;
+  if (i == 0 && len >= remaining && len <= 0x2aaaaaaa) {
+    ${dispatchMode === "inline-word" ? `
+    // The stock first iteration loads 16 bytes before it stores anything.
+    const first = load<u64>(src);
+    const maybeTwoBytes = (first & 0xf800f800f800f800) == 0 &&
+      ((first + 0x7f807f807f807f80) & 0x8000800080008000) == 0x8000800080008000;
+    ` : `const maybeTwoBytes = <u32>(<i32>load<u16>(src) - 0x80) < 0x780;`}
+    if (maybeTwoBytes) {
+      i = ${runName}(src, len, out, remaining);
+      out += <usize>i << 1;
+    }
+  }
 }
 ` : `
 function __asSimdTwoByteDispatch(): void {
@@ -688,7 +706,7 @@ ${dispatchText}
       exported.name = Node.createIdentifierExpression(prefixFallback, exported.name.range);
       exported.flags &= ~CommonFlags.Export;
       owner.statements.push(dispatch);
-    } else if (schedule === "entry")
+    } else if (schedule === "entry" || inline)
       encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...dispatch.body.statements);
     else statements.splice(index, 0, ...dispatch.body.statements);
     return true;

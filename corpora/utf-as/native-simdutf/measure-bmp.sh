@@ -44,6 +44,11 @@ case "$mode" in
     set -- stock encode-two-control-wago encode-two-prefix-deferred-wago encode-two-prefix-wide-wago
     set -- "$@" encode-two-prefix-mixed-deferred-wago encode-two-prefix-mixed-wide-wago
     ;;
+  --encode-two-inline)
+    batch=encode-two
+    set -- stock encode-two-control-wago encode-two-prefix-wide-wago encode-two-prefix-mixed-wide-wago
+    set -- "$@" encode-two-inline-wago encode-two-inline-word-wago
+    ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do

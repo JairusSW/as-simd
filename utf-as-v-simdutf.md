@@ -1312,3 +1312,30 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 w
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-wide
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-wide
 ```
+
+### Probing inside the ordinary encoder
+
+`AS_SIMD_UTF_TWO_BYTE_DISPATCH=inline` checks the first unit before the
+ordinary vector loop and resumes its existing cursors after the packed
+prefix. `inline-word` checks the first four units with one GP load. Both
+use the 32-unit mixed path on V8 and JavaScriptCore and the 32-unit SIMD
+path on Wago in this capture.
+
+| Runtime | Fixture | Default as-simd | Wrapped prefix | Inline unit probe | Inline word probe |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Dense two-byte | 5,587 | 23,344 | 23,458 | 23,303 |
+| JavaScriptCore | Dense two-byte | 7,254 | 30,868 | 30,245 | 30,942 |
+| Wago | Dense two-byte | 4,431 | 24,037 | 23,963 | 24,048 |
+| V8 | Mixed BMP widths | 5,585 | 5,571 | 5,016 | 5,003 |
+| JavaScriptCore | Mixed BMP widths | 7,148 | 7,162 | 5,803 | 5,771 |
+| Wago | Canada JSON | 46,519 | 46,507 | 34,912 | 34,859 |
+
+Rates are UTF-16 input MiB/s on M4 Max. The inline probe preserved the
+dense gain, but slowed several mixed-width fixtures even when the prefix
+condition rejected the input. The wrapped candidate remains preferable
+for experimenting with dense input. This experiment timed the raw SIMD
+transcoder. [Raw samples and verified summaries](corpora/utf-as/native-simdutf/results/encode-two-inline-arm64.tar.gz).
+
+For this comparison, use `--two-inline` with the build script, `--inline`
+with the correctness check, and `--encode-two-inline` with the timing
+script and both reporters in the preceding commands.

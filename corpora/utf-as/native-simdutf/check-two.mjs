@@ -5,12 +5,14 @@ import { join } from "node:path";
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const options = process.argv.slice(2);
 const prefixes = ["prefix", "prefix-mixed"];
-const wide = options.includes("--wide");
-const modes = wide ? ["control", ...prefixes.flatMap(mode => [mode + "-deferred", mode + "-wide"])] :
+const inline = options.includes("--inline");
+const wide = inline || options.includes("--wide");
+const modes = inline ? ["control", "prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] :
+  wide ? ["control", ...prefixes.flatMap(mode => [mode + "-deferred", mode + "-wide"])] :
   options.includes("--padding") ? ["control", ...prefixes, ...prefixes.map(mode => mode + "-deferred")] :
   options.includes("--prefix") ? ["control", ...prefixes] :
   ["control", "fields", "entry", "resume", "compact", ...prefixes];
-const requested = options.filter(option => option !== "--prefix" && option !== "--padding" && option !== "--wide");
+const requested = options.filter(option => !["--prefix", "--padding", "--wide", "--inline"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {

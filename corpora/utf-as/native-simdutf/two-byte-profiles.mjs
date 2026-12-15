@@ -1,4 +1,6 @@
 export function twoByteProfiles(args) {
+  if (args.includes("--encode-two-inline"))
+    return { name: "encode-two-inline", modes: ["prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] };
   if (args.includes("--encode-two-wide"))
     return { name: "encode-two-wide", modes: ["prefix-deferred", "prefix-wide", "prefix-mixed-deferred", "prefix-mixed-wide"] };
   if (args.includes("--encode-two-padding"))
