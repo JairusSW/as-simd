@@ -110,8 +110,9 @@ case where all pointers are equal. Its handwritten reference
 implements exact aliasing of the first input. The benchmark checks
 and times the overwritten input buffer.
 
-These are M4 Max results at 1 MiB with the destination equal to the first
-input. The JavaScript MiB/s column comes from the direct plain-SIMD pair.
+These are the initial M4 Max results at 1 MiB with the destination equal
+to the first input. The JavaScript MiB/s column comes from the direct
+plain-SIMD pair. The load schedule below builds on this comparison.
 
 | Runtime | Map | MiB/s | vs. previous transform | vs. plain SIMD | vs. handwritten in-place SIMD |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -151,17 +152,55 @@ measurement and its report, using a separate receipts directory.
 
 #### Scheduling native exact-alias loops
 
-`AS_SIMD_EXACT_MAP_LOADS=4e` stages descending loads in four-vector
-groups on the native exact-alias path. The transform checks the
-arithmetic that produces the reused vector, including when the
-compiler puts that arithmetic in an earlier local assignment.
-`AS_SIMD_EXACT_MAP_CURSORS=1` also shares the destination cursor
-with inputs that were proved equal to it. If both inputs equal the
-destination, the fused map can reuse a single input load.
+The ARM64 V8, JavaScriptCore, and Wago profiles stage descending
+loads in four-vector groups for exact-alias masked maps. The
+transform matches the reused vector arithmetic whether it is
+inside the store expression or in an earlier local assignment.
+Inputs proved equal to the destination share its cursor. If both
+inputs equal the destination, the fused map can reuse a single
+input load. Use `AS_SIMD_EXACT_MAP_LOADS=0` and
+`AS_SIMD_EXACT_MAP_CURSORS=0` for the previous schedule.
+
+These M4 Max results are for 1 MiB with the first input equal to
+the destination. JavaScript MiB/s comes from the pair against
+plain SIMD.
+
+| Runtime | Map | MiB/s | vs. previous in-place profile | vs. plain SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Luma | 40,088 | 1.01× | 2.10× | 1.00× |
+| V8 | PCM | 45,988 | 1.06× | 2.59× | 1.27× |
+| JavaScriptCore | Luma | 44,511 | 1.09× | 2.23× | 1.02× |
+| JavaScriptCore | PCM | 45,814 | 1.08× | 2.30× | 1.02× |
+| Wago | Luma | 35,330 | 1.79× | 3.36× | 1.94× |
+| Wago | PCM | 35,706 | 1.81× | 2.91× | 1.87× |
+
+At 64 KiB, the combined schedule gained 65–66% on Wago and
+34–56% on JavaScriptCore. On V8 it gained 3% on luma and 30% on
+PCM. Disjoint results stayed within 2.3% of their controls across
+both sizes. The two-map Wasm modules grew by 1.6–2.0 KiB.
+All three shipped builds match the timed combined candidates byte for byte.
+[Wasm and both timing orders](qualification-results/masked-exact-loads-arm64/arm64.tar.gz),
+[hashes](qualification-results/masked-exact-loads-arm64/sha256.txt),
+[combined in-place results](qualification-results/masked-exact-loads-arm64/combined-first-input.jsonl),
+[combined disjoint results](qualification-results/masked-exact-loads-arm64/combined-disjoint.jsonl).
 
 Build `masked-exact-loads` to compare the schedules with the
 existing exact-alias profile. Set `AS_SIMD_MAP_SHARE_EXACT_CURSORS=0`
 to measure load staging on its own.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh "arm64-$engine" masked-exact-loads
+  done
+'
+root=build/map-masked-exact-loads
+atock -t bench -d 'as-simd: native exact-alias loads' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=masked-exact-loads sh corpora/map-fusion/measure.sh \
+    arm64 build/twitter.min.json "$root/results" "$WAGO_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
+```
 
 #### Exact in-place inputs without SIMD
 

@@ -936,7 +936,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     tuneReductionLoads;
     exactMapInputs;
     tuneExactMapInputs;
-    shareExactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"] === "1";
+    exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
     thresholdSchedule;
     batchByteCounts;
     batchByteSums;
@@ -1933,7 +1933,9 @@ export class VectorMapFusion extends ExpressionRewriter {
             readCounts.set(source, (readCounts.get(source) ?? 0) + 1);
         }
         const sources = [...readCounts.keys()];
-        const sharedOutput = exact.length && this.shareExactMapCursors ? slot(b.i32) : undefined;
+        const tunedCursors = this.exactMapCursors === undefined && this.tuneExactMapInputs &&
+            later.length === 1 && !reductions.length && exactMaskedBlend(first, later[0]);
+        const sharedOutput = exact.length && (tunedCursors || this.exactMapCursors === "1") ? slot(b.i32) : undefined;
         const usesOutput = (source) => sharedOutput !== undefined && readsPrevious(source);
         const inputs = new Map(sources.filter(source => !usesOutput(source)).map(source => [source, slot(b.i32)]));
         const cursor = (source) => usesOutput(source) ? sharedOutput : inputs.get(source);

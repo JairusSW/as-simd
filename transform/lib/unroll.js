@@ -753,7 +753,11 @@ export class VectorLoopUnroller {
             target === "arm64" && engine === "wago";
         const defaultLocalMode = loop.name.endsWith("-as-simd-fused-map") ? "4e" : "4r";
         const exactFusedMap = loop.name.includes("-exact-") && loop.name.endsWith("-as-simd-fused-map");
-        const exactLocalGroup = exactFusedMap ? /^([24])([re]?)$/.exec(process.env["AS_SIMD_EXACT_MAP_LOADS"] ?? "") : null;
+        const defaultExactGroup = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") &&
+            localGroupSetting === undefined && groupOption === undefined &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
+        const exactLocalMode = process.env["AS_SIMD_EXACT_MAP_LOADS"] ?? (defaultExactGroup ? "4e" : "");
+        const exactLocalGroup = exactFusedMap ? /^([24])([re]?)$/.exec(exactLocalMode) : null;
         const localGroup = exactLocalGroup ?? /^([24])([re]?)$/.exec(localGroupSetting ?? (defaultLocalGroup ? defaultLocalMode : ""));
         if (this.speedBuild && header && grouped && !tail && body.length && localGroup) {
             const mode = localGroup[2] === "e" ? "locals-end-desc" : localGroup[2] === "r" ? "locals-desc" : "locals";

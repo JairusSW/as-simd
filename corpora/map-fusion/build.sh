@@ -101,10 +101,11 @@ for mode in $modes; do
   fi
   if [ "$suite" = masked-exact-inputs ]; then
     export AS_SIMD_MAP_EXACT_INPUTS=0
+    export AS_SIMD_EXACT_MAP_LOADS=0 AS_SIMD_EXACT_MAP_CURSORS=0
     case "$mode" in
       hand) hand=3 ;;
       auto) export AS_SIMD_MAP_EXACT_INPUTS=1 ;;
-      default) unset AS_SIMD_MAP_EXACT_INPUTS ;;
+      default) unset AS_SIMD_MAP_EXACT_INPUTS AS_SIMD_EXACT_MAP_LOADS AS_SIMD_EXACT_MAP_CURSORS ;;
     esac
   fi
   if [ "$suite" = masked-exact-loads ]; then
