@@ -60,6 +60,12 @@ const zero = pair("zero", (load) =>
 );
 assert.match(zero, /drop/);
 pair("identity", (load) => i32x4.neg(i32x4.neg(load())));
+module.addGlobal("coefficient", b.i64, false, i64.const(6364136223846793005n));
+module.addGlobal("changingCoefficient", b.i64, true, i64.const(6364136223846793005n));
+for (const [name, folds] of [["coefficient", true], ["changingCoefficient", false]]) {
+  const factor = () => i64x2.splat(module.global.get(name, b.i64));
+  pair(name, (load) => i64x2.mul(i64x2.mul(load(), factor()), factor()), folds);
+}
 pair(
   "dynamic",
   (load) => i16x8.add(i16x8.mul(load(), i16x8.splat(i32.const(7))), load()),
@@ -90,6 +96,8 @@ for (const name of [
   "identity",
   "dynamic",
   "saturating",
+  "coefficient",
+  "changingCoefficient",
 ]) {
   for (let i = 0; i < 2048; i++) {
     for (let byte = 0; byte < 16; byte++) {

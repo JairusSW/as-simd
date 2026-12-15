@@ -9,7 +9,10 @@ const binaryOps = new Map([
 ]);
 function load(expr) {
     const info = b.getExpressionInfo(expr);
-    if (info.id !== b.LoadId || info.type !== b.v128 || info.bytes !== 16 || info.isAtomic)
+    if (info.id !== b.LoadId ||
+        info.type !== b.v128 ||
+        info.bytes !== 16 ||
+        info.isAtomic)
         return;
     const cursor = local(info.ptr);
     if (cursor !== undefined)
@@ -53,23 +56,39 @@ function match(expr, dst) {
     const inputs = treeLoads(expr, op);
     if (inputs?.length !== 3)
         return;
-    if (op === b.XorVec128 && inputs.every(input => input.offset === 0)) {
-        const destination = inputs.findIndex(input => input.cursor === dst);
+    if (op === b.XorVec128 && inputs.every((input) => input.offset === 0)) {
+        const destination = inputs.findIndex((input) => input.cursor === dst);
         if (destination < 0)
             return;
-        return { name: "xor_update", inputs: inputs.filter((_, index) => index !== destination) };
+        return {
+            name: "xor_update",
+            inputs: inputs.filter((_, index) => index !== destination),
+        };
     }
-    if (op === b.MaxUVecI8x16 && inputs.every(input => input.cursor === inputs[0].cursor) &&
-        new Set(inputs.map(input => input.offset)).size === 3 && inputs.every(input => input.offset <= 2))
-        return { name: "u8.max3", inputs: [{ cursor: inputs[0].cursor, offset: 2 }] };
+    if (op === b.MaxUVecI8x16 &&
+        inputs.every((input) => input.cursor === inputs[0].cursor) &&
+        new Set(inputs.map((input) => input.offset)).size === 3 &&
+        inputs.every((input) => input.offset <= 2))
+        return {
+            name: "u8.max3",
+            inputs: [{ cursor: inputs[0].cursor, offset: 2 }],
+        };
     return undefined;
 }
 export function wagoSpan(m, func, body, count, saved) {
-    if (!body.length || !m.hasMemory() || m.getMemoryInfo().shared ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
+    if (!body.length ||
+        !m.hasMemory() ||
+        m.getMemoryInfo().shared ||
+        m.getFeatures() &
+            (b.Features.Memory64 |
+                b.Features.MultiMemory |
+                b.Features.CustomPageSizes))
         return 0;
     const store = b.getExpressionInfo(body[0]);
-    if (store.id !== b.StoreId || store.offset || store.bytes !== 16 || store.isAtomic ||
+    if (store.id !== b.StoreId ||
+        store.offset ||
+        store.bytes !== 16 ||
+        store.isAtomic ||
         b.getExpressionType(store.value) !== b.v128)
         return 0;
     const dst = local(store.ptr);
@@ -81,17 +100,24 @@ export function wagoSpan(m, func, body, count, saved) {
     const cursors = new Set();
     for (const expr of body.slice(1)) {
         const set = b.getExpressionInfo(expr);
-        if (set.id !== b.LocalSetId || set.isTee || set.index === count || set.index === saved || cursors.has(set.index))
+        if (set.id !== b.LocalSetId ||
+            set.isTee ||
+            set.index === count ||
+            set.index === saved ||
+            cursors.has(set.index))
             return 0;
         const advance = b.getExpressionInfo(set.value);
-        if (advance.id !== b.BinaryId || advance.op !== b.AddInt32 || local(advance.left) !== set.index)
+        if (advance.id !== b.BinaryId ||
+            advance.op !== b.AddInt32 ||
+            local(advance.left) !== set.index)
             return 0;
         const step = b.getExpressionInfo(advance.right);
         if (step.id !== b.ConstId || step.value !== 16)
             return 0;
         cursors.add(set.index);
     }
-    if (!cursors.has(dst) || plan.inputs.some(input => !cursors.has(input.cursor)))
+    if (!cursors.has(dst) ||
+        plan.inputs.some((input) => !cursors.has(input.cursor)))
         return 0;
     const len = raw._BinaryenFunctionAddVar(func, b.i32);
     const limit = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -112,10 +138,13 @@ export function wagoSpan(m, func, body, count, saved) {
     if (!m.getFunction(helper))
         m.addFunctionImport(helper, "as-simd-span", plan.name, b.createType(Array(arity).fill(b.i32)), b.i32);
     const distance = (offset) => m.i32.add(get(len), m.i32.const(offset - 32));
-    const invoke = m.call(helper, [...pointers.map(({ cursor, offset }) => m.i32.add(get(cursor), distance(offset))), get(len)], b.i32);
+    const invoke = m.call(helper, [
+        ...pointers.map(({ cursor, offset }) => m.i32.add(get(cursor), distance(offset))),
+        get(len),
+    ], b.i32);
     const shift = () => m.i32.shr_u(get(len), m.i32.const(4));
     const advance = m.block(null, [
-        ...[...cursors].map(cursor => m.local.set(cursor, m.i32.add(get(cursor), get(len)))),
+        ...[...cursors].map((cursor) => m.local.set(cursor, m.i32.add(get(cursor), get(len)))),
         m.local.set(count, m.i32.sub(get(count), shift())),
     ]);
     const countFits = m.i32.and(m.i32.ge_u(get(count), m.i32.const(256)), m.i32.lt_u(get(count), m.i32.const(0x10000000)));

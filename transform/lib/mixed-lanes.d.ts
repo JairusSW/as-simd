@@ -21,7 +21,7 @@ export declare class LocalReadCounts extends ExpressionRewriter {
     protected visit(expr: number): number;
     protected rewrite(expr: number): number;
 }
-export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4): {
+export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: "gp" | "mixed"): {
     body: number;
     period: number;
     interleaveInputs?: readonly number[];

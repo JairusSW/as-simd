@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerAffine, } from "./integer-affine.js";
 import { integerConstantValue } from "./swar.js";
+import { immutableConstantInput } from "./integer-splat.js";
 const families = [
     [
         8,
@@ -44,8 +45,8 @@ const operations = new Map(families.flatMap((family) => family
     .filter((op) => op !== undefined)
     .map((op) => [op, family])));
 const repeat = (width, value) => Array(128 / width).fill(value);
-function literal(expr, width, splat) {
-    const info = b.getExpressionInfo(expr);
+function literal(m, expr, width, splat) {
+    const info = b.getExpressionInfo(immutableConstantInput(m, expr));
     if (info.id === b.ConstId && info.type === b.v128) {
         const bytes = info.value;
         const stride = width / 8;
@@ -60,13 +61,13 @@ function literal(expr, width, splat) {
         return lanes;
     }
     if (info.id === b.UnaryId && info.op === splat) {
-        const constant = integerConstantValue(info.value, width === 64 ? 64 : 32);
+        const constant = integerConstantValue(immutableConstantInput(m, info.value), width === 64 ? 64 : 32);
         if (constant !== null)
             return repeat(width, constant);
     }
     return undefined;
 }
-function stage(expr) {
+function stage(m, expr) {
     const id = b.getExpressionId(expr);
     if (id !== b.BinaryId && id !== b.UnaryId && id !== b.SIMDShiftId)
         return;
@@ -85,7 +86,7 @@ function stage(expr) {
     }
     if (info.op === shl) {
         const { vec, shift } = info;
-        const bits = integerConstantValue(shift, 32);
+        const bits = integerConstantValue(immutableConstantInput(m, shift), 32);
         if (bits !== null) {
             const factor = 1n << (bits & BigInt(width - 1));
             return {
@@ -99,10 +100,10 @@ function stage(expr) {
     }
     const { left, right } = info;
     const op = info.op === add ? "add" : info.op === sub ? "sub" : "mul";
-    const rhs = literal(right, width, splat);
+    const rhs = literal(m, right, width, splat);
     if (rhs)
         return { input: left, width, op, constants: rhs };
-    const lhs = literal(left, width, splat);
+    const lhs = literal(m, left, width, splat);
     if (lhs)
         return {
             input: right,
@@ -113,10 +114,10 @@ function stage(expr) {
     return undefined;
 }
 export function fuseIntegerAffine(m, expr) {
-    const outer = stage(expr);
+    const outer = stage(m, expr);
     if (!outer)
         return expr;
-    const plan = integerAffine(outer, stage);
+    const plan = integerAffine(outer, input => stage(m, input));
     if (!plan ||
         plan.cost >= plan.stages ||
         (plan.scale === "mul" && (!plan.multiplies || plan.width === 8)))

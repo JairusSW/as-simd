@@ -827,6 +827,13 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
         const interleave = tuneRotateMixer ? 4 : Number(pipeline);
         const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
+        const i64Product = process.env["AS_SIMD_I64_PRODUCT"];
+        if (this.speedBuild && header && grouped && !tail && enableMixed &&
+            (i64Product === "gp" || i64Product === "mixed")) {
+            const schedule = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-i64-product", 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), i64Product === "gp" ? "i64-product-gp" : "i64-product-mixed", undefined, 128);
+            if (schedule)
+                return this.module.block(null, [schedule, expr]);
+        }
         if (this.speedBuild && header && grouped && !tail && body.length && (blendSchedule || interleave === 4 || interleave === 8) &&
             groupOption === undefined && (blendSchedule === "average-control" || enableMixed)) {
             const stage = (width, selection) => groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-mixed-pipeline", width, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), selection, undefined, selection ? 4096 : undefined);

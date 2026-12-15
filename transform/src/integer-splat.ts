@@ -1,17 +1,22 @@
 import b from "assemblyscript/binaryen";
 
+export function immutableConstantInput(m: b.Module, expr: number): number {
+  for (let depth = 0; depth < 8 && b.getExpressionId(expr) === b.GlobalGetId; depth++) {
+    const { name } = b.getExpressionInfo(expr) as b.GlobalGetInfo;
+    const global = b.getGlobalInfo(m.getGlobal(name));
+    if (global.mutable || !global.init) break;
+    expr = global.init;
+  }
+  return expr;
+}
+
 /** Read the unsigned lane value of a constant integer broadcast. */
 export function integerSplat(
   m: b.Module,
   expr: number,
   width: 8 | 16 | 32,
 ): number | undefined {
-  let n = b.getExpressionInfo(expr);
-  if (n.id === b.GlobalGetId) {
-    const g = b.getGlobalInfo(m.getGlobal((n as b.GlobalGetInfo).name));
-    if (g.mutable || !g.init) return;
-    n = b.getExpressionInfo(g.init);
-  }
+  const n = b.getExpressionInfo(immutableConstantInput(m, expr));
   if (n.id === b.ConstId) {
     const bytes = (n as b.ConstInfo).value;
     const size = width / 8;
@@ -30,7 +35,7 @@ export function integerSplat(
           : b.SplatVecI32x4)
   )
     return;
-  const value = b.getExpressionInfo((n as b.UnaryInfo).value) as b.ConstInfo;
+  const value = b.getExpressionInfo(immutableConstantInput(m, (n as b.UnaryInfo).value)) as b.ConstInfo;
   if (value.id === b.ConstId && typeof value.value === "number")
     return width === 32 ? value.value >>> 0 : value.value & ((1 << width) - 1);
   return undefined;

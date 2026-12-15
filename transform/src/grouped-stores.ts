@@ -138,7 +138,8 @@ export function groupVectorStores(
     index: number,
   ) => number,
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
-    "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend",
+    "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
+    "i64-product-gp" | "i64-product-mixed",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -220,8 +221,9 @@ export function groupVectorStores(
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
   const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
+  const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" : undefined;
   const words = kind === "interleaved-words"
-    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer", averagePeriod) : undefined;
+    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer", averagePeriod, product) : undefined;
   const interleaveInputs = words?.interleaveInputs;
   if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||
       factor === "auto" || factor % words.period !== 0)) return 0;
@@ -526,7 +528,7 @@ export function groupVectorStores(
   for (let i = 0; !wideStore && i < width; ++i) {
     if (interleave && i % interleave.period === 0) {
       const wordIteration = copyAt(interleave.body, strides, i);
-      if (serialWords) {
+      if (serialWords || interleave.period === 1) {
         bodySchedule.push(wordIteration);
         continue;
       }
