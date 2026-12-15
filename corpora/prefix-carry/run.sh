@@ -31,10 +31,16 @@ case "$action" in
     cmp "$root/guard-0.wasm" "$root/guard-1.wasm"
     if [ "$suite" = prefix-carry-words ]; then
       for mode in 0 shift; do
-        AS_SIMD_WORD_PREFIX_CARRY="$mode" "$asc" transform/__tests__/prefix-carry-guards.ts --config none \
+        AS_SIMD_WORD_PREFIX_CARRY="$mode" "$asc" transform/__tests__/word-prefix-carry-guards.ts --config none \
           --disable simd -O3 --transform ./transform -o "$root/guard-words-$mode.wasm"
       done
       cmp "$root/guard-words-0.wasm" "$root/guard-words-shift.wasm"
+      for mode in 1 mixed vector; do
+        AS_SIMD_PREFIX_CARRY="$mode" "$asc" transform/__tests__/word-prefix-carry-guards.ts --config none \
+          --enable simd -O3 --transform ./transform -o "$root/guard-independent-$mode.wasm"
+      done
+      cmp "$root/guard-independent-1.wasm" "$root/guard-independent-mixed.wasm"
+      cmp "$root/guard-independent-1.wasm" "$root/guard-independent-vector.wasm"
     fi
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
