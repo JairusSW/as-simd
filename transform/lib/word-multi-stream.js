@@ -1,8 +1,9 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
-export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve) {
+export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly) {
     const sources = [];
     let budget = 16;
+    let packedArithmetic = false;
     function match(value) {
         value = resolve(value);
         if (--budget < 0 || !(value instanceof CallExpression))
@@ -17,10 +18,15 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
             return words => words[index];
         }
         const op = binary.get(method);
-        const saturation = /^(add|sub)_sat<(i8|i16)>$/.exec(lane(value) ?? "");
-        const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || saturation ? 2 : 0;
-        if (!size || value.args.length !== size || (!saturation && value.typeArguments?.length))
+        const laneMethod = lane(value) ?? "";
+        const saturation = /^(add|sub)_sat<(i8|i16)>$/.exec(laneMethod);
+        const wrapping = /^(add|sub)<([iu](?:8|16|32|64))>$/.exec(laneMethod);
+        const average = /^avgr<(u8|u16)>$/.exec(laneMethod);
+        const arithmetic = saturation || wrapping || average;
+        const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic ? 2 : 0;
+        if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length))
             return;
+        packedArithmetic ||= !!(wrapping || average);
         const args = value.args.map(match);
         if (args.some(arg => arg === undefined))
             return;
@@ -30,11 +36,15 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                 return `(${a} ${op} ${b})`;
             if (saturation)
                 return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
+            if (wrapping)
+                return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
+            if (average)
+                return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
             return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
         };
     }
     const emit = match(expr);
-    if (!emit || sources.length < 2 || sources.length > 3)
+    if (!emit || (arithmeticOnly && !packedArithmetic) || sources.length < 2 || sources.length > 3)
         return;
     return { sources, emit };
 }

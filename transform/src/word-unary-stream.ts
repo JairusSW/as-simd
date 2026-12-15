@@ -185,7 +185,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     if (!(expr instanceof CallExpression)) continue;
     const pointer = forLoop?.pointer ?? wordStreamName;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
-    const multi = forLoop && wordWidth && tryMulti ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve) : undefined;
+    const multi = forLoop && wordWidth && (tryMulti || multiSetting === undefined)
+      ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, !tryMulti) : undefined;
     const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all" && !multi) {
       const byteMap = method === "add_sat<u8>" || method === "gt<u8>";

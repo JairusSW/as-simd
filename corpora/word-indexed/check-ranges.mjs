@@ -11,6 +11,7 @@ const variants = process.argv.slice(2).map(path => {
 assert.equal(variants.length, 2);
 
 const unsigned = new Set(["rangePcmMagnitude", "rangeLumaBrightness", "rangeVectorGain", "rangeBitmapDifference"]);
+const arithmetic = new Set(["rangeByteResidual", "rangeDepthBlend", "rangePixelBlend", "rangeCounterAdd", "rangeTimestampDelta"]);
 for (const name of Object.keys(variants[0]).filter(name => name.startsWith("range"))) {
   const ranges = [[17, 17], [18, 17], [17, 18], [17, 80], [17, 81], [17, 82],
     [0x10000000, 0x10000041]];
@@ -29,6 +30,12 @@ for (const name of Object.keys(variants[0]).filter(name => name.startsWith("rang
           const view = new DataView(bytes.buffer);
           for (let i = 0; i < bytes.length; i += 4)
             view.setFloat32(i, ((i * 109) % 1003 - 501) * 0.125, true);
+        } else if (arithmetic.has(name)) {
+          let random = 0x30e3a857;
+          for (let i = 0; i < bytes.length; ++i) {
+            random = Math.imul(random, 1664525) + 1013904223 | 0;
+            bytes[i] = (i & 16) ? random >>> 24 : 0xff;
+          }
         } else {
           for (let i = 0; i < bytes.length; ++i) bytes[i] = (i * 109 + (i >>> 4) + (i >>> 6)) & 255;
         }

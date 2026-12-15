@@ -83,3 +83,42 @@ export function rangeRaidParity(dst: usize, a: usize, b: usize, first: i32, end:
     v128.store(dst + offset, newParity);
   }
 }
+
+export function rangeByteResidual(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const offset = usize(i) << 4;
+    const left = v128.load(a + offset);
+    const right = v128.load(b + offset);
+    v128.store(dst + offset, i8x16.sub(left, right));
+  }
+}
+
+export function rangeDepthBlend(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const offset = usize(i) << 4;
+    const left = v128.load(a + offset);
+    const right = v128.load(b + offset);
+    v128.store(dst + offset, v128.xor(i16x8.avgr_u(left, right), v128.load(a + offset)));
+  }
+}
+
+export function rangePixelBlend(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i8x16.avgr_u(v128.load(a + offset), v128.load(b + offset)));
+  }
+}
+
+export function rangeCounterAdd(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i32x4.add(v128.load(a + offset), v128.load(b + offset)));
+  }
+}
+
+export function rangeTimestampDelta(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i64x2.sub(v128.load(a + offset), v128.load(b + offset)));
+  }
+}

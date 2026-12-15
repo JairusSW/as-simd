@@ -7,6 +7,7 @@ export { remember_i32x4_high } from "./lanes";
 export { remember_i16x8_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
+export { v64 as packedWord } from "../v64/value";
 
 @inline export function reverse32(value: u32): u32 {
   return bswap(value);

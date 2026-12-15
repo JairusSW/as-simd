@@ -77,12 +77,19 @@ for engine in v8 jsc wago; do
     source=corpora/word-indexed/native-range-kernels.ts
     node_modules/.bin/asc "$source" --config none --enable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
       -O3 -o "$out/range-plain.wasm"
-    for tail in 0 1; do
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_INDEXED_STREAMS=1 AS_SIMD_WORD_INDEXED_TAIL="$tail" \
+    for tail in 0 1 default; do
+      if [ "$tail" = default ]; then
+        if [ "$arch" != arm64 ]; then continue; fi
+        set -- env -u AS_SIMD_WORD_INDEXED_STREAMS -u AS_SIMD_WORD_INDEXED_TAIL
+      else
+        set -- env AS_SIMD_WORD_INDEXED_STREAMS=1 AS_SIMD_WORD_INDEXED_TAIL="$tail"
+      fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$@" \
         node_modules/.bin/asc "$source" --config none --disable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
-          -O3 --transform ./transform -o "$out/range-swar-$tail.wasm"
+          -O3 --transform ./transform -o "$out/range-swar-$tail.wasm" -t "$out/range-swar-$tail.wat"
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/range-swar-$tail.wasm"
       node corpora/word-indexed/check-ranges.mjs "$out/range-plain.wasm" "$out/range-swar-$tail.wasm"
+      test "$(rg -c '^ *(block .*MultiWordStream[0-9]+\||\(func .*MultiWordStream[0-9]+ \(param)' "$out/range-swar-$tail.wat")" = 8
     done
   fi
 done
