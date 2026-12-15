@@ -150,7 +150,6 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
-    const tryMulti = multiSetting === "1" || multiSetting === undefined && indexed === "all";
     const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
     const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
@@ -168,6 +167,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         if (!(expr instanceof CallExpression))
             continue;
         const pointer = forLoop?.pointer ?? wordStreamName;
+        const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
         const multi = forLoop && wordWidth && tryMulti ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve) : undefined;
         const method = forLoop ? lane(expr) : undefined;
         if (forLoop && indexed !== "all" && !multi) {

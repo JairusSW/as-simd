@@ -68,6 +68,7 @@ for engine in v8 jsc wago; do
   if [ "$namedMulti" = 1 ]; then
     test "$(rg -c '^ *(block .*MultiWordStream[0-9]+\||\(func .*MultiWordStream[0-9]+ \(param)' "$out/auto.wat")" = 3
     if rg -q 'MultiWordStream[0-9]+' "$out/control.wat"; then exit 1; fi
+    if [ "$arch" = arm64 ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
   fi
   node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
 done

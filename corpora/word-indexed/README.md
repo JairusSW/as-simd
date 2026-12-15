@@ -222,3 +222,47 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_UNARY_MODULES="$root/locals" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/locals/results/arm64"
 ```
+
+### Packed multi-input maps
+
+The indexed SIMD-free transform also matches bitwise expressions
+over two or three input streams, including XOR into the old destination
+and three-input bitselect. It recognizes signed saturating add and
+subtract in byte and halfword lanes. Separate 64-bit words carry the
+two halves of each vector. The ordered path snapshots the inputs before
+storing the high destination half first, preserving the original vector
+store's trap behavior.
+
+The fast loop checks the full spans and rejects forward overlap that
+could feed a store into a later load. Wago stages each word's computation
+and store on that path to limit the number of live GP registers.
+
+Append `multi` to the corpus build and measurement commands above. The
+eight-kernel fixture adds PCM mix, bitmap difference, and RAID parity
+to the five single-input controls. The SIMD-free control sets
+`AS_SIMD_WORD_INDEXED_MULTI=0` so the comparison isolates the three new
+maps. Set `AS_SIMD_INDEXED_NATIVE=1` and
+`AS_SIMD_UNARY_MODULES="$root/multi"` when reporting
+`"$root/multi/results/arm64"`.
+
+The ARM64 speed profiles select this lowering for indexed maps with
+named immutable values. The build checks that those defaults emit the
+measured Wasm byte for byte. Wago uses two-vector groups with staged
+stores. Its allocator rejected versions that kept the group's packed
+results live through the last load.
+
+At 1 MiB on M4 Max, the geometric means below cover the three
+multi-input kernels. Throughput is input MiB/s against the same-source
+native SIMD pair. Speedups use the SIMD-free control, which already
+enables the single-input schedules.
+
+| Runtime | Optimized SIMD-free MiB/s | vs. SIMD-free control | vs. native SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 13,949 | 46.77× | 0.41× |
+| JavaScriptCore | 14,627 | 40.96× | 0.41× |
+| Wago | 10,822 | 43.57× | 0.45× |
+
+At 128 bytes the corresponding gains over the SIMD-free control
+were 20.31×, 7.67×, and 2.87×. At 64 KiB they were 51.02×, 44.92×,
+and 42.33×. The host ran on AC with a background VM and build activity.
+[Raw results and replay summary](results/arm64-swar-multi.tar.gz).
