@@ -1,5 +1,11 @@
 import { Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
 type PackedHalf = (words: string[]) => string;
+type ByteMoves = Map<number, bigint>;
+export declare function addByteMove(moves: ByteMoves, from: number, to: number): void;
+export declare function factorCrossWordShuffle(bytes: readonly number[]): ((words: string[], fragment: string) => {
+    gather: string;
+    halves: string[];
+}) | undefined;
 export declare function packedByteRouting(bytes: readonly number[], prefix: string, multiply?: boolean): PackedHalf[] | undefined;
 type VectorOperation = (expr: Expression) => string | undefined;
 export declare function fuseStereoStores(fn: FunctionDeclaration, injected: readonly string[], vector: VectorOperation, helper: string, parse: (text: string) => Statement, halfwordsOnly?: boolean): {

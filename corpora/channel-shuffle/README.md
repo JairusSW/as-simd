@@ -55,6 +55,42 @@ background virtualization and desktop activity.
 [Both sizes and all comparisons](lane-memory-results/arm64-summary.jsonl),
 [raw samples and host snapshot](lane-memory-results/arm64.tar.gz).
 
+### Reusing shuffle results across lane stores
+
+If a captured vector is used exclusively by constant lane stores, the
+transform derives its live output bytes from those stores. The packed
+shuffle skips unused bytes while preserving evaluation of its inputs.
+When a contiguous byte run from one source word crosses the output-word
+boundary, the transform gathers it once and distributes the two parts
+if that costs fewer operations than building the halves separately.
+
+The 1 MiB RGBX → RGB24 kernel went from 15 to 11 shift-and-mask operations
+per group. Its loop uses the same Wasm instructions as the handwritten
+loop, with only the store alignment hints differing. At that size,
+throughput in input MiB/s was:
+
+| Engine | Prior automatic SWAR → combined | Combined vs. handwritten | Combined vs. plain SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 21,404 → 23,825 (1.11×) | 0.97× | 0.99× |
+| JavaScriptCore | 20,849 → 23,827 (1.14×) | 1.01× | 0.68× |
+| Wago | 13,429 → 13,363 (1.00×) | 1.02× | 0.88× |
+
+Each JavaScript comparison uses its own paired run. The ARM64 V8 and
+JavaScriptCore profiles now select the combined rewrite for lane-store
+consumers. Wago keeps its previous schedule. The build matches the
+selected profiles against the measured Wasm byte for byte. The
+boundary fixtures cover a shuffle using two source vectors, a full
+vector consumer, and a trapping load contributing only unused bytes.
+
+Run the build and measure commands above with
+`AS_SIMD_LANE_MEMORY_SUITE=lane-shuffle-share`, set
+`root=build/lane-shuffle-share`, and build the Wago runner under that
+directory. The build compares sharing alone with sharing plus
+unused-byte elimination. Use `AS_SIMD_WORD_SHUFFLE_SHARE=0` to disable
+both changes. The capture ran on battery with background virtualization
+and desktop activity. [Both sizes and all comparisons](lane-shuffle-share-results/arm64-summary.jsonl),
+[raw samples and host snapshot](lane-shuffle-share-results/arm64.tar.gz).
+
 ## Apple M4 Max
 
 Each cell gives plain SIMD, the direct scalar polyfill, handwritten

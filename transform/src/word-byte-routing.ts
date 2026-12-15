@@ -6,6 +6,64 @@ import { genericLaneType, simpleType, walk } from "./source-tree.js";
 
 type PackedHalf = (words: string[]) => string;
 
+type ByteMoves = Map<number, bigint>;
+const fullWord = 0xffffffffffffffffn;
+
+export function addByteMove(moves: ByteMoves, from: number, to: number): void {
+  const key = (from >> 3) * 16 + to - (from & 7) + 7;
+  moves.set(key, (moves.get(key) ?? 0n) | (255n << BigInt(8 * (from & 7))));
+}
+
+function byteMoves(bytes: readonly number[], begin: number, end: number, origin: number,
+  omitStart = -1, omitEnd = -1): ByteMoves {
+  const moves: ByteMoves = new Map();
+  for (let i = begin; i < end; i++) {
+    if (bytes[i] < 0 || (i >= omitStart && i < omitEnd)) continue;
+    addByteMove(moves, bytes[i], i - origin);
+  }
+  return moves;
+}
+
+function moveCost(moves: ByteMoves): number {
+  let cost = Math.max(moves.size - 1, 0);
+  for (const [key, mask] of moves) cost += Number(mask !== fullWord) + Number((key & 15) !== 7);
+  return cost;
+}
+
+function emitMoves(moves: ByteMoves, words: string[]): string[] {
+  return [...moves].map(([key, mask]) => {
+    const word = words[key >> 4], shift = ((key & 15) - 7) * 8;
+    if (shift < 0) return `((${word} >> ${-shift}) & 0x${(mask >> BigInt(-shift)).toString(16)})`;
+    const field = mask === fullWord ? word : `(${word} & 0x${mask.toString(16)})`;
+    return shift ? `(${field} << ${shift})` : field;
+  });
+}
+
+/** Gather a run split across the two output words once, then distribute it. */
+export function factorCrossWordShuffle(bytes: readonly number[]) {
+  const word = bytes[7] >> 3;
+  if (word < 0 || word !== bytes[8] >> 3) return;
+  let first = 7, end = 9;
+  while (first > 0 && bytes[first - 1] >> 3 === word) --first;
+  while (end < 16 && bytes[end] >> 3 === word) ++end;
+  if (end - first > 8) return;
+
+  const run = byteMoves(bytes, first, end, first);
+  const loose = [byteMoves(bytes, 0, 8, 0, first, end), byteMoves(bytes, 8, 16, 8, first, end)];
+  const original = moveCost(byteMoves(bytes, 0, 8, 0)) + moveCost(byteMoves(bytes, 8, 16, 8));
+  // Joining the fragment costs a shift on each side and an OR on
+  // each side that has another contribution.
+  const combined = moveCost(run) + 2 + loose.reduce((cost, moves) => cost + moveCost(moves) + Number(moves.size > 0), 0);
+  if (combined >= original) return;
+  return (words: string[], fragment: string) => ({
+    gather: emitMoves(run, words).join(" | "),
+    halves: [
+      [...emitMoves(loose[0], words), `(${fragment} << ${8 * first})`].join(" | "),
+      [...emitMoves(loose[1], words), `(${fragment} >> ${8 * (8 - first)})`].join(" | "),
+    ],
+  });
+}
+
 /** Recognize the byte routes for two-channel interleave and channel extraction. */
 export function packedByteRouting(bytes: readonly number[], prefix: string, multiply = false): PackedHalf[] | undefined {
   const halves: PackedHalf[] = [];

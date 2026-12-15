@@ -126,7 +126,7 @@ func main() {
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
-	laneMemory := len(os.Args) == 6 && os.Args[5] == "lane-memory"
+	laneMemory := len(os.Args) == 6 && (os.Args[5] == "lane-memory" || os.Args[5] == "lane-shuffle-share")
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
 		os.Args[5] == "word-stride4-gather") || laneMemory
@@ -260,8 +260,11 @@ func main() {
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
-		case "lane-memory":
+		case "lane-memory", "lane-shuffle-share":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
+			if suite == "lane-shuffle-share" {
+				profiles = []string{"plain", "control", "hand", "shared", "auto"}
+			}
 			kernels = []string{"rgbxToRgb", "rgbToRgbx"}
 		case "native-magnitude", "native-magnitude-compose":
 			profiles = []string{"plain", "control", "hand", "auto"}

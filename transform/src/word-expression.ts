@@ -54,7 +54,7 @@ import { wordEqualityHelpers, wordHelpers, type WordHelper } from "./word-helper
 import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
-import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
+import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamRowWordWindows, streamWordWindows,
   type RowWordWindow, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
@@ -320,7 +320,11 @@ function fullIntegerComparison(test: BinaryExpression, injected: readonly string
 
 // Group bytes that move the same distance from the same source word.
 // Limit the number of groups so irregular shuffles retain their normal lowering.
-type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: 8 | 16; byteRouting?: boolean };
+type PackedShuffle = ((words: string[]) => string[]) & {
+  laneScratch?: 8 | 16;
+  byteRouting?: boolean;
+  shared?: ReturnType<typeof factorCrossWordShuffle>;
+};
 const shuffleScratch = (width?: 8 | 16): string =>
   width === 8 ? "remember_i8x16_high" : width === 16 ? "remember_i16x8_high" : "remember";
 type ReverseMode = "lanes" | "wide" | "stages";
@@ -331,6 +335,8 @@ function shuffleWords(
   vectors?: Set<string>,
   reverse?: { prefix: string; mode: ReverseMode },
   routing?: { prefix: string; multiply: boolean },
+  share = false,
+  liveBytes = 0xffff,
 ): PackedShuffle | undefined {
   const member = expr.expression;
   if (
@@ -369,14 +375,13 @@ function shuffleWords(
     for (let j = 0; j < bytes; j++) {
       const from = src * bytes + j,
         to = i * bytes + j;
-      if (reverse || routing || rotateWords) sources.push(from);
-      const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
-      const half = groups[to >> 3];
-      half.set(key, (half.get(key) ?? 0n) | (255n << BigInt(8 * (from % 8))));
+      const live = (liveBytes & (1 << to)) !== 0;
+      if (reverse || routing || rotateWords || share) sources.push(live ? from : -1);
+      if (live) addByteMove(groups[to >> 3], from, to % 8);
     }
   }
   const complex = groups.some(g => g.size > 4);
-  if (routing && complex) {
+  if (routing && complex && liveBytes === 0xffff) {
     const routes = packedByteRouting(sources, routing.prefix, routing.multiply);
     if (routes) {
       const result: PackedShuffle = words => routes.map(route => route(words));
@@ -385,7 +390,7 @@ function shuffleWords(
       return result;
     }
   }
-  if (reverse) {
+  if (reverse && liveBytes === 0xffff) {
     const startOfReverse = (at: number, size: number) => {
       const start = sources[at] - (size - 1);
       if (start < 0 || start % size !== 0) return undefined;
@@ -414,7 +419,7 @@ function shuffleWords(
     }
   }
   if (complex) return;
-  const rotations = rotateWords ? [0, 8].map(at => {
+  const rotations = rotateWords && liveBytes === 0xffff ? [0, 8].map(at => {
     const base = sources[at] & ~7;
     const distance = sources[at] & 7;
     if (distance === 0) return undefined;
@@ -436,9 +441,10 @@ function shuffleWords(
         return shift
           ? "(" + v + (shift < 0 ? " >> " : " << ") + Math.abs(shift) + ")"
           : v;
-      }).join(" | ");
+      }).join(" | ") || "0";
     });
   if (ns === "i16x8") result.laneScratch = 16;
+  if (share && !rotations.some(Boolean)) result.shared = factorCrossWordShuffle(sources);
   return result;
 }
 
@@ -1067,8 +1073,11 @@ export function lowerWordExpressions(
   const byteRouting = speedBuild && (routingMode === "1" || routingMode === "mul")
     ? { prefix, multiply: routingMode === "mul" } : undefined;
   const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
-  const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
-    shuffleWords(expr, injected, vectors, reverse, byteRouting);
+  const sharedShuffle = process.env["AS_SIMD_WORD_SHUFFLE_SHARE"];
+  const shareLaneStores = sharedShuffle === undefined && speedBuild && target === "arm64" &&
+    (engine === "v8" || engine === "jsc");
+  const packedShuffle = (expr: CallExpression, vectors?: Set<string>, share = false, liveBytes?: number) =>
+    shuffleWords(expr, injected, vectors, reverse, byteRouting, share, liveBytes);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
     (defaultPairwisePopcount ? "1" : undefined);
@@ -1426,6 +1435,30 @@ export function lowerWordExpressions(
       boundedLocals.delete(name);
       byteDotLocals.delete(name);
       halfwordSplats.delete(name);
+    }
+    const laneStoreBytes = new Map<Expression, number>();
+    if (laneLocals && (sharedShuffle === "1" || shareLaneStores) && declarations) {
+      const outputs = new Map<string, number>();
+      for (const [name, decl] of declarations) {
+        const init = decl.initializer;
+        if (vectors.has(name) && (decl.flags & CommonFlags.Const) && init instanceof CallExpression &&
+            packedShuffle(init, vectors)) outputs.set(name, 0);
+      }
+      if (outputs.size) walk(fn.body!, (node, parent) => {
+        if (!(node instanceof IdentifierExpression)) return;
+        const mask = outputs.get(node.text);
+        if (mask === undefined || declarations.get(node.text)?.name === node) return;
+        const store = parent instanceof CallExpression ? wordLaneMemory(parent) : undefined;
+        if (!store?.store || store.input !== node) {
+          outputs.delete(node.text);
+          return;
+        }
+        const start = (store.half === "hi" ? 8 : 0) + store.shift / 8;
+        outputs.set(node.text, mask | (((1 << (store.width / 8)) - 1) << start));
+      });
+      for (const [name, bytes] of outputs) {
+        if (bytes) laneStoreBytes.set(declarations.get(name)!.initializer!, bytes);
+      }
     }
     if (byteDotLocals.size) walk(fn.body!, (node, parent) => {
       if (!(node instanceof IdentifierExpression)) return;
@@ -1906,9 +1939,13 @@ export function lowerWordExpressions(
         const laneLoad = laneAccess?.store === false ? laneAccess : undefined;
         const lane = laneCall(expr);
         const insert = !bindings && packed ? laneInsert(expr) : undefined;
-        const shuffle =
-          process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
-          packedShuffle(expr, bindings ? undefined : vectors);
+        const pendingBytes = expr === pairInput ? laneStoreBytes.get(expr) : undefined;
+        const share = (sharedShuffle === "1" || sharedShuffle === "share" ||
+          (shareLaneStores && pendingBytes !== undefined)) && !observableScratch;
+        const shuffleVectors = bindings ? undefined : vectors;
+        const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
+          (packedShuffle(expr, shuffleVectors, share, pendingBytes) ??
+            (pendingBytes === undefined ? undefined : packedShuffle(expr, shuffleVectors, share)));
         const shiftInput = expr.args[0];
         const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings) ||
           (shiftInput instanceof CallExpression && loadConstructor(shiftInput)) ||
@@ -2057,7 +2094,13 @@ export function lowerWordExpressions(
           const a = match(expr.args[0], bindings);
           const b = match(expr.args[1], bindings);
           if (!a || !b) return;
-          [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
+          const words = [a + "lo", a + "hi", b + "lo", b + "hi"];
+          const name = "part" + steps.length;
+          const shared = shuffle.shared?.(words, name);
+          if (shared) {
+            steps.push(`const ${name} = ${shared.gather};`);
+            [low, high] = shared.halves;
+          } else [low, high] = shuffle(words);
           shuffleLaneScratch = shuffle.laneScratch;
           routedShuffle ||= shuffle.byteRouting === true;
         } else if (shift) {

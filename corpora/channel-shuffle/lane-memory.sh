@@ -3,15 +3,21 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target}
 action=${2:?build or measure}
-root=build/lane-memory
+suite=${AS_SIMD_LANE_MEMORY_SUITE:-lane-memory}
+root=build/$suite
 fixture=corpora/channel-shuffle
 asc=node_modules/.bin/asc
+case "$suite" in
+  lane-memory) profiles="plain direct control hand auto default"; comparisons="plain direct control hand" ;;
+  lane-shuffle-share) profiles="plain control hand shared auto default"; comparisons="plain control hand shared" ;;
+  *) exit 2 ;;
+esac
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       out="$root/$arch/$engine"
       mkdir -p "$out"
-      for profile in plain direct control hand auto default; do
+      for profile in $profiles; do
         source="$fixture/lane-memory.ts"
         optimize=1
         set -- --disable simd --transform ./transform
@@ -22,22 +28,39 @@ case "$action" in
         esac
         set -- "AS_SIMD_TARGET=$arch" "AS_SIMD_ENGINE=$engine" "AS_SIMD_OPTIMIZE=$optimize" \
           "$asc" "$source" --config none -O3 --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
-        case "$profile" in
-          control) env AS_SIMD_WORD_LANE_MEMORY=0 "$@" ;;
-          auto) env AS_SIMD_WORD_LANE_MEMORY=1 "$@" ;;
-          *) env -u AS_SIMD_WORD_LANE_MEMORY "$@" ;;
-        esac
+        if [ "$suite" = lane-shuffle-share ]; then
+          case "$profile" in
+            control) env AS_SIMD_WORD_SHUFFLE_SHARE=0 "$@" ;;
+            shared) env AS_SIMD_WORD_SHUFFLE_SHARE=share "$@" ;;
+            auto) env AS_SIMD_WORD_SHUFFLE_SHARE=1 "$@" ;;
+            default) env -u AS_SIMD_WORD_SHUFFLE_SHARE "$@" ;;
+            *) env "$@" ;;
+          esac
+        else
+          case "$profile" in
+            control) env AS_SIMD_WORD_SHUFFLE_SHARE=0 AS_SIMD_WORD_LANE_MEMORY=0 "$@" ;;
+            auto) env AS_SIMD_WORD_SHUFFLE_SHARE=0 AS_SIMD_WORD_LANE_MEMORY=1 "$@" ;;
+            *) env -u AS_SIMD_WORD_LANE_MEMORY AS_SIMD_WORD_SHUFFLE_SHARE=0 "$@" ;;
+          esac
+        fi
         if [ "$profile" != plain ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"; fi
       done
-      cmp "$out/auto.wasm" "$out/default.wasm"
+      selected=auto
+      if [ "$suite" = lane-shuffle-share ] && { [ "$arch" != arm64 ] || [ "$engine" = wago ]; }; then selected=control; fi
+      cmp "$out/$selected.wasm" "$out/default.wasm"
       awk '/^ \(func / { k = /lane-memory\/(rgbxToRgb|rgbToRgbx) /; if (k) count++ }
         k && /[[:space:]]call[[:space:]]/ { calls++ }
         END { exit !(count == 2 && calls == 0) }' "$out/auto.wat"
       node corpora/byte-windows/check-native.mjs "$out/plain.wasm" "$out/hand.wasm" "$out/auto.wasm"
+      if [ "$suite" = lane-shuffle-share ]; then
+        node corpora/byte-windows/check-native.mjs "$out/plain.wasm" "$out/shared.wasm" "$out/default.wasm"
+      fi
     done
     test=transform/__tests__/lane-memory-fixture.ts
     "$asc" "$test" --config none -O3 --enable simd -o "$root/lanes-native.wasm"
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 "$asc" "$test" --config none -O3 --disable simd \
+    share=0
+    if [ "$suite" = lane-shuffle-share ]; then share=1; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_SHUFFLE_SHARE="$share" "$asc" "$test" --config none -O3 --disable simd \
       --transform ./transform -o "$root/lanes-words.wasm"
     node corpora/byte-windows/check-native.mjs "$root/lanes-native.wasm" "$root/lanes-words.wasm"
     ;;
@@ -54,15 +77,15 @@ case "$action" in
           engine=v8
           if [ "$runtime" = bun ]; then engine=jsc; fi
           dir="$root/$arch/$engine"
-          for profile in plain direct control hand; do
+          for profile in $comparisons; do
             set -- "$dir/$profile.wasm" "$dir/auto.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 8388608 \
-              > "$results/$arch-lane-memory-$profile-$runtime-$order-$size.jsonl"
+              > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
           done
         done
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
-          227dfd64ddb3760ae8547eb69a27da38c6cd8676 lane-memory > "$results/$arch-lane-memory-wago-$order-$size.jsonl"
+          227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
       done
     done
     ;;
