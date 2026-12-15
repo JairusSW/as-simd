@@ -974,7 +974,10 @@ The optimizer tracks each output byte's original source, the bits
 to keep, and the bits to flip. `AS_SIMD_MAP_BYTE_PERMUTATIONS=1` uses
 a two-input shuffle that can supply constant bytes directly.
 `swizzle` uses a single-input swizzle with a constant bitwise
-operation where needed. The original passes still handle spans that
+operation where needed. `shuffle` starts with an in-range fixed
+shuffle and clears constant lanes before applying the final bits.
+The compiler can turn the fixed shuffle back into a swizzle.
+The original passes still handle spans that
 could trap and overlap that could change a read.
 
 The tests compare the plain, handwritten, fused, and composed builds.
@@ -1035,7 +1038,9 @@ directory to the same reporter.
 over the same destination in a SIMD-free speed build. Each output word
 uses the original input directly. The packed route can reverse two
 32-bit channels, replicate a byte in each channel, or group shifted
-fields across both input words. Potential overlap and traps use one
+fields across both input words. Literal shuffles can use either the
+lane-specific namespaces or `v128.shuffle<T>`, including a vector
+temporary referenced by both inputs. Potential overlap and traps use one
 packed loop per original pass, in the original order. The ordered
 path checks the high word before changing any byte of a failing
 vector store. Shared-memory builds retain the original code.

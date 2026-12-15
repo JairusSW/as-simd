@@ -1,6 +1,20 @@
 import { BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 const fullWord = 0xffffffffffffffffn;
+const shuffleLaneWidths = new Map([
+    ["i8x16", 1], ["i16x8", 2], ["i32x4", 4], ["i64x2", 8],
+    ["f32x4", 4], ["f64x2", 8],
+]);
+export function shuffleLaneBytes(call, injected) {
+    const member = call.expression;
+    if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+        member.property.text !== "shuffle" || !injected.includes(member.expression.text))
+        return;
+    const namespace = member.expression.text;
+    if (namespace === "v128")
+        return Number(genericLaneType(call)?.slice(1)) / 8 || undefined;
+    return call.typeArguments?.length ? undefined : shuffleLaneWidths.get(namespace);
+}
 export function addByteMove(moves, from, to, keep = 255) {
     const key = (from >> 3) * 16 + to - (from & 7) + 7;
     moves.set(key, (moves.get(key) ?? 0n) | (BigInt(keep) << BigInt(8 * (from & 7))));

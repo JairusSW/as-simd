@@ -154,15 +154,17 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false,
   return result;
 }
 
-/** Resolve single-use indexed temporaries without mutating the ordered fallback. */
-export function indexedWordLocals({ call, locals }: IndexedWordStream): ((expr: Expression) => Expression) | undefined {
+/** Resolve indexed temporaries without mutating the ordered fallback. */
+export function indexedWordLocals({ call, locals }: IndexedWordStream,
+  reuse = false): ((expr: Expression) => Expression) | undefined {
   const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
   const consumed = new Set<string>();
   function visit(expr: Expression, before: number): boolean {
     if (expr instanceof IdentifierExpression) {
       const binding = bindings.get(expr.text);
       if (!binding) return true;
-      if (binding.index >= before || consumed.has(binding.name)) return false;
+      if (binding.index >= before) return false;
+      if (consumed.has(binding.name)) return reuse;
       consumed.add(binding.name);
       return visit(binding.initializer, binding.index);
     }

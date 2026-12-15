@@ -54,3 +54,22 @@ export function constantChannelMap(dst: usize, src: usize, unused: usize, blocks
     v128.store(dst + pos, v128.not(v128.load(dst + pos)));
   }
 }
+
+export function typedChannelMap(dst: usize, src: usize, unused: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    const pixels = v128.load(src + pos);
+    v128.store(dst + pos, v128.shuffle<u16>(pixels, pixels, 12, 2, 3, 14, 5, 1, 9, 7));
+  }
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    const pixels = v128.load(dst + pos);
+    const reordered = i32x4.shuffle(pixels, i32x4.splat(17), 2, 6, 1, 3);
+    v128.store(dst + pos, v128.xor(reordered, v128.splat<u16>(0x2634)));
+  }
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, v128.swizzle(v128.load(dst + pos),
+      i8x16(12, 13, -1, 9, 1, 2, 3, 3, 15, 6, 10, 4, 11, 0, 14, 2)));
+  }
+}

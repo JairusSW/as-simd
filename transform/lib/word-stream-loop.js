@@ -160,7 +160,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
     }
     return result;
 }
-export function indexedWordLocals({ call, locals }) {
+export function indexedWordLocals({ call, locals }, reuse = false) {
     const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
     const consumed = new Set();
     function visit(expr, before) {
@@ -168,8 +168,10 @@ export function indexedWordLocals({ call, locals }) {
             const binding = bindings.get(expr.text);
             if (!binding)
                 return true;
-            if (binding.index >= before || consumed.has(binding.name))
+            if (binding.index >= before)
                 return false;
+            if (consumed.has(binding.name))
+                return reuse;
             consumed.add(binding.name);
             return visit(binding.initializer, binding.index);
         }

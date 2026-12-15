@@ -9,6 +9,19 @@ type PackedHalf = (words: string[]) => string;
 
 type ByteMoves = Map<number, bigint>;
 const fullWord = 0xffffffffffffffffn;
+const shuffleLaneWidths = new Map([
+  ["i8x16", 1], ["i16x8", 2], ["i32x4", 4], ["i64x2", 8],
+  ["f32x4", 4], ["f64x2", 8],
+]);
+
+export function shuffleLaneBytes(call: CallExpression, injected: readonly string[]): number | undefined {
+  const member = call.expression;
+  if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+      member.property.text !== "shuffle" || !injected.includes(member.expression.text)) return;
+  const namespace = member.expression.text;
+  if (namespace === "v128") return Number(genericLaneType(call)?.slice(1)) / 8 || undefined;
+  return call.typeArguments?.length ? undefined : shuffleLaneWidths.get(namespace);
+}
 
 export function addByteMove(moves: ByteMoves, from: number, to: number, keep = 255): void {
   const key = (from >> 3) * 16 + to - (from & 7) + 7;

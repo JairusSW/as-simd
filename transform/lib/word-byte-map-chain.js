@@ -1,6 +1,7 @@
 import { BlockStatement, CallExpression, IdentifierExpression, IntegerLiteralExpression, Node, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { byteMaskOperations, identityBytes, maskBytes, zeroByte } from "./byte-map-chain.js";
-import { emitByteMapWord } from "./word-byte-routing.js";
+import { genericLaneType } from "./source-tree.js";
+import { emitByteMapWord, shuffleLaneBytes } from "./word-byte-routing.js";
 import { indexedWordLocals, wordIndexedStreams } from "./word-stream-loop.js";
 const invertBytes = identityBytes.map(() => 255);
 function literal(expr) {
@@ -18,10 +19,11 @@ function literal(expr) {
     return undefined;
 }
 function vectorBytes(expr, injected) {
-    if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
+    if (!(expr instanceof CallExpression))
         return;
     const callee = expr.expression;
     if (callee instanceof IdentifierExpression && callee.text === "i8x16" && injected.includes("i8x16") &&
+        !expr.typeArguments?.length &&
         expr.args.length === 16) {
         const bytes = expr.args.map(literal);
         if (bytes.every(byte => byte !== undefined))
@@ -33,14 +35,17 @@ function vectorBytes(expr, injected) {
     const lane = callee.expression.text;
     if (!injected.includes(lane))
         return;
-    const width = lane === "i8x16" ? 1 : lane === "i16x8" ? 2 : lane === "i32x4" ? 4 : 0;
+    const type = lane === "v128" ? genericLaneType(expr) : undefined;
+    const generic = type && /^[iu](8|16|32)$/.test(type) ? Number(type.slice(1)) / 8 : 0;
+    const width = lane === "v128" ? generic : expr.typeArguments?.length ? 0 :
+        lane === "i8x16" ? 1 : lane === "i16x8" ? 2 : lane === "i32x4" ? 4 : 0;
     const value = literal(expr.args[0]);
     if (!width || value === undefined)
         return;
     return Array.from({ length: 16 }, (_, i) => (value >>> ((i % width) * 8)) & 255);
 }
 function readMap(stream, injected, operation) {
-    const resolveLocals = indexedWordLocals(stream);
+    const resolveLocals = indexedWordLocals(stream, true);
     if (!resolveLocals)
         return;
     const resolve = resolveLocals;
@@ -51,7 +56,7 @@ function readMap(stream, injected, operation) {
         if (--budget < 0)
             return;
         const value = resolve(expr);
-        if (!(value instanceof CallExpression) || value.typeArguments?.length)
+        if (!(value instanceof CallExpression))
             return;
         const { args, expression } = value;
         const method = operation(value);
@@ -68,27 +73,29 @@ function readMap(stream, injected, operation) {
                 return maskBytes(input, invertBytes, "xor");
             return;
         }
-        if (expression instanceof PropertyAccessExpression && expression.expression instanceof IdentifierExpression &&
-            expression.expression.text === "i8x16" && injected.includes("i8x16")) {
-            if (expression.property.text === "swizzle" && args.length === 2) {
-                const indices = vectorBytes(resolve(args[1]), injected);
-                const input = indices && read(args[0]);
-                if (!input || !indices)
-                    return;
-                routesBytes = true;
-                return indices.map(index => input[index] ?? zeroByte);
-            }
-            if (expression.property.text === "shuffle" && args.length === 18) {
-                const indices = args.slice(2).map(literal);
-                if (!indices.every((index) => index !== undefined && index >= 0 && index < 32))
-                    return;
-                const operand = (arg) => vectorBytes(resolve(arg), injected)?.map(flip => ({ ...zeroByte, flip })) ?? read(arg);
-                const left = operand(args[0]), right = operand(args[1]);
-                if (!left || !right)
-                    return;
-                routesBytes = true;
-                return indices.map(index => index < 16 ? left[index] : right[index - 16]);
-            }
+        const byteSwizzle = !value.typeArguments?.length && expression instanceof PropertyAccessExpression &&
+            expression.expression instanceof IdentifierExpression && expression.expression.text === "i8x16" &&
+            injected.includes("i8x16") && expression.property.text === "swizzle";
+        if ((byteSwizzle || method === "swizzle") && args.length === 2) {
+            const indices = vectorBytes(resolve(args[1]), injected);
+            const input = indices && read(args[0]);
+            if (!input || !indices)
+                return;
+            routesBytes = true;
+            return indices.map(index => input[index] ?? zeroByte);
+        }
+        const laneBytes = shuffleLaneBytes(value, injected);
+        if (laneBytes && args.length === 2 + 16 / laneBytes) {
+            const indices = args.slice(2).map(literal);
+            if (!indices.every((index) => index !== undefined && index >= 0 && index < 32 / laneBytes))
+                return;
+            const operand = (arg) => vectorBytes(resolve(arg), injected)?.map(flip => ({ ...zeroByte, flip })) ?? read(arg);
+            const left = operand(args[0]), right = operand(args[1]);
+            if (!left || !right)
+                return;
+            routesBytes = true;
+            const bytes = [...left, ...right];
+            return indices.flatMap(index => bytes.slice(index * laneBytes, (index + 1) * laneBytes));
         }
         const mask = byteMaskOperations.find(op => op === method);
         if (!mask || args.length !== 2)

@@ -1,17 +1,17 @@
 import {
   BlockStatement, CallExpression, Expression, FunctionDeclaration, IfStatement,
-  IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, Statement, Token, UnaryPrefixExpression,
+  IntegerLiteralExpression, Statement, Token, UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
 import {
   indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup,
   type WordStreamSetup,
 } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
-import { genericLaneType, simpleType } from "./source-tree.js";
+import { simpleType } from "./source-tree.js";
 import { equalWordInputBody, indexedMultiWordMap } from "./word-multi-stream.js";
 import { matchWordSaturation, wordSaturationBody, type Saturation, type SaturationSchedule } from "./word-saturation-stream.js";
 import type { WordHelper } from "./word-helpers.js";
-import { permuteWordBytes } from "./word-byte-routing.js";
+import { permuteWordBytes, shuffleLaneBytes } from "./word-byte-routing.js";
 
 function integer(expr: Expression): number | undefined {
   if (expr instanceof IntegerLiteralExpression) return i64_to_f64(expr.value);
@@ -34,11 +34,6 @@ const identity = (expr: Expression): Expression => expr;
 
 type ShuffleSchedule = { reverse?: string; permutation?: string; indexed?: boolean };
 
-const shuffleLanes = new Map([
-  ["i8x16", 16], ["i16x8", 8], ["i32x4", 4], ["i64x2", 2],
-  ["f32x4", 4], ["f64x2", 2],
-]);
-
 function selectedPermutation(lanes: readonly number[], profile: string): string | undefined {
   if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8)) return;
   if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
@@ -56,13 +51,10 @@ function selectedPermutation(lanes: readonly number[], profile: string): string 
 function shuffleMap(expr: CallExpression, prefix: string, injected: readonly string[],
   vector: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
   bindings: ReadonlyMap<string, Expression>, { reverse, permutation }: ShuffleSchedule) {
-  const member = expr.expression;
-  if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
-      !injected.includes(member.expression.text) || member.property.text !== "shuffle") return;
-  const namespace = member.expression.text;
-  const count = namespace === "v128" ? 128 / Number(genericLaneType(expr)?.slice(1)) :
-    !expr.typeArguments?.length ? shuffleLanes.get(namespace) : undefined;
-  if (!count || expr.args.length !== count + 2) return;
+  const laneBytes = shuffleLaneBytes(expr, injected);
+  if (!laneBytes) return;
+  const count = 16 / laneBytes;
+  if (expr.args.length !== count + 2) return;
   const loadSource = (arg: Expression) => {
     const alias = wordStreamName(arg);
     const load = alias ? bindings.get(alias) : arg;
@@ -74,7 +66,6 @@ function shuffleMap(expr: CallExpression, prefix: string, injected: readonly str
   const src = loadSource(first);
   if (!src || src !== loadSource(second) || bindings.size &&
       (bindings.size !== 1 || binding === undefined || binding !== wordStreamName(second) || !bindings.has(binding))) return;
-  const laneBytes = 16 / count;
   const lanes = indices.flatMap(literal => {
     const index = integer(literal) ?? -1;
     if (index < 0 || index >= 2 * count) return [];
