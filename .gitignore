@@ -14,5 +14,7 @@ as-tral
 *.lockb
 .vscode/
 build/
+/bench/wide/*.wasm
+/bench/wide-values/*.wasm
 .codex
 .agents/
