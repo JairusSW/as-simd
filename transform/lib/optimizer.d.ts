@@ -33,6 +33,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly bitmaskAlgebra;
     private readonly sampledEquality;
     private readonly integerAffine;
+    private readonly floatReciprocal;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;
     private readonly packedTags;

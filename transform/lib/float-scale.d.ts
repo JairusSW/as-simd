@@ -7,4 +7,5 @@ export type ExponentScale = {
 };
 export declare const floatSignFlip: Record<FloatSign, FloatSign>;
 export declare const unscaled: ExponentScale;
+export declare function exactBinaryExponent(magnitude: number): number | undefined;
 export declare function appendExponentScale(input: ExponentScale, type: FloatPrecision, factor: number, divide: boolean): ExponentScale | undefined;
