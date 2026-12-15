@@ -225,7 +225,10 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         (pair?.op === b.SubVecI16x8 || pair?.op === b.AvgrUVecI8x16 || pair?.op === b.AndNotVec128);
     const operation = pair && (binaryMaps === true || tunedTerminal) ? equalInputOperations.get(pair.op) : undefined;
     const dst = pointer(store.ptr), left = pair && loadPointer(pair.left), right = pair && loadPointer(pair.right);
-    const ternary = bitwiseMaps && equalBitwiseInputs(store.value, loadPointer, bitwiseMaps === "tree");
+    const legacyBitwise = pair && bitwiseMaps ? equalBitwiseInputs(store.value, loadPointer, false) : undefined;
+    const nestedBitwise = bitwiseMaps === "tree" && !legacyBitwise
+        ? equalBitwiseInputs(store.value, loadPointer, true) : undefined;
+    const ternary = legacyBitwise ?? nestedBitwise;
     const binaryCase = operation !== undefined && left !== undefined && right !== undefined;
     if (dst === undefined || !binaryCase && !ternary)
         return;
@@ -250,7 +253,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         const replace = (result) => typeof result === "number"
             ? m.memory.fill(getPointer(dst), int(result), bytes()) : copy(result.source);
         const first = ternary.alternatives[0].result;
-        const sameResult = bitwiseMaps === "tree" && ternary.alternatives.every(({ result }) => typeof first === "number" ? first === result : typeof result !== "number" && first.source === result.source);
+        const sameResult = nestedBitwise && ternary.alternatives.every(({ result }) => typeof first === "number" ? first === result : typeof result !== "number" && first.source === result.source);
         const forwardOrder = sameResult ? validOrder(first) : ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), validOrder(alternative.result), otherwise), int(0));
         condition = m.if(matched, m.if(size, m.i32.and(safe, forwardOrder), int(0)), int(0));
         write = sameResult ? replace(first) : ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), replace(alternative.result), otherwise), m.nop());
@@ -271,7 +274,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         write = operation === "copy" ? copy(left) : m.memory.fill(getPointer(dst), int(operation), bytes());
     }
     const fast = m.block(null, [write, ...updates]);
-    return { condition, fast, usesHelper: !!helpers && !ternary };
+    return { condition, fast, usesHelper: !!helpers && !ternary, nested: nestedBitwise !== undefined };
 }
 function recordScale(expr, index) {
     const op = node(expr, b.BinaryId);

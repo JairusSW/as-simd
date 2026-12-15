@@ -515,7 +515,7 @@ directory and the same reporting environment.
 
 ## Equal inputs in nested SIMD masks
 
-`AS_SIMD_BULK_EQUAL_BITWISE=tree` evaluates nested bitwise expressions,
+The ARM64 speed profiles evaluate nested bitwise expressions,
 including `v128.not` and `v128.bitselect`, as truth tables over up to
 four distinct input streams. Repeated loads from one cursor share a
 truth-table column. For every pair of equal pointers, the pass checks
@@ -525,8 +525,10 @@ Equal versions of a bitmap turn its masked change loop into a zero fill.
 All original spans must be in bounds, including streams that the bulk
 operation no longer reads. The copy guard preserves forward overlap.
 
-The corpus compares the opt-in pass with plain SIMD, the previous
-three-stream transform, and handwritten copy and fill branches.
+Set `AS_SIMD_BULK_EQUAL_BITWISE=1` to use just the previous three-stream
+pass or `tree` to try the new pass on other targets. The corpus compares
+plain SIMD, the two transform profiles, and handwritten copy and fill
+branches.
 Both timing orders cover equal and separate inputs at 64 KiB and 1 MiB.
 The transform tests also cover a four-source mask, shifted overlap,
 and partial output before a trap in a dropped input stream.
@@ -546,12 +548,23 @@ branches on all three runtimes. Separate aligned inputs stayed within
 paired with the same source and buffer placement in opposite process
 orders. [Aligned receipts and summaries](equal-native-layout-results/arm64-mask-trees.tar.gz).
 
+With all buffers shifted by one byte, the corresponding 1 MiB fill
+reached 236,039 MiB/s on V8 (7.60× plain SIMD), 222,250 on
+JavaScriptCore (7.08×), and 72,181 on Wago (3.76×).
+The largest separate-input loss versus the prior transform at that
+placement was 0.9%, and the largest gain was 2.8%. All equal-input cases
+were within 2% of handwritten at both sizes. The ARM64 defaults matched
+the measured Wasm byte for byte. The 24-program native cohort also
+matched the prior three-stream builds byte for byte on each runtime.
+[Misaligned receipts and summaries](equal-native-layout-results/arm64-mask-trees-phase-1.tar.gz).
+
 ```sh
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-mask-trees
 root=build/$AS_SIMD_EQUAL_INPUT_SUITE
 input=build/twitter.min.json
 atock -t build -- npm run build:transform
 atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 build
+atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 verify-default
 atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 atock -t bench -d 'as-simd: nested SIMD mask alias folding' -- \
   sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
@@ -560,3 +573,7 @@ AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/rep
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   "$input" "$root/results/arm64/separate"
 ```
+
+For the misaligned batch, export `AS_SIMD_BUFFER_PHASE=1` and
+`AS_SIMD_EQUAL_INPUT_RESULTS="$root/results/arm64-phase-1"` before measuring.
+Use that results path and the same phase when reporting.

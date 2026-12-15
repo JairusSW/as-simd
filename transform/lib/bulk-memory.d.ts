@@ -8,6 +8,7 @@ export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps
     condition: number;
     fast: number;
     usesHelper: boolean;
+    nested: boolean;
 } | undefined;
 export declare function bulkVectorMemory(m: b.Module, body: number[], strides: Map<number, number>, counter: number, originalLoop: number, range?: Pick<b.BinaryInfo, "op" | "left" | "right">, byteIndex?: boolean, pattern?: {
     func?: number;

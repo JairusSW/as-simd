@@ -124,7 +124,7 @@ case "$action" in
     done
     ;;
   verify-default)
-    if [ "$suite" = equal-indexed-cursors ] || [ "$suite" = equal-mask-trees ] || [ "$word" = 1 ]; then exit 2; fi
+    if [ "$suite" = equal-indexed-cursors ] || [ "$word" = 1 ]; then exit 2; fi
     test "$arch" = arm64
     for engine in $engines; do
       dir="$root/$arch/$engine"
@@ -151,7 +151,8 @@ case "$action" in
   measure)
     input=${3:?payload}
     wago=${4:?Wago stream runner}
-    export AS_SIMD_BUFFER_PHASE=0
+    export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
+    resultRoot=${AS_SIMD_EQUAL_INPUT_RESULTS:-$root/results/$arch}
     if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-bitwise-swar ] || [ "$suite" = equal-mask-trees ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
     elif [ "$suite" != equal-input-maps ]; then
@@ -162,7 +163,7 @@ case "$action" in
     for layout in equal separate; do
       if [ "$layout" = equal ]; then export AS_SIMD_INPUT_ALIAS=equal
       else unset AS_SIMD_INPUT_ALIAS; fi
-      results="$root/results/$arch/$layout"
+      results="$resultRoot/$layout"
       mkdir -p "$results"
       for size in $sizes; do
         for order in forward reverse; do
