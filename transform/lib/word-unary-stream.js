@@ -1,4 +1,4 @@
-import { BlockStatement, CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, CallExpression, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
 import { simpleType } from "./source-tree.js";
@@ -24,6 +24,34 @@ function uniformBound(expr, bits, operation) {
         (0xffffffffffffffffn / ((1n << width) - 1n))).toString(16)})`;
 }
 const identity = (expr) => expr;
+function reverseMap(expr, prefix, injected, vector, pointer, bindings) {
+    const member = expr.expression;
+    if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+        !injected.includes(member.expression.text) || member.property.text !== "shuffle" ||
+        !(member.expression.text === "i8x16" && !expr.typeArguments?.length ||
+            member.expression.text === "v128" && expr.typeArguments?.length === 1 &&
+                (simpleType(expr.typeArguments[0], "i8") || simpleType(expr.typeArguments[0], "u8"))) ||
+        expr.args.length !== 18)
+        return;
+    const loadSource = (arg) => {
+        const alias = wordStreamName(arg);
+        const load = alias ? bindings.get(alias) : arg;
+        return load instanceof CallExpression && vector(load) === "load" &&
+            !load.typeArguments?.length && load.args.length === 1 ? pointer(load.args[0]) : undefined;
+    };
+    const [first, second, ...indices] = expr.args;
+    const binding = wordStreamName(first);
+    const src = loadSource(first);
+    if (!src || src !== loadSource(second) || bindings.size &&
+        (bindings.size !== 1 || binding === undefined || binding !== wordStreamName(second) || !bindings.has(binding)))
+        return;
+    const lanes = indices.map(integer);
+    const width = (lanes[0] ?? -1) + 1;
+    if ((width !== 2 && width !== 4 && width !== 8) || lanes.some((lane, i) => lane !== (i ^ (width - 1))))
+        return;
+    const reverse = width === 2 ? "reverse16Quads" : width === 4 ? "reverse32Pair" : "reverse64";
+    return { src, apply: (word) => `${prefix}.${reverse}(${word})` };
+}
 function unaryMap(expr, prefix, vector, lane, pointer = wordStreamName, resolve = identity) {
     function load(value) {
         value = resolve(value);
@@ -148,7 +176,7 @@ function emitScale(prefix, apply, { shift, sign }, width) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, saturationSchedule) {
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, reverseStream, injected, saturationSchedule) {
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
@@ -164,7 +192,9 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const wide = wordWidth !== 0 && (wideSetting === "1" || selectedWide);
     const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
     const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
-    const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
+    const reverseWidth = Number(reverseStream?.split("-")[0]) || 0;
+    const interleavedReverse = reverseStream?.endsWith("-serial");
+    const loops = wordWidth || floatWidth || reverseWidth ? wordStreamLoops(fn, 2, !!reverseWidth) : [];
     if (binaryWidth || cursorArithmetic || cursorBulk)
         loops.push(...wordStreamLoops(fn, 3));
     if (wide || cursorBulk || cursorArithmetic && (cursorAll || specializeEqual))
@@ -176,16 +206,22 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             continue;
         const forLoop = "pointer" in stream ? stream : undefined;
         const named = !!forLoop?.locals.length;
-        const resolve = forLoop && named ? indexedWordLocals(forLoop) : identity;
+        const pointer = forLoop?.pointer ?? wordStreamName;
+        const value = stream.call.args[1];
+        const reversal = reverseWidth && value instanceof CallExpression
+            ? reverseMap(value, prefix, injected, vector, pointer, "aliases" in stream
+                ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer]))) : undefined;
+        if (!reversal && "aliases" in stream && stream.aliases.size)
+            continue;
+        const resolve = forLoop && named && !reversal ? indexedWordLocals(forLoop) : identity;
         if (!resolve)
             continue;
         const expr = resolve(stream.call.args[1]);
         if (!(expr instanceof CallExpression))
             continue;
-        const pointer = forLoop?.pointer ?? wordStreamName;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
         const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
-        const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : cursorArithmetic || cursorBulk || mayUseWide)
+        const multiCandidate = !reversal && wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : cursorArithmetic || cursorBulk || mayUseWide)
             ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual, mayUseWide) : undefined;
         const wideCandidate = multiCandidate?.sources.length === 4;
         const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
@@ -193,7 +229,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
                 multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
                 new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
         const method = forLoop ? lane(expr) : undefined;
-        if (forLoop && indexed !== "all" && !multi) {
+        if (forLoop && indexed !== "all" && !multi && !reversal) {
             const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
             const magnitude = (indexed === "v8" || named) && method === "abs<i16>";
             const floatMap = (method === "add<f32>" || method === "mul<f32>") &&
@@ -201,7 +237,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             if (!byteMap && !magnitude && !floatMap)
                 continue;
         }
-        const binary = !multi && binaryWidth && (forLoop ? indexed === "all" && !named :
+        const binary = !reversal && !multi && binaryWidth && (forLoop ? indexed === "all" && !named :
             "cursors" in stream && stream.cursors.length !== 2)
             ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer) : undefined;
         const single = !multi && !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
@@ -212,18 +248,18 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             if (!(binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding))
                 continue;
         }
-        const float = single && floatWidth ? floatMap(expr, vector, lane, pointer, resolve) : undefined;
-        const unary = float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
+        const float = !reversal && single && floatWidth ? floatMap(expr, vector, lane, pointer, resolve) : undefined;
+        const unary = reversal ?? float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
         const sources = multi?.sources ?? binary?.sources ?? (unary ? [unary.src] : []);
         if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||
             "cursors" in stream && !stream.cursors.includes(src)))
             continue;
         const sat = multi && saturationSchedule && matchWordSaturation(expr, vector, lane, pointer, resolve);
         const schedule = sat && saturationSchedule ? saturationSchedule(sat) : undefined;
-        const width = multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
+        const width = reversal ? reverseWidth : multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
         const type = binary?.type ?? float?.type ?? "u64";
         const stride = type === "f32" ? 4 : 8;
-        const name = `${prefix}${multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
+        const name = `${prefix}${reversal ? "Reverse" : multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
         const params = ["src", "mix", "mask", "extra"].slice(0, sources.length);
         const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params) : "";
         const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
@@ -258,6 +294,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             ? emitScale(prefix, float.apply, float.packed, width) : undefined;
         const sign = float?.packed?.shift === 0 ? float.packed.sign : undefined;
         function emit(inputs, dst, bytes, backwards) {
+            if (reversal && interleavedReverse && !backwards)
+                return Array.from({ length: bytes / 8 }, (_, i) => {
+                    const offset = i * 8;
+                    return `store<u64>(${dst}, ${reversal.apply(`load<u64>(${inputs[0]}, ${offset})`)}, ${offset});`;
+                }).join("\n");
             if (multi && stageMulti) {
                 if (!backwards)
                     return Array.from({ length: bytes / 8 }, (_, i) => {
@@ -376,7 +417,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             result.push(wordIndexedSetup(stream, sources, name, statement, ordered));
             continue;
         }
-        if (!float && !binary && !multi) {
+        if (!reversal && !float && !binary && !multi) {
             result.push(wordStreamSetup(stream, sources, name, statement));
             continue;
         }

@@ -10,6 +10,7 @@ floatMemory=${AS_SIMD_WORD_FLOAT_STREAM_MEMORY:-direct}
 group=UnaryStream
 count=3
 if [ "$kind" = float ]; then group=FloatStream; count=2; fi
+if [ "$kind" = reverse ]; then group=ReverseStream; count=1; fi
 case "$action" in
   build)
     width=${AS_SIMD_WORD_UNARY_WIDTH:-4}
@@ -21,6 +22,7 @@ case "$action" in
         feature=--disable
         stream=0
         float=0
+        reverse=0
         set -- --transform ./transform
         case "$profile" in
           plain) feature=--enable; set -- ;;
@@ -28,8 +30,10 @@ case "$action" in
           auto) stream=$width ;;
         esac
         if [ "$kind" = float ]; then float=$stream; stream=4; fi
+        if [ "$kind" = reverse ]; then reverse=$stream; stream=4; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNARY_STREAM="$stream" \
           AS_SIMD_WORD_FLOAT_STREAM="$float" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$floatMemory" \
+          AS_SIMD_WORD_REVERSE_STREAM="$reverse" \
           node_modules/.bin/asc "$source" --config none "$feature" simd --exportRuntime -O3 \
             "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
         if [ "$feature" = --disable ]; then
@@ -40,7 +44,7 @@ case "$action" in
       selected=direct
       if [ "$engine" = wago ]; then selected=words; fi
       if [ "$arch" = arm64 ] && [ "$width" = 4 ] &&
-          { [ "$kind" = words ] || [ "$floatMemory" = "$selected" ]; }; then
+          { [ "$kind" = words ] || { [ "$kind" = float ] && [ "$floatMemory" = "$selected" ]; }; }; then
         (
           unset AS_SIMD_WORD_UNARY_STREAM AS_SIMD_WORD_FLOAT_STREAM_MEMORY AS_SIMD_WORD_FLOAT_STREAM
           if [ "$kind" = words ]; then export AS_SIMD_WORD_FLOAT_STREAM=0; fi
@@ -52,6 +56,18 @@ case "$action" in
       fi
       node corpora/check.mjs "$out"/plain.wasm "$out"/hand.wasm "$out"/control.wasm "$out"/auto.wasm
       node corpora/stream-order/traps.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/auto.wasm
+      if [ "$kind" = reverse ]; then
+        fixture=corpora/byte-permutations/reverse-streams.ts
+        node_modules/.bin/asc "$fixture" --config none --enable simd -O3 \
+          -o "$out/reverse-reference.wasm"
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_REVERSE_STREAM="$width" \
+          node_modules/.bin/asc "$fixture" --config none --disable simd -O3 --transform ./transform \
+          -o "$out/reverse-optimized.wasm" -t "$out/reverse-optimized.wat"
+        test "$(rg -c '^ *(block .*ReverseStream[0-9]+\||\(func .*ReverseStream[0-9]+ \(param)' "$out/reverse-optimized.wat")" -eq 3
+        wasm-tools validate --features all,-simd,-relaxed-simd "$out/reverse-optimized.wasm"
+        node corpora/check.mjs "$out"/reverse-reference.wasm "$out"/reverse-optimized.wasm
+        node corpora/stream-order/traps.mjs --kernels=swap16,swap32,swap64 "$out"/reverse-reference.wasm "$out"/reverse-optimized.wasm
+      fi
     done
     ;;
   measure)

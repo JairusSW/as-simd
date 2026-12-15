@@ -17,14 +17,18 @@ export { v64 as packedWord } from "../v64/value";
   return bswap(value);
 }
 
+@inline export function reverse16Quads(value: u64): u64 {
+  const mask: u64 = 0x00ff00ff00ff00ff;
+  return ((value & mask) << 8) | ((value >> 8) & mask);
+}
+
 @inline export function reverse32Pair(value: u64): u64 {
   return rotr(bswap(value), 32);
 }
 
 @inline export function exchangeBytePairs(value: u64): u64 {
-  const bytes: u64 = 0x00ff00ff00ff00ff;
   const halfwords: u64 = 0x0000ffff0000ffff;
-  const paired = ((value & bytes) << 8) | ((value >> 8) & bytes);
+  const paired = reverse16Quads(value);
   return ((paired & halfwords) << 16) | ((paired >> 16) & halfwords);
 }
 

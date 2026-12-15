@@ -849,6 +849,9 @@ export function lowerWordExpressions(
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
+  const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
+  let reverseStream = allowStream && /^(2|4|8)(-serial)?$/.test(reverseStreamOption ?? "")
+    ? reverseStreamOption : undefined;
   const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
   const indexedStreams = indexedOption === "1" ? "all" :
     indexedOption === undefined && streamArm ? streamEngine : false;
@@ -930,7 +933,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamRows || streamSaturation || streamBias || streamUnary || streamFloatUnary || streamFloatBinary ||
+      if ((streamWindows || streamRows || streamSaturation || streamBias || streamUnary || reverseStream || streamFloatUnary || streamFloatBinary ||
           streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
@@ -942,6 +945,7 @@ export function lowerWordExpressions(
         streamSaturation = false;
         streamBias = false;
         streamUnary = false;
+        reverseStream = undefined;
         streamFloatUnary = false;
         streamFloatBinary = false;
         streamExtrema = false;
@@ -1615,11 +1619,12 @@ export function lowerWordExpressions(
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
-    if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
+    if ((streamUnary || reverseStream || streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
         pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
         !globalAliases?.has("usize") && indexedStreams, equalWordInputs, operation,
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
+        reverseStream, injected,
         streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
           ? chooseSaturation : undefined));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
