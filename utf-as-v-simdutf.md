@@ -237,6 +237,25 @@ compares the padding written by the optimized builds with the control.
 The timing batch checks the output against native simdutf on both
 JavaScript engines and against Go on Wago.
 
+On M4 Max, neither arithmetic schedule improved the mixed-width
+fixtures. The table shows MiB/s of UTF-16 input. Each rate combines
+the medians from both module orders.
+
+| Engine | Input | Length table | Two popcounts | Packed GP counts |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Chinese HTML | 23,403 | 21,755 | 21,710 |
+| V8 | Mixed BMP widths | 5,566 | 4,924 | 5,532 |
+| JavaScriptCore | Chinese HTML | 27,697 | 26,586 | 25,958 |
+| JavaScriptCore | Mixed BMP widths | 7,512 | 6,327 | 7,325 |
+| Wago | Chinese HTML | 16,823 | 16,792 | 16,492 |
+| Wago | Mixed BMP widths | 4,487 | 4,404 | 4,387 |
+
+The length table stays the default. The arithmetic moves work onto
+the dependency chain that computes the address of the second store.
+That cost is a possible explanation for the measured regression.
+The host ran on AC power with background VM activity.
+[Timing receipts and summaries](corpora/utf-as/native-simdutf/results/encode-lengths-arm64.tar.gz)
+
 ```sh
 export UTF_WASM_DIR=build/utf-encode-lengths
 atock -t build -- sh -c 'npm run build:transform && node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --lengths'
