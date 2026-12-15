@@ -34,6 +34,17 @@ const identity = (expr: Expression): Expression => expr;
 
 type ShuffleSchedule = { reverse?: string; permutation?: string };
 
+function selectedPermutation(lanes: readonly number[]): string | undefined {
+  if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8)) return;
+  if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2)) return "8";
+  const channels = lanes.slice(0, 4);
+  if (new Set(channels).size !== 4 || channels.some(source => source < 0 || source >= 4) ||
+      channels.some((source, i) => lanes[i + 4] !== source + 4)) return;
+  if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4)) return "8";
+  if (channels.filter((source, i) => source !== i).length === 2) return "4";
+  return;
+}
+
 function shuffleMap(expr: CallExpression, prefix: string, injected: readonly string[],
   vector: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
   bindings: ReadonlyMap<string, Expression>, { reverse, permutation }: ShuffleSchedule) {
@@ -66,11 +77,13 @@ function shuffleMap(expr: CallExpression, prefix: string, injected: readonly str
     return { src, schedule: reverse, kind: "Reverse", apply: (word: string) => `${prefix}.${helper}(${word})` };
   }
   if (!permutation || lanes.every((lane, i) => lane === i)) return;
+  const schedule = permutation === "selected" ? selectedPermutation(lanes) : permutation;
+  if (!schedule) return;
   const preferPacked = !permutation.endsWith("-shifts");
   const low = permuteWordBytes(lanes.slice(0, 8), prefix, preferPacked);
   const high = permuteWordBytes(lanes.slice(8).map(lane => lane - 8), prefix, preferPacked);
   if (low && high) return {
-    src, schedule: permutation, kind: "Permute", apply: (word: string, offset = 0) => (offset & 8 ? high : low)(word),
+    src, schedule, kind: "Permute", apply: (word: string, offset = 0) => (offset & 8 ? high : low)(word),
   };
   return;
 }

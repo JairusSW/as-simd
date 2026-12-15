@@ -122,5 +122,18 @@ case "$action" in
       done
     done
     ;;
+  verify-permutation)
+    for engine in v8 jsc wago; do
+      out="$root/$arch/$engine"
+      mkdir -p "$out"
+      (
+        unset AS_SIMD_WORD_PERMUTE_STREAM AS_SIMD_WORD_UNARY_STREAM AS_SIMD_WORD_FLOAT_STREAM AS_SIMD_WORD_REVERSE_STREAM
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          node_modules/.bin/asc corpora/byte-permutations/channel-streams.ts --config none --disable simd -O3 \
+            --use PERMUTE_HAND=0 --exportRuntime --transform ./transform -o "$out/selected.wasm"
+      )
+      wasm-tools validate --features all,-simd,-relaxed-simd "$out/selected.wasm"
+    done
+    ;;
   *) exit 2 ;;
 esac

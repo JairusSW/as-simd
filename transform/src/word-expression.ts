@@ -854,7 +854,9 @@ export function lowerWordExpressions(
     reverseStreamOption === undefined && streamArm && (engine === "v8" || engine === "jsc") ? "8-32" :
     /^(2|4|8)(-serial)?$/.test(reverseStreamOption ?? "") ? reverseStreamOption : undefined;
   const permutationOption = process.env["AS_SIMD_WORD_PERMUTE_STREAM"];
-  let permutationStream = allowStream && /^(4|8)(-shifts)?$/.test(permutationOption ?? "") ? permutationOption : undefined;
+  let permutationStream = !allowStream ? undefined :
+    permutationOption === undefined && streamArm ? "selected" :
+    /^(4|8)(-shifts)?$/.test(permutationOption ?? "") ? permutationOption : undefined;
   const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
   const indexedStreams = indexedOption === "1" ? "all" :
     indexedOption === undefined && streamArm ? streamEngine : false;
