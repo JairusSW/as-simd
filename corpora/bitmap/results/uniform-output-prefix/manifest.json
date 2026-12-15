@@ -1,0 +1,33 @@
+{
+  "arch": "arm64",
+  "commit": "49bbe6d18710bc01f7dba3fb8e88a52155264fee",
+  "asc": "Version 0.28.20",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "sha256": {
+    "v8": {
+      "plain": "5a56b9be9766b8f290813bbed2f0f6a29e25adf0da72154c6c0dc9a496e1074b",
+      "control": "f8f0a210dd1903fc00aa3e0983cbf3f601fbbc1ebaf7828e3a36aec22e048fa0",
+      "auto": "8246a3f67c8f71306d01b8dc94c11122f3331c99b84b4fc14e243c1e6caa4880"
+    },
+    "jsc": {
+      "plain": "5a56b9be9766b8f290813bbed2f0f6a29e25adf0da72154c6c0dc9a496e1074b",
+      "control": "406b86551c77bb3ffcc99faf7b89f99f46e682f15bcbb86a26d74c7ed724d4ce",
+      "auto": "3bffdd48558f600a20691a6ba82bd1e345b4a93a246386a1c2f7d02aafce751b"
+    },
+    "wago": {
+      "plain": "5a56b9be9766b8f290813bbed2f0f6a29e25adf0da72154c6c0dc9a496e1074b",
+      "control": "6e2a7ac71b207729021370457f371038f98ebfa0d9119d6fdc0c8f4745d2c75f",
+      "auto": "66fb818d46da602c670ca496297fe4ef0d492fbf89cbaa790861c6cc18db88cf"
+    }
+  },
+  "payloads": {
+    "zero-65536.bin": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+    "white-65536.bin": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+    "prefix-65536.bin": "20b1bd8436d8755e27cb23eba5b9abafe3caec09ad29d9dd9564debccc0c4aeb",
+    "dense-65536.bin": "6e5effe5b3e4c65a02b556445171427ad0f37746115ca11b0c3894c3f0472d96",
+    "zero-1048576.bin": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+    "white-1048576.bin": "f5fb04aa5b882706b9309e885f19477261336ef76a150c3b4d3489dfac3953ec",
+    "prefix-1048576.bin": "dc7830214022b0ceaa0ce1651166e28a065a6f096d575e8ab327af7e9d87e11d",
+    "dense-1048576.bin": "b37933eec89886a9c8ecfb980196835341e25ab71c5a19d9df2fd5a2b59721b7"
+  }
+}

@@ -17,8 +17,13 @@ for phase in 0 1; do
     for layout in zero white prefix dense; do
       input="$root/fixtures/$layout-$size.bin"
       output="$root/results/phase-$phase/$layout"
+      summary="$output/$size-summary.jsonl"
+      if [ "${AS_SIMD_UNIFORM_OUTPUT_RESUME:-0}" = 1 ] && [ -f "$summary" ] &&
+        node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$output" "$size" > "$summary"; then
+        continue
+      fi
       sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$input" "$output" "$runner" "$size"
-      node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$output" "$size" > "$output/$size-summary.jsonl"
+      node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$output" "$size" > "$summary"
     done
   done
 done

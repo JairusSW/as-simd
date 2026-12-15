@@ -7,6 +7,8 @@ import { gunzipSync } from "node:zlib";
 const [arch, input, receipts, ...sizes] = process.argv.slice(2);
 const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
 const modules = process.env.AS_SIMD_BITWISE_MODULES ?? `build/${suite}`;
+const bufferPhase = Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0);
+assert.ok(Number.isInteger(bufferPhase) && bufferPhase >= 0 && bufferPhase < 64);
 const engines = new Set((process.env.AS_SIMD_BITWISE_ENGINES ?? "v8 jsc wago").trim().split(/\s+/));
 assert.ok([...engines].every(engine => ["v8", "jsc", "wago"].includes(engine)));
 const schedules = new Map([
@@ -84,7 +86,8 @@ for (const size of sizes.map(Number)) {
           assert.equal(row.callsPerRound, calls);
           assert.equal(row.inputSha256, inputHash);
           assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-          if (bitmap || intersection || fixedPoint || stableAverage) assert.deepEqual(row.bufferPhases, [0, 0]);
+          if (bitmap || intersection || fixedPoint || stableAverage)
+            assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
           assert.equal(row.engine, name);
           assert.equal(row.arch, arch);
           assert.deepEqual(row.moduleSha256, i ? [...digests].reverse() : digests);
@@ -114,7 +117,7 @@ for (const size of sizes.map(Number)) {
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.inputSha256, inputHash);
         assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-        if (bitmap || intersection || fixedPoint || stableAverage) assert.equal(row.bufferPhase, 0);
+        if (bitmap || intersection || fixedPoint || stableAverage) assert.equal(row.bufferPhase, bufferPhase);
         assert.equal(row.sha256, moduleHash("wago", variant));
         assert.equal(row.medianNS, median(row.samplesNS));
         return row.medianNS;

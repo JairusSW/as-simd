@@ -394,6 +394,58 @@ to `report-bitwise-groups.mjs` with `AS_SIMD_BITWISE_SUITE=fixed-point-maps`.
 Set `AS_SIMD_OUTPUT_ALIAS=first-input` for the in-place profiles and
 `AS_SIMD_FIXED_POINT_SINGLE_PASS=1` for the dense in-place profile.
 
+### Bulk fill for uniform output prefixes
+
+`AS_SIMD_UNIFORM_OUTPUT_PREFIX=1` tries a guarded prefix scan on
+disjoint native SIMD maps. It recognizes byte thresholds, saturating
+brightness, and PCM magnitude. Repeated input vectors take a scan that
+compares them directly. When they vary, a second scan checks whether
+the mapped bytes are still uniform. A prefix of at least 1 KiB becomes
+one `memory.fill`. The scan stops at the first mixed group and the
+usual loop handles the rest, including partial groups. Short, overlapping,
+or potentially trapping spans use the existing schedule.
+
+These are geometric means across the three kernels at 1 MiB on M4 Max,
+relative to the prior optimized build. Phase 0 aligns the buffers to
+64 bytes. Phase 1 starts each buffer one byte later. The mixed-prefix
+fixture starts with one quarter white bytes, followed by dense input.
+
+| Phase | Input | V8 | JavaScriptCore | Wago |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Zero | 1.12× | 1.17× | 0.63× |
+| 0 | White | 0.99× | 1.00× | 0.75× |
+| 0 | Mixed prefix | 0.99× | 0.99× | 0.92× |
+| 0 | Dense | 1.01× | 0.99× | 0.99× |
+| 1 | Zero | 1.14× | 1.05× | 0.79× |
+| 1 | White | 0.94× | 0.87× | 0.84× |
+| 1 | Mixed prefix | 1.00× | 0.99× | 0.92× |
+| 1 | Dense | 1.00× | 0.93× | 0.95× |
+
+On aligned 1 MiB zero input, JavaScriptCore thresholding reached
+70,852 MiB/s and 1.30× the previous transform. At 64 KiB, the three-kernel
+averages for white input ranged from 0.66× to 0.99× across the six engine
+and alignment combinations. The shortcut remains opt-in. The capture
+ran on AC with background indexing, a VM, and compilation activity.
+All variants agreed on overlapping and unaligned buffers, nonuniform
+tails, and writes before a trap.
+[Samples and per-kernel rates](results/uniform-output-prefix/arm64.tar.gz) ·
+[Module and payload hashes](results/uniform-output-prefix/manifest.json).
+
+```sh
+npm run build:transform
+export AS_SIMD_BITWISE_SUITE=fixed-point-maps
+export AS_SIMD_BITWISE_MODULES=build/uniform-output-maps
+export AS_SIMD_FIXED_POINT_OUTPUT_PREFIX=1
+sh corpora/bitmap/build-sparse.sh arm64
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: uniform-output prefixes' -- \
+  sh corpora/bitmap/measure-uniform-output.sh "$WAGO_STREAM_RUNNER"
+```
+
+The capture used transform revision `49bbe6d1`. With matching modules
+and an extracted archive under `build/uniform-output-maps/results`,
+set `AS_SIMD_UNIFORM_OUTPUT_RESUME=1` to reuse receipt groups after
+the reporter has validated their hashes, sizes, and placement.
+
 ### Incremental parity updates
 
 `parity-update.ts` applies the XOR of old and new stripes to an
