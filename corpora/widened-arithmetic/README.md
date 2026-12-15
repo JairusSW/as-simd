@@ -434,6 +434,78 @@ and time with `AS_SIMD_BUFFER_PHASE` set to `0` or `1`. Use
 `quarter-v8-tile` as the reporter's suite and give it the corresponding
 `results/arm64/phase-0` or `phase-1` directory.
 
+### AMD64 crossfade comparisons
+
+The AMD64 sweep adds the previous transform to the five tile profiles.
+The JavaScript harness pairs the narrow SIMD fold and the all-SIMD
+tile directly against both plain SIMD and the previous transform.
+Wago rotates all six builds. The two mixed schedules also have direct
+comparisons with the all-SIMD tile. Both process orders run at 1 KiB,
+64 KiB, and 1 MiB, with vector-aligned buffers and with a one-byte offset.
+
+On the Ryzen 9 5950X, the native narrowing fold improved every signed
+and unsigned comparison against the previous profile in both process
+orders. These are the two lane widths at 1 MiB with aligned buffers,
+in input MiB/s. Parentheses compare directly with plain SIMD.
+
+| Runtime | Unsigned | Signed |
+| --- | ---: | ---: |
+| V8 | 22,439–22,609 (3.01–3.03×) | 23,283–23,530 (3.27–3.34×) |
+| JavaScriptCore | 21,116–22,131 (2.00–2.09×) | 22,803–23,602 (2.15–2.24×) |
+| Wago | 18,044–18,097 (2.25×) | 17,507–17,639 (2.16–2.19×) |
+
+At 1 MiB across both placements, the native fold reached
+**1.31–1.77×** the previous V8 profile, **2.06–2.23×** the previous
+JavaScriptCore profile, and **1.53–1.61×** the previous Wago profile.
+At 1 KiB, Wago reached 1.12–1.15× plain SIMD. The extra all-SIMD
+tile did not give a consistent gain and slowed offset buffers on
+Wago. The mixed schedules remained below the matched all-SIMD
+tile at 1 MiB.
+
+The AMD64 V8, JavaScriptCore, and Wago speed profiles select the
+native fold for the measured bias of two. Set
+`AS_SIMD_WEIGHTED_AVERAGE=0` to restore the previous profile, or
+`1` to try the fold for all four biases. All six default modules
+match the timed binaries byte for byte. The 24-program cohort's
+ARM64 and AMD64 modules also matched their archived hashes.
+The captured runtimes were Node 26.4.0, Bun 1.4.0, and Wago
+`227dfd64` built with Go 1.27.1. The host snapshot recorded
+background wasm.fyi processes.
+[Raw receipts and per-program rates](results/ryzen-5950x-average-pipeline.tar.gz),
+[module and payload hashes](results/ryzen-5950x-average-pipeline.json).
+
+```sh
+export AS_SIMD_QUARTER_PIPELINE=1 AS_SIMD_QUARTER_SIGNED=1
+export AS_SIMD_QUARTER_ROOT=build/quarter-ryzen-signed
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/widened-arithmetic/quarter-swar.sh x64 build
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+    sh corpora/json-as/digit-runs/build-wago.sh build/quarter-ryzen-runner
+'
+```
+
+To test unsigned samples, use `AS_SIMD_QUARTER_SIGNED=0` and a separate
+build directory. Stage the modules, payload, harness, and Linux Wago
+runner on the AMD64 host. Submit this from a directory that exists on
+both machines, such as `/`.
+
+```sh
+atock --on remote -bg -t bench -d 'as-simd: AMD64 crossfades' -e 30m -- sh -eu -c '
+  cd "$1"
+  export AS_SIMD_QUARTER_ROOT="$2" AS_SIMD_QUARTER_PIPELINE=1 AS_SIMD_QUARTER_SIGNED="$3"
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    sh corpora/widened-arithmetic/quarter-swar.sh x64 measure build/twitter.min.json build/quarter-ryzen-runner/wago
+  done
+' sh "$REMOTE_BENCH_DIR" build/quarter-ryzen-signed 1
+```
+
+For each set of receipts, set `AS_SIMD_BUFFER_PHASE` to its captured
+phase and run `node corpora/saturating-mix/word-widened-mix-report.mjs
+x64 build/twitter.min.json DIR quarter-x64-pipeline` with the
+matching module directory in `AS_SIMD_QUARTER_ROOT`.
+
 ## Rounded four-tap box filters
 
 The two-row box filters use `(a + b + c + d + 2) >> 2` for each unsigned
