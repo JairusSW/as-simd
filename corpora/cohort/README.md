@@ -24,8 +24,8 @@ The ARM64 plain and handwritten modules and all three native runtime
 profiles match the terminal-alias capture, including Wago's measured
 terminal schedule. The direct SIMD-free binary also matches its
 archived counterpart. The three optimized ARM64 SIMD-free modules
-have changed since the direct SWAR sweep. Their old aggregate rates
-describe that measured revision.
+have changed since the earlier direct SWAR sweep. The capture below
+uses the rebuilt binaries.
 [Current hashes and changed exports](results/code-identity-bebb9a57.json).
 
 ```sh
@@ -37,6 +37,43 @@ node corpora/cohort/compare-builds.mjs --identity "$archive/manifest.json" "$AS_
 mkdir -p "$root/replay"
 tar -xzf "$archive/x64.tar.gz" -C "$root/replay"
 sh corpora/cohort/report-deployment.sh x64 build/twitter.min.json "$root/replay/results"
+```
+
+### ARM64 direct comparison at `bebb9a57`
+
+The aligned M4 Max capture reran the full 24-program comparison.
+The 1 MiB rates below are geometric means in MiB/s of input.
+Optimized SWAR ran with Wasm SIMD disabled and had its own direct
+pairs against both plain SIMD and the direct polyfill.
+
+| Runtime | Plain SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR | SWAR vs plain SIMD | Native programs ≥1.5× plain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,158 | 47,955 | 115 | 16,841 | 0.87× | 11/24 |
+| JavaScriptCore | 18,926 | 50,996 | 139 | 17,839 | 0.95× | 11/24 |
+| Wago | 13,366 | 41,255 | 95 | 11,379 | 0.85× | 22/24 |
+
+Across those pairs the optimized SIMD-free build reached 148×,
+128×, and 120× its direct polyfill control on V8, JavaScriptCore,
+and Wago, respectively. At 1 MiB the SIMD-free Base64 classifier
+reached 3.29× plain SIMD on V8 and 4.07× on JavaScriptCore.
+Wago's SIMD-free UTF-8 code-point counter reached 2.20× plain SIMD.
+The three engines completed under two exclusive batches. V8 ran
+first. JavaScriptCore and Wago ran after the benchmark environment
+had Bun on its executable path.
+[Module hashes, raw receipts, and per-program results](results/deployment/bebb9a57/arm64).
+
+```sh
+root=build/cohort-current-adler
+export AS_SIMD_COHORT_DIR="$root/arm64"
+export AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIRECT_SWAR=1
+export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=4194304
+atock -t test -- node corpora/cohort/build.mjs arm64
+atock -t bench -d 'as-simd: ARM64 SIMD and SWAR cohort' -e 30m -- sh -eu -c '
+  for engine in v8 jsc wago; do
+    sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" "$engine" "$2"
+    node corpora/cohort/report.mjs arm64 build/twitter.min.json "$1" "$engine" > "$1/$engine-summary.jsonl"
+  done
+' sh "$root/results" "$WAGO_RUNNER"
 ```
 
 ## ARM64 correctness and code identity at `0fe8c6e4`
