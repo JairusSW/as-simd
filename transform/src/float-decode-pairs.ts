@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ASTBuilder, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer } from "assemblyscript/dist/assemblyscript.js";
 
 type Width = 4 | 6 | 8;
+type DecodeTable = "pair" | "signed" | "signed-padded";
 const libraryFunction = (source: Source | undefined, name: string, fingerprint: string) => {
   const decl = source?.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
   if (!(decl instanceof FunctionDeclaration)) return;
@@ -18,7 +19,37 @@ function compactTable(entries: number[]): string {
   }).join(", ");
 }
 
-export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<Width>): boolean {
+function signedTable(entries: number[], padded: boolean): string {
+  const positive = entries.map(entry => (entry << 16) >>> 0);
+  const signed = positive.concat(positive.map(bits => (bits | 0x80000000) >>> 0));
+  // With zero padding, overlapping 64-bit reads place the result in
+  // either half of the word without a shift. The last low half needs a guard.
+  return padded ? signed.map(bits => `0, ${bits}`).concat("0").join(", ") : signed.join(", ");
+}
+
+function decodePairBody(widths: string, layout: DecodeTable): string {
+  if (layout !== "pair") {
+    const padded = layout === "signed-padded";
+    const indexShift = padded ? 3 : 2;
+    return `if (${widths}) {
+      const mask = u32((1 << width) - 1) << ${indexShift};
+      const lo = table + usize((codes << ${indexShift}) & mask);
+      const hi = table + usize((codes >> (width - ${indexShift})) & mask);
+      ${padded ? "return load<u64>(lo, 4) | load<u64>(hi);"
+        : "return u64(load<u32>(lo)) | (u64(load<u32>(hi)) << 32);"}
+    }`;
+  }
+  return `if (${widths}) {
+    const sign = u32(1 << (width - 1));
+    const mask = sign - 1;
+    const index = (codes & mask) | ((codes >> 1) & (mask << (width - 1)));
+    const signs = ((codes & sign) << (16 - width)) | ((codes & (sign << width)) << (32 - 2 * width));
+    const words = load<u32>(table + usize(index) * 4) | signs;
+    return (u64(words & 0xffff) << 16) | (u64(words & 0xffff0000) << 32);
+  }`;
+}
+
+export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<Width>, layout: DecodeTable = "pair"): boolean {
   const find = (name: string) => parser.sources.find(source => source.internalPath === `assembly/float/${name}` ||
     source.internalPath === `~lib/as-simd/assembly/float/${name}`);
   const owner = find("buffers");
@@ -56,7 +87,8 @@ export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<W
       const literal = new RegExp(`case FloatFormat\\.${format}:\\s*return memory\\.data<u16>\\(\\[([0-9,\\s]+)\\]\\)`).exec(magnitudes.text);
       const entries = literal?.[1].split(",").map(s => Number(s.trim()));
       if (!entries || entries.length !== 1 << (width - 1)) return false;
-      cases.push(`case FloatFormat.${format}: return memory.data<u32>([${compactTable(entries)}]);`);
+      const words = layout === "pair" ? compactTable(entries) : signedTable(entries, layout === "signed-padded");
+      cases.push(`case FloatFormat.${format}: return memory.data<u32>([${words}]);`);
     }
     additions.set("compactDecodePairTable", `function compactDecodePairTable(format: FloatFormat, scaled: bool): usize {
       if (!scaled) switch (format) { ${cases.join("\n")} }
@@ -64,15 +96,7 @@ export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<W
     }`);
     replacements.set(groups.decl, groups.text.replace("smallFloatTable(format)", "compactDecodePairTable(format, scaled)"));
     const enabled = [6, 8].filter(width => widths.has(width as Width)).map(width => `width == ${width}`).join(" || ");
-    replacements.set(pair.decl, pair.text.replace("const lo =", `if (${enabled}) {
-      const sign = u32(1 << (width - 1));
-      const mask = sign - 1;
-      const index = (codes & mask) | ((codes >> 1) & (mask << (width - 1)));
-      const signs = ((codes & sign) << (16 - width)) | ((codes & (sign << width)) << (32 - 2 * width));
-      const words = load<u32>(table + usize(index) * 4) | signs;
-      return (u64(words & 0xffff) << 16) | (u64(words & 0xffff0000) << 32);
-    }
-    const lo =`));
+    replacements.set(pair.decl, pair.text.replace("const lo =", `${decodePairBody(enabled, layout)}\n    const lo =`));
   }
   if (owner.statements.some(node => node instanceof FunctionDeclaration && additions.has(node.name.text))) return false;
   const previous = parser.currentSource;

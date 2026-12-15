@@ -1788,3 +1788,19 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: paired 
   sh corpora/float-formats/measure.sh "$root/pair-lookup-wago/wago" "$mode"
 node corpora/float-formats/report.mjs "$root/$mode-results" arm64 "$mode"
 ```
+
+#### Signed lookup tables for FP6 and FP8
+
+The `signed` experiment stores the final binary32 bits for each code,
+including its sign. It combines two independent 32-bit lookups with
+one shift and OR. The `signed-padded` experiment places a zero word
+before each entry and after the final entry. Two overlapping 64-bit
+loads then place the two results in their destination lanes, with an
+OR to combine them. The four tables total 2.5 KiB for `signed` and
+just over 5 KiB for `signed-padded`. Both keep the FP4 pair lookup.
+
+Set `AS_SIMD_COMPACT_DECODE_PAIRS` to either experiment name to select
+it. The build also checks the signed candidates against the bit oracle
+and matches the SIMD builds byte for byte. Use `pair-lookup-signed` or
+`pair-lookup-signed-padded` as `mode` in the commands above. Both
+measure against the explicit `fp4` profile.

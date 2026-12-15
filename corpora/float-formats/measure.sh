@@ -163,7 +163,7 @@ case "${2:-}" in
     candidate=packed
     input="$out/dot-input.bin"
     ;;
-  convert|convert-swar|convert-packed|convert-fp6*|convert-compact-swar|lookup|pair-lookup|pair-lookup-default)
+  convert|convert-swar|convert-packed|convert-fp6*|convert-compact-swar|lookup|pair-lookup*)
     suite=float-formats-convert
     if [ "$2" = lookup ]; then
       suite=float-formats-lookup
@@ -183,7 +183,10 @@ case "${2:-}" in
         input="$out/pair-lookup-input.bin"
         ;;
     esac
-    if [ "$2" = pair-lookup-default ]; then candidate=default; fi
+    case "$2" in
+      pair-lookup-default) candidate=default ;;
+      pair-lookup-signed*) base=fp4; candidate=${2#pair-lookup-} ;;
+    esac
     round_bytes=4194304
     ;;
 esac

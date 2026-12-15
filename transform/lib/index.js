@@ -421,9 +421,10 @@ export default class AsSimdTransform extends Transform {
             (speedProfile && (armJs || (arm64 && engine === "wago")) ? "fp4" : undefined);
         if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
             const formats = decodePairs.split(",");
-            const widths = [4, 6, 8].filter(width => decodePairs === "all" || formats.includes(`fp${width}`));
+            const signed = decodePairs === "signed" || decodePairs === "signed-padded" ? decodePairs : undefined;
+            const widths = [4, 6, 8].filter(width => signed !== undefined || decodePairs === "all" || formats.includes(`fp${width}`));
             if (widths.length)
-                specializeFloatDecodePairs(parser, new Set(widths));
+                specializeFloatDecodePairs(parser, new Set(widths), signed);
         }
         if (privateMemory && !canSpecialize &&
             (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {

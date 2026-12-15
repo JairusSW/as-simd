@@ -23,23 +23,27 @@ for engine in v8 jsc wago; do
   build corpora/float-formats/bench-pair-decode.ts "$dir/packed.wasm" --disable "$engine" all
   if cmp -s "$dir/prior.wasm" "$dir/packed.wasm"; then exit 1; fi
   build corpora/float-formats/bench-pair-decode.ts "$dir/default.wasm" --disable "$engine" default
+  build corpora/float-formats/bench-pair-decode.ts "$dir/fp4.wasm" --disable "$engine" fp4
+  for mode in signed signed-padded; do
+    build corpora/float-formats/bench-pair-decode.ts "$dir/$mode.wasm" --disable "$engine" "$mode"
+    if cmp -s "$dir/fp4.wasm" "$dir/$mode.wasm"; then exit 1; fi
+  done
   if [ "$arch" = arm64 ]; then
-    build corpora/float-formats/bench-pair-decode.ts "$dir/fp4.wasm" --disable "$engine" fp4
     cmp "$dir/default.wasm" "$dir/fp4.wasm"
     if cmp -s "$dir/prior.wasm" "$dir/default.wasm"; then exit 1; fi
   else
     cmp "$dir/default.wasm" "$dir/prior.wasm"
   fi
 done
-for mode in 0 all default; do
+for mode in 0 all default signed signed-padded; do
   build corpora/float-formats/index.ts "$root/check-$mode.wasm" --disable v8 "$mode"
   build corpora/float-formats/bench-pair-decode.ts "$root/check-native-$mode.wasm" --enable v8 "$mode"
+  if [ "$mode" != 0 ]; then
+    cmp "$root/check-native-0.wasm" "$root/check-native-$mode.wasm"
+  fi
 done
-cmp "$root/check-native-0.wasm" "$root/check-native-all.wasm"
-cmp "$root/check-native-0.wasm" "$root/check-native-default.wasm"
-node corpora/float-formats/check-pair-decode.mjs "$root/check-0.wasm" "$root/check-all.wasm"
-node corpora/float-formats/check-pair-decode.mjs "$root/check-0.wasm" "$root/check-default.wasm"
-for mode in all default; do
+for mode in all default signed signed-padded; do
+  node corpora/float-formats/check-pair-decode.mjs "$root/check-0.wasm" "$root/check-$mode.wasm"
   node corpora/float-formats/check.mjs "$root/check-$mode.wasm"
   node corpora/float-formats/check-mx.mjs "$root/check-$mode.wasm"
 done

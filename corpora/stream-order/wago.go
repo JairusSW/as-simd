@@ -874,10 +874,13 @@ func main() {
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
-		case "float-formats-pair-lookup", "float-formats-pair-lookup-default":
+		case "float-formats-pair-lookup", "float-formats-pair-lookup-default", "float-formats-pair-lookup-signed", "float-formats-pair-lookup-signed-padded":
 			profiles = []string{"prior", "packed"}
-			if os.Args[5] == "float-formats-pair-lookup-default" {
+			switch os.Args[5] {
+			case "float-formats-pair-lookup-default":
 				profiles[1] = "default"
+			case "float-formats-pair-lookup-signed", "float-formats-pair-lookup-signed-padded":
+				profiles = []string{"fp4", strings.TrimPrefix(os.Args[5], "float-formats-pair-lookup-")}
 			}
 			kernels = []string{"fp4Decode", "e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
 		case "float-formats-compact-dots":
