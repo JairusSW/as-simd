@@ -30,6 +30,27 @@ same fallback high words. The SIMD-free corpus exercises both count
 and mask lowering, and validates the resulting modules with Wasm SIMD
 and relaxed SIMD disabled.
 
+## M4 Max results
+
+At 1 MiB, the two-order rates below are in MiB/s. The native columns
+use the direct pair against stock SIMD. The handwritten ratio uses
+the separate handwritten pair on V8 and JavaScriptCore. Wago samples
+all profiles in the same rounds.
+
+| Engine | Structural stock → folded | Structural vs handwritten | Closing stock → folded |
+| --- | ---: | ---: | ---: |
+| V8 | 10,597 → 18,340 | 1.16× | 15,072 → 20,569 |
+| JavaScriptCore | 12,113 → 15,627 | 0.99× | 15,922 → 18,851 |
+| Wago | 12,169 → 17,299 | 1.14× | 15,971 → 19,914 |
+
+On SIMD-free builds, the folded structural count reached
+6,755 MiB/s on V8 (2.32× its SIMD-free control), 9,130 MiB/s on
+JavaScriptCore (2.52×), and 5,613 MiB/s on Wago (2.94×).
+The closing count reached 14,922 MiB/s (2.86×), 15,811 MiB/s (2.48×),
+and 14,620 MiB/s (4.08×), respectively. All three SIMD-free modules
+and the stock SIMD control rebuilt byte for byte after restoring the observable inequality
+scratch state. [Raw 64 KiB and 1 MiB receipts](structural-arm64.tar.gz).
+
 ```sh
 out=build/utf16-structural
 words=build/utf16-structural-words

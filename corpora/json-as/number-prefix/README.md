@@ -17,8 +17,26 @@ boundary, where looking beyond a terminator could introduce a trap.
 
 The experiment targets the SIMD cursor at json-as revisions `05a114f0`
 and `4bbe5d86`. Try it with `AS_SIMD_JSON_NUMBER_PREFIX=word` or `peel`.
-Both retain the existing as-simd long-run schedule. The default is
-unchanged pending full-corpus measurements.
+Both retain the existing as-simd long-run schedule.
+
+## Full Classic results on M4 Max
+
+All 16 layouts passed the output checks on V8, JavaScriptCore, and Wago.
+These geometric means compare each schedule with its matched as-simd
+control across the full layouts and both module orders.
+
+| Runtime | Word parse | Word validate | Peel parse | Peel validate |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 0.984× | 0.969× | 1.000× | 0.962× |
+| JavaScriptCore | 0.978× | 0.961× | 0.999× | 0.942× |
+| Wago | 1.033× | 0.961× | 1.000× | 0.914× |
+
+V8 pretty GitHub Events validation rose from 1,097 to 1,333 MiB/s
+with the word schedule. Minified Canada validation fell from 2,202
+to 1,651 MiB/s on V8 and from 1,992 to 1,503 MiB/s on Wago.
+Both schedules remain opt-in. The capture ran on AC power with
+background virtualization. Wago used alternate code generation.
+[Raw timings and verified per-layout rates](arm64.tar.gz).
 
 ## Reproduce
 
