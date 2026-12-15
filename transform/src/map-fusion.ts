@@ -943,6 +943,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
   private readonly tuneReductionLoads: boolean;
+  private readonly exactMapInputs: boolean;
   private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
@@ -1004,6 +1005,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     const wagoArmSpeed = speedBuild && target === "arm64" && engine === "wago";
     this.tuneReductionLoads = wagoArmSpeed;
+    this.exactMapInputs = speedBuild && process.env["AS_SIMD_MAP_EXACT_INPUTS"] === "1";
     this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (wagoArmSpeed ? "1" : "0")) === "1";
     const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
     this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
@@ -1941,6 +1943,33 @@ export class VectorMapFusion extends ExpressionRewriter {
   }
 
   private fuse(stages: readonly MapLoop[], original: number[], reductions: readonly ReductionLoop[]): number {
+    const [first, ...later] = stages;
+    const { dst } = first;
+    const auxiliary = this.exactMapInputs && !first.packedInput
+      ? [...new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)))] : [];
+    if (!auxiliary.length || auxiliary.length > 2) return this.fuseGuarded(stages, original, reductions);
+
+    const m = this.module;
+    const exit = first.label + "-as-simd-exact-exit";
+    const choose = (index: number, exact: number[]): number => {
+      if (index === auxiliary.length) return exact.length ?
+        this.fuseGuarded(stages, [], reductions, exact, exit) : m.nop();
+      const source = auxiliary[index];
+      const equal = m.i32.eq(m.local.get(source, b.i32), m.local.get(dst, b.i32));
+      return m.if(equal, choose(index + 1, [...exact, source]), choose(index + 1, exact));
+    };
+    // Ordinary calls take the original disjoint fast path. Try exact
+    // aliases only when that guard fails, then run the original passes
+    // once if no fused case proved its memory accesses safe.
+    return m.block(exit, [
+      this.fuseGuarded(stages, [], reductions, [], exit),
+      choose(0, []),
+      ...original,
+    ]);
+  }
+
+  private fuseGuarded(stages: readonly MapLoop[], original: number[], reductions: readonly ReductionLoop[],
+    exact: readonly number[] = [], exit?: string): number {
     const m = this.module;
     const [first, ...later] = stages;
     const { dst, blocks } = first;
@@ -1948,7 +1977,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const { indices, offsets } = loopLocals([...stages, ...reductions]);
     const api = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
-    const laterReads = later.flatMap(stage => stage.sources.filter(src => src !== dst));
+    const readsPrevious = (source: number) => source === dst || exact.includes(source);
+    const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
     const auxiliary = new Set(laterReads);
     const readCounts = new Map<number, number>();
     for (const source of [...first.sources, ...laterReads]) {
@@ -1983,10 +2013,12 @@ export class VectorMapFusion extends ExpressionRewriter {
       safe = m.i32.and(safe, independent);
     }
     const substitute = new SubstituteLoad(m);
-    const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
+    const label = first.label + (exact.length ? "-exact-" + exact.join("-") : "") +
+      (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
     const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
     const mapped = reductions.length ? slot(b.v128) : 0;
-    const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
+    const repeatsPrevious = (stage: MapLoop) => stage.sources.filter(readsPrevious).length > 1;
+    const repeatedInput = later.some(repeatsPrevious) ? slot(b.v128) : undefined;
     const thresholds = new Map<ReductionLoop, NonNullable<ReturnType<typeof saturatedThreshold>>>();
     const railsOnly = this.thresholdSchedule === "rails";
     if ((railsOnly || this.thresholdSchedule === "simd" || this.thresholdSchedule === "swar") &&
@@ -2049,10 +2081,10 @@ export class VectorMapFusion extends ExpressionRewriter {
       }
       let value = substitute.replace(first.value, values);
       for (const stage of later) {
-        const share = repeatedInput !== undefined && stage.dstReads > 1;
+        const share = repeatedInput !== undefined && repeatsPrevious(stage);
         if (share) prepare.push(m.local.set(repeatedInput, value));
         value = substitute.replace(stage.value, stage.sources.map(src =>
-          src !== dst ? load(src) : share ? m.local.get(repeatedInput, b.v128) : value));
+          !readsPrevious(src) ? load(src) : share ? m.local.get(repeatedInput, b.v128) : value));
       }
       if (reused.size) {
         // Walk in execution order after substitution. A later stage can
@@ -2147,6 +2179,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         m.local.set(packedInput.baseLocal, m.i32.add(get(packedInput.source),
           m.i32.shl(m.i32.sub(get(blocks), c(1)), c(packedInput.shift)))),
       ]),
+      ...(exit === undefined ? [] : [m.br(exit)]),
     ]);
     const minimum = this.shortPopulation && groupedReductions.some(tail => tail.population) ? 4 : 8;
     const guard = m.if(m.i32.ge_u(get(blocks), c(minimum)), m.block(null, [
@@ -2154,6 +2187,6 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
       safe,
     ], b.i32), c(0));
-    return m.if(guard, fast, m.block(null, original));
+    return m.if(guard, fast, exit === undefined ? m.block(null, original) : undefined);
   }
 }

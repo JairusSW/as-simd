@@ -211,7 +211,7 @@ func main() {
 	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
 	stableAverage := len(os.Args) == 6 && os.Args[5] == "stable-average"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || stableAverage || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {

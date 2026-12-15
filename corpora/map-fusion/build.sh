@@ -7,7 +7,7 @@ engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
   masked) source=masked; modes="plain hand control auto";;
-  masked-locals|masked-fused-loads) source=masked; modes="plain hand control auto default";;
+  masked-locals|masked-fused-loads|masked-exact-inputs) source=masked; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
   word-uniform) source=chains; modes="control extrema saturation auto";;
@@ -98,6 +98,14 @@ for mode in $modes; do
       export AS_SIMD_GROUPED_LOCALS=4r
     fi
   fi
+  if [ "$suite" = masked-exact-inputs ]; then
+    export AS_SIMD_MAP_EXACT_INPUTS=0
+    case "$mode" in
+      hand) hand=3 ;;
+      auto) export AS_SIMD_MAP_EXACT_INPUTS=1 ;;
+      default) unset AS_SIMD_MAP_EXACT_INPUTS ;;
+    esac
+  fi
   if [ "$suite" = word-chain ]; then
     case "$mode" in
       control) set -- --transform ./transform --disable simd; export AS_SIMD_WORD_MAP_FUSION=0;;
@@ -130,6 +138,9 @@ case "$suite" in
   masked-fused-loads)
     node corpora/map-fusion/check-masked.mjs "$dir/control.wasm" "$dir/auto.wasm" "$dir/auto.wat" \
       fused-locals "${AS_SIMD_MAP_LOCAL_WIDTH:-4e}" "$dir/plain.wasm"
+    exit 0;;
+  masked-exact-inputs)
+    node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" exact 4r "$dir/hand.wasm"
     exit 0;;
 esac
 if [ "$source" = statistics ]; then

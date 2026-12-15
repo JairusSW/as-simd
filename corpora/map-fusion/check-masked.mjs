@@ -15,10 +15,14 @@ const compare = async (modules, names) => {
       [3, 3, 1001, 17], [1002, 3, 1001, 17], [8, 3, 1001, 17],
       [65521, 3, 1001, 17], [2003, 65491, 1001, 17], [2003, 3, 65527, 17],
     ];
-    if (staged) cases.push(
+    if (staged || schedule === "exact") cases.push(
       [20003, 3, 10241, 255], [20003, 3, 10241, 256], [20003, 3, 10241, 257],
       [3, 3, 10241, 260], [3, 5, 10241, 260], [5, 3, 10241, 260], [10241, 3, 10241, 260],
       [20003, 0xfffffff0, 10241, 260], [62521, 3, 10241, 260], [20003, 3, 62521, 260],
+    );
+    if (schedule === "exact") cases.push(
+      [3, 3, 3, 8], [3, 3, 3, 257], [3, 3, 5, 257], [5, 3, 5, 257],
+      [62521, 62521, 10241, 260], [62521, 3, 62521, 260],
     );
     for (const [dst, a, mask, blocks] of cases) {
       const outcome = instances.map(api => {
@@ -46,10 +50,15 @@ const wat = readFileSync(text, "utf8");
 for (const kernel of kernels) {
   const body = new RegExp(`^ \\(func \\$\\S*/${kernel} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
   const loop = schedule === "fused-locals" ? /\bloop \$[^\s]+-as-simd-fused-map-as-simd-grouped-locals/ :
-    staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ : /\bloop \$[^\s]+-as-simd-fused-map/;
+    staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ :
+    schedule === "exact" ? /\bloop \$[^\s]+-exact-[\d-]+-as-simd-fused-map/ : /\bloop \$[^\s]+-as-simd-fused-map/;
   assert.match(body, loop, kernel);
 }
 await compare(binaries, kernels);
+if (schedule === "exact") {
+  console.log("Exact-input fusion matches the two-pass source for either or both equal inputs, shifted overlaps, and traps.");
+  process.exit(0);
+}
 if (staged) {
   // Leave the carry live across iterations and return its final lane.
   // Grouped loads may move early, but the updates must remain ordered.

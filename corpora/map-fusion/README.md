@@ -95,6 +95,37 @@ At 64 KiB, the fused rates were 2.13–2.19× plain SIMD on V8,
 JavaScriptCore version also reached 1.14–1.23× the handwritten loop
 at that size. The handwritten implementation uses one-vector iterations.
 
+### Fusing exact in-place inputs
+
+`AS_SIMD_MAP_EXACT_INPUTS=1` adds fused paths for later inputs that
+equal the output pointer at runtime. The first pass still reads the
+original vector. A later pass reads the current intermediate from a
+vector local when its input pointer equals the output. The original
+passes handle shifted overlaps and spans that could trap.
+
+The `masked-exact-inputs` suite tests both input positions and the
+case where all pointers are equal. Its handwritten reference
+implements exact aliasing of the first input. The benchmark checks
+and times the overwritten input buffer.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh "arm64-$engine" masked-exact-inputs
+  done
+  sh corpora/json-as/digit-runs/build-wago.sh build/map-masked-exact-inputs/runner corpora/stream-order/wago.go
+'
+root=build/map-masked-exact-inputs
+atock -t bench -d 'as-simd: exact in-place masked maps' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=masked-exact-inputs sh corpora/map-fusion/measure.sh \
+    arm64 build/twitter.min.json "$root/results" "$root/runner/wago" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
+```
+
+Set `AS_SIMD_MAP_ALIAS_PLACEMENT=disjoint` for the disjoint
+measurement and its report, using a separate receipts directory.
+
 ### Scheduling reused SIMD inputs
 
 The fused luma and PCM maps read each input vector once and reference
