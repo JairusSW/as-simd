@@ -977,6 +977,59 @@ node corpora/cohort/build.mjs "$arch"
 
 ## M4 Max default profile confirmation
 
+### Default profiles at `65051bd2`
+
+The full 24-program cohort was rebuilt for ARM64 and x64 from the
+same revision. All 24 exports passed the output checks with and
+without Wasm SIMD. Both sets of SIMD-free modules validated with
+SIMD and relaxed SIMD disabled.
+
+These are geometric means at 1 MiB per call. Phase 0 places the buffers
+on 64-byte boundaries. Phase 1 starts each buffer one byte later.
+The M4 V8 and Wago rows use new paired timings. The M4 JavaScriptCore
+and Ryzen rows replay earlier receipts after verifying that the plain,
+handwritten, and automatic modules match the rebuilt hashes.
+
+| Host | Runtime | Phase | as-simd MiB/s | vs. plain SIMD | vs. handwritten SIMD | ≥1.5× plain | ≥ handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 0 | 45,071 | 2.49× | 1.90× | 11/24 | 24/24 |
+| M4 Max | V8 | 1 | 44,449 | 2.50× | 2.06× | 11/24 | 24/24 |
+| M4 Max | JavaScriptCore | 0 | 48,870 | 2.75× | 1.77× | 11/24 | 17/24 |
+| M4 Max | JavaScriptCore | 1 | 45,495 | 2.70× | 1.76× | 11/24 | 18/24 |
+| M4 Max | Wago | 0 | 41,187 | 3.17× | 1.56× | 21/24 | 24/24 |
+| M4 Max | Wago | 1 | 37,467 | 2.93× | 1.44× | 21/24 | 24/24 |
+| Ryzen 7 7800X3D | V8 | — | 40,441 | 1.98× | 1.61× | 15/24 | 22/24 |
+| Ryzen 7 7800X3D | JavaScriptCore | — | 41,021 | 2.02× | 1.16× | 14/24 | 18/24 |
+| Ryzen 7 7800X3D | Wago | — | 31,042 | 2.03× | 1.15× | 23/24 | 22/24 |
+
+All eleven byte scanners cleared 1.5× plain SIMD on both M4 JavaScript
+engines at 1 MiB. The thirteen streaming maps each stayed below that
+threshold. On M4 Wago, all 24 aligned kernels passed at 64 KiB. At
+1 MiB the lowest aligned ratios were RAID parity (1.44×), bitmap
+difference (1.48×) and PCM mix (1.48×). One byte off alignment, the
+lowest were PCM residual (1.36×), luma blend (1.46×) and bitmap
+difference (just under 1.5×). The new capture ran on AC with background
+virtualization and wasm.fyi activity.
+
+The aligned 64 KiB SIMD-free comparison used 1 MiB of input per timing
+round. The figures below compare directly with the allocating SIMD
+polyfill from the same source.
+
+| Runtime | Direct polyfill MiB/s | Optimized SWAR MiB/s | vs. direct polyfill |
+| --- | ---: | ---: | ---: |
+| V8 | 104 | 15,416 | 148.87× |
+| JavaScriptCore | 126 | 16,066 | 128.00× |
+| Wago | 87 | 10,146 | 116.39× |
+
+The verifier rebuilds the exact revision and replays the new captures
+and the hash-matched earlier receipts. The archive also includes the
+individual rates at both native input sizes and the per-kernel SWAR
+comparison. [Manifests, samples and summaries](results/deployment/65051bd2).
+
+```sh
+node corpora/cohort/verify-current.mjs --revision=65051bd2 build/twitter.min.json
+```
+
 ### ARM64 qualification at `ba17993d`
 
 The paired sweep used both operation orders, matched buffer placement,

@@ -13,7 +13,27 @@ const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const latest = join(archive, "deployment", "ba17993d", "arm64");
 const latestManifest = JSON.parse(readFileSync(join(latest, "manifest.json"), "utf8"));
+const audited = join(archive, "deployment", "65051bd2");
+const auditedArm = join(audited, "arm64");
+const auditedX64 = join(audited, "x64");
+const auditedArmManifest = JSON.parse(readFileSync(join(auditedArm, "manifest.json"), "utf8"));
+const auditedX64Manifest = JSON.parse(readFileSync(join(auditedX64, "manifest.json"), "utf8"));
+const auditSummary = (directory, engine) => records(readFileSync(join(directory, `${engine}-summary.jsonl`), "utf8"));
 const cases = [
+  ...[0, 1].flatMap(phase => engines.map(engine => {
+    const folder = `phase-${phase}`;
+    const directory = join(auditedArm, folder);
+    return { arch: "arm64", phase, engine,
+      receipts: engine === "jsc" ? join(latest, folder) : directory,
+      expected: auditSummary(directory, engine), manifest: auditedArmManifest };
+  })),
+  ...engines.map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(auditedArm, "swar"), manifest: auditedArmManifest,
+  })),
+  ...engines.map(engine => ({
+    arch: "x64", engine, expected: auditSummary(auditedX64, engine), manifest: auditedX64Manifest,
+    receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
+  })),
   ...[0, 1].flatMap(phase => engines.map(engine => ({
     arch: "arm64", phase, engine, receipts: join(latest, `phase-${phase}`), manifest: latestManifest,
   }))),
@@ -44,7 +64,9 @@ const cases = [
   })),
 ];
 
-const records = text => text.trim().split("\n").map(line => JSON.parse(line));
+function records(text) {
+  return text.trim().split("\n").map(line => JSON.parse(line));
+}
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -54,7 +76,7 @@ function groupCaptures(cases) {
   const captures = new Map();
   for (const { arch, phase, engine, receipts, expected, manifest } of cases) {
     const saved = expected ?? records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-    const { commit, roundBytes, swarRoundBytes, deployment, directSwar } = saved[0];
+    const { commit, roundBytes, swarRoundBytes, deployment, directSwar, swarOnly } = saved[0];
     const portable = deployment === "portable";
     const swar = saved[0].summary.swar !== undefined;
     assert.match(commit, /^[0-9a-f]{40}$/);
@@ -68,24 +90,26 @@ function groupCaptures(cases) {
       assert.equal(record.swarRoundBytes, swarRoundBytes);
       assert.equal(record.deployment, deployment);
       assert.equal(record.directSwar, directSwar);
+      assert.equal(record.swarOnly, swarOnly);
       assert.equal(record.summary.swar !== undefined, swar);
     }
     const profile = portable ? "portable" : "tuned";
     const key = directSwar ? join(commit, arch, profile) : join(commit, arch);
     if (!captures.has(key)) captures.set(key, []);
     captures.get(key).push({ arch, commit, phase, engine, receipts, saved, manifest,
-      swar, roundBytes, swarRoundBytes, portable, directSwar });
+      swar, roundBytes, swarRoundBytes, portable, directSwar, swarOnly });
   }
   return captures;
 }
 
 function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, roundBytes,
-  swarRoundBytes, portable, directSwar }, modules) {
+  swarRoundBytes, portable, directSwar, swarOnly }, modules) {
   if (manifest) assert.deepEqual(JSON.parse(readFileSync(join(modules, "manifest.json"), "utf8")), manifest);
   const sizes = saved.map(record => String(record.size));
   const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
       ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
+      ...(swarOnly ? { AS_SIMD_COHORT_SWAR_ONLY: "1" } : {}),
       ...(portable ? { AS_SIMD_COHORT_PORTABLE: "1" } : {}),
       ...(directSwar ? { AS_SIMD_COHORT_DIRECT_SWAR: "1" } : {}),
       ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
@@ -100,6 +124,11 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
     const swarRate = swar ? `, ${summary.swarVsPolyfill.toFixed(2)}× direct SIMD polyfill` : "";
     const swarNative = directSwar ? `, ${summary.swarVsPlain.toFixed(2)}× plain SIMD with optimized SWAR` : "";
     const profile = directSwar ? `/${portable ? "portable" : "tuned"}` : "";
+    if (swarOnly) {
+      console.log(`${commit.slice(0, 8)} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
+        `${summary.swar.toFixed(0)} MiB/s with optimized SWAR${swarRate}`);
+      continue;
+    }
     console.log(`${commit.slice(0, 8)} ${arch}/${engine}${profile}${layout}, ${size / 1024} KiB: ` +
       `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD${swarRate}${swarNative}`);
   }
