@@ -206,7 +206,9 @@ export default class AsSimdTransform extends Transform {
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed bounds-checked JSON string copies");
         }
-        if (canSpecialize && process.env["AS_SIMD_JSON_RAW_RANGES"] === "1" && scheduleJsonSourceRanges(parser) &&
+        const rawRanges = process.env["AS_SIMD_JSON_RAW_RANGES"];
+        if (canSpecialize && (rawRanges === "1" || rawRanges === "fast" || rawRanges === "signed") &&
+            scheduleJsonSourceRanges(parser, rawRanges) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] batched retained JSON source ranges");
         let utfLengthPreset = "0";

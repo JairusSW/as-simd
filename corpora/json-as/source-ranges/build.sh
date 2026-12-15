@@ -10,15 +10,17 @@ root=$(cd "$root" && pwd)
 out="$root/source-ranges"
 mkdir -p "$out"
 cp corpora/json-as/source-ranges/index.ts "$out/index.ts"
-for mode in 0 1; do
+for mode in 0 1 fast signed; do
   JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 \
   AS_SIMD_JSON_RAW_RANGES="$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 AS_SIMD_OPTIMIZE_DEBUG=1 \
     node_modules/.bin/asc "$out/index.ts" --config none --enable simd -O3 --exportRuntime \
     --transform "$root/upstream/transform" --transform ./transform -o "$out/$mode.wasm" -t "$out/$mode.wat"
 done
-if cmp -s "$out/0.wasm" "$out/1.wasm"; then
-  echo "The range optimization did not change the module" >&2
-  exit 1
-fi
+for mode in 1 fast signed; do
+  if cmp -s "$out/0.wasm" "$out/$mode.wasm"; then
+    echo "The $mode range optimization did not change the module" >&2
+    exit 1
+  fi
+done
 rg -q 'i8x16\.bitmask' "$out/1.wat"
 node corpora/json-as/source-ranges/check.mjs "$out"
