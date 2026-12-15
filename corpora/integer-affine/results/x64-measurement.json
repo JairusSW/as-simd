@@ -1,0 +1,54 @@
+{
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "arch": "x64",
+  "asc": "0.28.21",
+  "batch": 866,
+  "inputSha256": "d8f3f5e2c55650a656e2b3e23ef9c5ae1eb7b9e3990c94cb0822df0c86f97e38",
+  "samplesSha256": "85a42c0d5380dbf10bfe431df9bfa81773d8289ae6032f2499d6542ac7e3d2c1",
+  "modules": {
+    "v8": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "d31df87bca0029bc6b3cf927f57dac348ad2768cefc211603decbb232e74d613",
+      "word": "19bf5f39f6fa903e2d92bc187a20f001f03ba8ab9c187dd442a3955f046d9c6e",
+      "word-hand": "3161a5e52164989309f4a496635146147ff03f326809c09101378a4011e76cc7"
+    },
+    "jsc": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "d31df87bca0029bc6b3cf927f57dac348ad2768cefc211603decbb232e74d613",
+      "word": "19bf5f39f6fa903e2d92bc187a20f001f03ba8ab9c187dd442a3955f046d9c6e",
+      "word-hand": "3161a5e52164989309f4a496635146147ff03f326809c09101378a4011e76cc7"
+    },
+    "wago": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "d31df87bca0029bc6b3cf927f57dac348ad2768cefc211603decbb232e74d613",
+      "word": "19bf5f39f6fa903e2d92bc187a20f001f03ba8ab9c187dd442a3955f046d9c6e",
+      "word-hand": "3161a5e52164989309f4a496635146147ff03f326809c09101378a4011e76cc7"
+    }
+  },
+  "runtimes": {
+    "jsc": {
+      "bun": "1.4.0",
+      "revision": "34cbb9a40b4bd1bd767d134a7065e66c2432a676"
+    },
+    "v8": {
+      "node": "v26.4.0",
+      "v8": "14.6.202.34-node.21"
+    },
+    "wago": {
+      "revision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+      "go": "go1.27.1"
+    }
+  }
+}

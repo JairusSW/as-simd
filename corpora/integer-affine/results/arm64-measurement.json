@@ -1,0 +1,54 @@
+{
+  "cpu": "Apple M4 Max",
+  "arch": "arm64",
+  "asc": "0.28.21",
+  "batch": 1576,
+  "inputSha256": "d8f3f5e2c55650a656e2b3e23ef9c5ae1eb7b9e3990c94cb0822df0c86f97e38",
+  "samplesSha256": "f650e5690eb65719431f77c893578fc1d23b1bca79f39218b6b2231ba3e7990d",
+  "modules": {
+    "v8": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "cd233b329c4b3c05d76c3835b7185db3a60a47c1844f096666ecb5a8d0b7ca04",
+      "word": "fd034b4c45440f49256dddde738e89ae299cac1022b64c2288d9fba456eab756",
+      "word-hand": "7dc5e1dc2520242f16ae52d148872b2be1a7a52f733ed8a12d3e91f9638571e3"
+    },
+    "jsc": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "cd233b329c4b3c05d76c3835b7185db3a60a47c1844f096666ecb5a8d0b7ca04",
+      "word": "fd034b4c45440f49256dddde738e89ae299cac1022b64c2288d9fba456eab756",
+      "word-hand": "7dc5e1dc2520242f16ae52d148872b2be1a7a52f733ed8a12d3e91f9638571e3"
+    },
+    "wago": {
+      "plain": "487f9eb6da7aa8250cb8352009587d3bbc5e60e454806b5d71f9492c5cb2f38f",
+      "native-control": "ec0131582e30627b6558a781d5748cfaee1681c03473e55deae7418b0a397761",
+      "native": "8b5b4da98ac233470b5b0757dbd7cc12aa47eb47c7bfbab3663b165a7cf38ea1",
+      "hand": "56001b62937487fa6b7a5504a0ff1ffbcb9baa6c3735e2222776add348db7075",
+      "polyfill": "f49f8dd1fd84955cb997f944051c421eacf6b62b5099d5dd0df25c1f1939f8cf",
+      "word-control": "cd233b329c4b3c05d76c3835b7185db3a60a47c1844f096666ecb5a8d0b7ca04",
+      "word": "fd034b4c45440f49256dddde738e89ae299cac1022b64c2288d9fba456eab756",
+      "word-hand": "7dc5e1dc2520242f16ae52d148872b2be1a7a52f733ed8a12d3e91f9638571e3"
+    }
+  },
+  "runtimes": {
+    "jsc": {
+      "bun": "1.4.0",
+      "revision": "bb49700f21122556a9276f70378f2affe4324b24"
+    },
+    "v8": {
+      "node": "v26.4.0",
+      "v8": "14.6.202.34-node.21"
+    },
+    "wago": {
+      "revision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+      "go": "go1.27.1"
+    }
+  }
+}

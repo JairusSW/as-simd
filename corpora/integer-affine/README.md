@@ -30,6 +30,41 @@ median paired speedup and median throughput in MiB/s. The build verifies
 SIMD-free binaries and compares all profiles on regular, overlapping, unaligned
 and trapping inputs before timing.
 
+## Measurements
+
+Speedups over stock AssemblyScript SIMD for 1 MiB buffers are shown below.
+Each case uses nine samples in each run order and reports the median of the
+paired ratios.
+
+| Host | Engine | PCG advance | 32-bit LCG advance | Encoder phase | Channel phase |
+|---|---|---:|---:|---:|---:|
+| Apple M4 Max | V8 | 3.73× | 3.62× | 2.05× | 1.24× |
+| Apple M4 Max | JSC | 2.70× | 1.89× | 1.41× | 1.00× |
+| Apple M4 Max | Wago | 2.71× | 1.84× | 1.76× | 1.40× |
+| Ryzen 9 5950X | V8 | 5.15× | 5.80× | 4.32× | 2.41× |
+| Ryzen 9 5950X | JSC | 2.63× | 1.55× | 1.57× | 1.05× |
+| Ryzen 9 5950X | Wago | 1.88× | 1.43× | 1.34× | 1.26× |
+
+[Apple throughput and all controls](results/arm64.md) ·
+[Ryzen throughput and all controls](results/x64.md)
+
+The strongest SIMD-free result versus stock SIMD was Ryzen JSC's 64-bit PCG
+advance at 4.68× and 19,184 MiB/s. The 16-bit encoder phase was 5.25–7.88×
+faster with the affine rule than the existing SWAR optimizer at 1 MiB, with
+native SIMD still ahead on both hosts. The automatic native path ranged from
+0.93× to 1.60× the handwritten SIMD controls at 1 MiB.
+
+[Apple raw samples](results/arm64-samples.tar.gz) ·
+[Apple build hashes and runtime versions](results/arm64-measurement.json) ·
+[Ryzen raw samples](results/x64-samples.tar.gz) ·
+[Ryzen build hashes and runtime versions](results/x64-measurement.json)
+
+The Apple shell exited with a parsing error after the measurements when the
+script changed during the run. All 60 result files passed checks for build and
+input hashes, profiles, sizes, run order and sample counts.
+
+## Existing application cohort
+
 The existing 24-application cohort can also be rebuilt with the rule enabled
 and disabled. The identity receipts record the module hashes for all nine
 profiles on each architecture.
