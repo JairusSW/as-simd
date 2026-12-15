@@ -6,14 +6,15 @@ import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
-assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary"].includes(suite));
+assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected"].includes(suite));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
 });
 run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
   AS_SIMD_COHORT_DIR: out,
-  ...(["shifted-selected", "shifted-binary"].includes(suite) ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
+  ...(["shifted-selected", "shifted-binary", "shifted-binary-selected"].includes(suite) ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
+  ...(suite === "shifted-binary-selected" ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: "0" }),
 });
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -39,11 +40,11 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   const file = `${out}/${name}.wasm`;
   const settings = Object.fromEntries(Object.entries({
     AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
-    AS_SIMD_UNARY_SHIFTED_STREAM: "0", ...extra,
+    AS_SIMD_UNARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_SHIFTED_STREAM: "0", ...extra,
   }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
-    ...(suite === "shifted-selected" ? ["-t", `${out}/${name}.wat`] : [])], settings);
+    ...(suite.endsWith("selected") && suite.startsWith("shifted") ? ["-t", `${out}/${name}.wat`] : [])], settings);
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
   return file;
 }
@@ -73,8 +74,22 @@ function shiftedLoop(functions, name) {
   });
 }
 
+const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
 const wagoControl = suite.startsWith("shifted") ? undefined : variant("wago", "0", "unary-control-wago");
-if (suite === "shifted-binary") {
+if (suite === "shifted-binary-selected") {
+  const control = variant("wago", undefined, "shift-binary-off-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: undefined });
+  const candidate = variant("wago", undefined, "shift-both-inputs-wago", {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: "both-inputs",
+  });
+  const compiledDefault = variant("wago", undefined, "shift-binary-default-wago", {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+  });
+  const selected = new Set(["pcmResidual", "lumaBlend"]);
+  verify(control, [`${out}/wago.wasm`], selected);
+  assert.deepEqual(readFileSync(compiledDefault), readFileSync(`${out}/wago.wasm`));
+  const defaults = wat(compiledDefault), measured = wat(candidate);
+  for (const name of selected) assert.equal(shiftedLoop(defaults, name), shiftedLoop(measured, name), name);
+} else if (suite === "shifted-binary") {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   verify(`${out}/wago.wasm`, ["first-input", "second-input", "both-inputs"].map(mode =>
     variant("wago", undefined, `shift-${mode}-wago`, {
@@ -87,7 +102,6 @@ if (suite === "shifted-binary") {
   const selected = new Set(["pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"]);
   verify(control, [`${out}/wago.wasm`], selected);
   assert.deepEqual(readFileSync(compiledDefault), readFileSync(`${out}/wago.wasm`));
-  const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
   const defaults = wat(compiledDefault), measured = wat(candidate);
   for (const name of selected) assert.equal(shiftedLoop(defaults, name), shiftedLoop(measured, name), name);
 } else if (suite === "shifted") {

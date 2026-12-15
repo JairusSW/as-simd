@@ -280,8 +280,10 @@ export function groupVectorStores(
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (shiftedStream) {
     const op = b.getExpressionInfo(store.value) as b.UnaryInfo | b.BinaryInfo;
-    const measured = op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
-      (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128);
+    const measured = singleInput
+      ? op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
+        (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128)
+      : op.id === b.BinaryId && (op.op === b.SubVecI16x8 || op.op === b.AvgrUVecI8x16);
     if (shiftedStream.measured && !measured) return 0;
     const sources = [...reads.keys()];
     const matched = singleInput ? sources.length === 1 : selection === "paired-binary" && sources.length === 2;

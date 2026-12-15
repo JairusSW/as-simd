@@ -1458,6 +1458,26 @@ to the computation. The selected inputs must start at the configured
 input spans to be in bounds and disjoint from the output. Aliased or
 potentially trapping loops use the previous schedule.
 
+On M4 Max with a one-byte offset in all three buffers, reconstructing
+both inputs gave these rates in MiB/s of input. The capture used AC power
+with an active background VM.
+
+| Map | 64 KiB previous → both | 1 MiB previous → both | 1 MiB vs. plain SIMD |
+| --- | ---: | ---: | ---: |
+| PCM mix | 14,449 → 24,857 (1.72×) | 32,375 → 28,375 (0.88×) | 1.33× |
+| PCM residual | 14,626 → 23,815 (1.63×) | 25,287 → 28,951 (1.14×) | 1.33× |
+| Luma blend | 17,851 → 24,095 (1.35×) | 24,492 → 29,284 (1.20×) | 1.35× |
+| Bitmap difference | 14,658 → 24,889 (1.70×) | 32,665 → 29,713 (0.91×) | 1.36× |
+
+The ARM64 Wago speed profile selects reconstruction of both inputs for
+PCM residual and luma blend when the output also starts at phase one.
+PCM mix and bitmap difference keep their previous defaults. The
+experiment stayed within 2% of the previous schedule on aligned spans.
+The selected build compares the two generated inner loops with the
+measured `both-inputs` build. Set `AS_SIMD_BINARY_SHIFTED_STREAM=0` to
+disable the rewrite. [Raw samples and build manifest](results/arm64-wago-binary-shifted.tar.gz).
+
 Use the preceding timing commands with `root=build/binary-shifted`,
 `AS_SIMD_COHORT_ALTERNATIVES=shift-first-input-wago,shift-second-input-wago,shift-both-inputs-wago`,
 and `node corpora/cohort/build-unary-pipeline.mjs shifted-binary`.
+Use `shifted-binary-selected` to verify the default kernels.
