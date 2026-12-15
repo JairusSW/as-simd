@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import os from "node:os";
 import { hostSnapshot } from "../host-snapshot.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 const [baseline, candidate, payload, ...options] = process.argv.slice(2);
 const bytes = readFileSync(payload);
@@ -12,6 +11,19 @@ const text = bytes.toString("utf8");
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const moduleSha256 = [];
 const encoded = Buffer.from(text, "utf16le");
+// Invoke the pinned oracle on the same JSON, using stdin so large model
+// projections do not require a second copy on disk.
+const checkModel = `
+import json, runpy, sys
+oracle = runpy.run_path(sys.argv[1])
+with open(sys.argv[2], encoding="utf-8") as source_file:
+    source = json.load(source_file)
+with open(sys.argv[3], encoding="utf-8") as schema_file:
+    schema = json.load(schema_file)
+classes = {item["name"]: item["fields"] for item in schema["classes"]}
+output = json.loads(sys.stdin.buffer.read())
+oracle["compare"](oracle["expected"](source, schema["root"], classes), output)
+`;
 const variants = [];
 let reference;
 for (const file of [baseline, candidate]) {
@@ -34,22 +46,11 @@ for (const file of [baseline, candidate]) {
   const len = new DataView(e.memory.buffer).getUint32(output - 4, true);
   const actual = Buffer.from(e.memory.buffer, output, len).toString("utf16le");
   if (reference === undefined) {
-    const temporary = mkdtempSync(path.join(os.tmpdir(), "as-simd-model-"));
-    try {
-      const outputFile = path.join(temporary, "model.json");
-      writeFileSync(outputFile, actual);
-      const schema =
-        options.find((arg) => arg.startsWith("--schema="))?.slice(9) ??
-        baseline.replace(/-native\.wasm$/, ".schema.json");
-      execFileSync("python3", [
-        path.join(path.dirname(schema), "check-model.py"),
-        payload,
-        outputFile,
-        schema,
-      ]);
-    } finally {
-      rmSync(temporary, { recursive: true, force: true });
-    }
+    const schema =
+      options.find((arg) => arg.startsWith("--schema="))?.slice(9) ??
+      baseline.replace(/-native\.wasm$/, ".schema.json");
+    execFileSync("python3", ["-c", checkModel, path.join(path.dirname(schema), "check-model.py"), payload, schema],
+      { input: actual });
     reference = actual;
   } else assert.equal(actual, reference);
   const retained = new Uint32Array(8);
