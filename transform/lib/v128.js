@@ -104,7 +104,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
         (prefixMode === "1" || (prefixMode === undefined && tunedPrefix)) && (parser.options?.optimizeLevelHint ?? 0) >= 3;
     for (const source of sources) {
         if (schedulePrefixes)
-            schedulePrefixCarries(source, parser.options?.globalAliases ?? undefined);
+            schedulePrefixCarries(source, parser.options?.globalAliases ?? undefined, process.env["AS_SIMD_PREFIX_CONTIGUOUS"] === "1", process.env["AS_SIMD_PREFIX_NORMALIZE"] !== "0");
         if (nativeIndexedStreams)
             lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));
         const dependency = source.internalPath.startsWith(libraryPrefix);

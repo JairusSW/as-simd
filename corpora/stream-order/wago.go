@@ -127,7 +127,7 @@ func main() {
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
 	laneMemory := len(os.Args) == 6 && (os.Args[5] == "lane-memory" || os.Args[5] == "lane-shuffle-share")
-	prefixCarry := len(os.Args) == 6 && os.Args[5] == "prefix-carry"
+	prefixCarry := len(os.Args) == 6 && (os.Args[5] == "prefix-carry" || os.Args[5] == "prefix-carry-mutable")
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
 		os.Args[5] == "word-stride4-gather") || laneMemory || prefixCarry
@@ -267,8 +267,11 @@ func main() {
 				profiles = []string{"plain", "control", "hand", "shared", "auto"}
 			}
 			kernels = []string{"rgbxToRgb", "rgbToRgbx"}
-		case "prefix-carry":
+		case "prefix-carry", "prefix-carry-mutable":
 			profiles = []string{"plain", "control", "hand", "auto"}
+			if suite == "prefix-carry-mutable" {
+				profiles = append(profiles, "contiguous")
+			}
 			kernels = []string{"pngGraySub", "pngRgbSub", "pngRgbaSub", "pcmStereoDelta", "xorDelta"}
 		case "native-magnitude", "native-magnitude-compose":
 			profiles = []string{"plain", "control", "hand", "auto"}

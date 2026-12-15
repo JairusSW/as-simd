@@ -20,3 +20,12 @@ export function wrongShift(dst: usize, src: usize, carry: usize): void {
     0, 0, 0, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22, 23, 24));
   v128.store(dst, different);
 }
+
+export function accumulatorIsCarry(dst: usize, src: usize, carry: usize): void {
+  const zero = i32x4.splat(0);
+  let value = v128.load(carry);
+  value = i32x4.add(v128.load(src), i32x4.shuffle(value, zero, 3, 4, 4, 4));
+  value = i32x4.add(value, i32x4.shuffle(zero, value, 0, 4, 5, 6));
+  value = i32x4.add(value, i32x4.shuffle(zero, value, 0, 0, 4, 5));
+  v128.store(dst, value);
+}

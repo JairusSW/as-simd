@@ -3,7 +3,17 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target}
 action=${2:?build or measure}
-root=build/prefix-carry
+suite=${AS_SIMD_PREFIX_SUITE:-prefix-carry}
+case "$suite" in
+  prefix-carry) fixture=index.ts; modes="plain control hand auto default"; controls="plain control hand" ;;
+  prefix-carry-mutable)
+    fixture=mutable.ts
+    modes="plain control hand auto contiguous default"
+    controls="plain control hand contiguous"
+    ;;
+  *) exit 2 ;;
+esac
+root=build/$suite
 asc=node_modules/.bin/asc
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
@@ -17,27 +27,37 @@ case "$action" in
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
-      for profile in plain control hand auto default; do
+      for profile in $modes; do
         hand=0
+        source=$fixture
         set -- --transform ./transform
-        case "$profile" in plain) set -- ;; hand) hand=1 ;; esac
-        set -- "AS_SIMD_TARGET=$arch" "AS_SIMD_ENGINE=$engine" "$asc" corpora/prefix-carry/index.ts \
+        case "$profile" in plain) set -- ;; hand) hand=1; source=index.ts ;; esac
+        set -- "AS_SIMD_TARGET=$arch" "AS_SIMD_ENGINE=$engine" "$asc" "corpora/prefix-carry/$source" \
           --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         case "$profile" in
           control|hand) env AS_SIMD_PREFIX_CARRY=0 "$@" ;;
-          auto) env AS_SIMD_PREFIX_CARRY=1 "$@" ;;
-          *) env -u AS_SIMD_PREFIX_CARRY "$@" ;;
+          auto)
+            normalize=1
+            if [ "$suite" = prefix-carry-mutable ]; then normalize=0; fi
+            env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=0 AS_SIMD_PREFIX_NORMALIZE="$normalize" "$@"
+            ;;
+          contiguous) env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=1 AS_SIMD_PREFIX_NORMALIZE=0 "$@" ;;
+          *) env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS "$@" ;;
         esac
       done
       if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
         echo "Expected the carry schedule to change $arch/$engine" >&2
         exit 1
       fi
-      cmp "$dir/auto.wasm" "$dir/hand.wasm"
-      if [ "$arch" = arm64 ]; then cmp "$dir/auto.wasm" "$dir/default.wasm"; fi
+      if [ "$suite" = prefix-carry ]; then cmp "$dir/auto.wasm" "$dir/hand.wasm"; fi
+      if [ "$arch" = arm64 ]; then cmp "$dir/hand.wasm" "$dir/default.wasm"; fi
       node corpora/prefix-carry/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm" "$dir/default.wasm"
       node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/auto.wasm"
+      if [ "$suite" = prefix-carry-mutable ]; then
+        node corpora/prefix-carry/check.mjs "$dir/contiguous.wasm"
+        node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/contiguous.wasm"
+      fi
     done
     ;;
   measure)
@@ -53,15 +73,15 @@ case "$action" in
           engine=v8
           if [ "$runtime" = bun ]; then engine=jsc; fi
           dir="$root/$arch/$engine"
-          for profile in plain control hand; do
+          for profile in $controls; do
             set -- "$dir/$profile.wasm" "$dir/auto.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 8388608 \
-              > "$results/$arch-prefix-carry-$profile-$runtime-$order-$size.jsonl"
+              > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
           done
         done
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
-          "$revision" prefix-carry > "$results/$arch-prefix-carry-wago-$order-$size.jsonl"
+          "$revision" "$suite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
       done
     done
     ;;

@@ -45,3 +45,39 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: SIMD pr
   sh corpora/prefix-carry/run.sh arm64 measure build/twitter.min.json "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
+
+## Mutable accumulators and typed shuffles
+
+The matcher also recognizes adjacent assignments to the same vector local,
+typed shuffles, and zero vectors held in local constants. It checks that the
+carry is a separate value and that each intermediate is overwritten before
+any other statement can read it. The rewrite normalizes equivalent shift
+masks and operand orders so the compiler's loop-constant hoister sees the
+same zero operands for both source styles.
+
+The [mutable source](mutable.ts) compiles byte for byte to the same Wasm as
+the measured handwritten schedule on all three ARM64 profiles. In the
+paired AC-powered Wago capture, that binary reached these input rates for
+1 MiB spans:
+
+| Kernel | Plain mutable SIMD | Default and handwritten | Speedup |
+| --- | ---: | ---: | ---: |
+| Grayscale PNG Sub | 1,840 MiB/s | 5,026 MiB/s | 2.73× |
+| RGB PNG Sub | 2,300 MiB/s | 6,692 MiB/s | 2.91× |
+| RGBA PNG Sub | 3,091 MiB/s | 9,457 MiB/s | 3.06× |
+| Stereo PCM16 delta | 3,123 MiB/s | 9,227 MiB/s | 2.95× |
+| XOR delta | 1,849 MiB/s | 4,942 MiB/s | 2.67× |
+
+The timing batch also compared moving the carry alone with using contiguous
+shuffle windows over a zero vector. In that comparison the contiguous masks
+improved Wago by 35–45% at 1 MiB. The shipped schedule uses the normalized
+form, which lets Wago reuse the zero vector across the loop.
+
+Set `AS_SIMD_PREFIX_SUITE=prefix-carry-mutable` and change `root` to
+`build/prefix-carry-mutable` in the build and timing commands above.
+That suite preserves the original experimental variants in its paired
+runs and checks that the production default matches the handwritten module.
+Use `AS_SIMD_PREFIX_CONTIGUOUS=1` to try contiguous shift masks. The archived
+experiment also sets `AS_SIMD_PREFIX_NORMALIZE=0` so it can isolate the
+change in mask layout. [Both sizes and all profiles](results/arm64-mutable-summary.jsonl),
+[raw samples and host snapshot](results/arm64-mutable.tar.gz).
