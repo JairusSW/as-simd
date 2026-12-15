@@ -1386,3 +1386,40 @@ for phase in 0 1 4 8; do
   AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs arm64 "$input" "$root/results/phase-$phase" wago
 done
 ```
+
+### Reconstructing misaligned SIMD lanes
+
+`AS_SIMD_UNARY_SHIFTED_STREAM=loads`, `stores`, or `both` tries an
+aligned-access schedule for a single-input map. The schedule handles
+halfword and word maps at a byte offset. The load version retains one
+aligned vector across iterations and uses a fixed shuffle to recover the
+original input lanes. The store version joins the tail of one result and
+the head of the next to write an aligned vector. The final iteration
+reads only the original input vector and writes the original destination
+span.
+
+The probe selects one runtime offset with `AS_SIMD_UNARY_SHIFTED_PHASE`
+(default `1`). The complete spans must be in bounds and disjoint. Exact and
+shifted aliases, short spans, and possible traps use the previous path.
+The build checks that only the six single-input maps changed and compares
+their writes at aliases, unaligned pointers, and memory boundaries.
+
+```sh
+npm run build:transform
+root=build/unary-shifted
+export AS_SIMD_COHORT_DIR="$root/arm64"
+export AS_SIMD_COHORT_ROUND_BYTES=8388608
+export AS_SIMD_COHORT_ALTERNATIVES=shift-loads-wago,shift-stores-wago,shift-both-wago
+node corpora/cohort/build-unary-pipeline.mjs shifted
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: shifted unary SIMD windows' -- sh -eu -c '
+  for phase in 0 1; do
+    AS_SIMD_BUFFER_PHASE=$phase sh corpora/cohort/measure.sh arm64 build/twitter.min.json \
+      "$1/results/phase-$phase" wago "$1/wago-build/wago" 65536 1048576
+  done
+' sh "$root"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE=$phase node corpora/cohort/report.mjs arm64 build/twitter.min.json \
+    "$root/results/phase-$phase" wago 65536 1048576
+done
+```

@@ -6,7 +6,7 @@ import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
-assert.ok(["sweep", "selected", "peeled"].includes(suite));
+assert.ok(["sweep", "selected", "peeled", "shifted"].includes(suite));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -54,8 +54,11 @@ function verify(control, candidates) {
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", `${out}/plain.wasm`, ...candidates]);
 }
 
-const wagoControl = variant("wago", "0", "unary-control-wago");
-if (suite === "peeled") {
+const wagoControl = suite === "shifted" ? undefined : variant("wago", "0", "unary-control-wago");
+if (suite === "shifted") {
+  verify(`${out}/wago.wasm`, ["loads", "stores", "both"].map(mode =>
+    variant("wago", "pipe4", `shift-${mode}-wago`, { AS_SIMD_UNARY_SHIFTED_STREAM: mode })));
+} else if (suite === "peeled") {
   verify(`${out}/wago.wasm`, [variant("wago", "pipe4", "peel-wago", { AS_SIMD_UNARY_STREAM_ALIGN: "1" })]);
 } else if (suite === "selected") {
   variant("wago", "pipe4");

@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
+import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as {
@@ -109,6 +110,7 @@ export function groupVectorStores(
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer",
   maxBlocks?: number,
   minBlocksOverride?: number,
+  shiftedStream?: ShiftedLaneStream,
 ): number {
   if (
     !m.hasMemory() ||
@@ -276,6 +278,11 @@ export function groupVectorStores(
   else if (!independent(fixed?.input ?? store.value)) return 0;
   if (singleInput ? loadCount !== 1 || operations !== 1 :
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+  if (shiftedStream) {
+    const [source, offset] = reads.entries().next().value ?? [];
+    return singleInput && source !== undefined && source !== dst && offset === 0
+      ? shiftLaneStream(m, func, store.value, source, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
+  }
   if (kind === "float-stages" && (roots !== 1 || loadCount !== 2)) return 0;
   if (kind === "float-edges" && (edgeInputs !== 2 || loadCount !== 2)) return 0;
   if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;

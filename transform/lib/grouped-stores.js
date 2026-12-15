@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
+import { shiftLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
 class HoistVectorLoads extends ExpressionRewriter {
@@ -75,7 +76,7 @@ class StreamOffsets extends ExpressionRewriter {
         return expr;
     }
 }
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks, minBlocksOverride) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks, minBlocksOverride, shiftedStream) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
@@ -247,6 +248,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (singleInput ? loadCount !== 1 || operations !== 1 :
         !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
+    if (shiftedStream) {
+        const [source, offset] = reads.entries().next().value ?? [];
+        return singleInput && source !== undefined && source !== dst && offset === 0
+            ? shiftLaneStream(m, func, store.value, source, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
+    }
     if (kind === "float-stages" && (roots !== 1 || loadCount !== 2))
         return 0;
     if (kind === "float-edges" && (edgeInputs !== 2 || loadCount !== 2))
