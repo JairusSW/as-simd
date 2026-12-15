@@ -846,6 +846,9 @@ export function lowerWordExpressions(
   const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
   const indexedStreams = indexedOption === "1" ? "all" :
     indexedOption === undefined && streamArm ? streamEngine : false;
+  const indexedWindowOption = process.env["AS_SIMD_WORD_INDEXED_WINDOWS"];
+  const indexedWindows = indexedOption !== "0" && !globalAliases?.has("usize") &&
+    (indexedWindowOption === "1" || indexedWindowOption === undefined && windowMode === undefined && streamArm);
   const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
   const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
   const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
@@ -1571,8 +1574,10 @@ export function lowerWordExpressions(
           ? window : undefined;
       };
       streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows));
-      if (process.env["AS_SIMD_WORD_INDEXED_WINDOWS"] === "1" && indexedOption !== "0" && !globalAliases?.has("usize"))
-        streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows));
+      if (indexedWindows) streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
+        const window = matchWindow(call, resolve, pointer);
+        return window && (indexedWindowOption === "1" || window.start === 0 && window.taps >= 5) ? window : undefined;
+      }, definitions, statement, pairedWindows));
     }
     if (streamRows && statement) streamLoops.push(...streamRowWordWindows(fn, prefix, balancedRows, (call, aliases) => {
       if (operation(call) !== "store" || call.typeArguments?.length) return;

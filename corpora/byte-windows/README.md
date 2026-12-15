@@ -892,6 +892,47 @@ done
 For archive replay, extract the samples and pass each extracted suite
 directory to the reporter in place of the corresponding results directory.
 
+### Indexed loops without Wasm SIMD
+
+The same streaming SWAR helper accepts the [indexed window source](wide-indexed.ts).
+The ARM64 speed profiles select it for the measured five-tap unsigned
+minimum and seven-tap unsigned byte and signed halfword maxima
+starting at offset zero. Named temporaries must belong to the matched
+pure expression. The original indexed loop still handles short
+buffers, the last two vectors, unsafe overlap, and possible traps.
+
+At 1 MiB on M4 Max, these are input MiB/s and ratios over the previous
+SIMD-free build from the same indexed source.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Five-tap unsigned byte minimum | 3,443 (1.33×) | 3,480 (1.27×) | 3,415 (1.62×) |
+| Seven-tap unsigned byte maximum | 3,486 (1.93×) | 3,456 (1.83×) | 3,340 (2.41×) |
+| Seven-tap signed halfword maximum | 3,416 (1.94×) | 3,471 (1.83×) | 3,398 (2.40×) |
+
+The automatic schedule reached 1.35–1.80× handwritten SWAR and
+0.12–0.35× plain native SIMD at 1 MiB. JavaScript rates use independent
+direct pairs with 4 MiB per round. Wago rotates the profiles with
+16 MiB per round. The capture ran on AC with background VM and build
+activity. [Raw samples, summary and host snapshot](wide-indexed-results/arm64-swar.tar.gz).
+
+Set `AS_SIMD_WORD_INDEXED_WINDOWS=0` to disable this lowering or combine
+`AS_SIMD_WORD_INDEXED_WINDOWS=1` with `AS_SIMD_WORD_WINDOWS=stream` to try
+other supported shapes. The build verifies that the ARM64 defaults
+emit the measured Wasm byte for byte and validates with SIMD disabled.
+Use the same pinned Wago runner and input as above.
+
+```sh
+npm run build:transform
+root=build/word-window-indexed/wide
+input=build/twitter.min.json
+sh corpora/byte-windows/stream-swar.sh arm64 build-indexed
+sh corpora/byte-windows/stream-swar.sh arm64 check-indexed "$input" "$WAGO_WINDOW_RUNNER"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed SWAR windows' -- \
+  sh corpora/byte-windows/stream-swar.sh arm64 measure-indexed "$input" "$WAGO_WINDOW_RUNNER"
+node corpora/byte-windows/report-native.mjs "$root" "$input" "$root/results" wide-swar-indexed
+```
+
 ### Disjoint pairs in the three-tap SWAR loop
 
 `AS_SIMD_WORD_WINDOWS=pairs` first computes extrema for disjoint pairs of
