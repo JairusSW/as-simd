@@ -305,3 +305,31 @@ entry experiment. Use separate `UTF_FIXED_MODULES` directories for each
 build and measurement. The ARM64 V8 build checks that its default
 matches the measured module.
 [Wasm, raw timings, and fixture hashes for all four captures](fixed-width-results/validation.tar.gz).
+
+#### Sampling mixed ASCII and two-byte documents at entry
+
+The AMD64 V8 speed profile now chooses the mixed ASCII and two-byte
+validator through a document probe. For an accessible input of at least
+64 KiB, it samples up to seven 128-byte windows. Two windows must each
+contain at least 24 non-ASCII bytes and no three- or four-byte leaders.
+The probe only chooses a schedule. Every byte still goes through a
+validator. The general validator uses its original loop.
+
+On the Ryzen 9 5950X, V8 validated Russian HTML at **6,930 MiB/s**,
+up from **5,696 MiB/s** with the prior transform and **5,341 MiB/s**
+with stock SIMD. The seven-document geometric mean reached **1.025×**
+the prior transform, and the synthetic two-byte fixture reached
+**8,839 MiB/s**, or **2.58×** the prior transform. The Russian HTML gain
+was 21.5–21.8% across the two timing orders. Chinese HTML reached 0.969×
+the prior transform, and the other documents stayed within 2%.
+
+Russian HTML also gained 11% on JavaScriptCore and 20% on Wago. Their
+seven-document means reached 0.953× and 1.005× of their controls.
+JavaScriptCore lost 12% on Japanese HTML, and Wago lost 9% on Twitter,
+so the schedule is opt-in on those engines.
+
+Set `AS_SIMD_UTF8_FIXED_VALIDATE=latin-entry` to select the probe.
+For reproduction set `arch=x64` and use `UTF_FIXED_ENTRY_ONLY=latin`
+with both the build and measurement commands above. The build checks
+the AMD64 V8 default against the explicit profile byte for byte.
+[Raw timings, Wasm, and fixture hashes](fixed-width-results/latin-entry-x64.tar.gz).
