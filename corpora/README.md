@@ -527,6 +527,46 @@ These additional scans count punctuation, including punctuation inside strings. 
 
 Run `sh corpora/sparse-classes/build.sh` after compiling the transform. Use the applications runner with `sparse-1.wasm` second, one of `sparse-plain.wasm`, `sparse-0.wasm`, or `sparse-hand.wasm` first, and the Twitter payload with `65536 134217728`, under the host lock. Set `AS_SIMD_SPARSE_KEYS=0` to disable the rule or `aggressive` for the three-comparison experiment.
 
+#### Rotated bracket and quote predicates
+
+For ordinary SIMD comparisons, the transform looks for a wrapping byte
+translation after which membership permits every combination of the
+changing bits. JSON's brackets and braces, for example, use offsets
+0, 2, 32, and 34 from `[`. One subtraction, AND, and equality replace
+their four comparisons. The bracket-or-quote classifier adds one
+ordinary equality. The standalone source counts events in Twitter JSON,
+including events inside strings.
+
+At 1 MiB on M4 Max, these are input MiB/s and speedups over the previous
+transform for the same source.
+
+| Runtime | Brackets and braces | Brackets, braces, and quotes |
+| --- | ---: | ---: |
+| V8 | 16,406 (1.08×) | 13,557 (1.07×) |
+| JavaScriptCore | 15,905 (1.09×) | 13,996 (1.08×) |
+| Wago | 25,372 (0.99×) | 22,255 (0.99×) |
+
+The V8 and JavaScriptCore results were 1.24–1.42× plain SIMD and within
+1% of the handwritten arithmetic predicates at both sizes. The ARM64
+V8 and JavaScriptCore speed profiles select the four- and five-member
+shapes by default. Wago stays with the previous profile. Set
+`AS_SIMD_ROTATED_BYTE_SETS=0` to isolate the old transform or `1` to
+test the larger supported sets. Tests cover every byte for several
+translated sets, wrapping offsets, and singleton exceptions. The host
+ran on AC with background VM and build activity.
+[Raw samples, rates, module hashes and host snapshot](sparse-classes/arm64-structural-mask.tar.gz).
+
+```sh
+npm run build:transform
+root=build/structural-mask
+input=build/twitter.min.json
+sh corpora/sparse-classes/structural-mask.sh build arm64-v8 arm64-jsc arm64-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: structural byte comparisons' -- \
+  sh corpora/sparse-classes/structural-mask.sh measure arm64 "$input" "$root/runner-build/wago"
+node corpora/text-statistics/report.mjs "$root" "$input" "$root/results" structural-mask
+```
+
 ### Original cohort against handwritten code
 
 The `handwritten` module provides a plain AssemblyScript SIMD reference for all 24 original exports. Its buffer kernels use four ordered transfers per loop and independent stream pointers. The text kernels use manual lookup tables, a signed continuation-byte test, and four-block counting schedules. The module also reuses the handwritten JSON escape and hexadecimal scanners.

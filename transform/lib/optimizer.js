@@ -81,6 +81,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.loops = new VectorLoopUnroller(module, speedBuild);
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
         const armCompareScans = engine === "wago" ? "end-index" : "simd";
         this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
         const eventScans = process.env["AS_SIMD_ARM_EVENT_SCANS"];
@@ -248,7 +249,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     }
     sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
     unroll = process.env["AS_SIMD_UNROLL"] !== "0";
-    bytes = new ByteSetRewriter(this.module);
+    bytes;
     masks = new SimdMaskRewriter(this.module);
     reduction = new VectorReductionRewriter(this.module);
     loops;

@@ -25,6 +25,15 @@ case "$action" in
       done
       cp "$root/plain.wasm" "$root/hand.wasm" "$dir/"
       if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then exit 1; fi
+      if [ "${target%-*}" = arm64 ]; then
+        env -u AS_SIMD_ROTATED_BYTE_SETS AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${target#*-}" \
+          "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+            -o "$dir/default.wasm"
+        case "$target" in
+          arm64-v8|arm64-jsc) cmp "$dir/auto.wasm" "$dir/default.wasm" ;;
+          arm64-wago) cmp "$dir/control.wasm" "$dir/default.wasm" ;;
+        esac
+      fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
     done
     ;;

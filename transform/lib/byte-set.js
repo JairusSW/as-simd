@@ -38,8 +38,11 @@ function complementedMask(expr) {
 }
 export class ByteSetRewriter {
     module;
-    constructor(module) {
+    compactRotated;
+    rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
+    constructor(module, compactRotated = false) {
         this.module = module;
+        this.compactRotated = compactRotated;
     }
     rewrite(expr) {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
@@ -134,7 +137,8 @@ export class ByteSetRewriter {
         }
         if (!classified)
             classified = classifyByteRange(m, set, get);
-        if (!classified && comparisons >= 4 && process.env["AS_SIMD_ROTATED_BYTE_SETS"] === "1")
+        if (!classified && comparisons >= 4 && (this.rotated === "1" ||
+            this.rotated === undefined && this.compactRotated && members.length <= 5))
             classified = classifyRotatedByteSet(m, members, get);
         if (!classified &&
             comparisons >= 4 &&
