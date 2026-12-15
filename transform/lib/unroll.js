@@ -447,6 +447,8 @@ export class VectorLoopUnroller {
     outlineTail;
     recordCount;
     deltaCount;
+    resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
+    resultPipelineFallbacks = new Set();
     constructor(module, speedBuild = false) {
         this.module = module;
         this.speedBuild = speedBuild;
@@ -687,6 +689,22 @@ export class VectorLoopUnroller {
                         unaryOps: false, side: "shared", aliasMode: "allow",
                     }, fallback, () => schedule(loop.name + "-as-simd-unary-interior", Number(unarySchedule[2]))) : 0;
                 return this.module.block(null, [fast, peeled || fallback()]);
+            }
+        }
+        const resultPipeline = this.resultPipeline;
+        if (this.speedBuild && header && grouped && !tail && body.length && target === "arm64" &&
+            groupOption === undefined && resultPipeline && !this.resultPipelineFallbacks.has(expr)) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-binary-result-pipeline", Number(resultPipeline[2]), resultPipeline[1] ? "end-pipeline" : "end-result-pipeline", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096);
+            if (fast) {
+                this.resultPipelineFallbacks.add(expr);
+                try {
+                    return this.module.block(null, [
+                        fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, align),
+                    ]);
+                }
+                finally {
+                    this.resultPipelineFallbacks.delete(expr);
+                }
             }
         }
         const laneAlignment = process.env["AS_SIMD_ALIGN_LANE_MAPS"];

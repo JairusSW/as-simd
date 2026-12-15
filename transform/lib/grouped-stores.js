@@ -7,12 +7,14 @@ const raw = b;
 class HoistVectorLoads extends ExpressionRewriter {
     func;
     stage;
+    inputSlots;
     loads = [];
     roots = [];
-    constructor(module, func, stage) {
+    constructor(module, func, stage, inputSlots) {
         super(module);
         this.func = func;
         this.stage = stage;
+        this.inputSlots = inputSlots;
     }
     schedule(expr) {
         return this.visit(expr);
@@ -23,7 +25,8 @@ class HoistVectorLoads extends ExpressionRewriter {
             node.id === b.UnaryId && this.stage?.(node.op) ? this.roots : undefined;
         if (!schedule)
             return expr;
-        const local = raw._BinaryenFunctionAddVar(this.func, b.v128);
+        const local = (node.id === b.LoadId ? this.inputSlots?.[this.loads.length] : undefined) ??
+            raw._BinaryenFunctionAddVar(this.func, b.v128);
         schedule.push(this.module.local.set(local, expr));
         return this.module.local.get(local, b.v128);
     }
@@ -228,7 +231,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return false;
         }
     }
-    const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline";
+    const resultPipeline = kind === "end-result-pipeline";
+    const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline" || resultPipeline;
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline || endPipeline;
     const endTiles = kind === "end-tiles-desc";
@@ -352,6 +356,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const compute = [];
     const stores = [];
     const iterationLoads = [];
+    const results = resultPipeline
+        ? [0, 1].map(() => raw._BinaryenFunctionAddVar(func, b.v128)) : [];
+    const pairInputs = resultPipeline ? results.map(() => Array.from({ length: loadCount }, () => raw._BinaryenFunctionAddVar(func, b.v128))) : undefined;
+    const calculate = [];
     const bodySchedule = [];
     const partials = [];
     const deltas = [];
@@ -448,7 +456,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
         const value = copy.value;
         if (groupLoads) {
-            const schedule = new HoistVectorLoads(m, func, stage);
+            const schedule = new HoistVectorLoads(m, func, stage, pairInputs?.[i & 1]);
             const expression = schedule.schedule(value);
             if (foldBitwise) {
                 const { op, left, right } = b.getExpressionInfo(expression);
@@ -456,6 +464,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 partials.push(m.local.set(slot, nestedLeft ? left : right));
                 const partial = m.local.get(slot, b.v128);
                 raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op, nestedLeft ? partial : left, nestedLeft ? right : partial));
+            }
+            else if (resultPipeline) {
+                const result = results[i & 1];
+                calculate.push(m.local.set(result, expression));
+                raw._BinaryenStoreSetValue(operation, m.local.get(result, b.v128));
             }
             else
                 raw._BinaryenStoreSetValue(operation, expression);
@@ -477,6 +490,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         stores.reverse();
     }
     const prefix = [];
+    const firstResult = [];
     let lastPair = [];
     if (update || fixed) {
         const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), allOnes, fixed);
@@ -528,6 +542,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 for (const index of order)
                     bodySchedule.push(stores[first + index]);
             }
+            if (resultPipeline) {
+                const schedule = start === 0 ? firstResult : bodySchedule;
+                schedule.push(...order.map(index => calculate[start + index]));
+            }
         }
         if (tiled) {
             lastPair = order.map(index => stores[width - pair + index]);
@@ -564,9 +582,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         const moved = m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(step)), b.i32);
         loop = m.block(null, [
             ...prefix,
+            ...firstResult,
             m.if(beforeLast, m.loop(label, m.block(null, [
                 ...bodySchedule, ...prefix.map(load => next.copy(load)),
                 ...lastPair.map(operation => m.copyExpression(operation)),
+                ...firstResult.map(operation => m.copyExpression(operation)),
                 m.br(label, m.i32.ne(moved, m.i32.const(-step))),
             ]))),
             ...bodySchedule.map(operation => m.copyExpression(operation)),
