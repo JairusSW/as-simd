@@ -356,8 +356,8 @@ SWAR, the previous SIMD-free optimizer.
 At that size, automatic SWAR reached 0.962–1.024× the separate
 handwritten SWAR comparison across the three engines. The
 packed-multiply experiment reached 0.64–0.76× the automatic SWAR
-schedule. The ARM64 defaults rebuild to the measured SIMD and
-automatic SWAR modules byte for byte.
+schedule. At `dc13e246`, the ARM64 defaults rebuilt to the measured SIMD
+and automatic SWAR modules byte for byte.
 [Raw receipts, manifest, and per-program rates](results/arm64-signed-crossfade.tar.gz).
 
 ```sh
@@ -390,6 +390,30 @@ runtime profile and the untransformed source. The rates from each
 mixed schedule pair directly with the tile control on V8 and
 JavaScriptCore. Wago rotates all five builds.
 
+At 1 MiB, the mixed schedules reached **66–99%** of the matched
+all-SIMD tiles on signed inputs. One packed iteration per tile came
+within 1–2% on JavaScriptCore, and was slower on V8 and Wago.
+Processing two packed iterations increased the Wasm memory instruction
+count from 12 to 18 per tile, with the same total bytes transferred.
+The mixed schedules remain opt-in.
+
+The ARM64 V8 speed profile now selects the all-SIMD tile for signed
+half-up crossfades of at least 64 KiB. All results below compare
+directly against the same source compiled with plain SIMD, on M4 Max.
+Rates are input MiB/s.
+
+| Input | Buffer phase | Signed byte | Signed halfword |
+| --- | ---: | ---: | ---: |
+| 64 KiB | 0 | 29,161 (1.93×) | 29,680 (2.01×) |
+| 64 KiB | 1 | 25,781 (1.73×) | 24,749 (1.66×) |
+| 1 MiB | 0 | 34,582 (2.25×) | 34,570 (2.25×) |
+| 1 MiB | 1 | 27,842 (1.86×) | 28,306 (1.88×) |
+
+At aligned 1 MiB, the selected build reached **1.55×** the previous
+V8 profile for both widths. With a one-byte offset it reached
+**1.31×**. `AS_SIMD_AVERAGE_PIPELINE=0` restores the prior schedule.
+[Experimental and selected-run receipts and module hashes](results/arm64-average-pipeline.tar.gz).
+
 ```sh
 export AS_SIMD_QUARTER_PIPELINE=1 AS_SIMD_QUARTER_SIGNED=1
 export AS_SIMD_QUARTER_ROOT=build/quarter-pipeline-signed
@@ -404,6 +428,11 @@ atock -t bench -d 'as-simd: mixed interpolation tiles' -e 30m -- \
 node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
   "$AS_SIMD_QUARTER_ROOT/results/arm64" quarter-pipeline
 ```
+
+For the direct V8 comparison, export `AS_SIMD_QUARTER_QUALIFY_V8=1`
+and time with `AS_SIMD_BUFFER_PHASE` set to `0` or `1`. Use
+`quarter-v8-tile` as the reporter's suite and give it the corresponding
+`results/arm64/phase-0` or `phase-1` directory.
 
 ## Rounded four-tap box filters
 
