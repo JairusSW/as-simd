@@ -2,8 +2,9 @@ import { FieldAccessors } from "./field-copy.js";
 import { Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 import type { FloatMemoryMode } from "./float-words.js";
 import { type NativeIndexedProfile } from "./native-indexed-stream.js";
+import type { WordPrefixMode } from "./prefix-words.js";
 import { type WordBulkModes } from "./reverse-word-bulk.js";
-export declare function injectPortableVectors(parser: Parser, injectV128: boolean, baseDir: string, privateSimd: boolean, fuseWordStores: boolean, wordBulk?: WordBulkModes, tuneByteDotScratch?: boolean, countWordMaps?: boolean | "private", defaultPairwisePopcount?: boolean, stereoWordStores?: false | "all" | "halfwords", floatMemory?: FloatMemoryMode, nativeIndexedStreams?: NativeIndexedProfile): {
+export declare function injectPortableVectors(parser: Parser, injectV128: boolean, baseDir: string, privateSimd: boolean, fuseWordStores: boolean, wordBulk?: WordBulkModes, tuneByteDotScratch?: boolean, countWordMaps?: boolean | "private", defaultPairwisePopcount?: boolean, stereoWordStores?: false | "all" | "halfwords", floatMemory?: FloatMemoryMode, nativeIndexedStreams?: NativeIndexedProfile, wordPrefix?: WordPrefixMode): {
     rewritten: number;
     automaticWordStores: boolean;
     fusedWordMaps: boolean;

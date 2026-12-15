@@ -1,9 +1,10 @@
 import {
   BinaryExpression, BlockStatement, CallExpression, CommonFlags, DeclarationStatement, Expression, ExpressionStatement, FunctionDeclaration,
   IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, PropertyAccessExpression,
-  Source, Token, VariableDeclaration, VariableStatement,
+  Source, Statement, Token, UnaryPostfixExpression, VariableDeclaration, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+import { packedPrefixLoop, type WordPrefixMode } from "./prefix-words.js";
 
 const widths = new Map([["i8x16", 1], ["i16x8", 2], ["i32x4", 4], ["i64x2", 8]]);
 const floatWidths = new Map([["f32x4", 4], ["f64x2", 8]]);
@@ -95,17 +96,26 @@ function zeroBytes(context: CallExpression): CallExpression {
   return Node.createCallExpression(target, null, [Node.createIntegerLiteralExpression(i64_new(0), range)], range);
 }
 
-/** Keep the previous result off the critical path of a local inclusive scan. */
-export function schedulePrefixCarries(source: Source, aliases?: ReadonlyMap<string, string>, contiguous = false,
-  normalize = true): number {
+type PrefixShift = { call: CallExpression; argument: number; zero: Expression; input: Expression;
+  offset: number; mask: number[] };
+type PrefixMatch = {
+  fn: FunctionDeclaration; block: BlockStatement; begin: number; end: number; first: Stage; last: Stage;
+  input: Expression; carry: IdentifierExpression; stride: number; width: number; xor: boolean;
+  shifts: PrefixShift[]; references: ReadonlyMap<string, number>;
+  binding: (expr: IdentifierExpression) => VariableDeclaration | undefined;
+  zero: (expr: Expression) => boolean;
+};
+
+function visitPrefixes(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  names: ReadonlySet<string>, visit: (match: PrefixMatch) => boolean): number {
   if (!source.text.includes("shuffle")) return 0;
-  if (aliases && [...aliases].some(([from, to]) => reserved.has(from) || reserved.has(to))) return 0;
+  if (aliases && [...aliases].some(([from, to]) => names.has(from) || names.has(to))) return 0;
   let shadowed = false;
   for (const stmt of source.statements) walk(stmt, node => {
-    if (((node instanceof DeclarationStatement || node instanceof ParameterNode) && reserved.has(node.name.text)) ||
-        (node instanceof ImportStatement && (reserved.has(node.namespaceName?.text ?? "") ||
-          node.declarations?.some(decl => reserved.has(decl.name.text)))) ||
-        (node instanceof FunctionDeclaration && node.typeParameters?.some(param => reserved.has(param.name.text))))
+    if (((node instanceof DeclarationStatement || node instanceof ParameterNode) && names.has(node.name.text)) ||
+        (node instanceof ImportStatement && (names.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => names.has(decl.name.text)))) ||
+        (node instanceof FunctionDeclaration && node.typeParameters?.some(param => names.has(param.name.text))))
       shadowed = true;
   });
   if (shadowed) return 0;
@@ -166,8 +176,7 @@ export function schedulePrefixCarries(source: Source, aliases?: ReadonlyMap<stri
           ? !((binding(first.name)?.flags ?? 0) & CommonFlags.Let)
           : !(first.target.flags & CommonFlags.Let))) continue;
         let last = first, cursor = i;
-        const shifts: { call: CallExpression; argument: number; zero: Expression;
-          input: Expression; offset: number; mask: number[] }[] = [];
+        const shifts: PrefixShift[] = [];
         for (let offset = stride; offset < 16; offset *= 2) {
           if (!mutable && references.get(last.name.text) !== 3) break;
           const next = stage(block, cursor + 1);
@@ -180,32 +189,129 @@ export function schedulePrefixCarries(source: Source, aliases?: ReadonlyMap<stri
           const shifted = argument < 0 ? undefined : shuffle(step.args[argument]);
           if (!shifted || !zero(shifted.left) || !reads(shifted.right, last.name.text) ||
               !shifted.mask.every((index, lane) => lane < offset ? index < 16 : index === 16 + lane - offset)) break;
-          if (contiguous || normalize)
-            shifts.push({ call: step, argument, zero: shifted.left, input: shifted.right, offset, mask: shifted.mask });
+          shifts.push({ call: step, argument, zero: shifted.left, input: shifted.right, offset, mask: shifted.mask });
           last = next;
           ++cursor;
         }
         if (2 ** (cursor - i) * stride < 16) continue;
 
-        // Adjacent assignments overwrite the accumulator before anything
-        // else can read it. Repeat the previous block's last channel group.
-        replace(first, input);
-        for (const { call, argument, zero, input, offset, mask } of shifts) {
-          // Keep equivalent source forms visible to the constant hoister.
-          // The optional contiguous mask can also lower to one extraction.
-          const shifted = byteShuffle(normalize ? zeroBytes(call) : zero, input,
-            contiguous ? mask.map((_, i) => 16 - offset + i) :
-              normalize ? mask.map((index, i) => i < offset ? 0 : index) : mask, call);
-          if (normalize) call.args = [call.args[1 - argument], shifted];
-          else call.args[argument] = shifted;
+        if (visit({ fn: stmt, block, begin: i, end: cursor, first, last, input, carry: incoming.left,
+          stride, width, xor, shifts, references, binding, zero })) {
+          rewrites++;
+          i = cursor;
         }
-        const repeat = byteShuffle(incoming.left, Node.createIdentifierExpression(incoming.left.text, incoming.left.range),
-          incoming.mask.map((_, lane) => 16 - stride + lane % stride), add);
-        replace(last, Node.createCallExpression(add.expression, add.typeArguments, [last.value, repeat], add.range));
-        rewrites++;
-        i = cursor;
       }
     });
   }
   return rewrites;
+}
+
+/** Keep the previous result off the critical path of a local inclusive scan. */
+export function schedulePrefixCarries(source: Source, aliases?: ReadonlyMap<string, string>, contiguous = false,
+  normalize = true): number {
+  return visitPrefixes(source, aliases, reserved, ({ first, last, input, carry, stride, shifts }) => {
+    // Adjacent assignments overwrite the accumulator before anything
+    // else can read it. Repeat the previous block's last channel group.
+    const add = first.value;
+    replace(first, input);
+    for (const { call, argument, zero, input, offset, mask } of shifts) {
+      if (!contiguous && !normalize) continue;
+      // Keep equivalent source forms visible to the constant hoister.
+      // The optional contiguous mask can also lower to one extraction.
+      const shifted = byteShuffle(normalize ? zeroBytes(call) : zero, input,
+        contiguous ? mask.map((_, i) => 16 - offset + i) :
+          normalize ? mask.map((index, i) => i < offset ? 0 : index) : mask, call);
+      if (normalize) call.args = [call.args[1 - argument], shifted];
+      else call.args[argument] = shifted;
+    }
+    const repeat = byteShuffle(carry, Node.createIdentifierExpression(carry.text, carry.range),
+      Array.from({ length: 16 }, (_, lane) => 16 - stride + lane % stride), add);
+    replace(last, Node.createCallExpression(add.expression, add.typeArguments, [last.value, repeat], add.range));
+    return true;
+  });
+}
+
+function bodyExpression(block: BlockStatement, index: number): Expression | undefined {
+  const stmt = block.statements[index];
+  return stmt instanceof ExpressionStatement ? stmt.expression : undefined;
+}
+
+/** Replace a complete ordered vector loop without importing a vector fallback. */
+export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  mode: WordPrefixMode, lanes: string, parse: (text: string) => Statement): number {
+  const names = new Set([...reserved, "load", "store", "u64", "usize", "u32"]);
+  let prefix = "__as_simd_prefix";
+  while (source.text.includes(prefix)) prefix += "_";
+  return visitPrefixes(source, aliases, names, ({ fn, block, begin, end, first, last, input, carry, stride,
+    width, xor, references, binding, zero }) => {
+    if (!(fn.body instanceof BlockStatement) || block.statements.length !== end + 5) return false;
+    const loop = fn.body.statements.find(stmt => stmt instanceof WhileStatement && stmt.body === block);
+    if (!(loop instanceof WhileStatement) || !(loop.condition instanceof UnaryPostfixExpression) ||
+        loop.condition.operator !== Token.Minus_Minus || !(loop.condition.operand instanceof IdentifierExpression)) return false;
+    const count = loop.condition.operand.text;
+    const carried = binding(carry);
+    if (references.get(carry.text) !== 4 || !carried?.initializer || !(carried.flags & CommonFlags.Let) ||
+        !zero(carried.initializer)) return false;
+    const beforeLoop = fn.body.statements.find(stmt =>
+      stmt instanceof VariableStatement && stmt.declarations.length === 1 && stmt.declarations[0] === carried);
+    if (!beforeLoop) return false;
+
+    // The block starts with a load, either in the first stage itself or
+    // in the declaration immediately before the first assignment.
+    let load: Expression | null = input;
+    if (begin === 1 && first.target instanceof BinaryExpression && reads(input, first.name.text)) {
+      const lead = block.statements[0];
+      if (!(lead instanceof VariableStatement) || lead.declarations.length !== 1 ||
+          lead.declarations[0] !== binding(first.name)) return false;
+      load = lead.declarations[0].initializer;
+    } else if (begin !== 0) return false;
+    if (!(load instanceof CallExpression) || intrinsic(load) !== "v128.load" ||
+        load.typeArguments?.length || load.args.length !== 1 || !(load.args[0] instanceof IdentifierExpression)) return false;
+    const src = load.args[0].text;
+    const save = bodyExpression(block, end + 1);
+    if (!(save instanceof BinaryExpression) || save.operator !== Token.Equals ||
+        !reads(save.left, carry.text) || !reads(save.right, last.name.text)) return false;
+    const write = bodyExpression(block, end + 2);
+    if (!(write instanceof CallExpression) || intrinsic(write) !== "v128.store" || write.typeArguments?.length ||
+        write.args.length !== 2 || !(write.args[0] instanceof IdentifierExpression) ||
+        !reads(write.args[1], carry.text)) return false;
+    const dst = write.args[0].text;
+    const params = fn.signature.parameters;
+    if (src === dst || !params.some(p => p.name.text === src && simpleType(p.type, "usize")) ||
+        !params.some(p => p.name.text === dst && simpleType(p.type, "usize")) ||
+        !params.some(p => p.name.text === count && simpleType(p.type, "u32")) ||
+        [src, dst, count].some(name => !unshadowedParameter(fn, name))) return false;
+    const advance = (expr: Expression | undefined, name: string) => expr instanceof BinaryExpression &&
+      expr.operator === Token.Plus_Equals && reads(expr.left, name) && literal(expr.right) === 16;
+    const one = bodyExpression(block, end + 3), two = bodyExpression(block, end + 4);
+    if (!(advance(one, src) && advance(two, dst) || advance(one, dst) && advance(two, src))) return false;
+
+    // Both source words are read before either store. The high store
+    // tests the full destination span before any low bytes change.
+    const replacement = parse(packedPrefixLoop(src, dst, count, stride, width, xor, mode, lanes, prefix));
+    // Replace the statement array so the walk can finish visiting its original siblings.
+    fn.body.statements = fn.body.statements.filter(stmt => stmt !== beforeLoop)
+      .map(stmt => stmt === loop ? replacement : stmt);
+    const zeroDecl = carried.initializer instanceof IdentifierExpression ? binding(carried.initializer) : undefined;
+    if (zeroDecl?.initializer && zeroLiteral(zeroDecl.initializer)) {
+      let used = false;
+      walk(fn.body, node => {
+        if (node !== zeroDecl.name && node instanceof IdentifierExpression && node.text === zeroDecl.name.text) used = true;
+      });
+      if (!used) {
+        const zeroStatement = fn.body.statements.find(stmt =>
+          stmt instanceof VariableStatement && stmt.declarations.length === 1 && stmt.declarations[0] === zeroDecl);
+        if (zeroStatement) fn.body.statements = fn.body.statements.filter(stmt => stmt !== zeroStatement);
+      }
+    }
+    return true;
+  });
+}
+
+function unshadowedParameter(fn: FunctionDeclaration, name: string): boolean {
+  let shadowed = false;
+  walk(fn.body!, node => {
+    if (node instanceof VariableDeclaration && node.name.text === name) shadowed = true;
+  });
+  return !shadowed;
 }

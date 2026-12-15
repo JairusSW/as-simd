@@ -31,7 +31,8 @@ import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerNativeIndexedStreams, type NativeIndexedProfile } from "./native-indexed-stream.js";
-import { schedulePrefixCarries } from "./prefix-carry.js";
+import { schedulePackedPrefixCarries, schedulePrefixCarries } from "./prefix-carry.js";
+import type { WordPrefixMode } from "./prefix-words.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
@@ -78,6 +79,7 @@ export function injectPortableVectors(
   stereoWordStores: false | "all" | "halfwords" = false,
   floatMemory?: FloatMemoryMode,
   nativeIndexedStreams?: NativeIndexedProfile,
+  wordPrefix?: WordPrefixMode,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   let rewritten = 0;
@@ -227,6 +229,15 @@ export function injectPortableVectors(
       importOwner.normalizedPath,
       baseDir,
     );
+    if (wordPrefix && !observableScratch && needed.includes("v128")) {
+      let laneAlias = "__as_simd_prefix_lanes";
+      while (source.text.includes(laneAlias)) laneAlias += "_";
+      if (schedulePackedPrefixCarries(source, parser.options?.globalAliases ?? undefined, wordPrefix, laneAlias,
+        text => parseStatement(parser, text, source))) {
+        const module = specifier.replace(/index$/, "v64/lanes");
+        source.statements.unshift(parseImport(parser, `import * as ${laneAlias} from "${module}";`, importOwner));
+      }
+    }
     if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward || wordBulk.checksum) && needed.includes("v128")) {
       let alias = "__as_simd_reverse_bulk";
       while (source.text.includes(alias)) alias += "_";

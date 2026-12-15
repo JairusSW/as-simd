@@ -394,13 +394,15 @@ export default class AsSimdTransform extends Transform {
         const nativeIndexProfile = canSpecialize && speedProfile
             ? nativeIndex === "1" ? "all" : nativeIndex === undefined ? measuredNativeIndex : undefined
             : undefined;
+        const wordPrefix = process.env["AS_SIMD_WORD_PREFIX_CARRY"];
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
             process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
-            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined, nativeIndexProfile);
+            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined, nativeIndexProfile, scalarMemory && speedProfile && (wordPrefix === "shift" || wordPrefix === "multiply" ||
+            wordPrefix === "independent") ? wordPrefix : undefined);
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)

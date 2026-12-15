@@ -81,3 +81,40 @@ Use `AS_SIMD_PREFIX_CONTIGUOUS=1` to try contiguous shift masks. The archived
 experiment also sets `AS_SIMD_PREFIX_NORMALIZE=0` so it can isolate the
 change in mask layout. [Both sizes and all profiles](results/arm64-mutable-summary.jsonl),
 [raw samples and host snapshot](results/arm64-mutable.tar.gz).
+
+## Packed-word prefix scans without SIMD
+
+The transform can compile a complete ordered prefix loop from the same SIMD
+source to two `u64` loads, packed wrapping arithmetic, and two stores. It
+recognizes both mutable accumulators and separate locals, with byte,
+halfword, word, and doubleword lanes. The incoming channel group lives in a
+scalar local across blocks. The generated loop reads both words before
+storing and writes the high word first, preserving the original vector store's
+memory-boundary trap and the bytes already written by previous iterations.
+The rule requires private memory32 and a zero-initialized carry confined to
+the loop.
+
+At `-O3` with SIMD disabled, `AS_SIMD_WORD_PREFIX_CARRY=shift` selects the
+packed shift-and-add or shift-and-XOR schedule. `multiply` builds grayscale
+prefixes by multiplying even and odd byte groups separately in 16-bit fields.
+`independent` also computes the next byte carry from both word totals before
+adding the current carry to either output. The other channel widths use the
+same schedule in all three builds. Use `0` to force the scalar polyfill control.
+
+The shape check exercises all 23 lane-width and stride combinations in
+mutable and separate-local source forms. It compares the three scalar
+schedules with native SIMD at exact memory ends, on shifted overlaps, and
+after traps, and requires call-free generated loops. The corpus build also
+checks grayscale, RGB, RGBA, stereo PCM, and XOR against a scalar oracle.
+
+```sh
+npm run build:transform
+node corpora/prefix-carry/check-shapes.mjs
+export AS_SIMD_PREFIX_SUITE=prefix-carry-words
+root=build/prefix-carry-words
+sh corpora/prefix-carry/run.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed prefix schedules' -- \
+  sh corpora/prefix-carry/run.sh arm64 measure build/twitter.min.json "$root/runner/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```

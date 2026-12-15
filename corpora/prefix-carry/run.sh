@@ -11,6 +11,11 @@ case "$suite" in
     modes="plain control hand auto contiguous default"
     controls="plain control hand contiguous"
     ;;
+  prefix-carry-words)
+    fixture=mutable.ts
+    modes="plain control hand auto multiply independent"
+    controls="plain control hand multiply independent"
+    ;;
   *) exit 2 ;;
 esac
 root=build/$suite
@@ -24,31 +29,63 @@ case "$action" in
         --enable simd -O3 --transform ./transform -o "$root/guard-$mode.wasm"
     done
     cmp "$root/guard-0.wasm" "$root/guard-1.wasm"
+    if [ "$suite" = prefix-carry-words ]; then
+      for mode in 0 shift; do
+        AS_SIMD_WORD_PREFIX_CARRY="$mode" "$asc" transform/__tests__/prefix-carry-guards.ts --config none \
+          --disable simd -O3 --transform ./transform -o "$root/guard-words-$mode.wasm"
+      done
+      cmp "$root/guard-words-0.wasm" "$root/guard-words-shift.wasm"
+    fi
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
       for profile in $modes; do
         hand=0
         source=$fixture
+        feature=--enable
         set -- --transform ./transform
         case "$profile" in plain) set -- ;; hand) hand=1; source=index.ts ;; esac
+        if [ "$suite" = prefix-carry-words ]; then
+          case "$profile" in plain|hand) : ;; *) feature=--disable ;; esac
+        fi
         set -- "AS_SIMD_TARGET=$arch" "AS_SIMD_ENGINE=$engine" "$asc" "corpora/prefix-carry/$source" \
-          --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" "$@" \
+          --config none "$feature" simd -O3 --exportRuntime --use "HAND=$hand" "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
-        case "$profile" in
-          control|hand) env AS_SIMD_PREFIX_CARRY=0 "$@" ;;
-          auto)
-            normalize=1
-            if [ "$suite" = prefix-carry-mutable ]; then normalize=0; fi
-            env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=0 AS_SIMD_PREFIX_NORMALIZE="$normalize" "$@"
-            ;;
-          contiguous) env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=1 AS_SIMD_PREFIX_NORMALIZE=0 "$@" ;;
-          *) env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS "$@" ;;
-        esac
+        if [ "$suite" = prefix-carry-words ]; then
+          case "$profile" in
+            control) env AS_SIMD_WORD_PREFIX_CARRY=0 "$@" ;;
+            auto) env AS_SIMD_WORD_PREFIX_CARRY=shift "$@" ;;
+            multiply|independent) env AS_SIMD_WORD_PREFIX_CARRY="$profile" "$@" ;;
+            *) env "$@" ;;
+          esac
+        else
+          case "$profile" in
+            control|hand) env AS_SIMD_PREFIX_CARRY=0 "$@" ;;
+            auto)
+              normalize=1
+              if [ "$suite" = prefix-carry-mutable ]; then normalize=0; fi
+              env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=0 AS_SIMD_PREFIX_NORMALIZE="$normalize" "$@"
+              ;;
+            contiguous) env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=1 AS_SIMD_PREFIX_NORMALIZE=0 "$@" ;;
+            *) env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS "$@" ;;
+          esac
+        fi
+        if [ "$feature" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"; fi
       done
       if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
         echo "Expected the carry schedule to change $arch/$engine" >&2
         exit 1
+      fi
+      if [ "$suite" = prefix-carry-words ]; then
+        for profile in auto multiply independent; do
+          awk '/^ \(func / { k = /\/mutable\/(png|pcm|xor)/; if (k) count++ }
+            k && /[[:space:]]call[[:space:]]/ { calls++ }
+            END { exit !(count == 5 && calls == 0) }' "$dir/$profile.wat"
+        done
+        node corpora/prefix-carry/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" \
+          "$dir/auto.wasm" "$dir/multiply.wasm" "$dir/independent.wasm"
+        node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/multiply.wasm" "$dir/independent.wasm"
+        continue
       fi
       if [ "$suite" = prefix-carry ]; then cmp "$dir/auto.wasm" "$dir/hand.wasm"; fi
       if [ "$arch" = arm64 ]; then cmp "$dir/hand.wasm" "$dir/default.wasm"; fi

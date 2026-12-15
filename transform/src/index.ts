@@ -401,6 +401,7 @@ export default class AsSimdTransform extends Transform {
     const nativeIndexProfile = canSpecialize && speedProfile
       ? nativeIndex === "1" ? "all" : nativeIndex === undefined ? measuredNativeIndex : undefined
       : undefined;
+    const wordPrefix = process.env["AS_SIMD_WORD_PREFIX_CARRY"];
     const fallback = injectPortableVectors(
       parser,
       injectV128,
@@ -420,6 +421,8 @@ export default class AsSimdTransform extends Transform {
         (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"),
       scalarMemory ? floatMemorySchedule : undefined,
       nativeIndexProfile,
+      scalarMemory && speedProfile && (wordPrefix === "shift" || wordPrefix === "multiply" ||
+        wordPrefix === "independent") ? wordPrefix : undefined,
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {
