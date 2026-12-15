@@ -12,6 +12,9 @@ profiles="branch packed"
 control=control
 rebuild_native=0
 events=${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}
+phases=all
+phase_flags=--validate
+phase_rows=3
 if [ "$events" = 1 ] || [ "$events" = long ]; then
   out="$root/string-events"
   setting=AS_SIMD_JSON_STRING_EVENTS
@@ -32,8 +35,16 @@ if [ "$events" = escape-owned ]; then
   control=1
   profiles="owned"
 fi
-if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ] || [ "$events" = tiles ]; then
-  if [ "$events" = closes ]; then
+if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ] || [ "$events" = tiles ] || [ "$events" = escape-resume ]; then
+  if [ "$events" = escape-resume ]; then
+    out="$root/string-escape-resume"
+    profiles=both
+    setting=AS_SIMD_JSON_ESCAPE_RESUME
+    rebuild_native=1
+    phases=serialize
+    phase_flags=--serialize-only
+    phase_rows=1
+  elif [ "$events" = closes ]; then
     out="$root/close-runs"
     profiles="run word"
     setting=AS_SIMD_JSON_CLOSE_RUNS
@@ -87,7 +98,7 @@ build() {
     return 1
   fi
   if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
-    rg -q "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding" "$out/$model-$variant.build.log"
+    rg -q "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding|reused the packed JSON escape classification" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
     --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \
@@ -135,14 +146,17 @@ case "${1:-}" in
     pairs="native:control"
     wago_profiles="native wago-$control"
     if [ "$events" = escape-owned ]; then pairs=""; fi
+    if [ "$events" = escape-resume ]; then pairs=""; fi
     if [ "$events" = resume ]; then pairs=""; wago_profiles="wago-$control"; fi
     for mode in $profiles; do
       pairs="$pairs $control:$mode"
-      if [ "$events" = 1 ] || [ "$events" = escape-owned ]; then pairs="$pairs native:$mode"; fi
+      if [ "$events" = 1 ] || [ "$events" = escape-owned ] || [ "$events" = escape-resume ]; then
+        pairs="$pairs native:$mode"
+      fi
       wago_profiles="$wago_profiles wago-$mode"
     done
     set -- $wago_profiles
-    wago_rows=$(($# * 3))
+    wago_rows=$(($# * phase_rows))
     for fixture in $layouts; do
       model=${fixture%.*}
       layout=${fixture##*.}
@@ -158,12 +172,12 @@ case "${1:-}" in
             set -- "$left" "$out/$model-$engine-$after.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             receipt="$results/$fixture-$engine-$before-$after-$order.jsonl"
-            if [ "$resume" = 1 ] && [ -f "$receipt" ] && [ "$(wc -l < "$receipt")" -eq 3 ]; then continue; fi
+            if [ "$resume" = 1 ] && [ -f "$receipt" ] && [ "$(wc -l < "$receipt")" -eq "$phase_rows" ]; then continue; fi
             "$runtime" corpora/json-as/models.mjs "$@" "$input" \
-              "--schema=$models/$model.schema.json" --validate \
+              "--schema=$models/$model.schema.json" "$phase_flags" \
               > "$receipt"
-            if [ "$(wc -l < "$receipt")" -ne 3 ]; then
-              printf 'Incomplete parse, serialize, and validate receipt: %s\n' "$receipt" >&2
+            if [ "$(wc -l < "$receipt")" -ne "$phase_rows" ]; then
+              printf 'Incomplete %s receipt: %s\n' "$phases" "$receipt" >&2
               exit 1
             fi
           done
@@ -171,7 +185,7 @@ case "${1:-}" in
         file="$results/$fixture-wago-$order"
         if [ "$resume" = 1 ] && [ -f "$file.jsonl" ] &&
             [ "$(wc -l < "$file.jsonl")" -eq "$wago_rows" ]; then continue; fi
-        if AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
+        if AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE="$phases" \
           "$wago" "$out" "$inputs" "$order" "$revision" "$model" \
             $wago_profiles > "$file.jsonl" 2> "$file.error"; then
           rm "$file.error"

@@ -17,7 +17,7 @@ control_profile() {
   if [ "${AS_SIMD_CLASSIC_MATCHED:-0}" = 1 ]; then printf 'control-%s' "$1"; else printf 'native'; fi
 }
 case "${1:-}" in
-  build)
+  build|prepare)
     source=$(cd "${JSON_AS_DIR:-../json-as}" && pwd)
     mkdir -p "$upstream"
     git -C "$source" archive "$revision" assembly bench lib transform package.json |
@@ -25,13 +25,14 @@ case "${1:-}" in
     ln -sfn "$source/node_modules" "$upstream/node_modules"
     export JSON_AS_DIR="$upstream" AS_SIMD_MODEL_OUT="$models" AS_SIMD_CLASSIC=1
     export AS_SIMD_MODEL_VARIANTS=native,classic-v8,classic-jsc,classic-wago
+    if [ "$1" = prepare ]; then export AS_SIMD_MODEL_PREPARE_ONLY=1; fi
     node --input-type=module -e '
       import {readFileSync} from "node:fs";
       const {corpora} = JSON.parse(readFileSync(process.argv[1], "utf8"));
       for (const {name} of corpora) console.log(name);
     ' "$upstream/bench/simdjson/workloads.json" |
       xargs -n 1 -P "${AS_SIMD_CLASSIC_JOBS:-4}" node corpora/json-as/build-models.mjs
-    sh "$0" optimize
+    if [ "$1" = build ]; then sh "$0" optimize; fi
     ;;
   optimize)
     for wasm in "$models"/*.wasm; do

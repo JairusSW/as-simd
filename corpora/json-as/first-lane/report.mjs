@@ -11,29 +11,31 @@ const orders = ["forward", "reverse"];
 const eventMode = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS;
 const ownedMode = eventMode === "escape-owned";
 const escapeMode = eventMode === "escape" || ownedMode;
+const escapeResume = eventMode === "escape-resume";
 const closes = eventMode === "closes";
 const exact = eventMode === "exact";
 const resume = eventMode === "resume";
 const tiles = eventMode === "tiles";
 assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
-const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || tiles || closes || escapeMode;
+const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || tiles || closes || escapeMode || escapeResume;
 const control = ownedMode ? "1" : "control";
 const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
   exact ? ["exact"] : resume ? ["resume"] : tiles ? ["tiles", "tiles-gp"] :
-  closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+  closes ? ["run", "word"] : escapeResume ? ["both"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = resume ? [[control, "resume"]] : selection === "--matched-only" ? [[control, "exact"]] :
-  ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
+  ownedMode ? [[control, "owned"], ["native", "owned"]] : escapeResume ? [[control, "both"], ["native", "both"]] :
+  [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
-const fixtures = eventMode === "long" || exact || closes || tiles ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
+const fixtures = eventMode === "long" || exact || closes || tiles || escapeResume ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
   escapeMode || resume ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
   stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
   exact ? "string-events-exact" : resume ? "string-events-resume" : tiles ? "string-events-tiles" :
-  closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
+  closes ? "close-runs" : escapeResume ? "string-escape-resume" : stringEvents ? "string-events" : "first-lane";
 const moduleDir = process.env.AS_SIMD_FIRST_LANE_OUT ?? join(root, modules);
-const phases = ["parse", "serialize", "validate"];
+const phases = escapeResume ? ["serialize"] : ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
   assert.equal(values.length, 9);
@@ -69,13 +71,15 @@ for (const fixture of fixtures) {
         });
         const [baselineMiBps, candidateMiBps] = [0, 1].map(i => rate(speeds[0][i], speeds[1][i]));
         console.log(JSON.stringify({ fixture, engine, phase, before, after, baselineMiBps, candidateMiBps,
-          pairedRatio: rate(...pairedRatios), pairedRatios }));
+          pairedRatio: rate(...pairedRatios), pairedRatios,
+          ...(escapeResume && { sameModule: hashes[0] === hashes[1] }) }));
       }
     }
   }
   const files = orders.map(order => `${fixture}-wago-${order}`);
   if (files.some(file => existsSync(join(receipts, file + ".error")))) {
     console.error(`Wago did not complete both orders for ${fixture}. See the archived errors.`);
+    if (escapeResume) process.exitCode = 1;
     continue;
   }
   const runs = files.map(records);
@@ -83,6 +87,7 @@ for (const fixture of fixtures) {
   assert.ok(runs.every(rows => rows.length === wagoProfiles.length * phases.length));
   for (const profile of wagoProfiles) {
     for (const phase of phases) {
+      const moduleSha256 = wasm(profile);
       const speeds = runs.map((rows, i) => {
         const row = rows.find(item => item.profile === profile && item.phase === phase);
         assert.equal(row.order, orders[i]);
@@ -94,11 +99,13 @@ for (const fixture of fixtures) {
           railIRDisabled: true, arm64X8PinDisabled: true,
         });
         assert.equal(row.inputSha256, inputSha256);
-        assert.equal(row.moduleSha256, wasm(profile));
+        assert.equal(row.moduleSha256, moduleSha256);
         assert.equal(row.medianNS, median(row.samplesNS));
+        if (escapeResume) assert.equal(row.length, size);
         return size * row.calls * 1e9 / (1048576 * row.medianNS);
       });
-      console.log(JSON.stringify({ fixture, engine: "wago", phase, profile, mibps: rate(...speeds) }));
+      console.log(JSON.stringify({ fixture, engine: "wago", phase, profile, mibps: rate(...speeds),
+        ...(escapeResume && { orderMiBps: speeds, sameModuleAsControl: moduleSha256 === wasm(`wago-${control}`) }) }));
     }
   }
 }
