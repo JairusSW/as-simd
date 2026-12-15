@@ -458,3 +458,46 @@ atock -t test -- sh -c '
 atock -t bench -d 'as-simd: JSON Classic escape resume' -e 4m -- sh corpora/json-as/packed-strings/measure.sh arm64 "$root/results" "$root/runner/wago"
 node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
 ```
+
+### All 16 Classic layouts
+
+The full comparison uses the pinned Classic manifest and measures
+serialization from an already parsed model. Each candidate runs
+against plain json-as and the matched as-simd profile on both
+JavaScript engines. Wago runs all three builds together. The verifier
+checks inputs, module hashes, both run orders, and all nine samples.
+
+All 16 layouts completed on all three engines on M4 Max. The table
+reports geometric mean throughput ratios for the two-half schedule.
+
+| Runtime | vs. matched as-simd | vs. plain json-as | Layouts faster in both orders vs. matched |
+| --- | ---: | ---: | ---: |
+| V8 | 1.012× | 1.020× | 7 of 16 |
+| JavaScriptCore | 1.002× | 1.018× | 4 of 16 |
+| Wago | 1.009× | 1.010× | 7 of 16 |
+
+GitHub Events minified gained 3.9% on V8 against the matched build,
+with gains of 3.8% and 4.0% by run order. JavaScriptCore gained 7.1%
+on minified GSOC 2018 but lost 3.7% on pretty Lottie in both-order
+aggregate. Wago lost 4.3% on pretty Lottie. OTFCC's matched Wasm
+was byte-identical on all three engines. The other eight models
+compiled with the rewrite. The existing default stays in place.
+The capture includes VM activity and used the documented Wago
+code-generation settings.
+[Raw samples and verified full-corpus results](results/escape-resume-classic-arm64.tar.gz)
+
+```sh
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=escape-resume
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+runner=build/json-escape-resume/runner
+out=build/json-classic/string-escape-resume/results
+atock -t build -- sh -eu -c '
+  npm run build:transform
+  sh corpora/json-as/classic.sh prepare
+  AS_SIMD_FIRST_LANE_JOBS=6 sh corpora/json-as/first-lane/run.sh build
+'
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/json-as/window-scan/wago.go "$revision"
+atock -t bench -d 'as-simd: full Classic escape resume' -e 10m -- sh corpora/json-as/first-lane/run.sh measure "$out" "$runner/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```

@@ -77,6 +77,10 @@ improved complete GitHub Events serialization by 9.6% on V8, 1.7% on
 JavaScriptCore, and 4.2% on Wago against the matched as-simd build.
 This opt-in test covers three minified models.
 [Escaped-string serialization comparison](../packed-strings#reusing-the-ascii-escape-classification-after-expansion).
+Across all 16 layouts, the two-half schedule reached 1.012× on V8,
+1.002× on JavaScriptCore, and 1.009× on Wago versus the matched
+as-simd control. It remains opt-in.
+[Full Classic escape-resume results](../packed-strings#all-16-classic-layouts).
 
 ### Wago correctness follow-up
 
