@@ -9,14 +9,15 @@ const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
   "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
   "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream", "parity-stream-selected",
-  "result-pipeline", "alias-layout"].includes(suite));
+  "result-pipeline", "alias-layout", "alias-dense"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
 const paritySelected = suite === "parity-stream-selected";
 const parityStream = suite.startsWith("parity-stream");
 const resultPipeline = suite === "result-pipeline";
 const aliasLayout = suite === "alias-layout";
-const useDefaults = resultPipeline || aliasLayout;
+const aliasDense = suite === "alias-dense";
+const useDefaults = resultPipeline || aliasLayout || aliasDense;
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -60,7 +61,7 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
-    ...(resultPipeline || parityStream || suite.startsWith("shifted") &&
+    ...(resultPipeline || parityStream || aliasDense || suite.startsWith("shifted") &&
         (suite.endsWith("selected") || suite.endsWith("late") || suite.endsWith("peeled") || jsPeel)
       ? ["-t", `${out}/${name}.wat`] : [])], settings);
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -106,13 +107,25 @@ function peeledInterior(functions, name) {
 
 const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
 const wagoControl = useDefaults || suite.startsWith("shifted") || parityStream ? undefined : variant("wago", "0", "unary-control-wago");
-if (aliasLayout) {
-  const candidate = variant("wago", undefined, "alias-layout-wago", {
+if (aliasLayout || aliasDense) {
+  const modes = aliasDense ? ["terminal", "isolate"] : ["layout"];
+  const candidates = modes.map(mode => variant("wago", undefined, `alias-${mode}-wago`, {
     AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
     AS_SIMD_BINARY_PEEL: undefined, AS_SIMD_TERNARY_PARITY_STREAM: undefined,
-    AS_SIMD_BULK_EQUAL_INPUTS: "1", AS_SIMD_NATIVE_ALIAS_SCHEDULE: "layout",
-  });
-  verify(`${out}/wago.wasm`, [candidate], new Set(["pcmResidual", "lumaBlend", "bitmapDifference"]));
+    AS_SIMD_BULK_EQUAL_INPUTS: "1", AS_SIMD_NATIVE_ALIAS_SCHEDULE: mode,
+  }));
+  const affected = ["pcmResidual", "lumaBlend", "bitmapDifference"];
+  verify(`${out}/wago.wasm`, candidates, new Set(affected));
+  if (aliasDense) {
+    const functions = wat(candidates[1]);
+    for (const name of affected) {
+      const exported = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
+      assert.ok(exported, name);
+      assert.match(exported, /\breturn\b/);
+      assert.match(exported, /call \$[^\n]+\.as-simd-dense/);
+      assert.doesNotMatch(exported, /\bv128\.(?:load|store)\b/);
+    }
+  }
 } else if (resultPipeline) {
   const expected = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   const settings = {

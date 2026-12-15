@@ -25,6 +25,7 @@ export declare class VectorLoopUnroller {
     private readonly resultPipelineFallbacks;
     constructor(module: b.Module, speedBuild?: boolean);
     rewrite(expr: number, func: number): number;
+    private isolateAliasFallback;
     private singleLoopBody;
     private outlineOrderedTail;
     private peelBinaryLoop;

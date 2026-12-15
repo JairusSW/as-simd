@@ -5,6 +5,7 @@ import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
+import { preserveFunctions } from "./no-inline.js";
 import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
@@ -540,8 +541,12 @@ export class VectorLoopUnroller {
   }
 
   rewrite(expr: number, func: number): number {
-    const original = this.outlineTail ? b.getFunctionInfo(func) : undefined;
-    const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout";
+    const isolateAliasFallback = this.equalInputSchedule === "isolate";
+    const returnAfterAlias = this.equalInputSchedule === "terminal" || isolateAliasFallback;
+    const original = this.outlineTail || returnAfterAlias ? b.getFunctionInfo(func) : undefined;
+    const terminalLoop = original?.results === b.none &&
+      (original.body === expr || this.singleLoopBody(original.body, expr));
+    const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout" || returnAfterAlias;
     const alias = this.equalInputs || this.equalBitwiseInputs
       ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs,
         useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
@@ -549,7 +554,10 @@ export class VectorLoopUnroller {
     const fallback = this.rewriteLoop(expr, func);
     let result = fallback;
     if (alias) {
-      if (this.equalInputSchedule === "early" || alias.usesHelper) {
+      if (alias.usesHelper && returnAfterAlias && terminalLoop) {
+        const dense = isolateAliasFallback ? this.isolateAliasFallback(func, fallback) : fallback;
+        result = this.module.block(null, [this.module.if(alias.condition, this.module.return()), dense]);
+      } else if (this.equalInputSchedule === "early" || alias.usesHelper) {
         const label = (b.getExpressionInfo(expr) as b.LoopInfo).name + "-as-simd-equal-exit";
         result = this.module.block(label, [
           this.module.if(alias.condition, this.module.block(null, [alias.fast, this.module.br(label)])),
@@ -573,9 +581,21 @@ export class VectorLoopUnroller {
         if (prefix) result = this.module.block(null, [prefix, result]);
       }
     }
-    if (!original || result === expr || original.results !== b.none ||
+    if (!this.outlineTail || !original || result === expr || original.results !== b.none ||
         (original.body !== expr && !this.singleLoopBody(original.body, expr))) return result;
     return this.outlineOrderedTail(result, expr, original);
+  }
+
+  private isolateAliasFallback(func: number, fallback: number): number {
+    const m = this.module;
+    const functionInfo = b.getFunctionInfo(func);
+    // This starts at function entry. The original parameters are the only
+    // live inputs, and both the caller and the callee start with zeroed locals.
+    const name = functionInfo.name + ".as-simd-dense";
+    if (m.getFunction(name)) return fallback;
+    m.addFunction(name, functionInfo.params, b.none, functionInfo.vars, m.copyExpression(fallback));
+    preserveFunctions(m, [name]);
+    return m.call(name, b.expandType(functionInfo.params).map((type, index) => m.local.get(index, type)), b.none);
   }
 
   private singleLoopBody(body: number, loop: number): boolean {
