@@ -289,6 +289,27 @@ function weightedAverageEnabled(): boolean {
   return simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
 }
 
+/** Recognize the signed half-up 3:1 blend emitted by the narrowing fold. */
+export function signedQuarterHalfUp(m: b.Module, expr: number): boolean {
+  const result = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (result.id !== b.BinaryId || result.op !== b.XorVec128) return false;
+  const outer = b.getExpressionInfo(result.left) as b.BinaryInfo;
+  if (outer.id !== b.BinaryId || (outer.op !== b.AvgrUVecI8x16 && outer.op !== b.AvgrUVecI16x8)) return false;
+  const bits = outer.op === b.AvgrUVecI8x16 ? 8 : 16;
+  const sign = 1 << (bits - 1);
+  if (integerSplat(m, result.right, bits) !== sign) return false;
+  const sample = b.getExpressionInfo(outer.left) as b.BinaryInfo;
+  const flip = b.getExpressionInfo(outer.right) as b.UnaryInfo;
+  if (sample.id !== b.BinaryId || sample.op !== b.XorVec128 ||
+      integerSplat(m, sample.right, bits) !== sign || flip.id !== b.UnaryId || flip.op !== b.NotVec128) return false;
+  const inner = b.getExpressionInfo(flip.value) as b.BinaryInfo;
+  if (inner.id !== b.BinaryId || inner.op !== outer.op) return false;
+  return [inner.left, inner.right].every(expr => {
+    const bias = b.getExpressionInfo(expr) as b.BinaryInfo;
+    return bias.id === b.BinaryId && bias.op === b.XorVec128 && integerSplat(m, bias.right, bits) === sign - 1;
+  });
+}
+
 function weightedHalf(m: b.Module, expr: number, bytes: boolean, signed: boolean, high: boolean) {
   const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
   const shr = bytes ? signed ? b.ShrSVecI16x8 : b.ShrUVecI16x8 : signed ? b.ShrSVecI32x4 : b.ShrUVecI32x4;

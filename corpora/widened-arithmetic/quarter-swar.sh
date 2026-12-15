@@ -66,6 +66,14 @@ case "$action" in
           test "$(grep -c 'loop .*as-simd-mixed-pipeline' "$dir/$profile.wat")" -eq 2
           if [ "$profile" != simd ]; then grep -q -F 'i64.store' "$dir/$profile.wat"; fi
         done
+        (
+          unset AS_SIMD_AVERAGE_PIPELINE AS_SIMD_WEIGHTED_AVERAGE
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "$src" --config none --enable simd \
+            --transform ./transform -O3 --exportRuntime -o "$dir/selected.wasm"
+          selected=native
+          if [ "$arch:$engine:$signed:$bias" = arm64:v8:1:2 ]; then selected=simd; fi
+          cmp "$dir/selected.wasm" "$dir/$selected.wasm"
+        )
         AS_SIMD_QUARTER_BIAS="$bias" AS_SIMD_QUARTER_SIGNED="$signed" \
           node corpora/widened-arithmetic/check-weighted-average.mjs "$dir"/*.wasm
         node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" \
@@ -73,13 +81,14 @@ case "$action" in
         continue
       fi
       (
-        unset AS_SIMD_WORD_WEIGHTED_AVERAGE AS_SIMD_WEIGHTED_AVERAGE
+        unset AS_SIMD_WORD_WEIGHTED_AVERAGE AS_SIMD_WEIGHTED_AVERAGE AS_SIMD_AVERAGE_PIPELINE
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "$src" --config none --disable simd \
           --transform ./transform -O3 --exportRuntime -o "$dir/default.wasm"
         if [ "$arch" = arm64 ]; then
           cmp "$dir/default.wasm" "$dir/auto.wasm"
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          # The interpolation-only comparison predates the separate tile schedule.
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_AVERAGE_PIPELINE=0 \
             node_modules/.bin/asc "$src" --config none --enable simd \
             --transform ./transform -O3 --exportRuntime -o "$dir/native-default.wasm"
           cmp "$dir/native-default.wasm" "$dir/native.wasm"
@@ -127,24 +136,37 @@ JS
     done
     ;;
   measure)
-    export AS_SIMD_BUFFER_PHASE=0
+    qualify=${AS_SIMD_QUARTER_QUALIFY_V8:-0}
+    runtimes="node bun"
+    if [ "$qualify" = 1 ]; then
+      test "$pipeline:$signed:$bias" = 1:1:2
+      runtimes=node
+      export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
+    else
+      export AS_SIMD_BUFFER_PHASE=0
+    fi
     input=${3:?payload}
-    wago=${4:?Wago stream runner}
+    wago=${4:-}
+    if [ "$qualify" != 1 ]; then : "${wago:?Wago stream runner}"; fi
     results="$root/results/$arch"
+    if [ "$qualify" = 1 ]; then results="$results/phase-$AS_SIMD_BUFFER_PHASE"; fi
     mkdir -p "$results"
     for size in 65536 1048576; do
       for order in forward reverse; do
-        for runtime in node bun; do
+        for runtime in $runtimes; do
           case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
           dir="$root/$arch/$engine"
           pairs="plain polyfill control hand native multiply"
           if [ "$pipeline" = 1 ]; then pairs="native simd mixed2 mixed4"; fi
+          if [ "$qualify" = 1 ]; then pairs="plain-selected native-selected"; fi
           for pair in $pairs; do
             case "$pair" in
               native) set -- plain native ;;
               multiply) set -- auto multiply ;;
               simd) set -- native simd ;;
               mixed2|mixed4) set -- simd "$pair" ;;
+              plain-selected) set -- plain selected ;;
+              native-selected) set -- native selected ;;
               *) set -- "$pair" auto ;;
             esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
@@ -152,8 +174,10 @@ JS
               > "$results/$engine-$pair-$order-$size.jsonl"
           done
         done
-        AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
-          227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/wago-$order-$size.jsonl"
+        if [ "$qualify" != 1 ]; then
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
+            227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/wago-$order-$size.jsonl"
+        fi
       done
     done
     ;;

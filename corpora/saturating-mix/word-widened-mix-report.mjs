@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 
 const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2);
 const pipeline = suite === "quarter-pipeline";
-const quarter = suite === "quarter-swar" || pipeline;
+const v8Tile = suite === "quarter-v8-tile";
+const quarter = suite === "quarter-swar" || pipeline || v8Tile;
+const phase = v8Tile ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
 const box = suite === "box-average";
 assert.ok(quarter || box || suite === "word-widened-mix");
 const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || `build/${suite}`;
@@ -16,13 +18,15 @@ const median = samples => {
   assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
   return samples.toSorted((a, b) => a - b)[4];
 };
-const profiles = pipeline ? ["plain", "native", "simd", "mixed2", "mixed4"] :
+const profiles = v8Tile ? ["plain", "native", "selected"] :
+  pipeline ? ["plain", "native", "simd", "mixed2", "mixed4"] :
   box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
   ["plain", "native", "polyfill", "control", "hand", "auto"];
-if (quarter && !pipeline) profiles.push("multiply");
+if (quarter && !pipeline && !v8Tile) profiles.push("multiply");
 const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
   ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
-const pairs = pipeline ? [["native", "plain", "native"], ["simd", "native", "simd"],
+const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-selected", "native", "selected"]] :
+  pipeline ? [["native", "plain", "native"], ["simd", "native", "simd"],
   ["mixed2", "simd", "mixed2"], ["mixed4", "simd", "mixed4"]] :
   box ? ["simd", "word", "mixed", "control", "auto"].map(profile =>
   [profile, profile === "auto" ? "control" : "plain", profile]) : [
@@ -33,7 +37,7 @@ const pairs = pipeline ? [["native", "plain", "native"], ["simd", "native", "sim
 const orders = ["forward", "reverse"];
 const read = (name, order, size) =>
   readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
-for (const engine of ["v8", "jsc", "wago"]) {
+for (const engine of v8Tile ? ["v8"] : ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(profile =>
     [profile, hash(`${root}/${arch}/${engine}/${profile}.wasm`)]));
   for (const size of [65536, 1048576]) {
@@ -74,7 +78,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
           assert.equal(row.inputSha256, inputSha256);
           const modules = [hashes[base], hashes[next]];
           assert.deepEqual(row.moduleSha256, order === "forward" ? modules : modules.reverse());
-          assert.deepEqual(row.bufferPhases, [0, 0]);
+          assert.deepEqual(row.bufferPhases, [phase, phase]);
           assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
           const columns = [0, 1].map(i => median(row.samples.map(sample => sample[i])));
           return order === "forward" ? columns : columns.reverse();

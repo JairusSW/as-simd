@@ -19,6 +19,7 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
+import { signedQuarterHalfUp } from "./packed-arithmetic.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -785,7 +786,11 @@ export class VectorLoopUnroller {
     }
     const pipeline = process.env["AS_SIMD_MIXED_PIPELINE"];
     const blend = process.env["AS_SIMD_AVERAGE_PIPELINE"];
-    const blendSchedule = blend === "simd" ? "average-control" : blend === "mixed2" ? "average2" :
+    const blendStore = blend === undefined && target === "arm64" && engine === "v8" && header && grouped && !tail && body.length &&
+      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
+      ? node<b.StoreInfo>(body[0], b.StoreId) : undefined;
+    const blendPreset = blendStore && signedQuarterHalfUp(this.module, blendStore.value);
+    const blendSchedule = blend === "simd" || blendPreset ? "average-control" : blend === "mixed2" ? "average2" :
       blend === "mixed4" ? "average4" : undefined;
     // The bit-rotate mixer gained over its matched serial control at
     // both measured sizes. Leave the denser hash and shuffle chains on
@@ -795,15 +800,16 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === undefined &&
       process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
     const interleave = tuneRotateMixer ? 4 : Number(pipeline);
+    const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
     if (this.speedBuild && header && grouped && !tail && body.length && (blendSchedule || interleave === 4 || interleave === 8) &&
-        groupOption === undefined && process.env["AS_SIMD_MIXED_LANES"] !== "0") {
+        groupOption === undefined && (blendSchedule === "average-control" || enableMixed)) {
       const stage = (width: number, selection: "average-control" | "average2" | "average4" | "rotate-mixer" | undefined) =>
         groupVectorStores(this.module, func, body, counterIndex, savedIndex,
           loop.name + "-as-simd-mixed-pipeline", width, "interleaved-words",
           (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
           selection, undefined, selection ? 4096 : undefined);
       const staged = (blendSchedule ? stage(4, blendSchedule) : 0) ||
-        (interleave === 4 || interleave === 8 ? stage(interleave, tuneRotateMixer ? "rotate-mixer" : undefined) : 0);
+        (enableMixed && (interleave === 4 || interleave === 8) ? stage(interleave, tuneRotateMixer ? "rotate-mixer" : undefined) : 0);
       if (staged) return this.module.block(null, [
         staged, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align),
       ]);
