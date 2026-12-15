@@ -52,6 +52,28 @@ as-simd pass switches, and parser-level structural schedules. Several
 switches emit the same module. The manifest records exact Wasm hashes
 and aliases so that identical variants share a timing sample.
 
+On Ryzen 9 5950X, exposure alone reduced CITM and Twitter to 0.86×
+and 0.83× stock SIMD in the initial capture. Disabling grouped scans
+left both near those rates. Applying late bracket classification before
+the compiler's ordinary optimization recovered the losses. In the
+follow-up, adding as-simd's generic cleanup to that source schedule
+reduced CITM from 11,155 to 7,036 MiB/s and Twitter from 10,414 to
+6,382 MiB/s.
+
+The two captures below compare the reproduced late-classification
+schedule against stock SIMD and the preceding as-simd AMD64 Wago
+profile. Rates are in MiB/s of complete UTF-16 documents.
+
+| Document | Initial stock → late | Follow-up stock → late | Follow-up previous profile → late |
+| --- | ---: | ---: | ---: |
+| Canada | 9,336 → 12,178 | 10,401 → 13,838 | 11,107 → 13,838 |
+| CITM Catalog | 5,494 → 8,763 | 7,686 → 11,155 | 5,324 → 11,155 |
+| Twitter | 8,872 → 10,027 | 9,318 → 10,414 | 7,649 → 10,414 |
+
+CITM and Canada gained in both module orders in each capture. In the
+Twitter follow-up, the two stock-relative ratios were 0.98× and 1.27×.
+[Verified Ryzen samples for both captures](results/wago-x64-preparation.tar.gz).
+
 ```sh
 out=build/json-structural/wago-x64-schedules
 inputs=build/json-structural/input
@@ -68,6 +90,15 @@ atock -t bench -d 'as-simd: Wago structural pass isolation' -e 3m -- sh -eu -c '
 ' sh "$runner" "$out" "$inputs" "$revision" "$profiles"
 node corpora/json-as/structural/report-wago-x64.mjs "$out" "$inputs" "$out/results" "$revision"
 ```
+
+Pass `followup` after the output directory to build the follow-up profiles
+and the mixed-module check. The AMD64 Wago speed profile selects the
+late scanner on the matched json-as source. The optimizer isolates just
+those scanner functions while it rewrites the rest of the module. The
+default reproduces the measured late-source Wasm byte for byte. The
+mixed-module check verifies the independent grouped scans and the JSON
+scanner's boundary behavior. The 24-program AMD64 cohort also rebuilt
+byte for byte across its native and SIMD-free profiles.
 
 The installed scanner normally takes a scalar event path when a SIMD
 window contains backslashes. The `escapes` variant computes the positions
