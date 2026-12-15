@@ -252,6 +252,7 @@ function bodyExpression(block: BlockStatement, index: number): Expression | unde
 }
 
 type EmitPrefix = (src: string, dst: string, stride: number, width: number, xor: boolean, prefix: string) => string | undefined;
+export type PackedPrefixProfile = WordPrefixMode | "profile";
 
 function rewriteOrderedPrefixes(source: Source, aliases: ReadonlyMap<string, string> | undefined,
   names: ReadonlySet<string>, parse: (text: string) => Statement, emit: EmitPrefix): number {
@@ -327,19 +328,25 @@ function rewriteOrderedPrefixes(source: Source, aliases: ReadonlyMap<string, str
 
 /** Replace a complete ordered vector loop without importing a vector fallback. */
 export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
-  mode: WordPrefixMode, lanes: string, parse: (text: string) => Statement): number {
+  mode: PackedPrefixProfile, lanes: string, parse: (text: string) => Statement): number {
   const names = new Set([...reserved, "load", "store", "u64", "usize"]);
   // The high store checks the full span before any low bytes change.
-  return rewriteOrderedPrefixes(source, aliases, names, parse,
-    (src, dst, stride, width, xor, prefix) => packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix));
+  return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
+    const measured = stride === 1 || stride === 4 && width <= 2 ? "independent" :
+      stride === 3 && !xor ? "shift" : undefined;
+    const schedule = mode === "profile" ? measured : mode;
+    return schedule ? packedPrefixLoop(src, dst, stride, width, xor, schedule, lanes, prefix) : undefined;
+  });
 }
 
 /** Compute the next carry from the local scan, independently of the store value. */
 export function scheduleNativePrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
-  mode: "mixed" | "vector", parse: (text: string) => Statement): number {
+  mode: "mixed" | "vector" | "v8" | "jsc", parse: (text: string) => Statement): number {
   const names = new Set([...reserved, "u32", "u64", "usize", "i8", "i16", "i32", "i64"]);
   return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
     if (16 % stride) return;
+    const measuredGroup = stride === 4 && width <= 2;
+    if (mode === "v8" && !measuredGroup || mode === "jsc" && stride !== 1 && !measuredGroup) return;
     const local = prefix + "Local", carry = prefix + "Carry", total = prefix + "Total";
     const op = xor ? "v128.xor" : `i${width * 8}x${16 / width}.add`;
     const lanes = `i${stride * 8}x${16 / stride}`;

@@ -31,8 +31,8 @@ import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerNativeIndexedStreams, type NativeIndexedProfile } from "./native-indexed-stream.js";
-import { scheduleNativePrefixCarries, schedulePackedPrefixCarries, schedulePrefixCarries } from "./prefix-carry.js";
-import type { WordPrefixMode } from "./prefix-words.js";
+import { scheduleNativePrefixCarries, schedulePackedPrefixCarries, schedulePrefixCarries,
+  type PackedPrefixProfile } from "./prefix-carry.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
@@ -79,7 +79,7 @@ export function injectPortableVectors(
   stereoWordStores: false | "all" | "halfwords" = false,
   floatMemory?: FloatMemoryMode,
   nativeIndexedStreams?: NativeIndexedProfile,
-  wordPrefix?: WordPrefixMode,
+  wordPrefix?: PackedPrefixProfile,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   let rewritten = 0;
@@ -190,9 +190,11 @@ export function injectPortableVectors(
   const schedulePrefixes = !injectV128 && privateSimd && process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
     (prefixMode === "1" || prefixMode === "mixed" || prefixMode === "vector" || (prefixMode === undefined && tunedPrefix)) &&
     (parser.options?.optimizeLevelHint ?? 0) >= 3;
+  const nativeCarry = prefixMode === "mixed" || prefixMode === "vector" ? prefixMode :
+    prefixMode === undefined && tunedPrefix && (prefixEngine === "v8" || prefixEngine === "jsc") ? prefixEngine : undefined;
   for (const source of sources) {
-    if (schedulePrefixes && (prefixMode === "mixed" || prefixMode === "vector")) scheduleNativePrefixCarries(source,
-      parser.options?.globalAliases ?? undefined, prefixMode, text => parseStatement(parser, text, source));
+    if (schedulePrefixes && nativeCarry) scheduleNativePrefixCarries(source,
+      parser.options?.globalAliases ?? undefined, nativeCarry, text => parseStatement(parser, text, source));
     if (schedulePrefixes) schedulePrefixCarries(source, parser.options?.globalAliases ?? undefined,
       process.env["AS_SIMD_PREFIX_CONTIGUOUS"] === "1", process.env["AS_SIMD_PREFIX_NORMALIZE"] !== "0");
     if (nativeIndexedStreams) lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));

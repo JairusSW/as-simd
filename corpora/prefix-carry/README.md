@@ -24,9 +24,9 @@ speedup over plain AssemblyScript SIMD.
 | XOR delta | 9,859 · 3.41× | 14,374 · 4.89× | 5,206 · 2.75× |
 
 The handwritten carry-last schedule compiles to byte-identical Wasm
-under the same settings. The ARM64 V8, JavaScriptCore, and Wago speed
-profiles select the rewrite. Set `AS_SIMD_PREFIX_CARRY=0` to isolate it
-or `AS_SIMD_PREFIX_CARRY=1` to try it in another SIMD speed build.
+under the settings of this capture. Set `AS_SIMD_PREFIX_CARRY=1` to
+select this original rewrite in a SIMD speed build or `0` to disable
+prefix scheduling. The current engine defaults are below.
 
 The build checks an independent scalar oracle, exact aliases, shifted
 overlaps, and memory traps after earlier stores. It also checks that a
@@ -55,10 +55,11 @@ any other statement can read it. The rewrite normalizes equivalent shift
 masks and operand orders so the compiler's loop-constant hoister sees the
 same zero operands for both source styles.
 
-The [mutable source](mutable.ts) compiles byte for byte to the same Wasm as
-the measured handwritten schedule on all three ARM64 profiles. In the
-paired AC-powered Wago capture, that binary reached these input rates for
-1 MiB spans:
+The [mutable source](mutable.ts) compiled byte for byte to the same Wasm as
+the measured handwritten schedule on all three ARM64 profiles in this
+capture. Set `AS_SIMD_PREFIX_CARRY=1` to reproduce that native schedule.
+In the paired AC-powered Wago capture, that binary reached these input
+rates for 1 MiB spans:
 
 | Kernel | Plain mutable SIMD | Default and handwritten | Speedup |
 | --- | ---: | ---: | ---: |
@@ -123,6 +124,38 @@ use the existing vector schedule for RGB. The JavaScript runs pair the
 mixed schedule directly with handwritten SIMD and with the independent
 all-SIMD control. Wago rotates all profiles in the same run.
 
+At 1 MiB on M4 Max, the SIMD-free defaults select `independent` for
+grayscale, RGBA, stereo PCM, and XOR, and `shift` for RGB. Rates are
+MiB/s of input from the paired measurements.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Grayscale PNG Sub | 7,376 | 7,338 | 6,064 |
+| RGB PNG Sub | 5,368 | 5,396 | 4,960 |
+| RGBA PNG Sub | 7,106 | 7,422 | 6,053 |
+| Stereo PCM16 delta | 6,971 | 7,362 | 6,109 |
+| XOR delta | 14,050 | 14,854 | 11,050 |
+
+On Wago, the SIMD-free XOR scan reached **2.21× handwritten SIMD** in
+the same rotating run. The prior boxed fallback managed 25 MiB/s, while
+the optimized build reached 11,050 MiB/s. For RGBA and PCM16, where the
+old fallback already reused packed values, the gain was about 2.1×.
+
+The independent **all-SIMD** schedule is now the ARM64 V8 default for
+RGBA and stereo PCM16. It reached 18,028 and 18,101 MiB/s at 1 MiB.
+JavaScriptCore selects it for those two and for grayscale and XOR. Its
+RGBA and PCM16 rates reached 27,937 and 27,544 MiB/s. In direct pairs on
+JavaScriptCore, mixed SIMD and GP reached 0.62–0.63× the independent
+all-SIMD rate for RGBA and PCM16, and 0.98× for grayscale and XOR. Wago
+keeps its original SIMD schedule. The mixed schedule remains opt-in.
+
+The host ran on AC with a background VM and desktop activity. The reporter
+checks both argument orders, the Wasm and input hashes, and the complete
+220-row matrix. The defaults check compares each generated kernel body
+with the selected measured schedule and rechecks native equivalence.
+[Per-profile rates and ratios](results/arm64-words-summary.jsonl),
+[raw receipts and host snapshot](results/arm64-words.tar.gz).
+
 ```sh
 npm run build:transform
 node corpora/prefix-carry/check-shapes.mjs
@@ -135,4 +168,5 @@ AS_SIMD_STREAM_SWEEP_BYTES=65536 "$root/runner/wago" "$root/arm64/wago" build/tw
 python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed prefix schedules' -- \
   sh corpora/prefix-carry/run.sh arm64 measure build/twitter.min.json "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+sh corpora/prefix-carry/run.sh arm64 defaults
 ```

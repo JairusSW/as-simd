@@ -319,12 +319,20 @@ function rewriteOrderedPrefixes(source, aliases, names, parse, emit) {
 }
 export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse) {
     const names = new Set([...reserved, "load", "store", "u64", "usize"]);
-    return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix));
+    return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
+        const measured = stride === 1 || stride === 4 && width <= 2 ? "independent" :
+            stride === 3 && !xor ? "shift" : undefined;
+        const schedule = mode === "profile" ? measured : mode;
+        return schedule ? packedPrefixLoop(src, dst, stride, width, xor, schedule, lanes, prefix) : undefined;
+    });
 }
 export function scheduleNativePrefixCarries(source, aliases, mode, parse) {
     const names = new Set([...reserved, "u32", "u64", "usize", "i8", "i16", "i32", "i64"]);
     return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
         if (16 % stride)
+            return;
+        const measuredGroup = stride === 4 && width <= 2;
+        if (mode === "v8" && !measuredGroup || mode === "jsc" && stride !== 1 && !measuredGroup)
             return;
         const local = prefix + "Local", carry = prefix + "Carry", total = prefix + "Total";
         const op = xor ? "v128.xor" : `i${width * 8}x${16 / width}.add`;

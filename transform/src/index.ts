@@ -421,8 +421,8 @@ export default class AsSimdTransform extends Transform {
         (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"),
       scalarMemory ? floatMemorySchedule : undefined,
       nativeIndexProfile,
-      scalarMemory && speedProfile && (wordPrefix === "shift" || wordPrefix === "multiply" ||
-        wordPrefix === "independent") ? wordPrefix : undefined,
+      scalarMemory && speedProfile ? (wordPrefix === "shift" || wordPrefix === "multiply" || wordPrefix === "independent"
+        ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined,
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {

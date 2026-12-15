@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target}
-action=${2:?build or measure}
+action=${2:?build, measure, or defaults}
 suite=${AS_SIMD_PREFIX_SUITE:-prefix-carry}
 case "$suite" in
   prefix-carry) fixture=index.ts; modes="plain control hand auto default"; controls="plain control hand" ;;
@@ -74,6 +74,13 @@ case "$action" in
               env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=0 AS_SIMD_PREFIX_NORMALIZE="$normalize" "$@"
               ;;
             contiguous) env AS_SIMD_PREFIX_CARRY=1 AS_SIMD_PREFIX_CONTIGUOUS=1 AS_SIMD_PREFIX_NORMALIZE=0 "$@" ;;
+            default)
+              if [ "$arch" = arm64 ]; then
+                env -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS AS_SIMD_PREFIX_CARRY=1 "$@"
+              else
+                env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS "$@"
+              fi
+              ;;
             *) env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_PREFIX_NORMALIZE -u AS_SIMD_PREFIX_CONTIGUOUS "$@" ;;
           esac
         fi
@@ -103,6 +110,24 @@ case "$action" in
         node corpora/prefix-carry/check.mjs "$dir/contiguous.wasm"
         node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/contiguous.wasm"
       fi
+    done
+    ;;
+  defaults)
+    [ "$suite" = prefix-carry-words ] && [ "$arch" = arm64 ] || exit 2
+    for engine in v8 jsc wago; do
+      dir="$root/$arch/$engine"
+      env -u AS_SIMD_PREFIX_CARRY -u AS_SIMD_WORD_PREFIX_CARRY AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" "corpora/prefix-carry/$fixture" --config none --enable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$dir/native-default.wasm" -t "$dir/native-default.wat"
+      env -u AS_SIMD_WORD_PREFIX_CARRY AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" "corpora/prefix-carry/$fixture" --config none --disable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$dir/words-default.wasm" -t "$dir/words-default.wat"
+      AS_SIMD_PREFIX_CARRY=1 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" "corpora/prefix-carry/$fixture" --config none --enable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$dir/native-control.wasm" -t "$dir/native-control.wat"
+      node corpora/prefix-carry/check-defaults.mjs "$dir" "$engine"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/words-default.wasm"
+      node corpora/byte-windows/check-native.mjs "$dir/plain.wasm" "$dir/native-default.wasm" "$dir/words-default.wasm"
     done
     ;;
   measure)
