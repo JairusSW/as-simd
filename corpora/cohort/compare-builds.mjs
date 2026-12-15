@@ -4,10 +4,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import b from "assemblyscript/binaryen";
 
-const [before, after, pinnedManifest] = process.argv.slice(2);
-assert.ok(before && after, "usage: compare-builds.mjs BEFORE AFTER [ARCHIVED_MANIFEST]");
+const args = process.argv.slice(2);
+const identity = args[0] === "--identity";
+const [before, after, pinnedManifest] = identity ? args.slice(1) : args;
+assert.ok(before && after && (!identity || !pinnedManifest),
+  "usage: compare-builds.mjs BEFORE AFTER [ARCHIVED_MANIFEST] | --identity ARCHIVED_MANIFEST AFTER");
 const manifest = dir => JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-const baseline = manifest(before);
+const baseline = identity ? JSON.parse(readFileSync(before, "utf8")) : manifest(before);
 const current = manifest(after);
 const pinned = pinnedManifest && JSON.parse(readFileSync(pinnedManifest, "utf8"));
 assert.equal(baseline.arch, current.arch);
@@ -43,9 +46,13 @@ function exportedBodies(wasm) {
 const profiles = {};
 for (const [profile, sha256] of Object.entries(current.sha256)) {
   const oldSha256 = baseline.sha256[profile];
-  const oldModule = checkedModule(before, profile, oldSha256);
   const newModule = checkedModule(after, profile, sha256);
   const identical = sha256 === oldSha256;
+  if (identity) {
+    profiles[profile] = { sha256, identical };
+    continue;
+  }
+  const oldModule = checkedModule(before, profile, oldSha256);
   const changedExportBodies = [];
   if (!identical) {
     const oldBodies = exportedBodies(oldModule);
@@ -59,3 +66,4 @@ console.log(JSON.stringify({
   arch: current.arch, asc: current.asc, baselineCommit: pinned ? pinned.commit : baseline.commit,
   commit: current.commit, profiles,
 }, null, 2));
+if (identity && Object.values(profiles).some(profile => !profile.identical)) process.exitCode = 1;

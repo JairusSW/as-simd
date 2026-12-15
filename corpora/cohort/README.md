@@ -977,6 +977,37 @@ node corpora/cohort/build.mjs "$arch"
 
 ## M4 Max default profile confirmation
 
+### Current binaries at `cc9d0c48`
+
+The full 24-program cohort rebuilt successfully for ARM64 and AMD64.
+All 18 modules match the corresponding `65051bd2` binaries by SHA-256,
+including the native engine profiles and the SIMD-free profiles. The
+rebuilt modules passed the output checks, the native tail and trap
+checks, and feature validation with SIMD and relaxed SIMD disabled for
+the SIMD-free profiles. The replay uses the previous timing samples
+and verifies them against the rebuilt binaries. On the aligned 1 MiB
+M4 corpus, the rates therefore still describe these binaries: 2.49×
+plain SIMD on V8, 2.75× on JavaScriptCore, and 3.17× on Wago. AMD64
+results are from the archived Ryzen capture.
+[Current manifests, hash comparisons, and replay](results/deployment/cc9d0c48).
+
+With revision `cc9d0c48` checked out, rebuild both target profiles and
+replay the archived timings against them:
+
+```sh
+root=build/cohort-identity-cc9d0c48
+for arch in arm64 x64; do
+  AS_SIMD_COHORT_DIR="$root/$arch" AS_SIMD_COHORT_SWAR=1 node corpora/cohort/build.mjs "$arch"
+  node corpora/cohort/compare-builds.mjs --identity \
+    "corpora/cohort/results/deployment/65051bd2/$arch/manifest.json" "$root/$arch"
+done
+node corpora/cohort/verify-current.mjs --revision=65051bd2 --against="$root" build/twitter.min.json
+```
+
+The identity comparison exits with a nonzero status if any rebuilt
+module differs from the archive. The replay verifies both the complete
+manifest and the hashes of the modules used by each receipt.
+
 ### Default profiles at `65051bd2`
 
 The full 24-program cohort was rebuilt for ARM64 and x64 from the

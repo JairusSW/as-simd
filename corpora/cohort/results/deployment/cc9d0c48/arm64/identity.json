@@ -1,0 +1,44 @@
+{
+  "arch": "arm64",
+  "asc": "Version 0.28.20",
+  "baselineCommit": "65051bd21757a9871f8685c116ecb25483875038",
+  "commit": "cc9d0c48915abf151f450530f4fd89c92d060f3b",
+  "profiles": {
+    "plain": {
+      "sha256": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+      "identical": true
+    },
+    "hand": {
+      "sha256": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+      "identical": true
+    },
+    "v8": {
+      "sha256": "5e7c6eee44945e384d00dc54fd161b89e50ea51006491e6c2f66da269dd43b07",
+      "identical": true
+    },
+    "jsc": {
+      "sha256": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+      "identical": true
+    },
+    "wago": {
+      "sha256": "88a52808acc1987a93f865b0ddce8dfd45c6ecbdb410ba7fc97aca26302af8bf",
+      "identical": true
+    },
+    "polyfill": {
+      "sha256": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+      "identical": true
+    },
+    "swar-v8": {
+      "sha256": "04ade50e5bbe9c23439cfde76724f33fab62ef570b0e742f5a296e5a6043eacc",
+      "identical": true
+    },
+    "swar-jsc": {
+      "sha256": "69a81e717eaca6ccd51b84460753fb155eb5c69b3032302e0af6cc6d1972b880",
+      "identical": true
+    },
+    "swar-wago": {
+      "sha256": "cecd6878c6ebe97b4ff8575922fc7ae18dd5a1f71f424c80ac0beb7d30e1e862",
+      "identical": true
+    }
+  }
+}

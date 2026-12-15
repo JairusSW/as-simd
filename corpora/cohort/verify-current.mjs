@@ -7,8 +7,13 @@ import { join, resolve } from "node:path";
 const args = process.argv.slice(2);
 const revisionOption = args.find(arg => arg.startsWith("--revision="));
 const revision = revisionOption?.slice("--revision=".length);
+const againstOption = args.find(arg => arg.startsWith("--against="));
+const against = againstOption?.slice("--against=".length);
 assert.ok(revision === undefined || /^[0-9a-f]{7,40}$/.test(revision));
-const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg => arg !== "--direct" && arg !== revisionOption);
+const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg =>
+  arg !== "--direct" && arg !== revisionOption && arg !== againstOption);
+assert.ok(againstOption === undefined || (against && revision && !prebuilt),
+  "--against requires --revision and a directory containing one build per architecture");
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const latest = join(archive, "deployment", "ba17993d", "arm64");
@@ -104,7 +109,19 @@ function groupCaptures(cases) {
 
 function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, roundBytes,
   swarRoundBytes, portable, directSwar, swarOnly }, modules) {
-  if (manifest) assert.deepEqual(JSON.parse(readFileSync(join(modules, "manifest.json"), "utf8")), manifest);
+  let buildCommit = commit;
+  if (manifest || against) {
+    const current = JSON.parse(readFileSync(join(modules, "manifest.json"), "utf8"));
+    if (against) {
+      assert.ok(manifest, "--against requires an archived build manifest");
+      buildCommit = current.commit;
+      assert.match(buildCommit, /^[0-9a-f]{40}$/);
+      assert.equal(git("rev-parse", `${buildCommit}^{commit}`), buildCommit);
+      assert.deepEqual({ ...current, commit }, manifest);
+    } else {
+      assert.deepEqual(current, manifest);
+    }
+  }
   const sizes = saved.map(record => String(record.size));
   const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
@@ -118,27 +135,33 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
     },
     encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
   });
-  assert.deepEqual(records(printed), saved, `${receipts}/${engine} archived summary`);
+  assert.deepEqual(records(printed), saved.map(record => ({ ...record, commit: buildCommit })),
+    `${receipts}/${engine} archived summary`);
   for (const { size, summary } of saved) {
     const layout = phase === undefined ? "" : `, phase ${phase}`;
     const swarRate = swar ? `, ${summary.swarVsPolyfill.toFixed(2)}× direct SIMD polyfill` : "";
     const swarNative = directSwar ? `, ${summary.swarVsPlain.toFixed(2)}× plain SIMD with optimized SWAR` : "";
     const profile = directSwar ? `/${portable ? "portable" : "tuned"}` : "";
+    const verified = buildCommit === commit ? commit.slice(0, 8) : `${commit.slice(0, 8)} → ${buildCommit.slice(0, 8)}`;
     if (swarOnly) {
-      console.log(`${commit.slice(0, 8)} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
+      console.log(`${verified} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
         `${summary.swar.toFixed(0)} MiB/s with optimized SWAR${swarRate}`);
       continue;
     }
-    console.log(`${commit.slice(0, 8)} ${arch}/${engine}${profile}${layout}, ${size / 1024} KiB: ` +
+    console.log(`${verified} ${arch}/${engine}${profile}${layout}, ${size / 1024} KiB: ` +
       `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD${swarRate}${swarNative}`);
   }
 }
 
-if (!prebuilt) {
+if (!prebuilt && !against) {
   const version = execFileSync(join(dependencies, ".bin", "asc"), ["--version"], { encoding: "utf8" }).trim();
   assert.equal(version, "Version 0.28.20", "use AssemblyScript 0.28.20 to reproduce the archived modules");
 }
 function verify([key, runs]) {
+  if (against) {
+    for (const run of runs) replay(run, resolve(against, run.arch));
+    return;
+  }
   if (prebuilt) {
     for (const run of runs) replay(run, resolve(prebuilt, key));
     return;
