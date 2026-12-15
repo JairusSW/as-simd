@@ -274,3 +274,30 @@ atock -t bench -d 'as-simd: adaptive field counts' -e 6m -- env AS_SIMD_BUN="$(c
   done
 ' sh "$root"
 ```
+
+### AMD64 comparison
+
+Build the same fixture with the x64 compiler profile. The corpus
+explicitly enables packed equality helpers and eight-record SWAR batching
+for its SWAR candidate. Its native control uses four SIMD records per
+group. The AMD64 comparison measures these schedules independently of
+the ARM64 defaults.
+
+```sh
+atock -t build -d 'as-simd: AMD64 sampled field schedules' -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    for profile in sampled-helpers sampled-mixed sampled-auto-mixed sampled-adaptive; do
+      sh corpora/vector-equality/build.sh "--$profile" x64 "$engine"
+    done
+  done
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 sh corpora/json-as/digit-runs/build-wago.sh \
+    build/corpora/vector-equality/sampled-ryzen-wago corpora/stream-order/wago.go
+'
+```
+
+Stage the three `sampled-adaptive-x64-*` Wasm directories, the two
+`sample-inputs` files, the Linux Wago runner, and the measurement scripts
+on the Ryzen host. Run `measure-full.sh x64 "$fixture" "$out" "$size" sampled-adaptive`
+in a single exclusive `atock --on remote -t bench` job for 64 KiB and
+1 MiB. Set `AS_SIMD_EQUALITY_WAGO` to the staged Linux runner.
