@@ -151,6 +151,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
     const tryMulti = multiSetting === "1" || multiSetting === undefined && indexed === "all";
+    const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
+    const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
     if (binaryWidth)
         loops.push(...wordStreamLoops(fn, 3));
@@ -193,7 +195,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||
             "cursors" in stream && !stream.cursors.includes(src)))
             continue;
-        const width = binary ? binaryWidth : float ? floatWidth : wordWidth;
+        const width = multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
         const type = binary?.type ?? float?.type ?? "u64";
         const stride = type === "f32" ? 4 : 8;
         const name = `${prefix}${multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
@@ -204,6 +206,21 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             ? emitScale(prefix, float.apply, float.packed, width) : undefined;
         const sign = float?.packed?.shift === 0 ? float.packed.sign : undefined;
         function emit(inputs, dst, bytes, backwards) {
+            if (multi && stageMulti) {
+                if (!backwards)
+                    return Array.from({ length: bytes / 8 }, (_, i) => {
+                        const offset = i * 8;
+                        const value = multi.emit(inputs.map(src => `load<u64>(${src}, ${offset})`));
+                        return `store<u64>(${dst}, ${value}, ${offset});`;
+                    }).join("\n");
+                const words = inputs.map((src, i) => [0, 8].map(offset => ({
+                    name: `${name}Input${i}Word${offset}`, load: `load<u64>(${src}, ${offset})`,
+                })));
+                return [
+                    ...words.flat().map(word => `const ${word.name} = ${word.load};`),
+                    ...[1, 0].map(half => `store<u64>(${dst}, ${multi.emit(words.map(pair => pair[half].name))}, ${half * 8});`),
+                ].join("\n");
+            }
             const computes = [];
             const stores = [];
             const apply = (args, temp) => multi ? multi.emit(args) : binary ? binary.emit(args, temp, computes) : unary.apply(args[0]);
