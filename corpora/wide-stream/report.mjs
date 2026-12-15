@@ -22,6 +22,11 @@ console.log(
   "| Phase | KiB | Kernel | Profile | MiB/s | vs stock | vs transform | vs handwritten |",
 );
 console.log("|---:|---:|---|---|---:|---:|---:|---:|");
+const firstRun = readFileSync(`${dir}/wago-0-65536-forward.jsonl`, "utf8")
+  .trim()
+  .split("\n")
+  .map(JSON.parse);
+if (firstRun.some((row) => row.name === "span")) profiles.push("span");
 for (const phase of [0, 1]) {
   for (const size of [65536, 1048576]) {
     const runs = ["forward", "reverse"].map((order) => {

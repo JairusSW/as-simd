@@ -9,4 +9,5 @@ export declare function packedArithmeticSchedule(): {
     add32?: string;
     rotate32?: string;
 };
+export declare function wagoPluginEnabled(name: string): boolean;
 export declare function wideIntrinsicsEnabled(): boolean;

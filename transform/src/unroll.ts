@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes, type PackedByteSum } from "./ho
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
-import { exactMapSchedule, sampledEqualityEnabled, simdTarget, wideIntrinsicsEnabled } from "./target.js";
+import { exactMapSchedule, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -22,6 +22,7 @@ import { batchNativeRecordCount, type RecordCountSchedule } from "./native-recor
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { reuseBoxRows } from "./box-windows.js";
+import { wagoSpan } from "./wago-span.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -810,6 +811,11 @@ export class VectorLoopUnroller {
     if (range?.op === b.GeUInt32) return expr;
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
+    if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
+        wagoPluginEnabled("span-stream")) {
+      const fast = wagoSpan(this.module, func, body, counterIndex, savedIndex);
+      if (fast) return this.module.block(null, [fast, expr]);
+    }
     const wideStream = process.env["AS_SIMD_WIDE_STREAM"];
     if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
         wideIntrinsicsEnabled() && (wideStream === "32" || wideStream === "64")) {

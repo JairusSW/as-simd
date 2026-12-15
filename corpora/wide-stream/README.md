@@ -3,7 +3,7 @@
 This experiment uses the ordinary AssemblyScript SIMD code in
 [`applications/buffers.ts`](../applications/buffers.ts). It compares stock
 SIMD, handwritten unrolled SIMD, the standard as-simd transform, and the
-32-byte and 64-byte Wide schedules. The corpus covers PCM mix, residual and
+32-byte and 64-byte Wide schedules, plus a whole-span AVX2 schedule. The corpus covers PCM mix, residual and
 magnitude, luma blend, horizontal morphology, bitmap difference and RAID parity.
 
 The optimizer widens adjacent iterations of a single-store loop after proving
@@ -14,6 +14,13 @@ lane-local SIMD operations and loads from multiple streams. Single-operation
 loops use Wide's checked memory operations directly. Larger expressions keep
 intermediate results in Wide's register carriers. A normal SIMD build has no
 Wide imports.
+
+The whole-span schedule calls one optional Wago instruction for the largest
+128-byte-aligned prefix of an eligible loop. The plugin checks the length and
+endpoints itself before writing any memory, including when the guest calls the
+import directly. Its AMD64 lowering carries one byte index across the complete
+prefix. The original AssemblyScript loop still handles the remainder and
+preserves ordered writes before a trap.
 
 ```sh
 atock -t build -- npm run build:transform
@@ -32,6 +39,11 @@ checks exact memory contents and trap prefixes against stock SIMD before
 measuring both execution orders and buffer phases at 64 KiB and 1 MiB.
 The experimental 32-byte and 64-byte schedules require `WAGO_PLUGINS=wide`,
 `AS_SIMD_WIDE_STREAM=32` or `64`, and the AMD64 Wago target profile.
+The separate `span` profile uses `WAGO_PLUGINS=span-stream` with the same
+AMD64 Wago target. The local provider in [`span.go`](span.go) registers this
+experimental ABI. Plain AssemblyScript source and plugin-free builds need
+no provider. The runner checks direct span calls under both Wago bounds
+strategies before sampling.
 
 ## Ryzen 9 5950X results
 

@@ -63,9 +63,13 @@ export function packedArithmeticSchedule(): { add32?: string; rotate32?: string 
   };
 }
 
-export function wideIntrinsicsEnabled(): boolean {
+export function wagoPluginEnabled(name: string): boolean {
   return (process.env["WAGO_PLUGINS"] ?? "")
     .toLowerCase()
     .split(/[\s,;]+/)
-    .includes("wide");
+    .includes(name);
+}
+
+export function wideIntrinsicsEnabled(): boolean {
+  return wagoPluginEnabled("wide");
 }

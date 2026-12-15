@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "../../transform/lib/visitor.js";
 
@@ -24,7 +24,7 @@ for (const [profile, bits] of [
   assert.ok(WebAssembly.validate(bytes), profile);
   const object = new WebAssembly.Module(bytes);
   const imports = WebAssembly.Module.imports(object).filter(
-    (entry) => entry.module === "as-simd",
+    (entry) => entry.module === "as-simd" || entry.module === "as-simd-span",
   );
   if (bits === 0) {
     assert.equal(imports.length, 0, profile);
@@ -85,3 +85,41 @@ for (const [profile, bits] of [
   }
   module.dispose();
 }
+
+const span = b.readBinary(readFileSync(`${dir}/span.wasm`));
+const spans = new Set(
+  Array.from({ length: span.getNumFunctions() }, (_, i) =>
+    b.getFunctionInfo(span.getFunctionByIndex(i)),
+  )
+    .filter((info) => info.module === "as-simd-span")
+    .map((info) => info.name),
+);
+assert.equal(spans.size, kernels.length);
+class SpanCheck extends ExpressionRewriter {
+  calls = 0;
+  rewrite(expr) {
+    if (
+      b.getExpressionId(expr) === b.CallId &&
+      spans.has(b.getExpressionInfo(expr).target)
+    )
+      this.calls++;
+    return expr;
+  }
+}
+for (const name of kernels) {
+  const exported = b.getExportInfo(span.getExport(name));
+  const func = span.getFunction(exported.value);
+  const check = new SpanCheck(span);
+  check.runFunction(func);
+  assert.equal(check.calls, 1, name);
+  assert.match(b.emitText(b.getFunctionInfo(func).body), /v128.store/, name);
+}
+span.dispose();
+
+const contract = b.parseText(`(module
+  (import "as-simd-span" "i16.sub" (func $span (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1 1)
+  (func (export "probe") (param i32 i32 i32 i32) (result i32)
+    (call $span (local.get 0) (local.get 1) (local.get 2) (local.get 3))))`);
+writeFileSync(`${dir}/span-contract.wasm`, contract.emitBinary());
+contract.dispose();

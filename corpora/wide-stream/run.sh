@@ -7,7 +7,7 @@ wago_revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 wide_revision=67b9950ad53f7e99fb807e5a64f485171ca73ece
 if [ "$action" = build ]; then
   mkdir -p "$out/modules" "$out/runner" "$out/wago-source" "$out/wide-source"
-  for profile in plain hand control width32 width64; do
+  for profile in plain hand control width32 width64 span; do
     source=corpora/applications/buffers.ts
     set -- --transform ./transform
     plugins=""
@@ -17,6 +17,7 @@ if [ "$action" = build ]; then
       hand) source=corpora/handwritten/buffers.ts; set -- ;;
       control) wide=32 ;;
       width*) plugins=wide; wide=${profile#width} ;;
+      span) plugins=span-stream ;;
     esac
     AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago AS_SIMD_WIDE_STREAM="$wide" WAGO_PLUGINS="$plugins" \
       node_modules/.bin/asc "$source" --config none --enable simd -O3 --exportRuntime "$@" -o "$out/modules/$profile.wasm"
@@ -39,7 +40,7 @@ NODE
   git -C "$out/wide" cat-file -e "$wide_revision^{commit}"
   git -C "$out/wide" archive "$wide_revision" | tar -xf - -C "$out/wide-source"
   cp corpora/stream-order/wago.go "$out/runner/main.go"
-  cp corpora/wide-stream/plugin.go "$out/runner/plugin.go"
+  cp corpora/wide-stream/plugin.go corpora/wide-stream/span.go "$out/runner/"
   if [ ! -f "$out/runner/go.mod" ]; then go -C "$out/runner" mod init wide-stream-wago; fi
   go -C "$out/runner" mod edit \
     -require github.com/wago-org/wago@v0.0.0 -replace github.com/wago-org/wago=../wago-source \

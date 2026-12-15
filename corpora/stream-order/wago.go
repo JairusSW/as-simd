@@ -896,7 +896,7 @@ func main() {
 			profiles = []string{"plain", "native-control", "hand", "tile2", "tile4", "tile8", "control", "word"}
 			kernels = []string{"audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"}
 		case "native-wide-stream":
-			profiles = []string{"plain", "hand", "control", "width32", "width64"}
+			profiles = []string{"plain", "hand", "control", "width32", "width64", "span"}
 			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "lumaBlend", "morphologyHorizontalMax", "bitmapDifference", "raidParity"}
 		case "integer-affine-scale-chains":
 			profiles = []string{"plain", "native-control", "native", "hand", "polyfill", "word-control", "word", "word-hand"}

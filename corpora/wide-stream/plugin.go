@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/JairusSW/wide"
 	"github.com/wago-org/wago"
@@ -19,8 +21,11 @@ func registerWide(rt *wago.Runtime) {
 	definition := wide.Definition()
 	digest, err := wago.DefinitionDigest(definition)
 	must(err)
-	must(rt.LoadPlugins(context.Background(), wago.PluginSet{
-		Providers: []wago.PluginProvider{wide.Provider()},
+	span := spanPlugin()
+	spanDigest, err := wago.DefinitionDigest(span.Definition)
+	must(err)
+	plugins := wago.PluginSet{
+		Providers: []wago.PluginProvider{wide.Provider(), span},
 		Selections: []wago.PluginSelection{{
 			ID: definition.ID, DefinitionDigest: digest, Direct: true,
 			Dependencies: map[string]string{},
@@ -28,8 +33,67 @@ func registerWide(rt *wago.Runtime) {
 				{Name: wago.AuthorityCompilerTypeDefine, Scope: wago.AuthorityScope{Modules: []string{"wide"}}},
 				{Name: wago.AuthorityCompilerInstructionDefine, Scope: wago.AuthorityScope{Modules: []string{wide.InstructionModule}}},
 			},
+		}, {
+			ID: spanID, DefinitionDigest: spanDigest, Direct: true,
+			Dependencies: map[string]string{},
+			Grants: []wago.AuthorityGrant{
+				{Name: wago.AuthorityCompilerInstructionDefine, Scope: wago.AuthorityScope{Modules: []string{spanModule}}},
+			},
 		}},
-	}))
+	}
+	must(rt.LoadPlugins(context.Background(), plugins))
+	if os.Args[3] == "check" {
+		path := filepath.Join(os.Args[1], "span-contract.wasm")
+		checkSpanContract(rt, path)
+		explicit := wago.NewRuntime(wago.WithRuntimeConfig(wago.NewRuntimeConfig().WithBoundsChecks(wago.BoundsChecksExplicit)))
+		defer explicit.Close()
+		must(explicit.LoadPlugins(context.Background(), plugins))
+		checkSpanContract(explicit, path)
+	}
+}
+
+func checkSpanContract(rt *wago.Runtime, path string) {
+	wasm, err := os.ReadFile(path)
+	must(err)
+	module, err := rt.Compile(wasm)
+	must(err)
+	instance, err := rt.Instantiate(context.Background(), module)
+	must(err)
+	defer instance.Close()
+	initial := bytes.Repeat([]byte{0x53, 0xf9, 0xb2, 0x19}, 65536/4)
+	// A direct guest can call the import with malformed lengths or unchecked
+	// addresses. Verify the plugin itself rejects them before any writes.
+	for _, tc := range []struct {
+		args [4]uint64
+		trap bool
+	}{
+		{[4]uint64{1024, 4096, 8192, 0}, false},
+		{[4]uint64{1024, 4096, 8192, 127}, false},
+		{[4]uint64{1024, 4096, 8192, 129}, false},
+		{[4]uint64{1024, 95, 8192, 128}, false},
+		{[4]uint64{1024, 4096, 8192, 0xffffff80}, false},
+		{[4]uint64{65536 - 31, 4096, 8192, 128}, true},
+		{[4]uint64{1024, 65536 - 31, 8192, 128}, true},
+		{[4]uint64{1024, 4096, 65536 - 31, 128}, true},
+		{[4]uint64{1024, 4096, 0xfffffff8, 128}, true},
+	} {
+		if !instance.Write(0, initial) {
+			panic("cannot prepare span ABI fixture")
+		}
+		result, err := instance.Invoke("probe", tc.args[:]...)
+		var trap *wago.TrapError
+		if tc.trap {
+			if !errors.As(err, &trap) || trap.Code != wago.TrapLinMemOutOfBounds {
+				panic(fmt.Errorf("span ABI %v: expected an out-of-bounds trap, got %v %v", tc.args, result, err))
+			}
+		} else if err != nil || len(result) != 1 || result[0] != 0 {
+			panic(fmt.Errorf("span ABI %v: expected rejection, got %v %v", tc.args, result, err))
+		}
+		data, ok := instance.Read(0, uint32(len(initial)))
+		if !ok || !bytes.Equal(data, initial) {
+			panic(fmt.Errorf("span ABI %v modified memory", tc.args))
+		}
+	}
 }
 
 func checkWideStreams(kernel string, profiles []variant) {
