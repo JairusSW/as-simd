@@ -221,6 +221,47 @@ and measurement commands above. For replay,
 set `AS_SIMD_UNARY_MODULES="$root/native-ranges"` and pass the directory
 containing the extracted samples to the reporter.
 
+### SIMD-free buffer subranges
+
+The packed unary, floating-point, and multi-input maps use the same
+signed or unsigned range proof. They rebase each pointer to the first
+vector and pass the remaining count to the existing SWAR helper.
+The default ordered tail reads the whole input vector and preserves
+the vector store's trap boundary. When the ordered tail is explicitly
+disabled, the original loop resumes at the original start plus the
+number of complete blocks the helper processed.
+
+The eight range kernels passed the output checks in both tail modes,
+including empty ranges, signed indices crossing zero, overlap, and
+writes before traps. Their default exports contain no allocation calls.
+All three ARM64 default modules match the explicitly enabled builds
+byte for byte and validate with SIMD and relaxed SIMD disabled.
+
+These M4 Max rates are geometric means across the eight workloads.
+The SIMD-free control uses the previous transform path with indexed
+lowering disabled. The JavaScript rates come from the pair against
+plain SIMD. Wago times all four profiles in the same rounds.
+
+| Runtime | Size | Output MiB/s | vs. SIMD-free control | vs. plain SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,367 | 63.36× | 0.46× | 0.42× |
+| V8 | 1 MiB | 19,999 | 62.28× | 0.48× | 0.48× |
+| JavaScriptCore | 64 KiB | 21,420 | 56.89× | 0.50× | 0.27× |
+| JavaScriptCore | 1 MiB | 21,033 | 54.23× | 0.51× | 0.46× |
+| Wago | 64 KiB | 12,238 | 47.30× | 0.50× | 0.43× |
+| Wago | 1 MiB | 12,894 | 48.34× | 0.49× | 0.41× |
+
+V8 FP32 gain reached 24,928 MiB/s and 124.13× its SIMD-free
+control at 64 KiB in separate pairs. The M4 ran on AC with indexing
+and desktop activity. [Raw timings](results/swar-ranges/arm64.tar.gz),
+[per-kernel summary](results/swar-ranges/summary.jsonl),
+[module hashes](results/swar-ranges/manifest.json).
+
+At revision `37e6a729`, build with `sh corpora/word-indexed/build.sh arm64 ranges`
+and append `ranges` to the measurement command above. For replay,
+set `AS_SIMD_UNARY_MODULES="$root/ranges"` and use the directory
+containing the extracted samples.
+
 ### SIMD-free indexed loops with named values
 
 The SIMD-free transform also recognizes named immutable values in an

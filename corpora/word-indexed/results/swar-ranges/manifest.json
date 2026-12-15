@@ -1,0 +1,39 @@
+{
+  "arch": "arm64",
+  "commit": "37e6a7291082789d3684c1feb86a5ca10440e461",
+  "asc": "Version 0.28.20",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "sha256": {
+    "v8": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "275bb59527262ee91bf0f513215bf4ca9336fdd0fcecf74532fd209c9b2a9f5c",
+      "auto": "866fde83b14f8339b62e23fff273c9e9480980744af9e91e100c2ed7936fb9f0",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "866fde83b14f8339b62e23fff273c9e9480980744af9e91e100c2ed7936fb9f0",
+      "range-plain": "91ad9e520c45bc3fce00cf04729406f7ec5c412314c395c7529899aa9fe3d62e",
+      "range-swar-0": "4b43fa285d960580990f2999b0720065e5d00584c51f724766e73202b84bd3ed",
+      "range-swar-1": "7446eb23f2b4998aa7f339db1aac6f79d40aa538126c4d8f149df94b75cef633"
+    },
+    "jsc": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "275bb59527262ee91bf0f513215bf4ca9336fdd0fcecf74532fd209c9b2a9f5c",
+      "auto": "866fde83b14f8339b62e23fff273c9e9480980744af9e91e100c2ed7936fb9f0",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "866fde83b14f8339b62e23fff273c9e9480980744af9e91e100c2ed7936fb9f0",
+      "range-plain": "91ad9e520c45bc3fce00cf04729406f7ec5c412314c395c7529899aa9fe3d62e",
+      "range-swar-0": "4b43fa285d960580990f2999b0720065e5d00584c51f724766e73202b84bd3ed",
+      "range-swar-1": "7446eb23f2b4998aa7f339db1aac6f79d40aa538126c4d8f149df94b75cef633"
+    },
+    "wago": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "275bb59527262ee91bf0f513215bf4ca9336fdd0fcecf74532fd209c9b2a9f5c",
+      "auto": "10c4358952456f2f1bf7a7e96f33daf8fd65c9f3afc69b0c13eecc707b02f5c8",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "10c4358952456f2f1bf7a7e96f33daf8fd65c9f3afc69b0c13eecc707b02f5c8",
+      "range-plain": "91ad9e520c45bc3fce00cf04729406f7ec5c412314c395c7529899aa9fe3d62e",
+      "range-swar-0": "c705f3aa69aa935b11a2ee7171cd6b652763e760268e3d25a1d870e25e8d2675",
+      "range-swar-1": "778cc6988fc59bfb88dd1203236181dc36624fe36fff0040b40d6dfc8b4aaf65"
+    }
+  }
+}
