@@ -20,10 +20,12 @@ case "$suite" in
     ;;
   *) exit 2 ;;
 esac
-command -v "$bun" >/dev/null || {
-  echo "Bun is required for the JavaScriptCore comparisons. Set AS_SIMD_BUN to its executable." >&2
-  exit 127
-}
+if [ "${1:-}" != measure-wago ]; then
+  command -v "$bun" >/dev/null || {
+    echo "Bun is required for the JavaScriptCore comparisons. Set AS_SIMD_BUN to its executable." >&2
+    exit 127
+  }
+fi
 case "${1:?build or measure}" in
   build)
     if [ "$suite" = conditional-gates ]; then
@@ -162,13 +164,15 @@ JS
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
     AS_SIMD_STREAM_SWEEP_BYTES=131072 "$out/wago-build/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
     ;;
-  measure)
+  measure|measure-wago)
+    mode=$1
     mkdir -p "$out/results"
     export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=8388608
     for size in 65536 1048576; do
       for order in forward reverse; do
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$out/wago-build/wago" "$out/wago" "$out/input.bin" "$order" \
           "$revision" "$suite" > "$out/results/wago-$order-$size.jsonl"
+        if [ "$mode" = measure-wago ]; then continue; fi
         for engine in v8 jsc; do
           dir="$out/$engine"
           if [ "$engine" = v8 ]; then runtime=node; else runtime=$bun; fi
