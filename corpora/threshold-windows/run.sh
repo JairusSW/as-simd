@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify, verify-default or measure}
+action=${1:?build, verify, verify-default, measure or measure-wago}
 arch=${2:?arm64 or x64}
 out=build/threshold-windows/$arch
-revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 if [ "$action" = build ] || [ "$action" = verify ]; then
   for engine in v8 jsc wago; do
     dir="$out/$engine"
@@ -55,17 +55,24 @@ if [ "$action" = verify-default ]; then
   done
   exit
 fi
-test "$action" = measure
+case "$action" in
+  measure) engines="v8 jsc" ;;
+  measure-wago) engines="" ;;
+  *) exit 2 ;;
+esac
 export AS_SIMD_BUFFER_PHASE=0
 mkdir -p "$out/results"
 wago=0
-if [ "${AS_SIMD_SKIP_WAGO:-0}" = 0 ] &&
+if [ "$action" = measure-wago ]; then
+  "$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" threshold-windows
+  wago=1
+elif [ "${AS_SIMD_SKIP_WAGO:-0}" = 0 ] &&
   "$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" threshold-windows; then
   wago=1
 fi
 for length in 65536 1048576; do
   for order in forward reverse; do
-    for engine in v8 jsc; do
+    for engine in $engines; do
       runtime=node
       if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
       for baseline in plain polyfill control; do
