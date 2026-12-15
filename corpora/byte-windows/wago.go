@@ -57,6 +57,27 @@ func wideReference(kernel string, input, output []byte) {
 	}
 }
 
+func threeTapLaneReference(kernel string, input, output []byte) {
+	switch kernel {
+	case "pcm":
+		sample := func(i int) int16 { return int16(binary.LittleEndian.Uint16(input[i:])) }
+		for i := 0; i < len(output); i += 2 {
+			binary.LittleEndian.PutUint16(output[i:], uint16(min(sample(i), sample(i+2), sample(i+4))))
+		}
+	case "depth":
+		sample := func(i int) uint32 { return binary.LittleEndian.Uint32(input[i:]) }
+		for i := 0; i < len(output); i += 4 {
+			binary.LittleEndian.PutUint32(output[i:], max(sample(i), sample(i+4), sample(i+8)))
+		}
+	case "byte":
+		for i := range output {
+			output[i] = max(input[i], input[i+1], input[i+2])
+		}
+	default:
+		panic("unknown three-tap lane kernel: " + kernel)
+	}
+}
+
 func rowReference(kernel string, width int, input, output []byte) {
 	const pitch = 256
 	if kernel == "signedPeak3x3" || kernel == "signedPeak5x5" {
@@ -207,7 +228,11 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	wide := windowSuite == "wide"
+	laneWindows := windowSuite == "three-tap-lanes"
 	kernels := []string{"maximum", "minimum", "parity"}
+	if laneWindows {
+		kernels = []string{"byte", "pcm", "depth"}
+	}
 	if windowSuite == "binary-morphology" {
 		kernels = []string{"dilateMask", "erodeMask"}
 	}
@@ -236,6 +261,8 @@ func main() {
 			rowReference(kernel, rowWidth, input, expected)
 		} else if wide {
 			wideReference(kernel, input, expected)
+		} else if laneWindows {
+			threeTapLaneReference(kernel, input, expected)
 		} else {
 			for i := range expected {
 				a, b, c := input[i], input[i+1], input[i+2]

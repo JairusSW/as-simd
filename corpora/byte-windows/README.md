@@ -1139,6 +1139,33 @@ on maximum and lost 6% on minimum. V8 and Wago favored the previous
 schedule. The [raw samples](pairs-results) include both operations, each
 handwritten variant, and the parity control on both hosts.
 
+### Rolling three-tap extrema for wider lanes
+
+`AS_SIMD_NATIVE_WINDOWS=roll-lanes-stream4-index` extends the indexed
+rolling loop to signed and unsigned byte, halfword, and word extrema.
+It carries the last loaded vector into the next group and loads one
+new vector per output. Two shuffles select the shifted taps. The
+full-span guard includes the lane-width-dependent source halo and keeps
+the ordered loop for forward overlap and potential traps.
+
+The experiment uses three existing fixtures with live cursors. They
+compute an unsigned byte maximum, a signed PCM16 minimum, and an
+unsigned 32-bit depth maximum. The build checks exact memory effects and
+return values before timing. The Wago driver also checks each kernel
+against an independent scalar implementation. Captures compare the
+candidate with plain SIMD, the current runtime profile, and four-vector
+pair reuse at 64 KiB and 1 MiB in both module orders.
+
+```sh
+atock -t build -d 'as-simd: rolling lane windows' -- sh -eu -c '
+  npm run build:transform
+  sh corpora/byte-windows/three-tap-lanes.sh build arm64
+'
+atock -t bench -d 'as-simd: rolling lane windows' -e 4m -- env AS_SIMD_BUN="$(command -v bun)" \
+  sh corpora/byte-windows/three-tap-lanes.sh measure arm64 build/twitter.min.json
+node corpora/byte-windows/report-three-tap-lanes.mjs arm64 build/twitter.min.json
+```
+
 In the complete 24-program M4 JavaScriptCore module, horizontal maximum
 reached 71,770 MiB/s from 45,105 MiB/s with plain SIMD at 64 KiB. In the
 direct comparison with the previous transform it reached 68,391 from

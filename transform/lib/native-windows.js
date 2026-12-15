@@ -117,7 +117,8 @@ export function nativeWindowSchedule(speedBuild) {
     const layout = setting === "adaptive" ? "roll4" : setting ?? (armWago ? "roll-stream4-index" : profile ? "roll4" : "");
     if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
-        "roll4-index", "roll-stream4-index", "pairs4-index", "pairs-stream4-index", "rows-roll-stream4-index",
+        "roll4-index", "roll-stream4-index", "roll-lanes-stream4-index",
+        "pairs4-index", "pairs-stream4-index", "rows-roll-stream4-index",
         "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
         "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
         "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
@@ -286,9 +287,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const streamed = layout.includes("-stream") && !gradient;
     const paired = layout.startsWith("pairs");
     const tree = layout.startsWith("tree");
-    const laneBytes = paired || tree || rows || horizontalGradient ? extremaWidth.get(operation) : 1;
+    const rollLanes = layout === "roll-lanes-stream4";
+    const laneBytes = paired || tree || rows || horizontalGradient || rollLanes ? extremaWidth.get(operation) : 1;
     if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
-        (!rows && !paired && !tree && !horizontalGradient && !binary &&
+        (!rows && !paired && !tree && !horizontalGradient && !binary && !rollLanes &&
             ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
         return 0;
     const offsets = new Map();
