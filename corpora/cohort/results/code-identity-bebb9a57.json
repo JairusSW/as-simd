@@ -1,0 +1,118 @@
+{
+  "commit": "bebb9a576cfce7446dcf711883ac992c5d579526",
+  "programs": 24,
+  "x64": {
+    "baselineCommit": "d3bdde6f6b8a084f9fe6ba96083513635ab0fc18",
+    "profiles": {
+      "plain": {
+        "sha256": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "identical": true
+      },
+      "hand": {
+        "sha256": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "identical": true
+      },
+      "v8": {
+        "sha256": "dcf18bd9f65c2418b20dfbcc640094e5a09895c58c8cc0d594b77cf633f5d6e4",
+        "identical": true
+      },
+      "jsc": {
+        "sha256": "d5170357278719d66c50c4d4ff40d2d6d43442f347b5a3b113d57eae9c7cb6cc",
+        "identical": true
+      },
+      "wago": {
+        "sha256": "8c6411c0e3abc8cb236f7cc25cce238063ae3076f124470f53dee874f6071369",
+        "identical": true
+      },
+      "polyfill": {
+        "sha256": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+        "identical": true
+      },
+      "swar-v8": {
+        "sha256": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+        "identical": true
+      },
+      "swar-jsc": {
+        "sha256": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+        "identical": true
+      },
+      "swar-wago": {
+        "sha256": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+        "identical": true
+      }
+    },
+    "replayedSummaries": 18,
+    "receiptArchiveSha256": "97f4e5d3824ff9502bde811544bc91656f59a673cdc88ce50b0e608d52bc39d4"
+  },
+  "arm64": {
+    "nativeBenchmarkCommit": "817c62d866200e2d351215a06d1022444ca7f925",
+    "directSwarBenchmarkCommit": "cd5c773b655d09369fb488d94a6820923d6cca7b",
+    "profiles": {
+      "plain": {
+        "sha256": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "identical": true
+      },
+      "hand": {
+        "sha256": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "identical": true
+      },
+      "v8": {
+        "sha256": "5e7c6eee44945e384d00dc54fd161b89e50ea51006491e6c2f66da269dd43b07",
+        "identical": true
+      },
+      "jsc": {
+        "sha256": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+        "identical": true
+      },
+      "wago": {
+        "sha256": "ee05a61a25e54d4f899398661fb93878c097286ea0fd93233531acbd5113a88d",
+        "identical": true
+      },
+      "polyfill": {
+        "sha256": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+        "identical": true
+      },
+      "swar-v8": {
+        "sha256": "71183abee0c45f4b1c257a4c45adae4833f8f4393b236120ca857443bd1b9363",
+        "identical": false,
+        "changedExportBodies": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ]
+      },
+      "swar-jsc": {
+        "sha256": "b61682039b5cd03672d2c38ee1a28403316bedd75c2558808441cc2d7fed232a",
+        "identical": false,
+        "changedExportBodies": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ]
+      },
+      "swar-wago": {
+        "sha256": "ede399178f52f40503420e506d32e4a080fe3044eed2131e790bc409c840e7e4",
+        "identical": false,
+        "changedExportBodies": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ]
+      }
+    }
+  }
+}

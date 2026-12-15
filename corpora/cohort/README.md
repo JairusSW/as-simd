@@ -11,6 +11,34 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Current module identity at `bebb9a57`
+
+All nine AMD64 profiles rebuilt byte for byte against the Ryzen 9
+5950X capture. Replaying the raw receipts reproduced all 18
+summaries. Both target builds passed the 24-program output oracle
+across tails, unaligned addresses, and overlap. Both targets also
+passed Wasm validation with SIMD disabled for the direct and
+optimized SIMD-free profiles.
+
+The ARM64 plain and handwritten modules and all three native runtime
+profiles match the terminal-alias capture, including Wago's measured
+terminal schedule. The direct SIMD-free binary also matches its
+archived counterpart. The three optimized ARM64 SIMD-free modules
+have changed since the direct SWAR sweep. Their old aggregate rates
+describe that measured revision.
+[Current hashes and changed exports](results/code-identity-bebb9a57.json).
+
+```sh
+root=build/cohort-current-adler
+export AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIR="$root/x64"
+atock -t test -- node corpora/cohort/build.mjs x64
+archive=corpora/cohort/results/deployment/ryzen-5950x-d3bdde6f/x64
+node corpora/cohort/compare-builds.mjs --identity "$archive/manifest.json" "$AS_SIMD_COHORT_DIR"
+mkdir -p "$root/replay"
+tar -xzf "$archive/x64.tar.gz" -C "$root/replay"
+sh corpora/cohort/report-deployment.sh x64 build/twitter.min.json "$root/replay/results"
+```
+
 ## ARM64 correctness and code identity at `0fe8c6e4`
 
 The tuned and portable builds passed all 24 output comparisons on V8,
