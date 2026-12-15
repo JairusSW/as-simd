@@ -161,6 +161,16 @@ function mapLoop(init, expr, closeTemporaries, runtimeInputs, maxLoadOffset = 0,
     return { ...loop, sources, dst, dstReads, offset, packedInput, value: store.value, loads: inputs.loads,
         reads: inputs.reads, temporaries: inputs.temporaries, variableRotate: inputs.variableRotate };
 }
+function exactMaskedBlend(first, next) {
+    const select = node(next.value, b.SIMDTernaryId);
+    if (select?.op !== b.BitselectVec128)
+        return false;
+    if (binary(first.value, b.AvgrUVecI8x16)) {
+        return !!binary(select.a, b.AddSatUVecI8x16) && !!binary(select.c, b.GtUVecI8x16);
+    }
+    return !!binary(first.value, b.AddSatSVecI16x8) && !!binary(select.a, b.MinSVecI16x8) &&
+        !!binary(select.c, b.GtSVecI16x8);
+}
 function countDelta(value, accumulator) {
     const add = binary(value, b.AddInt32);
     if (!add)
@@ -925,6 +935,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
     tuneReductionLoads;
     exactMapInputs;
+    tuneExactMapInputs;
     thresholdSchedule;
     batchByteCounts;
     batchByteSums;
@@ -974,7 +985,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         const wagoArmSpeed = speedBuild && target === "arm64" && engine === "wago";
         this.tuneReductionLoads = wagoArmSpeed;
-        this.exactMapInputs = speedBuild && process.env["AS_SIMD_MAP_EXACT_INPUTS"] === "1";
+        const exactMapInputs = process.env["AS_SIMD_MAP_EXACT_INPUTS"];
+        this.exactMapInputs = speedBuild && exactMapInputs === "1";
+        this.tuneExactMapInputs = speedBuild && exactMapInputs === undefined && target === "arm64" && knownEngine;
         this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (wagoArmSpeed ? "1" : "0")) === "1";
         const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
         this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
@@ -1882,7 +1895,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     fuse(stages, original, reductions) {
         const [first, ...later] = stages;
         const { dst } = first;
-        const auxiliary = this.exactMapInputs && !first.packedInput
+        const tuned = this.tuneExactMapInputs && later.length === 1 && !reductions.length && exactMaskedBlend(first, later[0]);
+        const auxiliary = (this.exactMapInputs || tuned) && !first.packedInput
             ? [...new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)))] : [];
         if (!auxiliary.length || auxiliary.length > 2)
             return this.fuseGuarded(stages, original, reductions);

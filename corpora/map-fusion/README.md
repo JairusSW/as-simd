@@ -97,16 +97,39 @@ at that size. The handwritten implementation uses one-vector iterations.
 
 ### Fusing exact in-place inputs
 
-`AS_SIMD_MAP_EXACT_INPUTS=1` adds fused paths for later inputs that
-equal the output pointer at runtime. The first pass still reads the
-original vector. A later pass reads the current intermediate from a
-vector local when its input pointer equals the output. The original
-passes handle shifted overlaps and spans that could trap.
+The ARM64 V8, JavaScriptCore, and Wago profiles fuse the masked luma
+and PCM maps when a later input equals the output pointer. The first
+pass still reads the original vector. A later pass reads the current
+intermediate from a vector local when its input pointer equals the
+output. The original passes handle shifted overlaps and spans that
+could trap. Set `AS_SIMD_MAP_EXACT_INPUTS=0` to restore the previous
+schedule, or `1` to try other eligible maps.
 
 The `masked-exact-inputs` suite tests both input positions and the
 case where all pointers are equal. Its handwritten reference
 implements exact aliasing of the first input. The benchmark checks
 and times the overwritten input buffer.
+
+These are M4 Max results at 1 MiB with the destination equal to the first
+input. The JavaScript MiB/s column comes from the direct plain-SIMD pair.
+
+| Runtime | Map | MiB/s | vs. previous transform | vs. plain SIMD | vs. handwritten in-place SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Luma | 39,981 | 2.05× | 2.04× | 0.99× |
+| V8 | PCM | 43,896 | 2.49× | 2.46× | 1.21× |
+| JavaScriptCore | Luma | 41,697 | 2.12× | 2.15× | 0.94× |
+| JavaScriptCore | PCM | 40,821 | 2.12× | 2.11× | 0.94× |
+| Wago | Luma | 20,810 | 1.62× | 1.69× | 1.07× |
+| Wago | PCM | 20,797 | 1.63× | 1.69× | 1.07× |
+
+The exact in-place paths gained 1.58–2.13× over the prior profile at
+64 KiB. All disjoint pairs at both sizes reached at least the control
+rate in this capture. The two-map Wasm modules grew by 1.1–1.2 KiB.
+All three shipped builds match the timed candidates byte for byte.
+[Wasm and raw timings](qualification-results/masked-exact-inputs-arm64/arm64.tar.gz),
+[hashes](qualification-results/masked-exact-inputs-arm64/sha256.txt),
+[in-place results](qualification-results/masked-exact-inputs-arm64/first-input.jsonl),
+[disjoint results](qualification-results/masked-exact-inputs-arm64/disjoint.jsonl).
 
 ```sh
 atock -t test -- sh -eu -c '
