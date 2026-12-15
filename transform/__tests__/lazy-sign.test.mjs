@@ -112,6 +112,19 @@ export function countRecords(a: usize, b: usize, blocks: u32): u64 {
   }
   return (u64(previous) << 32) | u64(count + blocks);
 }
+
+export function countCrossedRecords(a: usize, b: usize, blocks: u32): u32 {
+  let count: u32 = 0;
+  let previous: usize = 99;
+  while (blocks--) {
+    const lo = load<u64>(previous = b) ^ load<u64>(a);
+    const hi = load<u64>(previous, 8) ^ load<u64>(a, 8);
+    count += u32((lo | hi) == 0);
+    a = previous + 16;
+    b += 16;
+  }
+  return count;
+}
 `);
 
 async function build(profile, engine = "v8", simd = true) {
@@ -162,8 +175,9 @@ assert.match(body(defaultWago, "allEqual"), /i8x16\.bitmask/);
 assert.match(body(scalarFull, "allEqual"), /i64\.xor[\s\S]*i64\.xor[\s\S]*i64\.or[\s\S]*i64\.eqz/);
 assert.doesNotMatch(body(scalarFull, "allEqual"), /global\.set|i64\.mul/);
 assert.match(body(scalarFull, "anyDifferent"), /i64\.load offset=1[\s\S]*i64\.load offset=9/);
-assert.equal(body(scalarFull, "mixedWidths"), body(scalar, "mixedWidths"));
-assert.equal(body(scalarFull, "floatsEqual"), body(scalar, "floatsEqual"));
+assert.match(body(scalarFull, "mixedWidths"), /i64\.const 15\s+i64\.shr_u/);
+assert.doesNotMatch(body(scalarFull, "mixedWidths"), /i64\.eqz/);
+assert.match(body(scalarFull, "floatsEqual"), /f32\.eq/);
 assert.match(body(scalarHelpers, "boxed"), /i64\.xor[\s\S]*i64\.xor[\s\S]*i64\.or[\s\S]*i64\.eqz/);
 assert.doesNotMatch(body(scalarHelpers, "boxed"), /call.*__new/);
 assert.match(body(scalarHelpers, "boxedTags"), /i64\.and[\s\S]*i64\.xor[\s\S]*i64\.eqz/);
@@ -172,6 +186,8 @@ assert.match(body(scalarHelpers, "partial"), /call.*__new/);
 assert.equal(body(scalarDefault, "boxed"), body(scalarHelpers, "boxed"));
 assert.match(body(scalarBatch, "countRecords"), /as-simd-record-batch/);
 assert.match(body(scalarDefault, "countRecords"), /as-simd-record-batch/);
+assert.doesNotMatch(body(scalarBatch, "countCrossedRecords"), /as-simd-record-batch/);
+assert.doesNotMatch(body(scalarDefault, "countCrossedRecords"), /as-simd-record-batch/);
 
 for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull, scalarHelpers, scalarDefault]) {
   const bytes = new Uint8Array(api.memory.buffer);
@@ -239,6 +255,8 @@ for (const { api, base } of [control, scalar, scalarBatch, scalarDefault]) {
     const count = (Math.floor(blocks / 2) - 1) >>> 0;
     assert.equal(api.countRecords(a, b, blocks), (BigInt(last) << 32n) | BigInt(count));
     assert.equal(api.countRecords(a, a, blocks), (BigInt(last) << 32n) | BigInt((blocks - 1) >>> 0));
+    assert.equal(api.countCrossedRecords(a, b, blocks), Math.max(0, blocks - 1));
+    assert.equal(api.countCrossedRecords(a, a, blocks), blocks);
   }
   assert.doesNotThrow(() => api.countRecords(a, bytes.length - 64, 4));
   assert.throws(() => api.countRecords(a, bytes.length - 63, 4), WebAssembly.RuntimeError);

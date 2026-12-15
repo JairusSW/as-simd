@@ -389,12 +389,15 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
   const or = zero && node<b.BinaryInfo>(zero.value, b.BinaryId);
   if (zero?.op !== b.EqZInt64 || or?.op !== b.OrInt64) return 0;
   const cursors: number[] = [];
+  const advanceBases: number[] = [];
   for (const expr of body.slice(1)) {
     const advance = node<b.LocalSetInfo>(expr, b.LocalSetId);
     const add = advance && node<b.BinaryInfo>(advance.value, b.BinaryId);
-    if (!advance || advance.isTee || add?.op !== b.AddInt32 || index(add.left) !== advance.index ||
+    const base = add && index(add.left);
+    if (!advance || advance.isTee || add?.op !== b.AddInt32 || base === undefined ||
         node<b.ConstInfo>(add.right, b.ConstId)?.value !== 16) return 0;
     cursors.push(advance.index);
+    advanceBases.push(base);
   }
   if (new Set([...cursors, update.index, saved, counter]).size !== cursors.length + 3) return 0;
   const aliases = new Map<number, number>();
@@ -435,6 +438,9 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
         !cursors.includes(left) || !cursors.includes(right)) return 0;
     words.push({ a, b: bWord, left, right });
   }
+  // AssemblyScript can advance from the tee'd load address rather than
+  // the original cursor. The reads above prove what each tee contains.
+  if (advanceBases.some((base, i) => (aliases.get(base) ?? base) !== cursors[i])) return 0;
   const halfOffsets = literals.length ? literals.map(({ load }) => load.offset) : words.map(({ a }) => a.offset);
   if (halfOffsets[0] === halfOffsets[1] || !halfOffsets.every(offset => offset === 0 || offset === 8)) return 0;
 

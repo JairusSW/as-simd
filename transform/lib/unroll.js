@@ -322,13 +322,16 @@ function batchRecordEquality(m, loop, label, body, counter, saved, width, masked
     if (zero?.op !== b.EqZInt64 || or?.op !== b.OrInt64)
         return 0;
     const cursors = [];
+    const advanceBases = [];
     for (const expr of body.slice(1)) {
         const advance = node(expr, b.LocalSetId);
         const add = advance && node(advance.value, b.BinaryId);
-        if (!advance || advance.isTee || add?.op !== b.AddInt32 || index(add.left) !== advance.index ||
+        const base = add && index(add.left);
+        if (!advance || advance.isTee || add?.op !== b.AddInt32 || base === undefined ||
             node(add.right, b.ConstId)?.value !== 16)
             return 0;
         cursors.push(advance.index);
+        advanceBases.push(base);
     }
     if (new Set([...cursors, update.index, saved, counter]).size !== cursors.length + 3)
         return 0;
@@ -377,6 +380,8 @@ function batchRecordEquality(m, loop, label, body, counter, saved, width, masked
             return 0;
         words.push({ a, b: bWord, left, right });
     }
+    if (advanceBases.some((base, i) => (aliases.get(base) ?? base) !== cursors[i]))
+        return 0;
     const halfOffsets = literals.length ? literals.map(({ load }) => load.offset) : words.map(({ a }) => a.offset);
     if (halfOffsets[0] === halfOffsets[1] || !halfOffsets.every(offset => offset === 0 || offset === 8))
         return 0;
