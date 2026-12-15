@@ -775,11 +775,24 @@ export class VectorLoopUnroller {
             const paired = process.env["AS_SIMD_END_PAIRS"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-pairs", 4, "end-pairs", copyAt, "paired-binary", 16384, 4096) : 0;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-index", 4, "end-index", copyAt, undefined, undefined, 4096);
-            if (shifted.some(Boolean) || pipeline || tiled || folded || paired || fast)
-                return this.module.block(null, [
-                    ...[...shifted, pipeline, tiled, folded, paired, fast].filter(Boolean),
-                    this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
+            const schedules = [...shifted, pipeline, tiled, folded, paired, fast].filter(Boolean);
+            if (schedules.length) {
+                const fallback = () => this.module.block(null, [
+                    ...schedules, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
+                const peel = /^(pairs|pipe)(4|8)$/.exec(process.env["AS_SIMD_BINARY_PEEL"] ?? "");
+                if (this.speedBuild && align && peel) {
+                    const label = loop.name + "-as-simd-binary-peel";
+                    const width = Number(peel[2]);
+                    const aligned = alignLaneMap(this.module, func, body, counterIndex, savedIndex, label, {
+                        width, minBlocks: 4096, maxSources: 2, wideLanes: true, unaryOps: false,
+                        side: "shared", aliasMode: "disjoint",
+                    }, fallback, () => groupVectorStores(this.module, func, body, counterIndex, savedIndex, label + "-interior", width, peel[1] === "pairs" ? "end-pairs-desc" : "end-pipeline", copyAt, "paired-binary", undefined, width * 2));
+                    if (aligned)
+                        return aligned;
+                }
+                return fallback();
+            }
         }
         if (header && grouped && !tail && body.length && target === "x64" &&
             process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {

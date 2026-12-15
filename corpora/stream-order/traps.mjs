@@ -43,12 +43,12 @@ for (const name of Object.keys(variants[0]).filter(
 )) {
   const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
   if ((largeCursor || shiftedBinary) && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
-  const cases = shiftedBinary ? [1, 2].flatMap(phase => {
+  const cases = shiftedBinary ? [1, 2, 7, 8, 15].flatMap(phase => {
     const count = 4097;
     const src = 70016 + phase, other = 140032 + phase;
     const end = windowSize - 16 * count;
     return [
-      ...[4095, 4096, count, 4098, 4099, 4100].map(blocks => [[phase, src, other], blocks]),
+      ...[4095, 4096, count, 4098, 4099, 4100, 4104, 4105].map(blocks => [[phase, src, other], blocks]),
       ...[0, 15].map(dst => [[dst, src, other], count]),
       [[phase, src, other + 1], count],
       [[src, src, other], count],
