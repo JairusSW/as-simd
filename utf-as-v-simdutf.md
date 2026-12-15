@@ -267,6 +267,15 @@ Build the native addon with the command below before the capture.
 To replay the archive, extract it and point both report commands at
 the directory containing the JSONL samples.
 
+### Cold dispatch for dense three-byte text
+
+The ARM64 V8 and JavaScriptCore defaults also try dense three-byte
+prefixes before the public encoder's scalar fallback. On M4 Max,
+`UTF8.encodeUnsafe` reaches **10,467 and 16,600 MiB/s** on dense text,
+up **4.14× and 5.10×** from the previous as-simd builds. A short ASCII
+heading followed by dense text reaches **10,390 and 16,085 MiB/s**.
+[Store layouts, comparisons, and replay](corpora/utf-as/native-simdutf/bmp-stores.md).
+
 ### Combining SIMD bit-field extraction
 
 The UTF-16 encoder extracts the middle and lead bytes from the same
