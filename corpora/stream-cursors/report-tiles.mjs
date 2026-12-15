@@ -186,6 +186,8 @@ const preparedComparisons = new Map([
   ["inputs-gp-vs-all", ["all-gp", "inputs-gp-store"]],
 ]);
 let pairs = 0;
+const prefixWordPairs = new Map();
+const prefixKernels = ["pngGraySub", "pngRgbSub", "pngRgbaSub", "pcmStereoDelta", "xorDelta"];
 for (const file of readdirSync(receipts)) {
   const match = /^(x64|arm64)-(chacha-(?:rounds|interleave|widths|transpose)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline|-tile(?:-preset)?)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|generic-(?:unsigned|ordered|bitmasks)|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|word-wide|bulk-copy|indexed-copy|narrow-reductions)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|horizontal-extrema(?:-swar)?|wide-sign-counts|word-sign-loop|equal-input-maps|word-(?:scratch-cohort|unary-stream|indexed-stream)|word-midpoints|word-residuals|raster-(?:comparison|auto-(?:mixed|early|batch))|image-moments|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|map-forward-windows(?:-tuned)?|word-stride4-gather|channel-shuffle|lane-memory|lane-shuffle-share|prefix-carry(?:-mutable|-words)?|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc(?:-mixed|-copy(?:-schedule|-split|-entry)?)?)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|word-predicate-counters|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
@@ -282,6 +284,17 @@ for (const file of readdirSync(receipts)) {
   const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
+  if (suite === "prefix-carry-words") {
+    const pair = `${size}/${wago ? "wago" : `${js}/${profile}`}`;
+    if (!prefixWordPairs.has(arch)) prefixWordPairs.set(arch, new Set());
+    const captured = prefixWordPairs.get(arch);
+    assert.ok(!captured.has(pair), `duplicate prefix timing pair ${arch}/${pair}`);
+    captured.add(pair);
+    for (const rows of [forward, reverse]) {
+      const expected = wago ? prefixKernels.flatMap(kernel => profiles.map(p => `${kernel}/${p}`)) : prefixKernels;
+      assert.deepEqual(new Set(rows.map(row => wago ? `${row.kernel}/${row.name}` : row.name)), new Set(expected));
+    }
+  }
   if (indexedKernels) for (const rows of [forward, reverse])
     assert.deepEqual(new Set(rows.map(row => wago ? row.kernel : row.name)), new Set(indexedKernels));
   if (wago) {
@@ -414,4 +427,10 @@ for (const [key, found] of mixedPairs) {
   assert.deepEqual(found, expected, key + " paired capture");
 }
 for (const row of mixedRows) console.log(row);
+for (const [arch, captured] of prefixWordPairs) {
+  const comparisons = suiteProfiles["prefix-carry-words"].filter(profile => profile !== "auto");
+  const expected = [65536, 1048576].flatMap(size => [`${size}/wago`, ...["node", "bun"].flatMap(js =>
+    comparisons.map(profile => `${size}/${js}/${profile}`))]);
+  assert.deepEqual(captured, new Set(expected), `incomplete prefix timing capture for ${arch}`);
+}
 assert.ok(pairs, "No tiled stream timing pairs found");
