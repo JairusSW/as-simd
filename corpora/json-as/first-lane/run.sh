@@ -5,7 +5,6 @@ upstream="$root/upstream"
 models="$root/models"
 inputs="$upstream/assembly/__benches__/payloads"
 out="$root/first-lane"
-mkdir -p "$out"
 workloads="citm_catalog github_events poet twitter"
 layouts="citm_catalog.min github_events.min poet.min twitter.min twitter.pretty"
 setting=AS_SIMD_FIRST_LANE_WORDS
@@ -15,7 +14,6 @@ rebuild_native=0
 events=${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}
 if [ "$events" = 1 ] || [ "$events" = long ]; then
   out="$root/string-events"
-  mkdir -p "$out"
   setting=AS_SIMD_JSON_STRING_EVENTS
   profiles="pair tail both"
   workloads="github_events poet twitter"
@@ -24,7 +22,6 @@ if [ "$events" = 1 ] || [ "$events" = long ]; then
 fi
 if [ "$events" = escape ] || [ "$events" = escape-owned ]; then
   out="$root/string-escapes"
-  mkdir -p "$out"
   setting=AS_SIMD_JSON_ESCAPES
   profiles="1"
   rebuild_native=1
@@ -50,7 +47,6 @@ if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
     setting=AS_SIMD_JSON_STRING_EVENTS
     rebuild_native=1
   fi
-  mkdir -p "$out"
   workloads=$(node -e 'for (const {name} of require(process.argv[1]).corpora) console.log(name)' \
     "$upstream/bench/simdjson/workloads.json")
   layouts=$(node -e 'for (const {name, layouts} of require(process.argv[1]).corpora)
@@ -58,7 +54,6 @@ if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
 fi
 if [ "$events" = resume ]; then
   out="$root/string-events-resume"
-  mkdir -p "$out"
   setting=AS_SIMD_JSON_STRING_EVENTS
   profiles=resume
   workloads="github_events gsoc-2018 poet twitter"

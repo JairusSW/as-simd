@@ -111,6 +111,48 @@ For archive replay, add `--matched-only` to the report command. The
 archive preserves a truncated V8 plain-versus-control OTFCC receipt.
 Every exact-versus-control pair contains all three phases.
 
+### Resuming after an event-free tail block
+
+The `resume` experiment keeps the upstream entry and long loops.
+After the ordered 16-byte tail advances past a block without a string
+event, it can resume 32-byte exact classification when at least 64
+bytes of the supplied span remain and the end fits in linear memory.
+An event in the first tail block returns before the resume check.
+The owned-string path keeps its original schedule.
+
+Four minified Classic layouts were selected for this comparison.
+Validation throughput below is in MiB/s, with ratios over the matched
+as-simd control. Both JavaScript timing orders agreed on the direction
+of the Poet and Twitter changes.
+
+| Layout | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Poet | 8,047 (1.231×) | 8,667 (1.078×) | 7,117 (1.088×) |
+| GSOC 2018 | 6,432 (0.982×) | 6,273 (0.961×) | 5,350 (0.993×) |
+| GitHub Events | 4,051 (0.958×) | 4,351 (0.942×) | 3,191 (0.994×) |
+| Twitter | 3,441 (0.944×) | 3,657 (0.956×) | 2,849 (0.985×) |
+
+The resume schedule remains opt-in. The archive includes both orders,
+host snapshots, and a separate replacement for the incomplete OTFCC
+receipt above. To replay the full `exact` report, extract that archive
+and replace its `otfcc.min-v8-native-control-forward.jsonl` with the
+supplemental receipt from this one.
+[Resume samples and supplemental OTFCC receipt](results/resume-arm64.tar.gz).
+
+```sh
+npm run build:transform
+node corpora/json-as/string-events/check.mjs
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=resume
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+wago=build/json-string-events/exact-wago
+out=build/json-classic/string-events-resume/results
+AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: gated Classic string resume' -- \
+  sh corpora/json-as/first-lane/run.sh measure "$out" "$wago/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```
+
 ## Exact events in the long discard scan
 
 The stock discard scanner leaves its 32-byte SIMD loop on either an
