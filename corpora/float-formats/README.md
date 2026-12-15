@@ -1747,6 +1747,14 @@ overlapping buffers, tail lengths, and writes before memory-boundary traps.
 The timing fixture samples all packed byte values with a deterministic
 pseudorandom stream.
 
+The all-width experiment on M4 Max improved FP4 by 4.03–4.08× on V8,
+3.21–3.22× on JavaScriptCore, and 2.95× on Wago over the previous
+SIMD-free decoder. At the larger call size, all four FP6 and FP8 kernels
+were slower across the three engines. The host ran on AC with a background
+VM, indexing, and compilation activity.
+[Per-kernel rates](results/arm64-pair-lookup.jsonl) and
+[raw receipts and host snapshot](results/arm64-pair-lookup.tar.gz).
+
 ```sh
 npm run build:transform
 sh corpora/float-formats/build-pair-lookup.sh arm64
