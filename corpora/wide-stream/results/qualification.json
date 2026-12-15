@@ -1,0 +1,31 @@
+{
+  "revision": "d5e86990771c8991bfe18bcd6917dc08ede7a569",
+  "amd64GuestProfiles": {
+    "plain": "9bd4d97249257ccd93586eb0de1dc30a7ec60f5127561b9440b2b3d9a6bced9f",
+    "hand": "2d617d6b3e420815402d993405f07f1f6d7fa50f39466fdfed441b2a4c881e9d",
+    "control": "9140ab0004bd87c6b243f293a544d1df7cce9574ab66165eda22fc337f0f9edb",
+    "width32": "f6d71973f18cef80c67d6b7292d9ff48138c1a7b5a877e85f6fa191566740581",
+    "width64": "3f9f719980d1d3278a022a97949cdcb0e69f4b53490c8a73009ee5c89aae4e93"
+  },
+  "inputSha256": "1be6c71737908738d6af61b355f84214506c0af6a250bdbb0577cd4d7605b99e",
+  "amd64RunnerSha256": "a3ec4cef3e5a16e1d1023230005f66df5bee4d1beb3550e9c99c2bf4fd6d01a7",
+  "wide": "67b9950ad53f7e99fb807e5a64f485171ca73ece",
+  "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "verified": [
+    "All seven modules' eligible exports contain a native-wide path and an ordinary SIMD fallback.",
+    "Wago on Apple ARM64 matched stock output for all seven kernels in 17 memory cases per kernel, including aliases and trapping prefixes.",
+    "Wago Wide externref and mixed-lane optimizer regression tests passed.",
+    "All nine plugin-free AMD64 profiles compiled byte-identically for the 24-application cohort."
+  ],
+  "unchangedProfiles": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "v8": "23fa3f4dfe1793d451015faa6552da19e9fbee80be9ecd0cdd32a44dcf971891",
+    "jsc": "881174c50d4d4bd4c62954e5ac0530d14aaeec5e97c8fe60f63687edf4dd73c3",
+    "wago": "8c6411c0e3abc8cb236f7cc25cce238063ae3076f124470f53dee874f6071369",
+    "polyfill": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+    "swar-v8": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+    "swar-jsc": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+    "swar-wago": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1"
+  }
+}
