@@ -27,7 +27,8 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
         AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
         AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
         AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0",
-        AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0", AS_SIMD_BULK_EQUAL_INPUTS: equalInputs ? "1" : "0" },
+        AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0", AS_SIMD_BULK_EQUAL_INPUTS: equalInputs ? "1" : "0",
+        AS_SIMD_BULK_EQUAL_BITWISE: equalInputs ? "1" : "0" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -216,9 +217,9 @@ execFileSync(
 
 const offsetFixture = "transform/__tests__/bulk-index-fixture.ts";
 compile("offset-plain", [], offsetFixture);
-const offsetWat = compile("offset-auto", flags, offsetFixture);
-assert.equal(offsetWat.match(/memory\.copy/g)?.length, 2);
-assert.doesNotMatch(offsetWat, /memory\.fill/);
+const offsetWat = compile("offset-auto", flags, offsetFixture, true, true, false, true);
+assert.equal(offsetWat.match(/memory\.copy/g)?.length, 3);
+assert.equal(offsetWat.match(/memory\.fill/g)?.length, 1);
 const offsetApis = await Promise.all(
   ["offset-plain", "offset-auto"].map(async (name) => {
     const {
@@ -244,13 +245,21 @@ for (const [first, end] of [
     [4000, 4096],
     [65000, 1024],
   ]) {
-    for (const name of ["copyRange", "copyRemaining"]) {
+    const calls = [
+      ["copyRange", [dst, src, first, end]],
+      ["copyRemaining", [dst, src, first, end]],
+      ["blendRange", [dst, src, src, first, end]],
+      ["blendRange", [dst, src, 2048, first, end]],
+      ["maskedRange", [dst, src, src, 2048, first, end]],
+      ["maskedRange", [dst, src, src, 65500, first, end]],
+    ];
+    for (const [name, args] of calls) {
       const observations = offsetApis.map((api) => {
         const bytes = new Uint8Array(api.memory.buffer);
         bytes.set(inputs);
         let result;
         try {
-          result = api[name](dst, src, first, end);
+          result = api[name](...args);
         } catch (error) {
           if (!(error instanceof WebAssembly.RuntimeError)) throw error;
           result = "trap";

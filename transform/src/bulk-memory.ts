@@ -79,15 +79,8 @@ export function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolea
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
       m.getMemoryInfo().shared) return;
   const header = node<b.BlockInfo>(loop.body, b.BlockId);
-  if (header?.children.length !== 2) return;
-  const [update, branch] = header.children;
-  const counter = node<b.LocalSetInfo>(update, b.LocalSetId);
-  const guard = node<b.IfInfo>(branch, b.IfId);
-  const dec = counter && binary(counter.value, b.SubInt32);
-  const saved = dec && node<b.LocalSetInfo>(dec.left, b.LocalSetId);
-  if (!counter || counter.isTee || !dec || !constant(dec.right, 1) || !saved?.isTee ||
-      saved.index === counter.index || local(saved.value) !== counter.index ||
-      !guard || guard.ifFalse || local(guard.condition) !== saved.index) return;
+  const guard = node<b.IfInfo>(header ? header.children[1] : loop.body, b.IfId);
+  if (!guard || guard.ifFalse) return;
   const block = node<b.BlockInfo>(guard.ifTrue, b.BlockId);
   if (!block || block.children.length < 3 || block.children.length > 6) return;
   const store = node<b.StoreInfo>(block.children[0], b.StoreId);
@@ -96,42 +89,106 @@ export function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolea
       !jump || jump.name !== loop.name || jump.condition || jump.value) return;
   const pair = node<b.BinaryInfo>(store.value, b.BinaryId);
   if (!pair) return;
-  const operation = binaryMaps ? equalInputOperations.get(pair.op) : undefined;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const int = (value: number) => m.i32.const(value);
+  const copyExpr = (expr: number) => m.copyExpression(expr);
+  const range = !header && node<b.BinaryInfo>(guard.condition, b.BinaryId);
+  const index = range ? local(range.left) : undefined;
+  let pointer: (expr: number) => number | undefined;
+  let getPointer: (expr: number) => number;
+  let remaining: () => number;
+  let update: (pointers: Set<number>) => number[] | undefined;
+  if (header) {
+    if (header.children.length !== 2) return;
+    const counter = node<b.LocalSetInfo>(header.children[0], b.LocalSetId);
+    const dec = counter && binary(counter.value, b.SubInt32);
+    const saved = dec && node<b.LocalSetInfo>(dec.left, b.LocalSetId);
+    if (!counter || counter.isTee || !dec || !constant(dec.right, 1) || !saved?.isTee ||
+        saved.index === counter.index || local(saved.value) !== counter.index ||
+        local(guard.condition) !== saved.index) return;
+    pointer = local;
+    getPointer = get;
+    remaining = () => get(counter.index);
+    update = pointers => {
+      const pending = new Set(pointers);
+      if (pending.has(counter.index) || pending.has(saved.index)) return;
+      for (const expr of block.children.slice(1, -1)) {
+        const set = node<b.LocalSetInfo>(expr, b.LocalSetId);
+        const add = set && binary(set.value, b.AddInt32);
+        if (!set || set.isTee || !add || !pending.delete(set.index) ||
+            local(add.left) !== set.index || !constant(add.right, 16)) return;
+      }
+      if (pending.size) return;
+      return [
+        ...[...pointers].map(i => m.local.set(i, m.i32.add(get(i), bytes()))),
+        m.local.set(saved.index, int(0)),
+        m.local.set(counter.index, int(-1)),
+      ];
+    };
+  } else {
+    if (!range || index === undefined || (range.op !== b.LtUInt32 && range.op !== b.LtSInt32)) return;
+    const bound = local(range.right);
+    if (bound === index || (bound === undefined && b.getExpressionId(range.right) !== b.ConstId)) return;
+    const advance = node<b.LocalSetInfo>(block.children[1], b.LocalSetId);
+    const add = advance && binary(advance.value, b.AddInt32);
+    if (block.children.length !== 3 || !advance || advance.isTee || advance.index !== index ||
+        !add || local(add.left) !== index || !constant(add.right, 1)) return;
+    const address = binary(store.ptr, b.AddInt32);
+    const offset = address && (node<b.LocalSetInfo>(address.left, b.LocalSetId) ??
+      node<b.LocalSetInfo>(address.right, b.LocalSetId));
+    if (offset && (!offset.isTee || offset.index === index || offset.index === bound ||
+        !recordScale(offset.value, index))) return;
+    pointer = expr => {
+      if (recordScale(expr, index)) return -1;
+      const address = binary(expr, b.AddInt32);
+      if (!address) return;
+      for (const [base, step] of [[address.left, address.right], [address.right, address.left]]) {
+        const source = local(base);
+        if (source === undefined || source === index || source === offset?.index) continue;
+        if (recordScale(step, index) || offset && (expr === store.ptr
+          ? node<b.LocalSetInfo>(step, b.LocalSetId)?.index === offset.index
+          : local(step) === offset.index)) return source;
+      }
+      return undefined;
+    };
+    const displacement = () => m.i32.shl(get(index), int(4));
+    getPointer = base => base === -1 ? displacement() : m.i32.add(get(base), displacement());
+    remaining = () => m.i32.sub(copyExpr(range.right), get(index));
+    update = () => [
+      ...(offset ? [m.local.set(offset.index, m.i32.shl(m.i32.sub(copyExpr(range.right), int(1)), int(4)))] : []),
+      m.local.set(index, copyExpr(range.right)),
+    ];
+  }
   const loadPointer = (expr: number) => {
     const load = node<b.LoadInfo>(expr, b.LoadId);
     return load?.type === b.v128 && load.bytes === 16 && !load.isAtomic && !load.offset
-      ? local(load.ptr) : undefined;
+      ? pointer(load.ptr) : undefined;
   };
-  const dst = local(store.ptr), left = loadPointer(pair.left), right = loadPointer(pair.right);
+  const operation = binaryMaps ? equalInputOperations.get(pair.op) : undefined;
+  const dst = pointer(store.ptr), left = loadPointer(pair.left), right = loadPointer(pair.right);
   const ternary = bitwiseMaps && equalBitwiseInputs(pair, loadPointer);
   const binaryCase = operation !== undefined && left !== undefined && right !== undefined;
   if (dst === undefined || !binaryCase && !ternary) return;
   const cursors = new Set(ternary ? [dst, ...ternary.inputs] : [dst, left!, right!]);
-  const pending = new Set(cursors);
-  if (pending.has(counter.index) || pending.has(saved.index)) return;
-  for (const expr of block.children.slice(1, -1)) {
-    const set = node<b.LocalSetInfo>(expr, b.LocalSetId);
-    const add = set && binary(set.value, b.AddInt32);
-    if (!set || set.isTee || !add || !pending.delete(set.index) ||
-        local(add.left) !== set.index || !constant(add.right, 16)) return;
-  }
-  if (pending.size) return;
-  const get = (index: number) => m.local.get(index, b.i32);
-  const int = (value: number) => m.i32.const(value);
-  const count = () => get(counter.index);
-  const bytes = () => m.i32.shl(count(), int(4));
+  const bytes = () => m.i32.shl(remaining(), int(4));
+  const updates = update(cursors);
+  if (!updates) return;
   const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
-  const inside = (index: number) => m.i64.le_u(
-    m.i64.add(m.i64.extend_u(get(index)), m.i64.extend_u(bytes())), limit(),
+  const inside = (address: number) => m.i64.le_u(
+    m.i64.add(m.i64.extend_u(getPointer(address)), m.i64.extend_u(bytes())), limit(),
   );
-  const size = m.i32.and(m.i32.ge_u(count(), int(64)), m.i32.lt_u(count(), int(0x10000000)));
+  const spanSize = m.i32.and(m.i32.ge_u(remaining(), int(64)), m.i32.lt_u(remaining(), int(0x10000000)));
+  const size = header ? spanSize : m.i32.and(copyExpr(guard.condition), spanSize);
   // A forward copy with destination inside a later part of the input
   // observes its own earlier writes. A uniform fill has no dependency.
-  const forward = (source: number) =>
-    m.i32.or(m.i32.le_u(get(dst), get(source)), m.i32.ge_u(m.i32.sub(get(dst), get(source)), bytes()));
-  const copy = (source: number) =>
-    m.if(m.i32.ne(get(dst), get(source)), m.memory.copy(get(dst), get(source), bytes()));
-  const equal = (left: number, right: number) => m.i32.eq(get(left), get(right));
+  const forward = (source: number) => m.i32.or(
+    m.i32.le_u(getPointer(dst), getPointer(source)),
+    m.i32.ge_u(m.i32.sub(getPointer(dst), getPointer(source)), bytes()),
+  );
+  const copy = (source: number) => m.if(
+    m.i32.ne(getPointer(dst), getPointer(source)), m.memory.copy(getPointer(dst), getPointer(source), bytes()),
+  );
+  const equal = (left: number, right: number) => m.i32.eq(getPointer(left), getPointer(right));
   let condition: number, write: number;
   if (ternary) {
     const matches = ({ left, right }: EqualInputs) => equal(left, right);
@@ -142,50 +199,36 @@ export function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolea
         otherwise), int(0));
     condition = m.if(matched, m.if(size, m.i32.and(safe, forwardOrder), int(0)), int(0));
     write = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative),
-      typeof alternative.result === "number" ? m.memory.fill(get(dst), int(alternative.result), bytes()) :
+      typeof alternative.result === "number" ? m.memory.fill(getPointer(dst), int(alternative.result), bytes()) :
         copy(alternative.result.source), otherwise), m.nop());
   } else {
     const safe = m.i32.and(inside(dst), inside(left!));
     const valid = operation === "copy" ? m.i32.and(safe, forward(left!)) : safe;
     condition = m.if(equal(left!, right!), m.if(size, valid, int(0)), int(0));
-    write = operation === "copy" ? copy(left!) : m.memory.fill(get(dst), int(operation!), bytes());
+    write = operation === "copy" ? copy(left!) : m.memory.fill(getPointer(dst), int(operation!), bytes());
   }
-  const fast = m.block(null, [
-    write,
-    ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), bytes()))),
-    m.local.set(saved.index, int(0)),
-    m.local.set(counter.index, int(-1)),
-  ]);
+  const fast = m.block(null, [write, ...updates]);
   return { condition, fast };
+}
+
+function recordScale(expr: number, index: number): boolean {
+  const op = node<b.BinaryInfo>(expr, b.BinaryId);
+  if (!op) return false;
+  if (op.op === b.ShlInt32)
+    return localIndex(op.left) === index && constant(op.right, 4);
+  return op.op === b.MulInt32 &&
+    ((localIndex(op.left) === index && constant(op.right, 16)) ||
+      (constant(op.left, 16) && localIndex(op.right) === index));
 }
 
 // An invariant base plus the induction scaled to the 16-byte record size.
 function recordAddress(ptr: number, index: number): boolean {
-  const n = b.getExpressionInfo(ptr) as b.BinaryInfo;
-  if (n.id !== b.BinaryId) return false;
-  const constant = (expr: number, value: number) => {
-    const c = b.getExpressionInfo(expr) as b.ConstInfo;
-    return c.id === b.ConstId && c.value === value;
-  };
-  if (n.op === b.AddInt32) {
-    const base = localIndex(n.left);
-    if (base !== undefined && base !== index) return scaled(n.right);
-    const other = localIndex(n.right);
-    return other !== undefined && other !== index && scaled(n.left);
-  }
-  return scaled(ptr);
-
-  function scaled(expr: number): boolean {
-    const op = b.getExpressionInfo(expr) as b.BinaryInfo;
-    if (op.id !== b.BinaryId) return false;
-    if (op.op === b.ShlInt32)
-      return localIndex(op.left) === index && constant(op.right, 4);
-    return (
-      op.op === b.MulInt32 &&
-      ((localIndex(op.left) === index && constant(op.right, 16)) ||
-        (constant(op.left, 16) && localIndex(op.right) === index))
-    );
-  }
+  const address = binary(ptr, b.AddInt32);
+  if (!address) return recordScale(ptr, index);
+  const base = localIndex(address.left);
+  if (base !== undefined && base !== index) return recordScale(address.right, index);
+  const other = localIndex(address.right);
+  return other !== undefined && other !== index && recordScale(address.left, index);
 }
 
 /** Replace complete, in-bounds private-memory spans. The original iteration

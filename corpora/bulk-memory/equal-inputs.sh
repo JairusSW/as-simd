@@ -5,7 +5,11 @@ arch=$1
 action=$2
 suite=${AS_SIMD_EQUAL_INPUT_SUITE:-equal-input-maps}
 case "$suite" in
-  equal-input-maps) source=corpora/bulk-memory/equal-inputs.ts; hand=corpora/bulk-memory/equal-inputs-hand.ts; flag=AS_SIMD_BULK_EQUAL_INPUTS ;;
+  equal-input-maps|equal-indexed-maps)
+    source=corpora/bulk-memory/equal-inputs.ts
+    if [ "$suite" = equal-indexed-maps ]; then source=corpora/bulk-memory/equal-indexed.ts; fi
+    hand=corpora/bulk-memory/equal-inputs-hand.ts
+    flag=AS_SIMD_BULK_EQUAL_INPUTS ;;
   equal-bitwise-maps) source=corpora/stream-cursors/ternary.ts; hand=corpora/stream-cursors/ternary-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
   *) exit 2 ;;
 esac
@@ -49,7 +53,7 @@ case "$action" in
       env -u "$flag" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory \
         --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
-      case "$suite/$engine" in equal-input-maps/wago) profile=control ;; *) profile=auto ;; esac
+      case "$suite/$engine" in equal-input-maps/wago|equal-indexed-maps/wago) profile=control ;; *) profile=auto ;; esac
       cmp "$dir/default.wasm" "$dir/$profile.wasm"
     done
     ;;
@@ -59,6 +63,8 @@ case "$action" in
     export AS_SIMD_BUFFER_PHASE=0
     if [ "$suite" = equal-bitwise-maps ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
+    elif [ "$suite" = equal-indexed-maps ]; then
+      sizes="65536 1048576"; round=33554432; pairs="auto auto-plain auto-hand"
     else
       sizes="1024 65536 1048576"; round=33554432; pairs="plain hand auto auto-hand"
     fi
@@ -84,8 +90,10 @@ case "$action" in
                 > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
             done
           done
+          wagoSuite=$suite
+          if [ "$suite" = equal-indexed-maps ]; then wagoSuite=equal-input-maps; fi
           AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
-            227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
+            227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$wagoSuite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
         done
       done
     done
