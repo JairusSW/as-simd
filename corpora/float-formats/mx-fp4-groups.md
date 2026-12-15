@@ -87,17 +87,32 @@ its scale bytes.
 | Wago | 7,629 MiB/s (1.002×) | 4,121 MiB/s (0.531×) | 2,518 MiB/s (1.017×) |
 
 The paired scaling schedule on V8 also gained 5.0% at 64 KiB, with
-gains in both process orders at both sizes. JavaScriptCore's
+gains in both process orders at both sizes. ARM64 V8 now selects it
+for speed builds using standard SIMD. The default build matches the
+measured Wasm byte for byte. Set `AS_SIMD_MX_FP4_PIPELINE=0` to
+compare the previous grouped code. JavaScriptCore's
 SIMD-free packed exponent schedule improved both sizes against its
 four-block control. That control is already an opt-in grouping on
-JavaScriptCore, so the comparison does not establish a gain against
-the default. The host ran on AC with VM activity.
+JavaScriptCore. A direct comparison with its ungrouped default would
+measure the combined effect. The host ran on AC with VM activity.
 [Raw samples and replayed summaries](results/arm64-mx-fp4-pipeline.tar.gz).
 
 Wago replayed 13,052 oracle cases for each native and SIMD-free
 variant at group widths two and four. The checker places all 509
 finite combined scale exponents in each packed position and checks
 ordered cancellation, NaN scales, and traps at memory boundaries.
+
+Mode `3` uses an equivalent reduction with canonical ZIP shuffles
+and a contiguous cross-vector shift. It passed the same oracle
+on Wago at both group widths. At 1 MiB on M4 Max it reached
+7,624 MiB/s on V8 (1.037× the four-block control), 12,569 MiB/s
+on JavaScriptCore (0.990×), and 5,000 MiB/s on Wago (0.629×).
+The V8 candidate needs a direct pair against the selected mode `2`
+to establish an improvement. The ZIP schedule remains opt-in.
+[Raw ZIP samples and replayed summaries](results/arm64-mx-fp4-pipeline-zip.tar.gz).
+Build it with
+`build-mx-fp4-groups.sh pipeline-zip` and measure
+`fp4-pairs-mx-scale-pipeline-simd-3`.
 
 ```sh
 atock -t test -- sh -eu -c '

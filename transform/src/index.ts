@@ -471,9 +471,12 @@ export default class AsSimdTransform extends Transform {
         !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Source(parser)) {
       (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_SCALE", mxFP4Scale);
     }
-    const mxFP4Pipeline = process.env["AS_SIMD_MX_FP4_PIPELINE"];
-    const packedMXFP4 = mxFP4Pipeline === "1" || mxFP4Pipeline === "2";
-    const mxFP4Group = process.env["AS_SIMD_MX_FP4_GROUP"] ??
+    const mxFP4GroupSetting = process.env["AS_SIMD_MX_FP4_GROUP"];
+    const mxFP4Pipeline = process.env["AS_SIMD_MX_FP4_PIPELINE"] ??
+      (speedProfile && arm64 && engine === "v8" && canSpecialize && mxFP4GroupSetting === undefined &&
+        !options.hasFeature(Feature.RelaxedSimd) ? "2" : undefined);
+    const packedMXFP4 = mxFP4Pipeline === "1" || mxFP4Pipeline === "2" || mxFP4Pipeline === "3";
+    const mxFP4Group = mxFP4GroupSetting ??
       (packedMXFP4 || (speedProfile && arm64 && (engine === "v8" || (armWago && canSpecialize))) ? "4" : undefined);
     if (privateMemory && (mxFP4Group === "2" || mxFP4Group === "4") &&
         !options.globalAliases?.has("AS_SIMD_MX_FP4_GROUP") && fp4Source(parser)) {

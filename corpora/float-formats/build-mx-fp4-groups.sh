@@ -9,8 +9,13 @@ build() {
     "$asc" "corpora/float-formats/$4.ts" --config none "$3" simd \
     --transform ./transform --exportRuntime -O3 -o "$5"
 }
-if [ "${1:-}" = pipeline ]; then
-  for variant in simd-1 simd-2 swar-1; do
+pipelines=
+case "${1:-}" in
+  pipeline) pipelines="simd-1 simd-2 swar-1" ;;
+  pipeline-zip) pipelines=simd-3 ;;
+esac
+if [ -n "$pipelines" ]; then
+  for variant in $pipelines; do
     feature=--enable
     validation=all,-relaxed-simd
     if [ "$variant" = swar-1 ]; then
@@ -39,6 +44,27 @@ if [ "${1:-}" = pipeline ]; then
   done
   exit
 fi
+if [ "${1:-}" = verify-pipeline-default ]; then
+  for variant in simd-2 swar-1; do
+    feature=--enable
+    if [ "$variant" = swar-1 ]; then feature=--disable; fi
+    for engine in v8 jsc wago; do
+      dir="$out/fp4-pairs-mx-scale-pipeline-$variant/$engine"
+      env -u AS_SIMD_MX_FP4_GROUP -u AS_SIMD_MX_FP4_PIPELINE AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
+        --transform ./transform --exportRuntime -O3 -o "$dir/default.wasm"
+      if [ "$variant/$engine" = simd-2/v8 ] && [ "$arch" = arm64 ]; then
+        cmp "$dir/default.wasm" "$dir/packed.wasm"
+      else
+        env -u AS_SIMD_MX_FP4_GROUP AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MX_FP4_PIPELINE=0 \
+          "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
+          --transform ./transform --exportRuntime -O3 -o "$dir/default-control.wasm"
+        cmp "$dir/default.wasm" "$dir/default-control.wasm"
+      fi
+    done
+  done
+  exit
+fi
 for backend in simd swar; do
   feature=--enable
   validation=all,-relaxed-simd
@@ -53,7 +79,7 @@ for backend in simd swar; do
       if [ "$engine" = v8 ] || { [ "$engine" = wago ] && [ "$backend" = simd ]; }; then
         expected="$root-4/$engine/packed.wasm"
       fi
-      env -u AS_SIMD_MX_FP4_GROUP AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      env -u AS_SIMD_MX_FP4_GROUP AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MX_FP4_PIPELINE=0 \
         "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
         --transform ./transform --exportRuntime -O3 -o "$root-4/$engine/default.wasm"
       cmp "$expected" "$root-4/$engine/default.wasm"

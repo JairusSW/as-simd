@@ -82,9 +82,18 @@ import {
 }
 
 /** Return the exact sums of two adjacent blocks in the low two lanes. */
-@inline export function dotFP4BlockPairQuarterUnits(a: usize, b: usize): v128 {
+@inline export function dotFP4BlockPairQuarterUnits(a: usize, b: usize, zip: bool): v128 {
   const left = accumulateFP4(a, b, i32x4.splat(0));
   const right = accumulateFP4(a + 16, b + 16, i32x4.splat(0));
+  if (zip) {
+    // ZIP1 and ZIP2 interleave each pair of blocks. A contiguous shift
+    // moves lanes 2 and 3 down so the low two lanes can finish the sums.
+    const pairs = i32x4.add(
+      i32x4.shuffle(left, right, 0, 4, 1, 5),
+      i32x4.shuffle(left, right, 2, 6, 3, 7),
+    );
+    return i32x4.add(pairs, i32x4.shuffle(pairs, i32x4.splat(0), 2, 3, 4, 5));
+  }
   const pairs = i32x4.add(
     i32x4.shuffle(left, right, 0, 4, 2, 6),
     i32x4.shuffle(left, right, 1, 5, 3, 7),

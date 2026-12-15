@@ -286,8 +286,8 @@ export function decodeMX(
 }
 
 @inline function fp4BiasedScalePair(total: f64, a: usize, b: usize, first: u32, second: u32): f64 {
-  if (ASC_FEATURE_SIMD && AS_SIMD_MX_FP4_PIPELINE == 2) {
-    const sums = f64x2.convert_low_i32x4_s(dotFP4BlockPairQuarterUnits(a, b));
+  if (ASC_FEATURE_SIMD && AS_SIMD_MX_FP4_PIPELINE >= 2) {
+    const sums = f64x2.convert_low_i32x4_s(dotFP4BlockPairQuarterUnits(a, b, AS_SIMD_MX_FP4_PIPELINE == 3));
     const scales = i64x2.replace_lane(i64x2.splat(i64(first) << 52), 1, i64(second) << 52);
     const scaled = f64x2.mul(sums, scales);
     // Preserve the scalar accumulation order across the two blocks.
