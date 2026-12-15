@@ -6,8 +6,9 @@ import { resolve } from "node:path";
 
 const [arch, modeFlag] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
-assert.ok(modeFlag === undefined || modeFlag === "--quoted" || modeFlag === "--source-ranges");
+assert.ok(modeFlag === undefined || modeFlag === "--quoted" || modeFlag === "--source-ranges" || modeFlag === "--escape-resume");
 const quoted = modeFlag === "--quoted";
+const escapeResume = modeFlag === "--escape-resume";
 const sourceRanges = modeFlag === "--source-ranges";
 const objectForwarding = process.env.JSON_PACKED_OBJECT === "1";
 const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
@@ -15,7 +16,9 @@ assert.ok(!sourceRanges || modelOnly);
 assert.ok(!objectForwarding || sourceRanges);
 const classic = process.env.JSON_PACKED_CLASSIC === "1";
 const sibling = resolve(process.env.JSON_AS_DIR ?? "../json-as");
-const out = resolve(process.env.JSON_PACKED_ROOT ?? (quoted ? "build/json-packed-quotes" : "build/json-packed-strings"));
+const defaultRoot = quoted ? "build/json-packed-quotes" :
+  escapeResume ? "build/json-escape-resume" : "build/json-packed-strings";
+const out = resolve(process.env.JSON_PACKED_ROOT ?? defaultRoot);
 const upstream = out + "/upstream";
 const models = out + "/models";
 const revision = process.env.JSON_PACKED_REVISION ?? "05a114f0f7223ee59513ea6c56a856933496fa58";
@@ -90,11 +93,12 @@ function compile(args, env) {
 }
 const engines = ["v8", "jsc", "wago"];
 for (const engine of engines) mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
-const modes = sourceRanges ? [...(objectForwarding ? ["plain", "control"] : []), "scan", "fast", "signed"] :
+const modes = escapeResume ? ["plain", "control", "low", "both"] :
+  sourceRanges ? [...(objectForwarding ? ["plain", "control"] : []), "scan", "fast", "signed"] :
   quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "control", "gp", "simd", "both"];
 for (const mode of modes) {
-  const handMode = quoted ? undefined : { gp: 1, simd: 2, both: 3 }[mode];
-  for (const name of modelOnly ? modelsToBuild : ["raw", ...modelsToBuild]) {
+  const handMode = quoted || escapeResume ? undefined : { gp: 1, simd: 2, both: 3 }[mode];
+  for (const name of modelOnly && !escapeResume ? modelsToBuild : ["raw", ...modelsToBuild]) {
     const output = engine => out + "/" + arch + "/" + engine + "/" + name + "-" + mode + ".wasm";
     await Promise.all((mode === "plain" ? ["v8"] : engines).map(async engine => {
       const args = [models + "/" + name + ".ts", "--config", "none", "--enable", "simd", "-O3",
@@ -107,6 +111,7 @@ for (const mode of modes) {
         "-o", output(engine)];
       await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
         ...(quoted && { AS_SIMD_PACKED_JSON_STRINGS: mode }),
+        ...(escapeResume && { AS_SIMD_JSON_ESCAPE_RESUME: mode }),
         ...(sourceRanges && { AS_SIMD_JSON_RAW_RANGES: mode === "scan" ? "1" : mode }) });
       if (classic) {
         const optimized = `${output(engine)}.optimized`;
@@ -119,6 +124,12 @@ for (const mode of modes) {
     if (mode === "plain")
       for (const engine of ["jsc", "wago"]) copyFileSync(output("v8"), output(engine));
   }
+}
+if (escapeResume) for (const engine of engines) {
+  const dir = out + "/" + arch + "/" + engine;
+  const modules = ["control", "low", "both"].map(mode =>
+    readFileSync(`${dir}/raw-${mode}.wasm`).toString("base64"));
+  assert.equal(new Set(modules).size, modules.length, `${engine} raw escape resumes`);
 }
 if (quoted && !modelOnly) for (const engine of engines) {
   const dir = out + "/" + arch + "/" + engine;

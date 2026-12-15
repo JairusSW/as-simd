@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
-  VariableStatement,
+  ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
+  VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
 type PackedStringMode = "gp" | "simd" | "both" | "quoted";
@@ -15,6 +15,11 @@ const recognized = new Set([
   "serializeMediumStringReservedAt_SIMD", "hasStringSpecial", "serializeShortStringReservedAt_SIMD",
 ]);
 const signature = "963edc25b02cd3f9fcd40c344767c19b7d7d152a2ac38a524345fffd54f0240e";
+const cleanSuffixDeclarations = new Set([
+  "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE", "SURROGATE_LOW_BOUND",
+  "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE", "copyCleanAfterEscape", "copyCleanUnicode",
+]);
+const cleanSuffixSignature = "92a6b4a2323d016015ec9b1c023fbe9dbdd6d457d929786e5265e6287fbc06eb";
 const helpers = new Set([
   "__packedStringPage", "__packedStringZero", "__packedStringGp", "__packedStringShort", "__packedStringMedium",
 ]);
@@ -180,6 +185,58 @@ export function schedulePackedJsonStrings(parser: Parser, mode: PackedStringMode
       short.statements.unshift(...shortDispatch.statements);
       medium.statements.unshift(...mediumDispatch.statements);
       owner.statements.push(...functions.slice(0, 5));
+      return true;
+    } finally {
+      parser.currentSource = previous;
+    }
+  }
+  return false;
+}
+
+/** Keep the packed ASCII hit through the transition to the slow writer. */
+export function scheduleJsonEscapeResume(parser: Parser, mode: "low" | "both"): boolean {
+  for (const owner of parser.sources) {
+    if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts")) continue;
+    const declarations: [string, string][] = [];
+    let suffix: FunctionDeclaration | undefined;
+    for (const node of owner.statements) {
+      const name = node instanceof FunctionDeclaration ? node.name.text :
+        node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
+      if (!name || !cleanSuffixDeclarations.has(name)) continue;
+      declarations.push([name, ASTBuilder.build(node)]);
+      if (name === "copyCleanAfterEscape" && node instanceof FunctionDeclaration) suffix = node;
+    }
+    if (createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
+        !(suffix?.body instanceof BlockStatement)) continue;
+    const loop = suffix.body.statements.find(node => node instanceof WhileStatement);
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
+    const statements = loop.body.statements;
+    const hit = statements.findIndex(node => node instanceof IfStatement);
+    if (hit < 0) continue;
+    // Narrowing sets a negative byte only for a conservative non-ASCII hit.
+    // An ASCII hit in the first half makes the fallback return src. If only
+    // the second half is dirty and it has an ASCII hit, the fallback stores
+    // the first half and returns src + 16. Both loads have already completed.
+    const fragment = new Source(SourceKind.User, owner.normalizedPath, `
+function __jsonEscapeResume(): void {
+  if (v128.any_true(special)) {
+    const ascii = v128.andnot(special, i8x16.lt_s(bytes, i8x16.splat(0)));
+    if (i64x2.extract_lane(ascii, 0)) return src;
+    ${mode === "both" ? `
+    if (end >= 32 && !i64x2.extract_lane(special, 0) && i64x2.extract_lane(ascii, 1)) {
+      store<v128>(dst, first);
+      return src + 16;
+    }` : ""}
+    break;
+  }
+}
+`);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+      const replacement = parser.parseTopLevelStatement(new Tokenizer(fragment));
+      if (!(replacement instanceof FunctionDeclaration) || !(replacement.body instanceof BlockStatement)) return false;
+      statements.splice(hit, 1, ...replacement.body.statements);
       return true;
     } finally {
       parser.currentSource = previous;

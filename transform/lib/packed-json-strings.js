@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const recognized = new Set([
     "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE",
     "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE",
     "serializeMediumStringReservedAt_SIMD", "hasStringSpecial", "serializeShortStringReservedAt_SIMD",
 ]);
 const signature = "963edc25b02cd3f9fcd40c344767c19b7d7d152a2ac38a524345fffd54f0240e";
+const cleanSuffixDeclarations = new Set([
+    "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE", "SURROGATE_LOW_BOUND",
+    "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE", "copyCleanAfterEscape", "copyCleanUnicode",
+]);
+const cleanSuffixSignature = "92a6b4a2323d016015ec9b1c023fbe9dbdd6d457d929786e5265e6287fbc06eb";
 const helpers = new Set([
     "__packedStringPage", "__packedStringZero", "__packedStringGp", "__packedStringShort", "__packedStringMedium",
 ]);
@@ -172,6 +177,60 @@ export function schedulePackedJsonStrings(parser, mode) {
             short.statements.unshift(...shortDispatch.statements);
             medium.statements.unshift(...mediumDispatch.statements);
             owner.statements.push(...functions.slice(0, 5));
+            return true;
+        }
+        finally {
+            parser.currentSource = previous;
+        }
+    }
+    return false;
+}
+export function scheduleJsonEscapeResume(parser, mode) {
+    for (const owner of parser.sources) {
+        if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts"))
+            continue;
+        const declarations = [];
+        let suffix;
+        for (const node of owner.statements) {
+            const name = node instanceof FunctionDeclaration ? node.name.text :
+                node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
+            if (!name || !cleanSuffixDeclarations.has(name))
+                continue;
+            declarations.push([name, ASTBuilder.build(node)]);
+            if (name === "copyCleanAfterEscape" && node instanceof FunctionDeclaration)
+                suffix = node;
+        }
+        if (createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
+            !(suffix?.body instanceof BlockStatement))
+            continue;
+        const loop = suffix.body.statements.find(node => node instanceof WhileStatement);
+        if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+            continue;
+        const statements = loop.body.statements;
+        const hit = statements.findIndex(node => node instanceof IfStatement);
+        if (hit < 0)
+            continue;
+        const fragment = new Source(0, owner.normalizedPath, `
+function __jsonEscapeResume(): void {
+  if (v128.any_true(special)) {
+    const ascii = v128.andnot(special, i8x16.lt_s(bytes, i8x16.splat(0)));
+    if (i64x2.extract_lane(ascii, 0)) return src;
+    ${mode === "both" ? `
+    if (end >= 32 && !i64x2.extract_lane(special, 0) && i64x2.extract_lane(ascii, 1)) {
+      store<v128>(dst, first);
+      return src + 16;
+    }` : ""}
+    break;
+  }
+}
+`);
+        const previous = parser.currentSource;
+        parser.currentSource = owner;
+        try {
+            const replacement = parser.parseTopLevelStatement(new Tokenizer(fragment));
+            if (!(replacement instanceof FunctionDeclaration) || !(replacement.body instanceof BlockStatement))
+                return false;
+            statements.splice(hit, 1, ...replacement.body.statements);
             return true;
         }
         finally {

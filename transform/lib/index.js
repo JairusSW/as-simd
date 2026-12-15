@@ -3,7 +3,7 @@ import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { preserveUtfLeadingHelper } from "./utf-supplementary-encode.js";
 import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
-import { schedulePackedJsonStrings } from "./packed-json-strings.js";
+import { scheduleJsonEscapeResume, schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
@@ -204,6 +204,10 @@ export default class AsSimdTransform extends Transform {
             console.error("[as-simd] carried SIMD JSON escape masks across windows");
         }
         const jsonStrings = process.env["AS_SIMD_PACKED_JSON_STRINGS"];
+        const jsonEscapeResume = process.env["AS_SIMD_JSON_ESCAPE_RESUME"];
+        if (canSpecialize && (jsonEscapeResume === "low" || jsonEscapeResume === "both") &&
+            scheduleJsonEscapeResume(parser, jsonEscapeResume) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] reused the packed JSON escape classification");
         if (canSpecialize && (jsonStrings === "gp" || jsonStrings === "simd" || jsonStrings === "both" || jsonStrings === "quoted") &&
             schedulePackedJsonStrings(parser, jsonStrings) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const range = args.includes("--range");
+const resume = args.includes("--resume");
 function createInstance(module) {
   const { exports: api } = new WebAssembly.Instance(module, {
     env: { abort() { throw Error("abort"); } },
@@ -10,7 +11,7 @@ function createInstance(module) {
   api.memory.grow(range ? 3 : 2);
   return api;
 }
-const variants = args.filter(file => file !== "--range").map(file => {
+const variants = args.filter(file => file !== "--range" && file !== "--resume").map(file => {
   const module = new WebAssembly.Module(readFileSync(file));
   return { api: createInstance(module), module, file };
 });
@@ -41,6 +42,19 @@ for (let units = 0; units <= 34; units++) {
   output(base);
   for (let lane = 0; lane < units; lane++) {
     for (const special of unusual) output(base.slice(0, lane) + special + base.slice(lane + 1));
+  }
+}
+
+if (resume) {
+  // A leading escape enters the exceptional writer. A subsequent clean
+  // block sends it back through the packed suffix scanner.
+  for (let lane = 0; lane < 32; lane++) {
+    for (const event of unusual) {
+      const lead = "\\" + "q".repeat(31 + lane);
+      output(lead + event + "a".repeat(48));
+      output(lead + "𐐷雪" + event + "a".repeat(48) + "\\");
+      output(lead + "\ud800" + event + "b".repeat(48));
+    }
   }
 }
 
