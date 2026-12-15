@@ -22,7 +22,9 @@ export function equalityLaneBits(lanes: number, gather: number): bigint {
 
 // Read the comparison lane containing each gathered sign bit. Preserve
 // left-to-right evaluation of the two comparison operands.
-export function wholeVectorEquality(m: b.Module, expr: number): number {
+export function wholeVectorEquality(m: b.Module, expr: number,
+  includeSampled = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] === "1", includeWhole = true,
+): number {
   const test = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (test.op !== b.EqInt32 && test.op !== b.NeInt32) return expr;
   const immediate =
@@ -37,7 +39,7 @@ export function wholeVectorEquality(m: b.Module, expr: number): number {
   if (!bits || full.value !== (1 << (128 / bits)) - 1) return expr;
   const compare = b.getExpressionInfo(mask.value) as b.BinaryInfo;
   const lanes = compare.id === b.BinaryId ? equalityWidths.get(compare.op) : undefined;
-  if (!lanes || (lanes < bits && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1")) return expr;
+  if (!lanes || !(lanes < bits ? includeSampled : includeWhole)) return expr;
   const xor = m.v128.xor(compare.left, compare.right);
   const sampled = lanes < bits ? equalityLaneBits(lanes, bits) : -1n;
   const inspected = sampled === -1n ? xor : m.v128.and(xor, m.v128.const(

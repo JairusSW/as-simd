@@ -39,6 +39,11 @@ for (const kernel of ["alpha", "depth", "timestamp", "codeUnitPage"]) {
 }
 NODE
   fi
+  if [ "$target" = arm64 ]; then
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
+      --config none --enable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/native-selected.wasm"
+    cmp "$out/native-auto.wasm" "$out/native-selected.wasm"
+  fi
   exit
   ;;
   --swar-full|--swar-helpers|--swar-batch[248]|--swar-batch16)

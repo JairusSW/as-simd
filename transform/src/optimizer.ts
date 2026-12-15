@@ -80,6 +80,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly compareScans: string | undefined;
   private readonly armEventScans: "group" | "probe" | undefined;
   private readonly bitmaskAlgebra: boolean;
+  private readonly sampledEquality: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
@@ -87,6 +88,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const sampledEquality = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"];
+    this.sampledEquality = sampledEquality === "1" || sampledEquality === undefined && speedBuild &&
+      target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
     const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
     const tunedBoxWindow = boxWindow === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "wago") && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;
@@ -546,7 +550,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.extractMasks) rewritten = fuseExtractMask(this.module, expr);
         if (rewritten !== expr) break;
-        if (this.wholeEquality) rewritten = wholeVectorEquality(this.module, expr);
+        if (this.wholeEquality || this.sampledEquality)
+          rewritten = wholeVectorEquality(this.module, expr, this.sampledEquality, this.wholeEquality);
         if (rewritten !== expr) break;
         if (this.lanePopcounts || this.horizontalLanePopcounts)
           rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs, this.horizontalLanePopcounts);

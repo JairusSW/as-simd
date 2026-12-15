@@ -17,7 +17,7 @@ export function equalityLaneBits(lanes, gather) {
     const lastLane = ((1n << BigInt(lanes)) - 1n) << BigInt(gather - lanes);
     return lastLane * (0xffffffffffffffffn / ((1n << BigInt(gather)) - 1n));
 }
-export function wholeVectorEquality(m, expr) {
+export function wholeVectorEquality(m, expr, includeSampled = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] === "1", includeWhole = true) {
     const test = b.getExpressionInfo(expr);
     if (test.op !== b.EqInt32 && test.op !== b.NeInt32)
         return expr;
@@ -33,7 +33,7 @@ export function wholeVectorEquality(m, expr) {
         return expr;
     const compare = b.getExpressionInfo(mask.value);
     const lanes = compare.id === b.BinaryId ? equalityWidths.get(compare.op) : undefined;
-    if (!lanes || (lanes < bits && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1"))
+    if (!lanes || !(lanes < bits ? includeSampled : includeWhole))
         return expr;
     const xor = m.v128.xor(compare.left, compare.right);
     const sampled = lanes < bits ? equalityLaneBits(lanes, bits) : -1n;
