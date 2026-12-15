@@ -66,7 +66,12 @@ JS
               -O3 --exportRuntime --use BOX_SCHEDULE=0 --transform ./transform -o "$dir/default.wasm"
             selected=auto
             if [ "$arch" = arm64 ] && [ "$engine" != jsc ]; then selected=roll4; fi
-            if [ "$x64rolling" = 1 ]; then selected=baseline; fi
+            if [ "$x64rolling" = 1 ]; then
+              case "$engine" in
+                v8) selected=roll2 ;;
+                wago) selected=roll4 ;;
+              esac
+            fi
             cmp "$dir/default.wasm" "$dir/$selected.wasm"
           )
         fi
@@ -75,9 +80,10 @@ JS
       fi
       wasm-tools validate --features all,-simd,-relaxed-simd "$dir/word.wasm"
       (
-        unset AS_SIMD_BOX_AVERAGE
+        fold=0
+        if [ "$arch" = arm64 ]; then fold=1; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          AS_SIMD_BOX_WINDOWS=0 \
+          AS_SIMD_BOX_AVERAGE="$fold" AS_SIMD_BOX_WINDOWS=0 \
           node_modules/.bin/asc corpora/widened-arithmetic/box-average.ts --config none --enable simd \
           -O3 --exportRuntime --use BOX_SCHEDULE=0 --transform ./transform -o "$dir/default.wasm"
         if [ "$arch" = arm64 ]; then
