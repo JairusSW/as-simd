@@ -363,6 +363,28 @@ uses the two-block row layout. The AMD64 comparison uses Wago revision
 `AS_SIMD_CHACHA20_STREAM=0` and `AS_SIMD_POLY1305_WORDS=0` to restore the
 prior AMD64 profile.
 
+On Ryzen 9 5950X, the confirmed defaults reached these rates in MiB/s
+for 64 KiB messages. The handwritten baseline uses a four-block SIMD
+cipher and the upstream Poly1305 authenticator. Each result combines
+medians from forward and reverse process orders.
+
+| Runtime | Operation | Handwritten SIMD | Default as-simd | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Seal | 267 | 1,137 | 4.27× |
+| V8 | Open | 213 | 1,101 | 5.16× |
+| JavaScriptCore | Seal | 143 | 641 | 4.47× |
+| JavaScriptCore | Open | 107 | 650 | 6.06× |
+| Wago | Seal | 73 | 840 | 11.47× |
+| Wago | Open | 59 | 804 | 13.70× |
+
+Across six message sizes from 255 bytes to 64 KiB, the lowest gains
+against that baseline were 1.79× on V8, 2.16× on JavaScriptCore,
+and 2.65× on Wago. In the schedule screen, the matched four-block
+split schedule increased 64 KiB V8 seal throughput from 806 to
+1,127 MiB/s and open throughput from 819 to 1,125 MiB/s. The serial
+control used the same cipher layout, Poly1305 arithmetic, staging
+copies, and tail handling. [Raw samples and verified rates](results/groups-ryzen.tar.gz).
+
 ```sh
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 atock -t build -- sh -eu -c '
