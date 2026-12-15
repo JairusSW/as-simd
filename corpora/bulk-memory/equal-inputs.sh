@@ -103,7 +103,8 @@ case "$action" in
           kernel && $1 == "memory.copy" { copies++ }
           kernel && $1 == "call" && $2 ~ /\/__new$/ { allocations++ }
           END { exit !(fills && copies && !allocations) }' "$dir/auto.wat"
-        node corpora/bulk-memory/check-equal-bitwise.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+        node corpora/bulk-memory/check-equal-bitwise.mjs --allocated "$dir/control.wasm" \
+          "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       elif [ "$wordBulk" = 1 ]; then
         # The allocating control can retain more runtime bulk operations.
         test "$(awk '/^ \(func / { runtime = $2 ~ /^\$~lib\// } $1 == "memory.fill" && !runtime { ++n } END { print n+0 }' "$dir/auto.wat")" -ge 2
