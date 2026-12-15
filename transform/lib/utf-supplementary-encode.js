@@ -714,6 +714,44 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
         parser.currentSource = previous;
     }
 }
+export function scheduleUtfEncodeLengths(parser, owner, mode) {
+    const encoder = utfEncoder(owner);
+    if (!(encoder?.body instanceof BlockStatement))
+        return false;
+    const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+        return false;
+    const statements = loop.body.statements;
+    const first = statements.findIndex(stmt => stmt instanceof VariableStatement &&
+        stmt.declarations.length === 1 && stmt.declarations[0].name.text === "totalBytes0");
+    const second = statements[first + 1];
+    if (first < 0 || !(second instanceof VariableStatement) ||
+        second.declarations.length !== 1 || second.declarations[0].name.text !== "totalBytes1")
+        return false;
+    const lengths = mode === "packed" ? `
+const pairs = mask - ((mask >> 1) & 0x5555);
+const nibbles = (pairs & 0x3333) + ((pairs >> 2) & 0x3333);
+const counts = (nibbles + (nibbles >> 4)) & 0x0f0f;
+const totalBytes0 = 12 - <i32>(counts & 0xff);
+const totalBytes1 = 12 - <i32>(counts >> 8);
+` : `
+const totalBytes0 = 12 - <i32>popcnt(mask0);
+const totalBytes1 = 12 - <i32>popcnt(mask1);
+`;
+    const source = new Source(0, owner.normalizedPath, `function __asSimdPackLengths(): void {${lengths}}`);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+        const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
+        if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement))
+            return false;
+        statements.splice(first, 2, ...fragment.body.statements);
+        return true;
+    }
+    finally {
+        parser.currentSource = previous;
+    }
+}
 export function scheduleUtfTwoByteEncode(parser, owner, schedule) {
     const encoder = utfEncoder(owner);
     if (!(encoder?.body instanceof BlockStatement))

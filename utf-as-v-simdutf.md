@@ -219,6 +219,36 @@ check above and `--encode-masks` to the measurement script and both
 reporters. Use `AS_SIMD_UTF_ENCODE_MASKS=0` to reproduce the ARM64
 encoder profiles in the earlier sections.
 
+#### Advancing mixed-width stores from the SIMD mask
+
+For each group of four BMP characters, an all-zero packing index
+represents twelve UTF-8 bytes. Each set bit in the index removes one
+byte from that total. The mixed-width loop can use the index bits it
+already sends to the SIMD shuffle table to compute both store advances.
+This removes the two scalar length loads. The shuffle lookups and
+overlapping stores use the same addresses as before.
+
+`AS_SIMD_UTF_ENCODE_LENGTHS=popcount` counts each index separately.
+`AS_SIMD_UTF_ENCODE_LENGTHS=packed` uses a shared packed GP count with a
+separate sum in each byte. The control keeps the existing length table.
+All three builds use the same source and otherwise identical engine profiles.
+The JavaScript check includes all 6,561 eight-lane width patterns and
+compares the padding written by the optimized builds with the control.
+The timing batch checks the output against native simdutf on both
+JavaScript engines and against Go on Wago.
+
+```sh
+export UTF_WASM_DIR=build/utf-encode-lengths
+atock -t build -- sh -c 'npm run build:transform && node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --lengths'
+atock -t test -- sh -c 'node corpora/utf-as/native-simdutf/compare.mjs check --encode-lengths && bun corpora/utf-as/native-simdutf/compare.mjs check --encode-lengths'
+runner=build/utf-encode-lengths/wago
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/utf-as/threshold/wago.go
+out="$UTF_WASM_DIR/results"
+atock -t bench -d 'as-simd: UTF packing lengths' -e 3m -- sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$runner/wago" --encode-lengths
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-lengths
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-lengths
+```
+
 ### Grouped three-byte BMP encoding
 
 A scalar lookahead checks whether the input begins with a three-byte

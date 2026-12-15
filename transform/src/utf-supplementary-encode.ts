@@ -88,6 +88,7 @@ export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
   "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
+export type UtfEncodeLengths = "popcount" | "packed";
 export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed" | "public" | "public-mixed";
 
 function run(atEntry: boolean, mixed: boolean): string {
@@ -740,6 +741,44 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
     const replacement = parser.parseTopLevelStatement(new Tokenizer(source));
     if (!(replacement instanceof VariableStatement)) return false;
     statements[mask] = replacement;
+    return true;
+  } finally {
+    parser.currentSource = previous;
+  }
+}
+
+/** Each set bit in the packing index removes one byte from a three-byte lane. */
+export function scheduleUtfEncodeLengths(parser: Parser, owner: Source, mode: UtfEncodeLengths): boolean {
+  const encoder = utfEncoder(owner);
+  if (!(encoder?.body instanceof BlockStatement)) return false;
+  const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
+  if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
+  const statements = loop.body.statements;
+  const first = statements.findIndex(stmt => stmt instanceof VariableStatement &&
+    stmt.declarations.length === 1 && stmt.declarations[0].name.text === "totalBytes0");
+  const second = statements[first + 1];
+  if (first < 0 || !(second instanceof VariableStatement) ||
+      second.declarations.length !== 1 || second.declarations[0].name.text !== "totalBytes1") return false;
+
+  // Separate byte sums stop at eight, so the nibble additions cannot carry
+  // from the low byte into the high byte.
+  const lengths = mode === "packed" ? `
+const pairs = mask - ((mask >> 1) & 0x5555);
+const nibbles = (pairs & 0x3333) + ((pairs >> 2) & 0x3333);
+const counts = (nibbles + (nibbles >> 4)) & 0x0f0f;
+const totalBytes0 = 12 - <i32>(counts & 0xff);
+const totalBytes1 = 12 - <i32>(counts >> 8);
+` : `
+const totalBytes0 = 12 - <i32>popcnt(mask0);
+const totalBytes1 = 12 - <i32>popcnt(mask1);
+`;
+  const source = new Source(SourceKind.User, owner.normalizedPath, `function __asSimdPackLengths(): void {${lengths}}`);
+  const previous = parser.currentSource;
+  parser.currentSource = owner;
+  try {
+    const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
+    if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
+    statements.splice(first, 2, ...fragment.body.statements);
     return true;
   } finally {
     parser.currentSource = previous;

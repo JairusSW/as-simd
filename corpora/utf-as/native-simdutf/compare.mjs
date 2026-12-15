@@ -21,9 +21,10 @@ const bmpStores = bmpStoreCapture(process.argv);
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
+const lengths = process.argv.includes("--encode-lengths");
 const highMasks = process.argv.includes("--encode-high-masks");
 const two = twoByteProfiles(process.argv);
-const bmp = two || probes || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
+const bmp = two || probes || lengths || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
 const fullMasks = process.argv.includes("--full-masks");
 const encodeOnly = fullMasks || bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
@@ -49,14 +50,14 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = fullMasks ? "full-masks" : split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : swarBmp ? "swar-bmp" : scalar ? "scalar-transcode" :
-  two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" :
+  two ? two.name : lengths ? "encode-lengths" : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" :
   bmpStores ? bmpStores.id : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
   hybrid ? "encode-hybrid" : current ? "default" : "optimized";
 const baseline = fullMasks ? "full-mask-0" : leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
-  two ? "encode-two-control" : highMasks ? "encode-high-control" : probes ? "encode-probes-control" :
+  two ? "encode-two-control" : lengths ? "encode-lengths-0" : highMasks ? "encode-high-control" : probes ? "encode-probes-control" :
   fields ? "bmp-fields-control" : bmpStores ? "bmp-store-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", fullMasks ? "full-mask-stock.wasm" : "stock.wasm"],
   [scalar ? "SWAR utf-as" : "optimized utf-as", swarBmp ? "scalar-control.wasm" : `${baseline}-${engine}.wasm`]];
@@ -67,6 +68,8 @@ if (swarBmpEntry) files.push(["Packed BMP entry", "scalar-bmp-entry.wasm"]);
 if (swarBmpHeading) files.push(["Packed BMP heading", "scalar-bmp-heading.wasm"]);
 if (bmpStores) files.push(...bmpStores.profiles.map(([name, width, mode]) => [name, bmpStoreFile(width, mode, engine) + ".wasm"]));
 else if (two) files.push(...two.modes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
+else if (lengths) files.push(["Two popcounts", `encode-lengths-popcount-${engine}.wasm`],
+  ["Packed counts", `encode-lengths-packed-${engine}.wasm`]);
 else if (highMasks) files.push(["Unsigned range", `encode-high-compare-${engine}.wasm`],
   ["High-bit shift", `encode-high-shift-${engine}.wasm`]);
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
@@ -144,6 +147,20 @@ const fixtures = new Map([
   ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
+if (lengths && order === "check") {
+  const alphabet = ["a", "é", "雪"];
+  const blocks = [];
+  for (let pattern = 0; pattern < 3 ** 8; pattern++) {
+    let digits = pattern;
+    let block = "";
+    for (let lane = 0; lane < 8; lane++) {
+      block += alphabet[digits % 3];
+      digits = Math.floor(digits / 3);
+    }
+    blocks.push(block);
+  }
+  fixtures.set("Every eight-lane BMP width pattern", Buffer.from(blocks.join("") + "a".repeat(32)));
+}
 if (fullMasks && order === "check") {
   const codePoints = [];
   for (let base = 0x10000; base <= 0x10ffff; base += 2048) {
@@ -161,7 +178,7 @@ if (swarBmpEntry) fixtures.set("Three-byte after ASCII",
   Buffer.from("English heading. ".repeat(256) + "世界漢字中文東京京都。".repeat(1024)));
 if (swarBmpHeading) fixtures.set("Three-byte after short ASCII",
   Buffer.from("Heading: " + "世界漢字中文東京京都。".repeat(1024)));
-if (encodeMasks || fields || probes || highMasks || two || swarBmp || bmpStores) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
+if (encodeMasks || fields || probes || lengths || highMasks || two || swarBmp || bmpStores) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
 if (two) {
   const cyrillic = "ПриветмирЗдравствуй".repeat(1024);
   fixtures.set("Two-byte text", Buffer.from(cyrillic));
@@ -202,10 +219,16 @@ for (const [fixture, utf8] of fixtures) {
       });
     }
     if (order === "reverse") converters.reverse();
+    let controlWithPadding;
     for (const { run, view, name } of converters) {
       view().fill(0x5a);
       assert.equal(run(1), units, name);
       assert.deepEqual(view().subarray(0, expected.length), expected, name);
+      if (lengths && order === "check") {
+        if (name === "optimized utf-as") controlWithPadding = Buffer.from(view());
+        if (name === "Two popcounts" || name === "Packed counts")
+          assert.deepEqual(view(), controlWithPadding, name + " including store padding");
+      }
     }
     if (order !== "check") {
       const samples = new Map(converters.map(({ name }) => [name, []]));

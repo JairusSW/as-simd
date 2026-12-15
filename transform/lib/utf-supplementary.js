@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
-import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
+import { scheduleUtfEncodeLengths, scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
@@ -512,7 +512,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode, bmpStores) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode, bmpStores, encodeLengths) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -526,6 +526,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle, bmpStores);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
+    const lengths = encodeLengths !== undefined && scheduleUtfEncodeLengths(parser, owner, encodeLengths);
     const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
     const wrappedPrefix = twoByteEncode === "prefix" || twoByteEncode === "prefix-mixed" ||
         twoByteEncode === "public" || twoByteEncode === "public-mixed";
@@ -541,7 +542,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
             bmpStores === "public-entry" ? "entry" : bmpStores === "public-overlap" ? "fallback" : undefined);
     if (placement === "off" && !fixedWidth && !continuation) {
         const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
-        return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;
+        return pairedDecode || bmp || encoded || masks || lengths || probes || shortEncode || prefix;
     }
     const decoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le");
     if (!(decoder instanceof FunctionDeclaration) || !(decoder.body instanceof BlockStatement))

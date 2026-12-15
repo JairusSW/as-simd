@@ -25,9 +25,10 @@ const bmpStores = bmpStoreCapture(process.argv);
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
+const lengths = process.argv.includes("--encode-lengths");
 const highMasks = process.argv.includes("--encode-high-masks");
 const two = twoByteProfiles(process.argv);
-const bmp = two || probes || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
+const bmp = two || probes || lengths || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 assert.ok([fullMasks, gates, groups, scalar, bmp, hybrid, leading].filter(Boolean).length <= 1);
@@ -46,6 +47,7 @@ const profiles = fullMasks ? ["full-mask-stock", "full-mask-0-wago", "full-mask-
   leading ? ["stock", "leading-default-wago", "leading-entry-wago", "leading-entry-split-wago", "leading-entry-mixed-wago"] :
   hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago", "encode-hybrid-mul-wago"] :
   two ? ["stock", ...["control", ...two.modes].map(mode => `encode-two-${mode}-wago`)] :
+  lengths ? ["stock", ...["0", "popcount", "packed"].map(mode => `encode-lengths-${mode}-wago`)] :
   highMasks ? ["stock", "encode-high-control-wago", "encode-high-compare-wago", "encode-high-shift-wago"] :
   probes ? ["stock", "encode-probes-control-wago", "encode-probes-lazy-wago", "encode-probes-reuse-wago"] :
   fields ? ["stock", "bmp-fields-control-wago", "bmp-fields-hand", "bmp-fields-auto-wago"] :
@@ -70,7 +72,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : bmpStores ? 8 : encodeMasks || fields || probes || highMasks ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : bmpStores ? 8 : encodeMasks || fields || probes || lengths || highMasks ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
 if (fullMasks) {
   // The Wago encode suite also runs the dense three-byte BMP fixture.
   const fixture = "Three-byte BMP", direction = "UTF-16 to UTF-8";

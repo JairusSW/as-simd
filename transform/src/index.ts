@@ -261,6 +261,8 @@ export default class AsSimdTransform extends Transform {
       (groupSetting === "pair" || groupSetting === "pair-mixed" || groupSetting === "pair-interleave")
       ? groupSetting : undefined;
     const encodeMaskOverride = process.env["AS_SIMD_UTF_ENCODE_MASKS"];
+    const lengthSetting = process.env["AS_SIMD_UTF_ENCODE_LENGTHS"];
+    const encodeLengths = lengthSetting === "popcount" || lengthSetting === "packed" ? lengthSetting : undefined;
     const selectLaneMasks = process.env["AS_SIMD_SELECT_LANE_MASKS"] === "1";
     const tunedEncodeMasks = speedProfile && (armJs || armWago);
     const encodeMasks = encodeMaskOverride === "0" ? undefined : selectLaneMasks ? "expose" :
@@ -296,10 +298,10 @@ export default class AsSimdTransform extends Transform {
       shortEncodeSetting === "prefix-mixed"
       ? shortEncodeSetting : shortEncodeSetting === undefined && tunePublicTwoByte
         ? engine === "wago" ? "public" : "public-mixed" : undefined;
-    if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode)) {
+    if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode || encodeLengths)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
           encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp,
-          decodeDispatch, encodeProbes, shortEncode, bmpStores) &&
+          decodeDispatch, encodeProbes, shortEncode, bmpStores, encodeLengths) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled UTF transcoding runs");
     }

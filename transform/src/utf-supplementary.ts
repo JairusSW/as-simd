@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch, type UtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import {
-  scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix,
+  scheduleUtfEncodeLengths, scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix,
   scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode,
-  type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeProbes, type UtfTwoByteEncode,
+  type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeLengths, type UtfEncodeProbes, type UtfTwoByteEncode,
 } from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
@@ -583,6 +583,7 @@ export function scheduleSupplementaryUtf(
   encodeProbes?: UtfEncodeProbes,
   twoByteEncode?: UtfTwoByteEncode,
   bmpStores?: string,
+  encodeLengths?: UtfEncodeLengths,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -597,6 +598,7 @@ export function scheduleSupplementaryUtf(
   const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
   const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle, bmpStores);
   const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
+  const lengths = encodeLengths !== undefined && scheduleUtfEncodeLengths(parser, owner, encodeLengths);
   const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
   const wrappedPrefix = twoByteEncode === "prefix" || twoByteEncode === "prefix-mixed" ||
     twoByteEncode === "public" || twoByteEncode === "public-mixed";
@@ -611,7 +613,7 @@ export function scheduleSupplementaryUtf(
       bmpStores === "public-entry" ? "entry" : bmpStores === "public-overlap" ? "fallback" : undefined);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
-    return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;
+    return pairedDecode || bmp || encoded || masks || lengths || probes || shortEncode || prefix;
   }
   const decoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le",

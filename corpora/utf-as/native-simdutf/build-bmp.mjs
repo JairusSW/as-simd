@@ -19,6 +19,7 @@ const storesPublic = options.includes("--bmp-public");
 assert.ok(!storesPublic || stores);
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
+const lengths = options.includes("--lengths");
 const highMasks = options.includes("--high-masks");
 const two = options.includes("--two");
 const compact = options.includes("--two-compact");
@@ -29,7 +30,7 @@ const inline = options.includes("--two-inline");
 const publicEntry = options.includes("--two-public");
 const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-probe", "--bmp-entry-probe", "--bmp-tail-probe", "--bmp-isolated-tail", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-probe", "--bmp-entry-probe", "--bmp-tail-probe", "--bmp-isolated-tail", "--bmp-public", "--fields", "--probes", "--lengths", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -75,13 +76,25 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   "-o", root + "/" + profile + ".wasm",
 ], { cwd: dir, env: {
   ...env,
-  ...(!probes && !short && !highMasks && !stores && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
-  ...(!fields && !probes && !short && !highMasks && !stores && { AS_SIMD_LANE_FIELDS: "0" }),
-  ...(!highMasks && !stores && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
-  ...(!stores && { AS_SIMD_UTF_BMP_STORES: "overlap" }),
+  ...(!probes && !short && !highMasks && !stores && !lengths && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
+  ...(!fields && !probes && !short && !highMasks && !stores && !lengths && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...(!highMasks && !stores && !lengths && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
+  ...(!stores && !lengths && { AS_SIMD_UTF_BMP_STORES: "overlap" }),
   ...flags,
 }, stdio: "inherit" });
 build(root, "stock", {}, entry);
+if (lengths) {
+  const modes = ["0", "popcount", "packed"];
+  for (const engine of engines) {
+    const flags = { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
+    for (const mode of modes) build(root, `encode-lengths-${mode}-${engine}`, {
+      ...flags, AS_SIMD_UTF_ENCODE_LENGTHS: mode,
+    });
+    assert.equal(new Set(modes.map(mode =>
+      readFileSync(`${root}/encode-lengths-${mode}-${engine}.wasm`).toString("base64"))).size, modes.length);
+  }
+  process.exit(0);
+}
 if (stores) {
   const profiles = stores.profiles;
   for (const engine of engines) {
