@@ -1,11 +1,23 @@
 import b from "assemblyscript/binaryen";
 import { literalByteVector } from "./bounded-swizzle.js";
 import { integerSplat } from "./integer-splat.js";
-const zero = { source: 0, keep: 0, flip: 0 };
-const identity = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
-const bitwise = new Set([b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128]);
+export const zeroByte = { source: 0, keep: 0, flip: 0 };
+export const identityBytes = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
+export const byteMaskOperations = ["and", "andnot", "or", "xor"];
+const bitwise = [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128];
+export function maskBytes(input, constant, operation) {
+    return input.map(({ source, keep, flip }, lane) => {
+        const c = constant[lane];
+        if (operation === "xor")
+            return { source, keep, flip: flip ^ c };
+        if (operation === "or")
+            return { source, keep: keep & ~c, flip: flip | c };
+        const mask = operation === "andnot" ? c ^ 255 : c;
+        return { source, keep: keep & mask, flip: flip & mask };
+    });
+}
 export function byteMapChain(m, values, swizzle) {
-    let previous = identity;
+    let previous = identityBytes;
     let operations = 0;
     let budget = 64;
     for (const value of values) {
@@ -29,7 +41,7 @@ export function byteMapChain(m, values, swizzle) {
             }
             if (node.id === b.SIMDShuffleId) {
                 const shuffle = node;
-                const operand = (input) => read(input) ?? expandedBytes(m, input)?.map(flip => ({ ...zero, flip }));
+                const operand = (input) => read(input) ?? expandedBytes(m, input)?.map(flip => ({ ...zeroByte, flip }));
                 const left = operand(shuffle.left), right = operand(shuffle.right);
                 if (!left || !right)
                     return;
@@ -45,9 +57,10 @@ export function byteMapChain(m, values, swizzle) {
                 if (!indices || !input)
                     return;
                 operations++;
-                return indices.map(index => input[index] ?? zero);
+                return indices.map(index => input[index] ?? zeroByte);
             }
-            if (!bitwise.has(pair.op))
+            const operation = byteMaskOperations[bitwise.indexOf(pair.op)];
+            if (!operation)
                 return;
             const right = expandedBytes(m, pair.right);
             const constant = right ?? (pair.op === b.AndNotVec128 ? undefined : expandedBytes(m, pair.left));
@@ -55,15 +68,7 @@ export function byteMapChain(m, values, swizzle) {
             if (!constant || !input)
                 return;
             operations++;
-            return input.map(({ source, keep, flip }, lane) => {
-                const c = constant[lane];
-                if (pair.op === b.XorVec128)
-                    return { source, keep, flip: flip ^ c };
-                if (pair.op === b.OrVec128)
-                    return { source, keep: keep & ~c, flip: flip | c };
-                const mask = pair.op === b.AndNotVec128 ? c ^ 255 : c;
-                return { source, keep: keep & mask, flip: flip & mask };
-            });
+            return maskBytes(input, constant, operation);
         }
         const next = read(value);
         if (!next)

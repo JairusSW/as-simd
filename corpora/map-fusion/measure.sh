@@ -7,14 +7,15 @@ wago=$4
 shift 4
 mkdir -p "$output"
 suite=${AS_SIMD_MAP_SUITE:-fusion}
-if [ "$suite" = channel-chain ]; then export AS_SIMD_BUFFER_PHASE="${AS_SIMD_BUFFER_PHASE:-0}"; fi
-case "$suite" in fusion|masked|masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads|masked-word-exact-inputs|chain|channel-chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split|statistics-loads|statistics-mixed-counts);; *) exit 2;; esac
+case "$suite" in channel-chain|word-channel-chain) export AS_SIMD_BUFFER_PHASE="${AS_SIMD_BUFFER_PHASE:-0}";; esac
+case "$suite" in fusion|masked|masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads|masked-word-exact-inputs|chain|channel-chain|word-channel-chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split|statistics-loads|statistics-mixed-counts);; *) exit 2;; esac
 modules=${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}
 modes="plain hand control"
 if [ "$suite" = chain ]; then modes="$modes prior"; fi
 if [ "$suite" = clamp ]; then modes="plain control"; fi
 wagoProfile="map-$suite"
 wagoLabel=wago
+if [ "$suite" = word-channel-chain ]; then wagoProfile=map-channel-chain; fi
 case "$suite" in statistics-batch|statistics-sum|statistics-split|statistics-loads|statistics-mixed-counts) wagoProfile=map-statistics-packed ;; esac
 case "$suite" in masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads|masked-word-exact-inputs) wagoProfile=map-masked ;; esac
 case "$suite" in

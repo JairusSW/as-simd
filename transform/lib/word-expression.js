@@ -30,6 +30,7 @@ import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
 import { streamWordUnary } from "./word-unary-stream.js";
+import { fuseWordByteMaps } from "./word-byte-map-chain.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
@@ -735,6 +736,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+    const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"]);
+    let streamByteMap = allowStream && [2, 4, 8].includes(byteMapWidth) &&
+        ![...streamMemoryNames, ...injected].some(name => globalAliases?.has(name));
     const biasMapWidth = Number(process.env["AS_SIMD_WORD_BIAS_MAP"] ?? "4");
     let streamBias = allowStream && fuseStores && [1, 4].includes(biasMapWidth) &&
         process.env["AS_SIMD_SATURATED_BIAS"] !== "0" && source.text.includes("_sat");
@@ -843,7 +847,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }
             if ((streamWindows || streamRows || streamSaturation || streamBias || streamUnary || reverseStream || permutationStream ||
                 streamFloatUnary || streamFloatBinary ||
-                streamExtrema || floatDot || binaryMorphology) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+                streamExtrema || floatDot || binaryMorphology || streamByteMap) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 streamMemoryNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => streamMemoryNames.has(decl.name.text)))))) {
@@ -859,6 +863,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 streamExtrema = false;
                 floatDot = false;
                 binaryMorphology = false;
+                streamByteMap = false;
             }
             if ((streamFloatUnary || streamFloatBinary) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
@@ -905,6 +910,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     };
     const floatingArithmetic = hasFloatArithmetic(source.text);
     const mapDefinitions = [];
+    if (streamByteMap && statement)
+        for (const fn of functions)
+            fuseWordByteMaps(fn, prefix, byteMapWidth, injected, operation, mapDefinitions, statement);
     if (streamBias && statement) {
         const meterMode = process.env["AS_SIMD_WORD_BIAS_METER"] ??
             (target === "arm64" && engine === "wago" ? "arm64-wago" : "source");

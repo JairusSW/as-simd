@@ -1,0 +1,187 @@
+import {
+  BlockStatement, CallExpression, Expression, FunctionDeclaration, IdentifierExpression, IfStatement,
+  IntegerLiteralExpression, Node, PropertyAccessExpression, Statement, Token, UnaryPrefixExpression,
+} from "assemblyscript/dist/assemblyscript.js";
+import { byteMaskOperations, identityBytes, maskBytes, type MappedByte, zeroByte } from "./byte-map-chain.js";
+import { emitByteMapWord } from "./word-byte-routing.js";
+import { indexedWordLocals, wordIndexedStreams } from "./word-stream-loop.js";
+
+type IndexedStream = ReturnType<typeof wordIndexedStreams>[number];
+const invertBytes = identityBytes.map(() => 255);
+
+function literal(expr: Expression): number | undefined {
+  if (expr instanceof IntegerLiteralExpression) {
+    const value = i64_to_f64(expr.value);
+    if (Number.isSafeInteger(value)) return value;
+  }
+  if (expr instanceof UnaryPrefixExpression && expr.operator === Token.Minus &&
+      expr.operand instanceof IntegerLiteralExpression) {
+    const value = literal(expr.operand);
+    if (value !== undefined) return -value;
+  }
+  return undefined;
+}
+
+function vectorBytes(expr: Expression, injected: readonly string[]): number[] | undefined {
+  if (!(expr instanceof CallExpression) || expr.typeArguments?.length) return;
+  const callee = expr.expression;
+  if (callee instanceof IdentifierExpression && callee.text === "i8x16" && injected.includes("i8x16") &&
+      expr.args.length === 16) {
+    const bytes = expr.args.map(literal);
+    if (bytes.every(byte => byte !== undefined)) return bytes.map(byte => byte & 255);
+  }
+  if (!(callee instanceof PropertyAccessExpression) || !(callee.expression instanceof IdentifierExpression) ||
+      callee.property.text !== "splat" || expr.args.length !== 1) return;
+  const lane = callee.expression.text;
+  if (!injected.includes(lane)) return;
+  const width = lane === "i8x16" ? 1 : lane === "i16x8" ? 2 : lane === "i32x4" ? 4 : 0;
+  const value = literal(expr.args[0]);
+  if (!width || value === undefined) return;
+  return Array.from({ length: 16 }, (_, i) => (value >>> ((i % width) * 8)) & 255);
+}
+
+function readMap(stream: IndexedStream, injected: readonly string[],
+  operation: (expr: Expression) => string | undefined):
+  { source: string; bytes: readonly MappedByte[]; routesBytes: boolean } | undefined {
+  const resolveLocals = indexedWordLocals(stream);
+  if (!resolveLocals) return;
+  const resolve = resolveLocals;
+  let source: string | undefined;
+  let routesBytes = false;
+  let budget = 32;
+
+  function read(expr: Expression): readonly MappedByte[] | undefined {
+    if (--budget < 0) return;
+    const value = resolve(expr);
+    if (!(value instanceof CallExpression) || value.typeArguments?.length) return;
+    const { args, expression } = value;
+    const method = operation(value);
+    if (method === "load" && args.length === 1) {
+      const pointer = stream.pointer(args[0]);
+      if (!pointer || (source && pointer !== source)) return;
+      source = pointer;
+      return identityBytes;
+    }
+    if (method === "not" && args.length === 1) {
+      const input = read(args[0]);
+      if (input) return maskBytes(input, invertBytes, "xor");
+      return;
+    }
+
+    if (expression instanceof PropertyAccessExpression && expression.expression instanceof IdentifierExpression &&
+        expression.expression.text === "i8x16" && injected.includes("i8x16")) {
+      if (expression.property.text === "swizzle" && args.length === 2) {
+        const indices = vectorBytes(resolve(args[1]), injected);
+        const input = indices && read(args[0]);
+        if (!input || !indices) return;
+        routesBytes = true;
+        return indices.map(index => input[index] ?? zeroByte);
+      }
+      if (expression.property.text === "shuffle" && args.length === 18) {
+        const indices = args.slice(2).map(literal);
+        if (!indices.every((index): index is number => index !== undefined && index >= 0 && index < 32)) return;
+        const operand = (arg: Expression) =>
+          vectorBytes(resolve(arg), injected)?.map(flip => ({ ...zeroByte, flip })) ?? read(arg);
+        const left = operand(args[0]), right = operand(args[1]);
+        if (!left || !right) return;
+        routesBytes = true;
+        return indices.map(index => index < 16 ? left[index] : right[index - 16]);
+      }
+    }
+
+    const mask = byteMaskOperations.find(op => op === method);
+    if (!mask || args.length !== 2) return;
+    const right = vectorBytes(resolve(args[1]), injected);
+    const constant = right ?? (mask !== "andnot" ? vectorBytes(resolve(args[0]), injected) : undefined);
+    const input = constant && read(right ? args[0] : args[1]);
+    if (constant && input) return maskBytes(input, constant, mask);
+    return;
+  }
+
+  const bytes = read(stream.call.args[1]);
+  if (source && bytes) return { source, bytes, routesBytes };
+  return;
+}
+
+function mapBlock(bytes: readonly MappedByte[], i: number, source: string, offset: string, prefix: string,
+  ordered = false): string {
+  const words = [`lo${i}`, `hi${i}`];
+  const low = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 0, words, prefix)});`;
+  const high = `store<u64>(dst + ${offset}, ${emitByteMapWord(bytes, 8, words, prefix)}, 8);`;
+  return `const ${words[0]} = load<u64>(${source} + ${offset});
+    const ${words[1]} = load<u64>(${source} + ${offset}, 8);
+    ${ordered ? high + low : low + high}`;
+}
+
+function packedLoop(name: string, bytes: readonly MappedByte[], stages: readonly (readonly MappedByte[])[],
+  prefix: string, width: number): string {
+  const batch = (count: number) => Array.from({ length: count }, (_, i) => {
+    const pos = i === 0 ? "pos" : `(pos + ${i * 16})`;
+    return mapBlock(bytes, i, "src", pos, prefix);
+  }).join("\n");
+  // For unproven spans, keep the original pass order. A high-word
+  // store traps before either word is written if the vector won't fit.
+  const orderedPasses = stages.map((stage, i) => `
+    for (let i: u32 = 0; i < blocks; i++) {
+      const pos = usize(i) << 4;
+      ${mapBlock(stage, 0, i ? "dst" : "src", "pos", prefix, true)}
+    }`).join("\n");
+  return `function ${name}(dst: usize, src: usize, blocks: u32): bool {
+    if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) return false;
+    const span = u64(blocks) << 4;
+    const limit = u64(memory.size()) << 16;
+    if (blocks >= 0x10000000 || u64(src) + span > limit || u64(dst) + span > limit ||
+        (dst > src && u64(dst) < u64(src) + span)) {
+      ${orderedPasses}
+      return true;
+    }
+    const end = usize(span);
+    let pos: usize = 0;
+    for (const stop = end & ~usize(${width * 16 - 1}); pos < stop; pos += ${width * 16}) {
+      ${batch(width)}
+    }
+    for (; pos < end; pos += 16) {
+      ${batch(1)}
+    }
+    return true;
+  }`;
+}
+
+/** Forward a sequence of literal byte maps as two packed words. */
+export function fuseWordByteMaps(fn: FunctionDeclaration, prefix: string, width: number, injected: readonly string[],
+  operation: (expr: Expression) => string | undefined, definitions: string[], parse: (text: string) => Statement): void {
+  if (!(fn.body instanceof BlockStatement)) return;
+  const streams = new Map<Statement, IndexedStream>();
+  for (const stream of wordIndexedStreams(fn, true)) {
+    if (stream.type === "u32" && operation(stream.call) === "store") streams.set(stream.loop, stream);
+  }
+  const statements = fn.body.statements;
+  for (let start = 0; start + 1 < statements.length; start++) {
+    const first = streams.get(statements[start]);
+    const initial = first && readMap(first, injected, operation);
+    if (!first || !initial) continue;
+    let bytes = initial.bytes, routesBytes = initial.routesBytes;
+    const stages = [bytes];
+    let end = start + 1;
+    for (; end < statements.length; end++) {
+      const stream = streams.get(statements[end]);
+      if (!stream || stream.dst !== first.dst || stream.blocks !== first.blocks) break;
+      const map = readMap(stream, injected, operation);
+      if (!map || map.source !== first.dst) break;
+      const previous = bytes;
+      bytes = map.bytes.map(({ source, keep, flip }) => {
+        const input = previous[source];
+        return { source: input.source, keep: input.keep & keep, flip: (input.flip & keep) ^ flip };
+      });
+      stages.push(map.bytes);
+      routesBytes ||= map.routesBytes;
+    }
+    if (end === start + 1 || !routesBytes) continue;
+
+    const name = `${prefix}ByteMap${definitions.length}`;
+    definitions.push(packedLoop(name, bytes, stages, prefix, width));
+    const branch = parse(`if (!${name}(${first.dst}, ${initial.source}, ${first.blocks})) {}`) as IfStatement;
+    branch.ifTrue = Node.createBlockStatement(statements.slice(start, end), statements[start].range);
+    statements.splice(start, end - start, branch);
+  }
+}

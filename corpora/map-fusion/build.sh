@@ -10,7 +10,7 @@ case "$suite" in
   masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads) source=masked; modes="plain hand control auto default";;
   masked-word-exact-inputs) source=masked-words; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
-  channel-chain) source=channel-chains; modes="plain hand control auto";;
+  channel-chain|word-channel-chain) source=channel-chains; modes="plain hand control auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
   word-uniform) source=chains; modes="control extrema saturation auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
@@ -130,7 +130,15 @@ for mode in $modes; do
       default) unset AS_SIMD_MAP_EXACT_INPUTS AS_SIMD_EXACT_MAP_LOADS AS_SIMD_EXACT_MAP_CURSORS ;;
     esac
   fi
-  if [ "$suite" = masked-word-exact-inputs ]; then
+  if [ "$suite" = word-channel-chain ]; then
+    export AS_SIMD_WORD_BYTE_MAP_CHAIN=0
+    case "$mode" in
+      plain) set -- --enable simd ;;
+      hand) set -- --disable simd --transform ./transform; file=channel-chains-word-hand ;;
+      control) set -- --disable simd "$@" ;;
+      auto) set -- --disable simd "$@"; export AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" ;;
+    esac
+  elif [ "$suite" = masked-word-exact-inputs ]; then
     case "$mode" in
       plain) set -- --enable simd ;;
       hand) set -- --enable simd; hand=3 ;;
@@ -162,6 +170,23 @@ for mode in $modes; do
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
 case "$suite" in
+  word-channel-chain)
+    for mode in hand control auto; do
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$mode.wasm"
+    done
+    helper='^ +(\(func|block) \$.*ByteMap[0-9]+(\$[0-9]+)?( |$)'
+    test "$(rg -c "$helper" "$dir/auto.wat")" -eq 3
+    node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/auto.wasm"
+    node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/auto.wasm"
+    "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
+      AS_SIMD_WORD_BYTE_MAP_CHAIN="${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" \
+      "$asc" corpora/map-fusion/channel-chain-live.ts --config none --disable simd -O3 --transform ./transform \
+      -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
+    test "$(rg -c "$helper" "$dir/live-auto.wat")" -eq 1
+    node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    exit 0;;
   word-chain|word-uniform) exit 0;;
   masked)
     node corpora/map-fusion/check-masked.mjs "$dir/control.wasm" "$dir/auto.wasm" "$dir/auto.wat"

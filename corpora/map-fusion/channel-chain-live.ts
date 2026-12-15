@@ -21,3 +21,23 @@ export function observeChannelMap(dst: usize, src: usize, unused: usize, blocks:
   }
   return i * 11 + j * 7 + 3 * k + u32(first ^ (second << 4) ^ (third << 8));
 }
+
+// Combine cross-word routing, repeated sources, and partial masks.
+export function crossWordChannelMap(dst: usize, src: usize, unused: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; i++) {
+    const pos = usize(i) << 4;
+    const pixels = v128.load(src + pos);
+    const routed = i8x16.shuffle(pixels, i8x16.splat(64),
+      15, 12, 17, 3, 8, 4, 0, 9, 7, 8, 1, 9, 7, 16, 9, 0);
+    v128.store(dst + pos, v128.andnot(routed, i16x8.splat(0x412)));
+  }
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    const source = v128.load(dst + pos);
+    v128.store(dst + pos, i8x16.swizzle(source, i8x16(1,2,3,-1, 8,7,6,5, 0,8,8,8, 3,4,13,15)));
+  }
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const pos = usize(i) << 4;
+    v128.store(dst + pos, v128.xor(i32x4.splat(0x05f0336c), v128.load(dst + pos)));
+  }
+}

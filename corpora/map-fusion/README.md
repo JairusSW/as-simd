@@ -1028,3 +1028,36 @@ Set `AS_SIMD_MAP_BUILD_DIR=build/map-channel-swizzle` and
 `out="$AS_SIMD_MAP_BUILD_DIR/results"` for the single-input capture.
 To replay either archived capture, pass its extracted results
 directory to the same reporter.
+
+### Packed channel pipelines without SIMD
+
+`AS_SIMD_WORD_BYTE_MAP_CHAIN=2|4|8` composes successive indexed maps
+over the same destination in a SIMD-free speed build. Each output word
+uses the original input directly. The packed route can reverse two
+32-bit channels, replicate a byte in each channel, or group shifted
+fields across both input words. Potential overlap and traps use one
+packed loop per original pass, in the original order. The ordered
+path checks the high word before changing any byte of a failing
+vector store. Shared-memory builds retain the original code.
+
+The `word-channel-chain` suite uses the same source as the native suite.
+It compares plain SIMD, a [handwritten packed loop](channel-chains-word-hand.ts),
+the previous SIMD-free path, and the generated packed loop. The build
+validates the SIMD-free modules and checks disjoint, overlapping, and
+trapping calls against the native build.
+
+```sh
+export AS_SIMD_MAP_SUITE=word-channel-chain
+export AS_SIMD_MAP_WORD_CHANNEL_WIDTH=4
+runner=build/map-channel-chain/runner
+out=build/map-word-channel-chain/results
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+atock -t test -- sh -ec '
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh "arm64-$engine" word-channel-chain
+  done
+'
+atock -t bench -d 'as-simd: packed channel pipelines' -e 10m -- sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$out" "$runner/wago" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+```

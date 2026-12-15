@@ -1,9 +1,9 @@
 import { BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 const fullWord = 0xffffffffffffffffn;
-export function addByteMove(moves, from, to) {
+export function addByteMove(moves, from, to, keep = 255) {
     const key = (from >> 3) * 16 + to - (from & 7) + 7;
-    moves.set(key, (moves.get(key) ?? 0n) | (255n << BigInt(8 * (from & 7))));
+    moves.set(key, (moves.get(key) ?? 0n) | (BigInt(keep) << BigInt(8 * (from & 7))));
 }
 function byteMoves(bytes, begin, end, origin, omitStart = -1, omitEnd = -1) {
     const moves = new Map();
@@ -28,6 +28,46 @@ function emitMoves(moves, words) {
         const field = mask === fullWord ? word : `(${word} & 0x${mask.toString(16)})`;
         return shift ? `(${field} << ${shift})` : field;
     });
+}
+export function emitByteMapWord(bytes, start, words, prefix) {
+    const lanes = bytes.slice(start, start + 8);
+    const word = words[start >> 3];
+    const active = (match) => lanes.every(({ source, keep }, i) => !keep || match(source - start, i));
+    const pack = (field) => lanes.reduce((word, byte, i) => word | (BigInt(byte[field]) << BigInt(i * 8)), 0n);
+    const mask = pack("keep"), flip = pack("flip");
+    const literal = (value) => `u64(0x${value.toString(16)})`;
+    if (mask === 0n)
+        return literal(flip);
+    let route;
+    if (active((source, i) => source === i))
+        route = word;
+    else if (active((source, i) => source === (i ^ 3)))
+        route = `${prefix}.reverse32Pair(${word})`;
+    else {
+        const channel = [0, 1, 2, 3].find(channel => active((source, i) => source === (i & 4) + channel));
+        if (channel !== undefined) {
+            const shifted = channel ? `(${word} >> ${channel * 8})` : word;
+            route = `((${shifted} & 0x000000ff000000ff) * 0x01010101)`;
+        }
+        else {
+            const sameWord = lanes.every(({ source }) => source >= start && source < start + 8);
+            const permutation = sameWord && permuteWordBytes(lanes.map(({ source }) => source - start), prefix, true);
+            if (permutation)
+                route = permutation(word);
+            else {
+                const moves = new Map();
+                for (const [i, { source, keep }] of lanes.entries()) {
+                    if (keep)
+                        addByteMove(moves, source, i, keep);
+                }
+                route = emitMoves(moves, words).join(" | ");
+                return flip === 0n ? route : `(${route}) ${mask & flip ? "^" : "|"} ${literal(flip)}`;
+            }
+        }
+    }
+    if (mask !== fullWord)
+        route = `(${route}) & ${literal(mask)}`;
+    return flip === 0n ? route : `(${route}) ${mask & flip ? "^" : "|"} ${literal(flip)}`;
 }
 export function permuteWordBytes(lanes, prefix, preferPacked) {
     if (lanes.length !== 8 || new Set(lanes).size !== 8 ||
