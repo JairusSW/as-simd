@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch, type UtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import {
-  scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode,
+  scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix,
   scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode,
   type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeProbes, type UtfTwoByteEncode,
 } from "./utf-supplementary-encode.js";
@@ -603,6 +603,9 @@ export function scheduleSupplementaryUtf(
     scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
   if (sampled && encoded) scheduleUtfSampledEncoder(parser, owner);
   const prefix = wrappedPrefix && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
+  const stores = process.env["AS_SIMD_UTF_BMP_STORES"];
+  if (bmp && bmpEncode !== "single" && (stores === "cold-tile" || stores === "cold-overlap"))
+    wrapUtfBmpPrefix(parser, owner);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
     return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;

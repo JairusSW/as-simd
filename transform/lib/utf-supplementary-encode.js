@@ -9,9 +9,10 @@ const denseEncoder = "__asSimdEncodeDenseUtf16";
 const prefixFallback = "__asSimdEncodeAfterTwoBytePrefix";
 const prefixRun = "__asSimdRunTwoBytePrefix";
 const publicPrefix = "__asSimdEncodePublicTwoBytePrefix";
+const bmpFallback = "__asSimdEncodeAfterBmpPrefix";
 const encoderName = "utf16le_to_utf8";
 export function preserveUtfLeadingHelper(module) {
-    preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]
+    preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun, bmpFallback]
         .map(name => "~lib/utf-as/assembly/utf/utf8/" + name));
 }
 const points = `
@@ -352,7 +353,9 @@ export function scheduleUtfBmpEncode(parser, owner, schedule, single) {
     const vectors = schedule === "quad" ? 4 : 2;
     const storeSetting = process.env["AS_SIMD_UTF_BMP_STORES"];
     const resume = storeSetting === "tile-resume" && schedule !== "single";
-    const exact = resume ? "tile" : storeSetting === "split" || storeSetting === "tile" ? storeSetting : undefined;
+    const cold = storeSetting === "cold-tile" || storeSetting === "cold-overlap";
+    const exact = resume || storeSetting === "cold-tile" ? "tile" :
+        storeSetting === "split" || storeSetting === "tile" ? storeSetting : undefined;
     const batch = vectors * 8;
     const group = Array.from({ length: vectors }, (_, i) => i);
     const combine = (terms) => terms.length === 1 ? terms[0] : `v128.or(${combine(terms.slice(0, terms.length / 2))}, ${combine(terms.slice(terms.length / 2))})`;
@@ -473,7 +476,8 @@ function __asSimdBmpResume(): void {
                 !(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement))
                 return false;
             owner.statements.push(storeHelper, runHelper);
-            encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...entry.body.statements);
+            if (!cold)
+                encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...entry.body.statements);
         }
         if (single || resume) {
             const dispatch = parser.parseTopLevelStatement(tokenizer);
@@ -490,6 +494,74 @@ function __asSimdBmpResume(): void {
                 statements.splice(generic, 0, ...reentry.body.statements);
             }
         }
+        return true;
+    }
+    finally {
+        parser.currentSource = previous;
+    }
+}
+export function wrapUtfBmpPrefix(parser, owner) {
+    const encoder = owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
+    if (!encoder || !owner.statements.some(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdBmpRun"))
+        return false;
+    const source = new Source(0, owner.normalizedPath, `
+function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32 {
+  const sourceEnd = <u64>src + <u64>len * 2;
+  const outputEnd = <u64>dst + <u64>len * 3;
+  const limit = <u64>memory.size() << 16;
+  if (sourceEnd > limit || outputEnd > limit || (sourceEnd > <u64>dst && outputEnd > <u64>src)) return 0;
+  let ascii = 0;
+  if (first <= 0x7f) {
+    while (ascii < 16 && load<u16>(src + (<usize>ascii << 1)) <= 0x7f) ++ascii;
+  }
+  const warm = (ascii + 7) & ~7;
+  for (let i = ascii; i < warm; ++i) {
+    const tag = load<u16>(src + (<usize>i << 1)) & 0xf800;
+    if (tag == 0 || tag == 0xd800) return 0;
+  }
+  const warmBytes = ascii + (warm - ascii) * 3;
+  const units = __asSimdBmpRun(src + (<usize>warm << 1), len - warm, dst + <usize>warmBytes, 12);
+  if (units == 0) return 0;
+  for (let i = 0; i < ascii; ++i) store<u8>(dst + <usize>i, <u8>load<u16>(src + (<usize>i << 1)));
+  let out = dst + <usize>ascii;
+  for (let i = ascii; i < warm; ++i) {
+    const unit = load<u16>(src + (<usize>i << 1));
+    store<u8>(out, <u8>(0xe0 | (unit >> 12)));
+    store<u8>(out, <u8>(0x80 | ((unit >> 6) & 0x3f)), 1);
+    store<u8>(out, <u8>(0x80 | (unit & 0x3f)), 2);
+    out += 3;
+  }
+  const bytes = warmBytes + units * 3;
+  const converted = warm + units;
+  const tail = ${bmpFallback}(src + (<usize>converted << 1), len - converted, dst + <usize>bytes);
+  return tail < 0 ? -1 : bytes + tail;
+}
+
+export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+  if (len >= 68 && len <= 0x2aaaaaaa) {
+    const first = load<u16>(src);
+    let tag = first & 0xf800;
+    if (first <= 0x7f && <u64>src + 34 <= (<u64>memory.size() << 16))
+      tag = load<u16>(src, 32) & 0xf800;
+    if (tag != 0 && tag != 0xd800) {
+      const bytes = __asSimdTryBmpPrefix(src, len, dst, first);
+      if (bytes != 0) return bytes;
+    }
+  }
+  return ${bmpFallback}(src, len, dst);
+}
+`);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+        const tokenizer = new Tokenizer(source);
+        const prefix = parser.parseTopLevelStatement(tokenizer);
+        const entry = parser.parseTopLevelStatement(tokenizer);
+        if (!(prefix instanceof FunctionDeclaration) || !(entry instanceof FunctionDeclaration))
+            return false;
+        encoder.name = Node.createIdentifierExpression(bmpFallback, encoder.name.range);
+        encoder.flags &= ~2;
+        owner.statements.push(prefix, entry);
         return true;
     }
     finally {

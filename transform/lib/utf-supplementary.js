@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
-import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
+import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
@@ -534,6 +534,9 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     if (sampled && encoded)
         scheduleUtfSampledEncoder(parser, owner);
     const prefix = wrappedPrefix && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
+    const stores = process.env["AS_SIMD_UTF_BMP_STORES"];
+    if (bmp && bmpEncode !== "single" && (stores === "cold-tile" || stores === "cold-overlap"))
+        wrapUtfBmpPrefix(parser, owner);
     if (placement === "off" && !fixedWidth && !continuation) {
         const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
         return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;
