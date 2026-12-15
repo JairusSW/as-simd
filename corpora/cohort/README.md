@@ -252,6 +252,12 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitte
 Set `AS_SIMD_WORD_UNARY_STREAM=0` to compile without the rule or
 use `2`, `4`, or `8` to select an explicit group width.
 
+The ARM64 V8 and JavaScriptCore profiles also group the SIMD-free
+32-bit byte swap in eight-vector tiles. At 1 MiB, it reached
+**20,190 MiB/s on V8** and **22,127 MiB/s on JavaScriptCore**, or
+**1.39×** and **1.34×** the previous SIMD-free profiles.
+[Byte reversal samples and checks](../byte-permutations#grouped-byte-reversal-without-wasm-simd).
+
 The same stream helpers handle indexed `for` loops in the ARM64
 SIMD-free profiles. [Indexed sources, tests, and rates](../word-indexed).
 
