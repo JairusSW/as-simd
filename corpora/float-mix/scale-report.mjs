@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 const chains = process.argv[3] === "--chains";
 const root = process.argv[2] ?? "build/float-formats/fp32-scale";
-const arch = chains ? "x64" : "arm64";
+const arch = chains ? process.argv[4] ?? "x64" : "arm64";
+assert.ok(arch === "x64" || arch === "arm64");
 const receiptDir = chains ? "results" : "";
 const orders = ["forward", "reverse"];
 const profiles = chains ? ["native-control", "hand", "tile2", "tile4", "tile8", "control", "word"] :
@@ -56,7 +57,7 @@ for (const fixture of (chains ? ["normal", "mixed", "wide"] : ["audio", "sparse"
         const observed = hash(join("wago", profile + ".wasm"));
         const speeds = runs.map((rows, order) => {
           const row = rows.find(record => record.kernel === name && record.name === profile);
-          assert.equal(row.arch, chains ? "amd64" : "arm64");
+          assert.equal(row.arch, arch === "x64" ? "amd64" : "arm64");
           assert.equal(row.order, orders[order]);
           assert.equal(row.inputSha256, input);
           assert.equal(row.sha256, observed);

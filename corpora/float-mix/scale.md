@@ -58,3 +58,46 @@ node corpora/float-mix/scale-report.mjs "$out"
 Set `AS_SIMD_WORD_FLOAT_SCALE=0` to restore the previous route. The
 `bucket` and `probe` settings reproduce the unconditional tile check and
 the original three-probe experiment, respectively.
+
+## Ordered binary32 and binary64 gain chains
+
+[The corpus](scale-chains.ts) applies several power-of-two gain stages to
+audio and scientific values, including attenuation followed by its
+inverse. The optimizer accumulates the exponent change and sign action.
+It only uses the result on lanes where every intermediate exponent stays
+normal. The guard admits biased exponents 64–191 for binary32 with shifts
+within ±63, and 512–1535 for binary64 with shifts within ±511. On other
+lanes the emitted code runs the original operations in order. A gain
+chain whose final scale is one can still underflow or overflow midway.
+
+The native schedules use two-, four-, or eight-vector tiles and share one
+guard per tile. The SIMD-free profile checks two binary32 lanes or one
+binary64 lane per GP word. Both paths keep their original loops for
+spans that can trap or where writes can change upcoming loads. The
+[handwritten reference](scale-chains-hand.ts) unrolls four ordered input
+vectors with the original floating-point stages.
+
+The independent checker rounds separately after each binary32 operation.
+It covers every exponent, both signs, four significands, quieting of
+arithmetic NaNs, signed zero, in-place and shifted overlap, and the
+destination bytes committed before a trap. The generated timing fixtures
+interpret the same bytes as either binary32 or binary64. Normal inputs
+use the middle exponent range, mixed inputs introduce occasional
+wide-exponent values, and the wide fixture distributes its finite
+values across the full exponent range.
+
+```sh
+atock -t build -d 'as-simd: strict gain chains' -- sh -eu -c '
+  npm run build:transform
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 sh corpora/float-mix/scale-chains.sh build x64
+'
+# Stage build/scale-chains/x64 and the measurement scripts on the AMD64 host.
+atock -t bench -d 'as-simd: strict gain chains' -e 6m -- \
+  sh corpora/float-mix/scale-chains.sh measure x64
+node corpora/float-mix/scale-report.mjs build/scale-chains/x64 --chains
+```
+
+Use `AS_SIMD_NATIVE_FLOAT_SCALE=2`, `4`, or `8` to select a native
+tile size. Use `AS_SIMD_WORD_FLOAT_SCALE_CHAINS=1` with
+`AS_SIMD_WORD_FLOAT_STREAM=4` and `AS_SIMD_WORD_FLOAT_SCALE=sample`
+to select the packed exponent chain in a SIMD-free speed build.
