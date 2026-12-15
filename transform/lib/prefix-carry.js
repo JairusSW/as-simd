@@ -80,7 +80,7 @@ function zeroBytes(context) {
     const target = Node.createPropertyAccessExpression(Node.createIdentifierExpression("i8x16", range), Node.createIdentifierExpression("splat", range), range);
     return Node.createCallExpression(target, null, [Node.createIntegerLiteralExpression(i64_new(0), range)], range);
 }
-function visitPrefixes(source, aliases, names, visit) {
+function visitPrefixes(source, aliases, names, visit, acceptCarryLast = false) {
     if (!source.text.includes("shuffle"))
         return 0;
     if (aliases && [...aliases].some(([from, to]) => names.has(from) || names.has(to)))
@@ -138,8 +138,9 @@ function visitPrefixes(source, aliases, names, visit) {
                 const first = stage(block, i);
                 if (!first)
                     continue;
-                const add = first.value;
-                if (add.args.length !== 2)
+                const carryLast = acceptCarryLast && first.target instanceof VariableDeclaration && intrinsic(first.value) === "v128.load";
+                const add = carryLast ? stage(block, i + 1)?.value : first.value;
+                if (!add || add.args.length !== 2)
                     continue;
                 const xor = intrinsic(add) === "v128.xor" && !add.typeArguments?.length;
                 const width = xor ? 1 : vectorWidth(add, "add");
@@ -150,13 +151,18 @@ function visitPrefixes(source, aliases, names, visit) {
                 const swap = add.args[1] instanceof IdentifierExpression;
                 const input = add.args[swap ? 1 : 0];
                 const incoming = shuffle(add.args[swap ? 0 : 1]);
-                if (!incoming || !zero(incoming.right) || !(incoming.left instanceof IdentifierExpression) ||
-                    incoming.left.text === first.name.text)
+                if (!incoming)
                     continue;
-                const stride = 16 - incoming.mask[0];
-                if (stride < width || stride > 8 || stride % width ||
-                    !incoming.mask.every((index, lane) => lane < stride ? index === 16 - stride + lane : index >= 16))
+                const stride = carryLast ? incoming.mask.findIndex(index => index >= 16) : 16 - incoming.mask[0];
+                if (stride < width || stride > 8 || stride % width)
                     continue;
+                let carry;
+                if (!carryLast) {
+                    if (!zero(incoming.right) || !(incoming.left instanceof IdentifierExpression) || incoming.left.text === first.name.text ||
+                        !incoming.mask.every((index, lane) => lane < stride ? index === 16 - stride + lane : index >= 16))
+                        continue;
+                    carry = incoming.left;
+                }
                 const mutable = first.target instanceof BinaryExpression ||
                     stage(block, i + 1)?.target instanceof BinaryExpression;
                 if (mutable && (first.target instanceof BinaryExpression
@@ -169,7 +175,7 @@ function visitPrefixes(source, aliases, names, visit) {
                     if (!mutable && references.get(last.name.text) !== 3)
                         break;
                     const next = stage(block, cursor + 1);
-                    if (!next || next.name.text === incoming.left.text)
+                    if (!next || next.name.text === carry?.text)
                         break;
                     if (mutable ? !(next.target instanceof BinaryExpression) || next.name.text !== first.name.text :
                         !(next.target instanceof VariableDeclaration))
@@ -188,8 +194,20 @@ function visitPrefixes(source, aliases, names, visit) {
                 }
                 if (2 ** (cursor - i) * stride < 16)
                     continue;
-                if (visit({ fn: stmt, block, begin: i, end: cursor, first, last, input, carry: incoming.left,
-                    stride, width, xor, shifts, references, binding, zero })) {
+                if (carryLast) {
+                    const save = stage(block, cursor + 1);
+                    if (!save || !(save.target instanceof BinaryExpression) || !sameOp(save.value) ||
+                        save.value.args.length !== 2 || save.name.text === last.name.text)
+                        continue;
+                    const [left, right] = save.value.args;
+                    const repeat = reads(left, last.name.text) ? shuffle(right) : reads(right, last.name.text) ? shuffle(left) : undefined;
+                    if (!repeat || !reads(repeat.left, save.name.text) || !reads(repeat.right, save.name.text) ||
+                        !repeat.mask.every((index, lane) => index % 16 === 16 - stride + lane % stride))
+                        continue;
+                    carry = save.name;
+                }
+                if (carry && visit({ fn: stmt, block, begin: i, end: cursor, first, last, input: carryLast ? first.value : input, carry,
+                    stride, width, xor, carryLast, shifts, references, binding, zero })) {
                     rewrites++;
                     i = cursor;
                 }
@@ -226,7 +244,7 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
     let prefix = "__as_simd_prefix";
     while (source.text.includes(prefix))
         prefix += "_";
-    return visitPrefixes(source, aliases, names, ({ fn, block, begin, end, first, last, input, carry, stride, width, xor, references, binding, zero }) => {
+    return visitPrefixes(source, aliases, names, ({ fn, block, begin, end, first, last, input, carry, stride, width, xor, carryLast, references, binding, zero }) => {
         if (!(fn.body instanceof BlockStatement) || block.statements.length !== end + 5)
             return false;
         const loop = fn.body.statements.find(stmt => stmt instanceof WhileStatement && stmt.body === block);
@@ -235,7 +253,7 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
             return false;
         const count = loop.condition.operand.text;
         const carried = binding(carry);
-        if (references.get(carry.text) !== 4 || !carried?.initializer || !(carried.flags & 16) ||
+        if (references.get(carry.text) !== (carryLast ? 5 : 4) || !carried?.initializer || !(carried.flags & 16) ||
             !zero(carried.initializer))
             return false;
         const beforeLoop = fn.body.statements.find(stmt => stmt instanceof VariableStatement && stmt.declarations.length === 1 && stmt.declarations[0] === carried);
@@ -256,8 +274,8 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
             return false;
         const src = load.args[0].text;
         const save = bodyExpression(block, end + 1);
-        if (!(save instanceof BinaryExpression) || save.operator !== 101 ||
-            !reads(save.left, carry.text) || !reads(save.right, last.name.text))
+        if (!carryLast && (!(save instanceof BinaryExpression) || save.operator !== 101 ||
+            !reads(save.left, carry.text) || !reads(save.right, last.name.text)))
             return false;
         const write = bodyExpression(block, end + 2);
         if (!(write instanceof CallExpression) || intrinsic(write) !== "v128.store" || write.typeArguments?.length ||
@@ -293,7 +311,7 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
             }
         }
         return true;
-    });
+    }, true);
 }
 function unshadowedParameter(fn, name) {
     let shadowed = false;

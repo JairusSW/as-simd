@@ -87,8 +87,9 @@ change in mask layout. [Both sizes and all profiles](results/arm64-mutable-summa
 The transform can compile a complete ordered prefix loop from the same SIMD
 source to two `u64` loads, packed wrapping arithmetic, and two stores. It
 recognizes both mutable accumulators and separate locals, with byte,
-halfword, word, and doubleword lanes. The incoming channel group lives in a
-scalar local across blocks. The generated loop reads both words before
+halfword, word, and doubleword lanes. Applying the incoming carry before or
+after the local scan generates identical packed code. A scalar local holds
+the channel group across blocks. The generated loop reads both words before
 storing and writes the high word first, preserving the original vector store's
 memory-boundary trap and the bytes already written by previous iterations.
 The rule requires private memory32 and a zero-initialized carry confined to
@@ -102,10 +103,10 @@ before adding the current carry to either output. When the channel group spans
 the two words, it rotates the incoming channels for the final group and uses
 the local high-word total. Use `0` to force the scalar polyfill control.
 
-The shape check exercises all 23 lane-width and stride combinations in
-mutable and separate-local source forms. It compares the three scalar
-schedules with native SIMD at exact memory ends, on shifted overlaps, and
-after traps, and requires call-free generated loops. The corpus build also
+The shape check exercises all 23 lane-width and stride combinations with
+both carry placements, using mutable and separate-local source forms. It
+compares the three scalar schedules with native SIMD at exact memory ends,
+on shifted overlaps, and after traps, and requires call-free generated loops. The corpus build also
 checks grayscale, RGB, RGBA, stereo PCM, and XOR against a scalar oracle.
 
 ```sh
