@@ -5,7 +5,7 @@ import { matchWordByteRotate } from "./byte-rotate.js";
 import { exactMapSchedule, simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
-import { saturatedThreshold } from "./saturated-threshold.js";
+import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
@@ -779,11 +779,11 @@ type BatchedReduction = {
   registers: readonly number[];
   update(value: number, lane: number, flags?: number): number;
   flush(): number;
-  zero?(): number;
+  zero?(register: number): number;
 };
 
 function batchWordThreshold(m: b.Module, tail: ReductionLoop,
-  { bits, signed, cutoff, greater }: NonNullable<ReturnType<typeof saturatedThreshold>>, sum: number): BatchedReduction {
+  { bits, signed, cutoff, greater }: NonNullable<ReturnType<typeof packedComparisonThreshold>>, sum: number): BatchedReduction {
   const k = (value: bigint) => m.i64.const(BigInt.asIntN(64, value));
   const half = 2 ** (bits - 1);
   const repeat = 0xffffffffffffffffn / (BigInt(2 * half) - 1n);
@@ -814,6 +814,15 @@ function batchWordThreshold(m: b.Module, tail: ReductionLoop,
       const total = m.i32.wrap(m.i64.shr_u(m.i64.mul(halves, k(0x0001000100010001n)), m.i64.const(48)));
       return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), total));
     },
+  };
+}
+
+function alternateThresholdCounts(m: b.Module, vector: BatchedReduction, packed: BatchedReduction): BatchedReduction {
+  return {
+    registers: [...vector.registers, ...packed.registers],
+    zero: register => packed.registers.includes(register) ? m.i64.const(0) : m.v128.const(Array(16).fill(0)),
+    update: (value, lane, flags) => lane & 1 ? packed.update(value, lane) : vector.update(value, lane, flags),
+    flush: () => m.block(null, [vector.flush(), packed.flush()]),
   };
 }
 
@@ -922,7 +931,7 @@ function runBatchedReductions(m: b.Module, batch: ReturnType<typeof batchReducti
   // Bit counts contribute at most 16 to each halfword per block.
   return m.if(enough(), m.loop(loop, m.block(null, [
     ...updates.flatMap(({ registers, zero }) => registers.map(register =>
-      m.local.set(register, zero?.() ?? m.v128.const(Array(16).fill(0))))),
+      m.local.set(register, zero?.(register) ?? m.v128.const(Array(16).fill(0))))),
     m.local.set(stop, m.select(m.i32.gt_u(count(), c(blocks)),
       m.i32.sub(count(), c(blocks)), tail())),
     group(() => m.i32.ne(count(), m.local.get(stop, b.i32)), () => m.local.get(stop, b.i32)),
@@ -952,6 +961,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
+  private readonly countSchedule = process.env["AS_SIMD_MAP_COUNT_SCHEDULE"];
   private readonly tuneReductionLoads: boolean;
   private readonly exactMapInputs: boolean;
   private readonly exactMapProfile?: ReturnType<typeof exactMapSchedule>;
@@ -2079,6 +2089,21 @@ export class VectorMapFusion extends ExpressionRewriter {
     // A GP byte bin can receive two hits per vector. Use the same batch
     // length for both translated schedules.
     if (thresholds.size) batch.blocks = Math.min(batch.blocks, 124);
+    if (this.countSchedule === "simd" || this.countSchedule === "mixed" || this.countSchedule === "gp") {
+      for (const tail of groupedReductions) {
+        const vector = batch.pending.get(tail);
+        if (!vector || !tail.mask || thresholds.has(tail) ||
+            (tail.mask.op !== b.BitmaskVecI8x16 && tail.mask.op !== b.BitmaskVecI16x8)) continue;
+        const plan = packedComparisonThreshold(m, tail.mask.value);
+        if (!plan || b.getExpressionId(plan.input) !== b.LoadId ||
+            plan.bits !== (tail.mask.op === b.BitmaskVecI8x16 ? 8 : 16)) continue;
+        batch.blocks = Math.min(batch.blocks, 124);
+        if (this.countSchedule === "simd") continue;
+        const packedCount = batchWordThreshold(m, tail, plan, slot(b.i64));
+        batch.pending.set(tail, this.countSchedule === "mixed"
+          ? alternateThresholdCounts(m, vector, packedCount) : packedCount);
+      }
+    }
     const packed = packedReductionSlots(this.packCounts
       ? groupedReductions.filter(reduction => !batch.pending.has(reduction)) : [], slot);
     const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);

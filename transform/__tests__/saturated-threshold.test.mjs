@@ -1,9 +1,41 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { foldSaturatedThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
+import { foldSaturatedThreshold, packedComparisonThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
 import { foldExtremaThreshold } from "../lib/extrema-threshold.js";
 import { VectorMapFusion } from "../lib/map-fusion.js";
 import { VectorOptimizer } from "../lib/optimizer.js";
+
+{
+  const m = new b.Module();
+  const value = m.local.get(0, b.v128);
+  const predicates = {
+    gt: (left, right) => left > right, ge: (left, right) => left >= right,
+    lt: (left, right) => left < right, le: (left, right) => left <= right,
+  };
+  for (const [bits, lanes] of [[8, m.i8x16], [16, m.i16x8]]) for (const signed of [false, true]) {
+    const minimum = signed ? -(2 ** (bits - 1)) : 0, maximum = minimum + 2 ** bits - 1;
+    for (const bound of [minimum, minimum + 1, -1, 0, 1, maximum - 1, maximum]) {
+      if (bound < minimum || bound > maximum) continue;
+      const literal = lanes.splat(m.i32.const(bound));
+      for (const [relation, compare] of Object.entries(predicates)) for (const swapped of [false, true]) {
+        const expression = lanes[relation + (signed ? "_s" : "_u")](...(swapped ? [literal, value] : [value, literal]));
+        const plan = packedComparisonThreshold(m, expression);
+        if (bound === minimum && ((swapped && (relation === "le" || relation === "gt")) ||
+            (!swapped && (relation === "lt" || relation === "ge")))) {
+          assert.equal(plan, undefined);
+          continue;
+        }
+        assert.equal(plan.input, value);
+        assert.equal(plan.bits, bits);
+        assert.equal(plan.signed, signed);
+        for (const x of [minimum, bound - 1, bound, bound + 1, maximum].filter(x => x >= minimum && x <= maximum)) {
+          assert.equal(plan.greater ? x > plan.cutoff : x <= plan.cutoff, swapped ? compare(bound, x) : compare(x, bound));
+        }
+      }
+    }
+  }
+  m.dispose();
+}
 
 // For monotone predicates, checking both endpoints and both sides of the
 // adjusted boundary covers every input. Sweep all byte cutoffs and biases.

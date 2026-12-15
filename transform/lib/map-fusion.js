@@ -5,7 +5,7 @@ import { matchWordByteRotate } from "./byte-rotate.js";
 import { exactMapSchedule, simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
-import { saturatedThreshold } from "./saturated-threshold.js";
+import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -820,6 +820,14 @@ function batchWordThreshold(m, tail, { bits, signed, cutoff, greater }, sum) {
         },
     };
 }
+function alternateThresholdCounts(m, vector, packed) {
+    return {
+        registers: [...vector.registers, ...packed.registers],
+        zero: register => packed.registers.includes(register) ? m.i64.const(0) : m.v128.const(Array(16).fill(0)),
+        update: (value, lane, flags) => lane & 1 ? packed.update(value, lane) : vector.update(value, lane, flags),
+        flush: () => m.block(null, [vector.flush(), packed.flush()]),
+    };
+}
 function batchReductions(m, replace, reductions, slot, options) {
     const pending = new Map();
     let scratch;
@@ -913,7 +921,7 @@ function runBatchedReductions(m, batch, label, remaining, slot, group, width = 4
     const updates = [...batch.pending.values()];
     const blocks = batch.blocks & -width;
     return m.if(enough(), m.loop(loop, m.block(null, [
-        ...updates.flatMap(({ registers, zero }) => registers.map(register => m.local.set(register, zero?.() ?? m.v128.const(Array(16).fill(0))))),
+        ...updates.flatMap(({ registers, zero }) => registers.map(register => m.local.set(register, zero?.(register) ?? m.v128.const(Array(16).fill(0))))),
         m.local.set(stop, m.select(m.i32.gt_u(count(), c(blocks)), m.i32.sub(count(), c(blocks)), tail())),
         group(() => m.i32.ne(count(), m.local.get(stop, b.i32)), () => m.local.get(stop, b.i32)),
         ...updates.map(update => update.flush()),
@@ -933,6 +941,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
     reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
+    countSchedule = process.env["AS_SIMD_MAP_COUNT_SCHEDULE"];
     tuneReductionLoads;
     exactMapInputs;
     exactMapProfile;
@@ -2011,6 +2020,24 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         if (thresholds.size)
             batch.blocks = Math.min(batch.blocks, 124);
+        if (this.countSchedule === "simd" || this.countSchedule === "mixed" || this.countSchedule === "gp") {
+            for (const tail of groupedReductions) {
+                const vector = batch.pending.get(tail);
+                if (!vector || !tail.mask || thresholds.has(tail) ||
+                    (tail.mask.op !== b.BitmaskVecI8x16 && tail.mask.op !== b.BitmaskVecI16x8))
+                    continue;
+                const plan = packedComparisonThreshold(m, tail.mask.value);
+                if (!plan || b.getExpressionId(plan.input) !== b.LoadId ||
+                    plan.bits !== (tail.mask.op === b.BitmaskVecI8x16 ? 8 : 16))
+                    continue;
+                batch.blocks = Math.min(batch.blocks, 124);
+                if (this.countSchedule === "simd")
+                    continue;
+                const packedCount = batchWordThreshold(m, tail, plan, slot(b.i64));
+                batch.pending.set(tail, this.countSchedule === "mixed"
+                    ? alternateThresholdCounts(m, vector, packedCount) : packedCount);
+            }
+        }
         const packed = packedReductionSlots(this.packCounts
             ? groupedReductions.filter(reduction => !batch.pending.has(reduction)) : [], slot);
         const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);

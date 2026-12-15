@@ -817,6 +817,30 @@ Use `AS_SIMD_MAP_LOAD_SCHEDULE=staged-carry` or `carry` and
 `AS_SIMD_MAP_LOAD_CONTROL=staged-end` in the build above. Set
 `AS_SIMD_MAP_BUILD_DIR` to a separate directory for each schedule.
 
+### Counting predicates with SIMD and packed integer arithmetic
+
+The `statistics-mixed-counts` suite compares three counting
+schedules for the fused luma map, sum, and threshold count.
+`AS_SIMD_MAP_COUNT_SCHEDULE=simd` counts all four vectors in SIMD,
+`mixed` alternates SIMD and packed integer counting, and `gp`
+counts both words of every vector in integer registers. The map and
+sum use SIMD in all three builds, and all three use 124-vector batches.
+The packed byte counters receive at most two hits per vector, so each
+lane holds at most 248 before the batch is reduced.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for schedule in mixed gp; do
+    export AS_SIMD_MAP_COUNT_CANDIDATE="$schedule"
+    export AS_SIMD_MAP_BUILD_DIR="build/map-statistics-counts-$schedule"
+    for engine in v8 jsc wago; do
+      sh corpora/map-fusion/build.sh "arm64-$engine" statistics-mixed-counts
+    done
+  done
+'
+```
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The

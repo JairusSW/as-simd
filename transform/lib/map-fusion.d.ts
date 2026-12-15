@@ -12,6 +12,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly runtimeOutputEngine?;
     private readonly reductionSchedule;
     private readonly reductionLoads;
+    private readonly countSchedule;
     private readonly tuneReductionLoads;
     private readonly exactMapInputs;
     private readonly exactMapProfile?;

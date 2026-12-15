@@ -151,6 +151,24 @@ type ThresholdPlan = {
   compare(value: number): number;
 };
 
+/** Normalize an ordered lane comparison to x > cutoff or x <= cutoff. */
+export function packedComparisonThreshold(m: b.Module, expr: number): Omit<ThresholdPlan, "compare"> | undefined {
+  if (b.getExpressionId(expr) !== b.BinaryId) return;
+  const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const comparison = comparisons.get(cmp.op);
+  if (!comparison) return;
+  const { bits, signed } = comparison.family;
+  const right = integerSplat(m, cmp.right, bits);
+  const literal = right ?? integerSplat(m, cmp.left, bits);
+  if (literal === undefined) return;
+  const relation = right === undefined ? reverseRelation[comparison.relation] : comparison.relation;
+  const cutoff = laneValue(bits, signed, literal) - Number(relation === "ge" || relation === "lt");
+  const minimum = signed ? -(2 ** (bits - 1)) : 0;
+  if (cutoff < minimum) return;
+  return { bits, signed, cutoff, input: right === undefined ? cmp.right : cmp.left,
+    greater: relation === "gt" || relation === "ge" };
+}
+
 function railComparison(m: b.Module, cmp: b.BinaryInfo, forwarded?: number): number | undefined {
   const bytes = cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16;
   if (!bytes && cmp.op !== b.EqVecI16x8 && cmp.op !== b.NeVecI16x8) return;

@@ -201,6 +201,10 @@ for (const name of Object.keys(variants[0]).filter(
           return [args, count];
         })),
     );
+    if (name === "lumaStatistics") {
+      cases.push(...[123, 124, 125, 127, 128, 129, 248, 249].flatMap(count =>
+        [0, 255].map(value => [[1, 70003, 140005], count, value])));
+    }
     if (name === "signedByteSum" || name === "unsignedByteSum") {
       const value = name === "signedByteSum" ? 0x80 : 0xff;
       cases.push(...[128, 129, 256, 257].map(count => [[1, 70003, 140005], count, value]));
