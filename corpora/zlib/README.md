@@ -226,6 +226,51 @@ atock -t bench -d 'as-simd: factored Adler weights' -e 30m -- \
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
 ```
 
+#### Ryzen 9 5950X
+
+AMD64 V8 and Wago speed builds also select the factored all-SIMD
+schedule. Both the encoder and checksum improved against the
+previous defaults in each process order at all measured sizes and
+placements. The rates below are MiB/s of input at 1 MiB. Each
+ratio compares with the previous default for that engine.
+
+| Runtime | Encoder, aligned | Scan, aligned | Encoder, one-byte offset | Scan, one-byte offset |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 15,402 (1.94×) | 21,311 (2.29×) | 16,689 (2.07×) | 21,368 (2.32×) |
+| Wago | 11,069 (1.24×) | 12,818 (1.66×) | 11,390 (1.26×) | 13,562 (1.71×) |
+
+On aligned buffers the encoder reached 2.25× conventional SIMD
+and 2.18× handwritten SIMD on V8, and 3.45× and 3.60× on Wago.
+JavaScriptCore retains its current defaults. Its factored all-SIMD
+encoder reached 11,533 MiB/s, or 1.19× the previous default, and
+its factored mixed scan reached 13,615 MiB/s, or 1.33×. Factoring
+reduced throughput against the matched unfactored schedules on
+that engine.
+
+The capture also includes aligned 1 KiB, plus 64 KiB at both
+placements. The commands below build and replay the pinned
+benchmark. Stage the modules, payload, Linux AMD64 Wago runner,
+and measurement scripts on Ryzen. Submit the capture with
+`atock --on remote -t bench` from a working directory that exists
+on both machines.
+[Raw Ryzen receipts](factor-weight-results/ryzen-5950x.tar.gz) ·
+[Module, input and receipt hashes](factor-weight-results/ryzen-5950x-manifest.json).
+
+```sh
+export AS_SIMD_HALFWORD_SUITE=adler-factor-weights
+root=build/$AS_SIMD_HALFWORD_SUITE
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/zlib/build-narrow-reductions.sh x64 "$AS_SIMD_HALFWORD_SUITE"
+atock -t build -- env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-x64"
+mkdir -p "$root/replay-ryzen"
+tar -xzf corpora/zlib/factor-weight-results/ryzen-5950x.tar.gz -C "$root/replay-ryzen"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/stream-cursors/report-tiles.mjs \
+    build/twitter.min.json "$root/replay-ryzen/results/phase-$phase"
+done
+```
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)

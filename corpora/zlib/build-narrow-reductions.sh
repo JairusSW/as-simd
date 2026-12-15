@@ -62,11 +62,14 @@ for engine in v8 jsc wago; do
   if [ "$suite" = adler-factor-weights ]; then
     node corpora/zlib/check-fused.mjs factor-mixed plain "$out"
     node corpora/zlib/check-fused.mjs factor-vector plain "$out"
-    if [ "$arch" = arm64 ]; then (
+    (
       unset AS_SIMD_ADLER_SCHEDULE AS_SIMD_ADLER_SCAN_GROUPS AS_SIMD_ADLER_PAIR_WEIGHTS AS_SIMD_ADLER_NARROW_REDUCTIONS
       unset AS_SIMD_ADLER_FACTOR_WEIGHTS
       selected=factor-vector
-      if [ "$engine" = jsc ]; then selected=mixed; fi
+      if [ "$engine" = jsc ]; then
+        selected=control
+        if [ "$arch" = arm64 ]; then selected=mixed; fi
+      fi
       for entry in word-group encode; do
         file=$entry
         if [ "$entry" = word-group ]; then file=app; fi
@@ -75,7 +78,7 @@ for engine in v8 jsc wago; do
           -o "$out/$file-default.wasm"
         cmp "$out/$file-default.wasm" "$out/$file-$selected.wasm"
       done
-    ) fi
+    )
   elif [ "$arch" = arm64 ]; then
     selected=vector
     if [ "$engine" = jsc ]; then selected=mixed; fi

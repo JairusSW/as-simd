@@ -1,0 +1,65 @@
+{
+  "transformCommit": "539e6c9dd18d8e682f15ef5f305b56aef6437155",
+  "compiler": "Version 0.28.20",
+  "runtime": {
+    "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+    "arch": "x64",
+    "node": "v26.4.0",
+    "v8": "14.6.202.34-node.21"
+  },
+  "bun": "1.4.0+34cbb9a40",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "wagoSha256": "fa46861871aed018245fdfa07c46d36fbb1a7334e178b1e48031f88932d6a6b2",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "receiptsSha256": "ff6295cddf2c82a1d3ca3324e9be0da40809e97afbddac928a369e970aa09df8",
+  "modules": {
+    "v8": {
+      "app-control.wasm": "f5782004b5ad27a553e32df92d7830b7cf2bb0d449d03b37365fe8f24f582431",
+      "app-factor-mixed.wasm": "636f928ce3b85f03039fa35feb9dc4ba6994378060f4cda11a94c8dc4b9a6139",
+      "app-factor-vector.wasm": "03bd30396291b22c5801d34d7cb3df726ffc0c3f9a6a405d51c228b1054f8b37",
+      "app-hand.wasm": "7f0285a886bd06558cf414315a00037d5b052435f94bb1012760c896b185a433",
+      "app-mixed.wasm": "11d6f687ec43ef0398e6ef8ceb51484b9fcdb2d7dbbe647d5c9a5df2560245ff",
+      "app-plain.wasm": "16d8d6e9aa640ac65153fff4507f71708150039cd66d4c6d1fedf501bae4d2b4",
+      "app-vector.wasm": "be882b0a892a19c6cad7c36df4afdd3a73b5431bd53de3abfb557dde809cec2c",
+      "encode-control.wasm": "1f1d02fe1467388025880ebe1a76fc82ed1ece2d17e0798423f361cb70b86a41",
+      "encode-factor-mixed.wasm": "f27d2c5f7fa5984b25816fff2e062d0ae46c0fbc1172324f6fb57093204b2ad4",
+      "encode-factor-vector.wasm": "79c8e40b3a253f698040d76e00539615c37eb4ba3cb0a714d3c3f9b8c4a9a0e0",
+      "encode-hand.wasm": "6c44fc5e907dc38d34bf4eb824f8ffc144e9f40685bf7d6b388fd6290580e410",
+      "encode-mixed.wasm": "cb8732406412e3c1576fb7f0e3914243470a3f5c1fdf9caff07614f235dd7a9c",
+      "encode-plain.wasm": "5ba6a7d5c23fca809b625b2ce081ba557dc2b45c39845696b1d79aefc1eb8e50",
+      "encode-vector.wasm": "4626ecb063ed7a950a5d014373e4ffd8a9f994175a67675c5f3fa797d0c77435"
+    },
+    "jsc": {
+      "app-control.wasm": "f5782004b5ad27a553e32df92d7830b7cf2bb0d449d03b37365fe8f24f582431",
+      "app-factor-mixed.wasm": "636f928ce3b85f03039fa35feb9dc4ba6994378060f4cda11a94c8dc4b9a6139",
+      "app-factor-vector.wasm": "03bd30396291b22c5801d34d7cb3df726ffc0c3f9a6a405d51c228b1054f8b37",
+      "app-hand.wasm": "7f0285a886bd06558cf414315a00037d5b052435f94bb1012760c896b185a433",
+      "app-mixed.wasm": "11d6f687ec43ef0398e6ef8ceb51484b9fcdb2d7dbbe647d5c9a5df2560245ff",
+      "app-plain.wasm": "16d8d6e9aa640ac65153fff4507f71708150039cd66d4c6d1fedf501bae4d2b4",
+      "app-vector.wasm": "be882b0a892a19c6cad7c36df4afdd3a73b5431bd53de3abfb557dde809cec2c",
+      "encode-control.wasm": "1f1d02fe1467388025880ebe1a76fc82ed1ece2d17e0798423f361cb70b86a41",
+      "encode-factor-mixed.wasm": "f27d2c5f7fa5984b25816fff2e062d0ae46c0fbc1172324f6fb57093204b2ad4",
+      "encode-factor-vector.wasm": "79c8e40b3a253f698040d76e00539615c37eb4ba3cb0a714d3c3f9b8c4a9a0e0",
+      "encode-hand.wasm": "6c44fc5e907dc38d34bf4eb824f8ffc144e9f40685bf7d6b388fd6290580e410",
+      "encode-mixed.wasm": "cb8732406412e3c1576fb7f0e3914243470a3f5c1fdf9caff07614f235dd7a9c",
+      "encode-plain.wasm": "5ba6a7d5c23fca809b625b2ce081ba557dc2b45c39845696b1d79aefc1eb8e50",
+      "encode-vector.wasm": "4626ecb063ed7a950a5d014373e4ffd8a9f994175a67675c5f3fa797d0c77435"
+    },
+    "wago": {
+      "app-control.wasm": "42bc0091f6d94828793ebf701510925dd4cf8d4cc755ad057f00ee7476a4cc22",
+      "app-factor-mixed.wasm": "636f928ce3b85f03039fa35feb9dc4ba6994378060f4cda11a94c8dc4b9a6139",
+      "app-factor-vector.wasm": "03bd30396291b22c5801d34d7cb3df726ffc0c3f9a6a405d51c228b1054f8b37",
+      "app-hand.wasm": "7f0285a886bd06558cf414315a00037d5b052435f94bb1012760c896b185a433",
+      "app-mixed.wasm": "11d6f687ec43ef0398e6ef8ceb51484b9fcdb2d7dbbe647d5c9a5df2560245ff",
+      "app-plain.wasm": "16d8d6e9aa640ac65153fff4507f71708150039cd66d4c6d1fedf501bae4d2b4",
+      "app-vector.wasm": "be882b0a892a19c6cad7c36df4afdd3a73b5431bd53de3abfb557dde809cec2c",
+      "encode-control.wasm": "82c3d01d5eaa04c1ffa0d16850278f3e541b8e93575b8c3d3d5944cfd4f3f9a3",
+      "encode-factor-mixed.wasm": "f27d2c5f7fa5984b25816fff2e062d0ae46c0fbc1172324f6fb57093204b2ad4",
+      "encode-factor-vector.wasm": "79c8e40b3a253f698040d76e00539615c37eb4ba3cb0a714d3c3f9b8c4a9a0e0",
+      "encode-hand.wasm": "6c44fc5e907dc38d34bf4eb824f8ffc144e9f40685bf7d6b388fd6290580e410",
+      "encode-mixed.wasm": "cb8732406412e3c1576fb7f0e3914243470a3f5c1fdf9caff07614f235dd7a9c",
+      "encode-plain.wasm": "5ba6a7d5c23fca809b625b2ce081ba557dc2b45c39845696b1d79aefc1eb8e50",
+      "encode-vector.wasm": "4626ecb063ed7a950a5d014373e4ffd8a9f994175a67675c5f3fa797d0c77435"
+    }
+  }
+}

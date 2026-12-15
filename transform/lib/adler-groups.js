@@ -8,11 +8,17 @@ const shapes = {
     mix4: [false, true, false, false],
     gp2: [true, true],
 };
-export function armAdlerNarrowSchedule(m) {
-    if (simdTarget() !== "arm64" || process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "0" || adlerByteDotSchedule(m))
+export function preferredAdlerNarrowSchedule(m) {
+    if (process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "0" || adlerByteDotSchedule(m))
         return;
+    const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    return engine === "jsc" ? "mix4" : engine === "v8" || engine === "wago" ? "vec4" : undefined;
+    if (target === "arm64" && engine === "jsc")
+        return "mix4";
+    if ((engine === "v8" || engine === "wago") && (target === "arm64" ||
+        target === "x64" && process.env["AS_SIMD_ADLER_FACTOR_WEIGHTS"] !== "0"))
+        return "vec4";
+    return undefined;
 }
 export function packedAdlerWeight16(m, even, firstPairs, pairs) {
     const l = m.i64, k = l.const;
@@ -22,7 +28,7 @@ export function packedAdlerWeight16(m, even, firstPairs, pairs) {
 }
 export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
-    const narrowSchedule = armAdlerNarrowSchedule(m);
+    const narrowSchedule = preferredAdlerNarrowSchedule(m);
     const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ?? narrowSchedule ??
         (target === "arm64" && (engine === "v8" || engine === "jsc") ? "mix4" :
             target === "x64" && engine === "wago" ? "vec4" : "vec2");
