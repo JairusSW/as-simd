@@ -76,6 +76,9 @@ case "$suite" in
   adler-narrow-reductions) profiles="mix-control vector-control mixed vector crossover mixed-plain mixed-hand"; prefix=app-; spans=2 ;;
   adler-factor-weights) profiles="factor-vector factor-mixed factor-crossover factor-plain factor-hand"; prefix=app-; spans=2 ;;
 esac
+if [ "$suite/$arch" = adler-factor-weights/x64 ]; then
+  profiles="$profiles factor-vector-default factor-mixed-default"
+fi
 for size do
   for order in forward reverse; do
     for runtime in node bun; do
@@ -106,6 +109,7 @@ for size do
         if [ "$suite" = adler-factor-weights ]; then
           case "$profile" in
             factor-vector|factor-mixed) base=${profile#factor-} ;;
+            factor-vector-default|factor-mixed-default) candidate=${profile%-default} ;;
             factor-crossover) base=factor-vector; candidate=factor-mixed ;;
             factor-plain|factor-hand)
               base=${profile#factor-}; candidate=factor-vector

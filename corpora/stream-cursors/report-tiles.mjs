@@ -283,6 +283,7 @@ for (const file of readdirSync(receipts)) {
   const unary = suite === "alignment-unary";
   const expectedPhase = mixed ? 0 : phase;
   const phased = mixed || anchor || inPlace || selected || unary || rotatedFingerprint || forwardedWindows ||
+    suite === "adler-factor-weights" && phase !== undefined ||
     suite.startsWith("stream-ternary-tile") || suite === "native-magnitude-compose" || equalInputMaps ||
     suite === "word-scratch-cohort" || wordUnary || residuals || predicateCounters || byteDotScratch || wrappingShifts ||
     rangeShifts || saturatingGain || raster || genericLanes || suite.endsWith("-alignment");
@@ -373,6 +374,8 @@ for (const file of readdirSync(receipts)) {
     }[profile] : suite === "adler-factor-weights" ? {
       "factor-mixed": ["mixed", "factor-mixed"], "factor-vector": ["vector", "factor-vector"],
       "factor-crossover": ["factor-vector", "factor-mixed"],
+      "factor-vector-default": ["control", "factor-vector"],
+      "factor-mixed-default": ["control", "factor-mixed"],
       "factor-plain": ["plain", engine === "jsc" ? "factor-mixed" : "factor-vector"],
       "factor-hand": ["hand", engine === "jsc" ? "factor-mixed" : "factor-vector"],
     }[profile] : suite === "adler-word-wide" && ["auto-plain", "auto-hand"].includes(profile)
