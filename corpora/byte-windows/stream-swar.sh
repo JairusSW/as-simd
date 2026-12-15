@@ -12,24 +12,28 @@ case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
   *-cutoff) root=build/word-window-cutoff ;;
   *-indexed) root=build/word-window-indexed; wago_round_bytes=16777216 ;;
+  *-indexed-tail) root=build/word-window-indexed-tail; wago_round_bytes=16777216; profiles="native stream ordered" ;;
 esac
 
 case "$action" in
-  build|build-pairs|build-indexed)
+  build|build-pairs|build-indexed|build-indexed-tail)
     suites="three wide live"
     lowering="control hand stream"
     if [ "$action" = build-pairs ]; then
       suites="three live"
       lowering="$lowering pairs"
     fi
-    if [ "$action" = build-indexed ]; then suites=wide; fi
+    case "$action" in
+      build-indexed) suites=wide ;;
+      build-indexed-tail) suites=wide; lowering="stream ordered" ;;
+    esac
     for suite in $suites; do
       case "$suite" in
         three) src=index; hand=hand ;;
         wide) src=wide; hand=wide-swar-hand ;;
         live) src=stream-swar-live ;;
       esac
-      if [ "$action" = build-indexed ]; then src=wide-indexed; fi
+      case "$action" in build-indexed*) src=wide-indexed ;; esac
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         mkdir -p "$dir"
@@ -39,15 +43,17 @@ case "$action" in
           input=$src
           schedule=0
           indexed=0
+          ordered=0
           case "$profile:$suite" in
             hand:live) continue ;;
             hand:*) input=$hand ;;
             stream:*) schedule=stream ;;
             pairs:*) schedule=pairs ;;
+            ordered:*) schedule=stream; ordered=1 ;;
           esac
-          if [ "$action" = build-indexed ] && [ "$profile" = stream ]; then indexed=1; fi
+          case "$action:$profile" in build-indexed*:stream|build-indexed-tail:ordered) indexed=1 ;; esac
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
-            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" \
+            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" AS_SIMD_WORD_INDEXED_WINDOW_TAIL="$ordered" \
             "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
               --exportRuntime --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
@@ -62,6 +68,16 @@ case "$action" in
                 --exportRuntime --transform ./transform -o "$dir/default.wasm"
             cmp "$dir/stream.wasm" "$dir/default.wasm"
           fi
+        fi
+        if [ "$action" = build-indexed-tail ]; then
+          for filter in minimum5 maximum7 signedMaximum7; do
+            awk -v name="$filter" '/^ \(func / { active = index($2, "/wide-indexed/" name) > 0; found += active }
+              active && /call \$[^ ]*\/(__new|loadInto|v128\.load)/ { bad = 1 }
+              END { exit !(found == 1 && !bad) }' "$dir/ordered.wat"
+          done
+          node corpora/byte-windows/check-native.mjs --wide "$dir/native.wasm" "$dir/stream.wasm" "$dir/ordered.wasm"
+          node corpora/byte-windows/check-native.mjs --wide --large "$dir/native.wasm" "$dir/stream.wasm" "$dir/ordered.wasm"
+          continue
         fi
         set --
         if [ "$suite" != three ]; then set -- --wide; fi
@@ -139,15 +155,17 @@ case "$action" in
       done
     done
     ;;
-  check|measure|check-pairs|measure-pairs|check-indexed|measure-indexed)
+  check|measure|check-pairs|measure-pairs|check-indexed|measure-indexed|check-indexed-tail|measure-indexed-tail)
     input=${3:?payload}
     wago=${4:?Wago window runner}
     suites="three wide"
     trial=stream
     controls="native control hand"
+    sizes="65536 1048576"
     case "$action" in
       *-pairs) suites=three; trial=pairs; controls="$controls stream" ;;
       *-indexed) suites=wide ;;
+      *-indexed-tail) suites=wide; trial=ordered; controls="native stream"; sizes="112 1008 1048576" ;;
     esac
     for suite in $suites; do
       out="$root/$suite/results"
@@ -161,7 +179,7 @@ case "$action" in
           fi
           continue
         fi
-        for size in 65536 1048576; do
+        for size in $sizes; do
           for order in forward reverse; do
             if [ "$engine" = wago ]; then
               AS_SIMD_WINDOW_SUITE="$suite" AS_SIMD_WINDOW_BYTES="$size" AS_SIMD_WINDOW_ROUND_BYTES="$wago_round_bytes" \

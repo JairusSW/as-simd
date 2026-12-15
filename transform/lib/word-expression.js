@@ -1515,7 +1515,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);
                     return window && (indexedWindowOption === "1" || window.start === 0 && window.taps >= 5) ? window : undefined;
-                }, definitions, statement, pairedWindows));
+                }, definitions, statement, pairedWindows, process.env["AS_SIMD_WORD_INDEXED_WINDOW_TAIL"] === "1"));
         }
         if (streamRows && statement)
             streamLoops.push(...streamRowWordWindows(fn, prefix, balancedRows, (call, aliases) => {

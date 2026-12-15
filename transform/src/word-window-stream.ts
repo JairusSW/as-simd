@@ -132,12 +132,16 @@ function pairedSteps({ lane, laneBytes, max }: WordWindow, prefix: string, combi
     carry: ["word = next;", "pairs = nextPairs;"], lo: "lo", hi: "hi" };
 }
 
-function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule): string {
-  const { lane, laneBytes, max, start, taps } = window;
+function wordExtremum({ lane, max }: WordWindow, prefix: string, borrow: string | undefined): string {
   const ordering = max ? "bool" : "i32";
   const operation = borrow ? `borrowExtremum<${lane}, ${ordering}, ${borrow}>` :
     lane === "u8" ? `byteExtremum<${ordering}>` : `laneExtremum<${lane}, ${ordering}>`;
-  const combine = `${prefix}.${operation}`;
+  return `${prefix}.${operation}`;
+}
+
+function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule): string {
+  const { laneBytes, start, taps } = window;
+  const combine = wordExtremum(window, prefix, borrow);
   function run({ seed, loop, carry, lo, hi }: ReturnType<typeof rollingSteps>): string {
     return `${seed.join("\n")}
       while (dst != stop) {
@@ -178,6 +182,36 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
   `;
 }
 
+function orderedWindowBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined): string {
+  const { laneBytes, start, taps } = window;
+  const end = 16 + (taps - 1) * laneBytes;
+  // Anchor the final word at the exact end of the original reads. Lanes
+  // beyond that end cannot contribute to either output word.
+  const { seed, loop, lo, hi } = rollingSteps(window, wordExtremum(window, prefix, borrow), word => {
+    const at = word * 8;
+    if (at >= end) return "0";
+    const offset = Math.min(at, end - 8);
+    const load = `load<u64>(src, ${start + offset})`;
+    return at === offset ? load : `${load} >> ${(at - offset) * 8}`;
+  });
+  // Read both halves before write checks the high destination word first.
+  return `
+    function ${helper}Ordered(dst: usize, src: usize, blocks: u32): void {
+      let done = ${helper}(dst, src, blocks);
+      const advance = usize(done) << 4;
+      src += advance;
+      dst += advance;
+      for (; done < blocks; ++done) {
+        ${seed.join("\n")}
+        ${loop.join("\n")}
+        ${prefix}.write(dst, ${lo}, ${hi});
+        src += 16;
+        dst += 16;
+      }
+    }
+  `;
+}
+
 /** Carry intermediate extrema between pairs of output words. */
 export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression) => WordWindow | undefined, definitions: string[],
@@ -198,7 +232,7 @@ export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borro
 export function streamIndexedWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression, resolve: (expr: Expression) => Expression,
     pointer: (expr: Expression) => string | undefined) => WordWindow | undefined,
-  definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule,
+  definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule, ordered = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of wordIndexedStreams(fn, true)) {
@@ -208,7 +242,8 @@ export function streamIndexedWordWindows(fn: FunctionDeclaration, prefix: string
     if (!window || window.source === stream.dst || Math.floor(window.taps / 2) * window.laneBytes > 8) continue;
     const helper = `${prefix}Window${definitions.length}`;
     definitions.push(streamBody(window, helper, prefix, borrow, paired));
-    result.push(wordIndexedSetup(stream, [window.source], helper, statement));
+    if (ordered) definitions.push(orderedWindowBody(window, helper, prefix, borrow));
+    result.push(wordIndexedSetup(stream, [window.source], helper, statement, ordered ? helper + "Ordered" : undefined));
   }
   return result;
 }
