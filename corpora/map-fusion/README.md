@@ -1094,3 +1094,43 @@ For the eight-vector capture, set `AS_SIMD_MAP_WORD_CHANNEL_WIDTH=8`
 and use a separate `AS_SIMD_MAP_BUILD_DIR`. To replay the archived
 four-vector results, extract the archive, point `AS_SIMD_MAP_BUILD_DIR`
 at its `4` directory, and pass `4/results` to the reporter.
+
+### Ryzen 9 5950X
+
+The x64 speed profiles select four vectors for SWAR. For native SIMD,
+V8 and JavaScriptCore select the swizzle schedule, and Wago selects the
+fixed-shuffle schedule. The table gives input MiB/s at 1 MiB. The
+native ratio compares with the existing fused-SIMD implementation.
+The SWAR ratio compares with the handwritten packed loop.
+
+| Runtime | Operation | Native MiB/s | vs. prior fused SIMD | SWAR MiB/s | vs. handwritten SWAR |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Camera to opaque ARGB | 32,142 | 0.99× | 8,343 | 1.32× |
+| V8 | Stereo to offset binary | 32,025 | 1.33× | 8,232 | 1.32× |
+| V8 | Inverse-alpha preview | 33,189 | 1.02× | 13,416 | 1.15× |
+| JavaScriptCore | Camera to opaque ARGB | 49,972 | 1.01× | 7,435 | 1.22× |
+| JavaScriptCore | Stereo to offset binary | 50,861 | 1.09× | 8,474 | 1.43× |
+| JavaScriptCore | Inverse-alpha preview | 52,936 | 1.11× | 13,685 | 1.25× |
+| Wago | Camera to opaque ARGB | 29,358 | 1.00× | 5,202 | 1.17× |
+| Wago | Stereo to offset binary | 30,612 | 1.35× | 5,314 | 1.23× |
+| Wago | Inverse-alpha preview | 27,758 | 1.11× | 9,025 | 1.24× |
+
+The selected native builds reached 2.81–4.55× plain SIMD at this
+size. The selected SWAR builds reached 0.77–1.52× plain SIMD and
+173–402× the previous SIMD-free transform, which repeatedly
+materialized vector values on these chains. Two-input native
+shuffles fell to 0.33–0.36× prior fused SIMD for V8 camera and inverse
+alpha. In Wago the fixed-shuffle variant kept camera near parity in
+both measurement orders and improved stereo by 33–38% at 1 MiB.
+Eight-vector SWAR batches improved some cases, including Wago stereo,
+at the cost of a larger module and lower 64 KiB Wago camera throughput.
+
+[All six candidates, raw timings, module binaries, and host metadata](qualification-results/channel-chains-ryzen.tar.gz).
+Reproduce with the commands above on x64, using `x64-$engine` for the
+build profiles and `x64` for measurement. For the native comparisons
+use the `channel-chain` suite and set `AS_SIMD_MAP_BYTE_CANDIDATE` to
+`1`, `swizzle`, or `shuffle`. For SWAR, use the `word-channel-chain`
+suite and set `AS_SIMD_MAP_WORD_CHANNEL_WIDTH` to `2`, `4`, or `8`.
+Replay any candidate by setting `AS_SIMD_MAP_BUILD_DIR` to its extracted
+directory and passing that directory's `results` subdirectory to
+`report.mjs`.
