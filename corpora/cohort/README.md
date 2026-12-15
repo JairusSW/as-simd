@@ -1573,3 +1573,40 @@ The rates are from the explicit pipeline variant. The
 `shifted-binary-peel-selected` build verifies that the default emits the
 same interior loops and that only the four eligible corpus functions
 change. [Raw captures and replay summaries](results/arm64-wago-binary-shift-peel.tar.gz).
+
+#### ARM64 V8 and JavaScriptCore
+
+The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and
+JavaScriptCore. Both experiments retain the runtime's prior alignment
+and ordinary stream schedules as fallbacks. The build checks that only
+the four paired maps change and that each new interior has no shuffles.
+
+Use `node corpora/cohort/build-unary-pipeline.mjs shifted-binary-peeled-js`
+with `AS_SIMD_COHORT_DIR` set to the desired output. For each runtime,
+set `AS_SIMD_COHORT_ALTERNATIVES` to
+`binary-peel-pairs4-$engine,binary-peel-pipe4-$engine,binary-peel-pipe8-$engine`
+and pass `v8` or `jsc` as the engine to the timing and reporting scripts.
+Run each comparison at phases 0, 1, 2, and 8 in both process orders.
+
+At 1 MiB on M4 Max V8, three combinations improved in both orders.
+Rates below are input MiB/s from each direct pair against the
+previous V8 profile.
+
+| Map | Phase | Interior | Previous → peeled |
+| --- | ---: | --- | ---: |
+| PCM mix | 8 | Eight-vector pipeline | 31,856 → 34,717 (1.09×) |
+| PCM residual | 2 | Four-vector pipeline | 30,382 → 32,563 (1.07×) |
+| Luma blend | 8 | Four-vector descending pairs | 32,881 → 34,859 (1.06×) |
+
+V8 selects those combinations starting at 1 MiB. At 64 KiB the same
+three candidates reached only 0.73–0.77× the previous profile, so those
+calls keep the previous schedule. JavaScriptCore keeps its existing
+profile at all sizes. At 64 KiB, candidates whose peeled branch ran
+reached 0.14–0.59× the JavaScriptCore control. At 1 MiB those same
+cases reached 0.64–0.99×. The capture ran on AC with a background VM
+and build activity.
+
+Use the `shifted-binary-peel-js-selected` build to verify that the V8
+default emits the measured interiors, and that JavaScriptCore's
+default matches the control byte for byte.
+[Raw timings, manifests, and summaries](results/arm64-js-binary-shift-peel.tar.gz).

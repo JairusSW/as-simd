@@ -7,7 +7,8 @@ import b from "assemblyscript/binaryen";
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
-  "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected", "shifted-binary-peeled-js"].includes(suite));
+  "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
+  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
@@ -118,6 +119,19 @@ if (suite === "shifted-binary-selected") {
     assert.equal(shiftedLoop(defaults, name, 1), shiftedLoop(wat(late[1]), name), name);
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
     `${out}/plain.wasm`, compiledDefault]);
+} else if (suite === "shifted-binary-peel-js-selected") {
+  const selected = new Map([["pcmMix", "pipe8"], ["pcmResidual", "pipe4"], ["lumaBlend", "pairs4"]]);
+  const control = `${out}/v8.wasm`;
+  const compiledDefault = variant("v8", undefined, "binary-peel-default-v8", { AS_SIMD_BINARY_PEEL: undefined });
+  verify(control, [compiledDefault], new Set(selected.keys()));
+  const tuned = wat(compiledDefault);
+  for (const [name, mode] of selected) {
+    const candidate = variant("v8", undefined, `binary-peel-${mode}-v8`, { AS_SIMD_BINARY_PEEL: mode });
+    assert.equal(peeledInterior(tuned, name), peeledInterior(wat(candidate), name), name);
+  }
+  const jsc = variant("jsc", undefined, "binary-peel-default-jsc", { AS_SIMD_BINARY_PEEL: undefined });
+  assert.deepEqual(readFileSync(jsc), readFileSync(`${out}/jsc.wasm`));
+  run(process.execPath, ["corpora/stream-order/traps.mjs", "--long-pipeline", `${out}/plain.wasm`, compiledDefault]);
 } else if (jsPeel) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   for (const engine of ["v8", "jsc"]) {

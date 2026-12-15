@@ -712,10 +712,18 @@ export class VectorLoopUnroller {
             const fallback = () => this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false);
             const ordinary = () => alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name, options, fallback);
             const peel = process.env["AS_SIMD_BINARY_PEEL"];
-            if (this.speedBuild && grouped && target === "arm64" && (engine === "v8" || engine === "jsc") && peel) {
-                const peeled = this.peelBinaryLoop(func, body, counterIndex, savedIndex, loop.name, peel, () => ordinary() || fallback());
-                if (peeled)
-                    return peeled;
+            if (this.speedBuild && grouped && target === "arm64" && (engine === "v8" || engine === "jsc")) {
+                const store = node(body[0], b.StoreId);
+                const op = store && node(store.value, b.BinaryId)?.op;
+                const tuned = peel === undefined && engine === "v8";
+                const layout = peel ?? (!tuned ? "" : op === b.AddSatSVecI16x8 ? "pipe8" :
+                    op === b.SubVecI16x8 ? "pipe4" : op === b.AvgrUVecI8x16 ? "pairs4" : "");
+                if (layout) {
+                    const phaseMinimums = tuned ? [[op === b.SubVecI16x8 ? 2 : 8, 65536]] : undefined;
+                    const peeled = this.peelBinaryLoop(func, body, counterIndex, savedIndex, loop.name, layout, () => ordinary() || fallback(), phaseMinimums);
+                    if (peeled)
+                        return peeled;
+                }
             }
             const fast = ordinary();
             if (fast)

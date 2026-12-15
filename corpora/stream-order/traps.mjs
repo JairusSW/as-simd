@@ -110,6 +110,10 @@ for (const name of Object.keys(variants[0]).filter(
     [[17, 1, 2097219], 65537],
     [[1, 1048609, windowSize - 16 * 65537], 65537],
     [[1, 1048609, windowSize - 16 * 65537 + 1], 65537],
+    ...[2, 8].flatMap(phase => [
+      ...[65535, 65536, 65537].map(count => [[phase, 1048608 + phase, 2097216 + phase], count]),
+      [[phase, 1048608 + phase, windowSize - 16 * 65536 + phase], 65536],
+    ]),
   );
   if (equalInputs) {
     cases.push(
