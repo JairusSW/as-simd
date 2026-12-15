@@ -42,7 +42,7 @@ cases.push([0, size - 40, 0xffffffff], [size - 40, 0, 0xffffffff]);
 for (const name of Object.keys(apis[0]).filter(name =>
   typeof apis[0][name] === "function" && !name.startsWith("__"))) {
   for (const [dst, src, count] of cases) {
-    const observed = apis.map(api => {
+    const observed = apis.map((api, i) => {
       const base = api.memory.buffer.byteLength - size;
       const bytes = new Uint8Array(api.memory.buffer, base, size);
       bytes.set(initial);
@@ -51,7 +51,7 @@ for (const name of Object.keys(apis[0]).filter(name =>
       try {
         value = api[name](base + dst, base + src, count);
       } catch (error) {
-        assert.ok(error instanceof WebAssembly.RuntimeError);
+        assert.ok(error instanceof WebAssembly.RuntimeError, `${files[i]} ${name} ${dst} ${src} ${count}: ${error}`);
         trapped = true;
       }
       return { value, trapped, bytes: bytes.slice() };

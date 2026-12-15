@@ -1,4 +1,4 @@
-import type { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
+import type { CallExpression, Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
 import { wordStreamLoops, wordStreamSetup, type WordStreamSetup } from "./word-stream-loop.js";
 
 export type WordWindow = {
@@ -10,6 +10,8 @@ export type WordWindow = {
   taps: number;
 };
 
+export type RowWordWindow = WordWindow & { rows: string[] };
+
 export function qualifiedPairedWindow(window: WordWindow): boolean {
   return window.taps === 3 && window.lane === "u8" && window.start === 0;
 }
@@ -17,7 +19,8 @@ export function qualifiedPairedWindow(window: WordWindow): boolean {
 type PairSchedule = "all" | "v8" | "jsc";
 const pairedMinimumBlocks = 4096;
 
-function rollingSteps({ laneBytes, taps }: WordWindow, combine: string) {
+function rollingSteps({ laneBytes, taps }: WordWindow, combine: string,
+  loadWord = (word: number) => `load<u64>(src, ${8 * word})`) {
   const sizes = [taps];
   while (sizes[0] > 1) sizes.unshift(Math.ceil(sizes[0] / 2));
   const levels = sizes.length - 1;
@@ -29,13 +32,13 @@ function rollingSteps({ laneBytes, taps }: WordWindow, combine: string) {
     const saved = levels - level;
     for (let word = 0; word < saved + 2; ++word) {
       const output = slot(level, word);
-      let value = `load<u64>(src, ${8 * word})`;
+      let value: string;
       if (level) {
         const bits = (sizes[level] - sizes[level - 1]) * laneBytes * 8;
         const left = slot(level - 1, word), right = slot(level - 1, word + 1);
         const shifted = bits === 64 ? right : `((${left} >> ${bits}) | (${right} << ${64 - bits}))`;
         value = `${combine}(${left}, ${shifted})`;
-      }
+      } else value = loadWord(word);
       if (word < saved) {
         seed.push(`let ${output} = ${value};`);
         carry.push(`${output} = ${slot(level, word + 2)};`);
@@ -45,6 +48,60 @@ function rollingSteps({ laneBytes, taps }: WordWindow, combine: string) {
     }
   }
   return { seed, loop, carry, lo: slot(levels, 0), hi: slot(levels, 1) };
+}
+
+function rowStreamBody(window: RowWordWindow, helper: string, prefix: string, balanced: boolean): string {
+  const { rows, lane, laneBytes, max, start, taps } = window;
+  const ordering = max ? "bool" : "i32";
+  const combine = lane === "u8" ? `${prefix}.byteExtremum<${ordering}>` :
+    `${prefix}.laneExtremum<${lane}, ${ordering}>`;
+  const inputs = rows.map((_, i) => `row${i}`);
+  const fold = (values: string[]): string => {
+    const split = balanced ? Math.ceil(values.length / 2) : values.length - 1;
+    return values.length === 1 ? values[0] :
+      `${combine}(${fold(values.slice(0, split))}, ${fold(values.slice(split))})`;
+  };
+  const column = (offset: number) => fold(inputs.map(row => `load<u64>(${row}, ${offset})`));
+  const { seed, loop, carry, lo, hi } = rollingSteps(window, combine, word =>
+    column(start + 8 * word));
+  const extra = (taps - 1) * laneBytes;
+  const guards = inputs.map((name, i) => `
+    const start${i} = u64(${name}) + ${start};
+    const end${i} = start${i} + span + ${extra};
+    fast = fast && end${i} <= limit && (u64(dst) <= start${i} || u64(dst) >= end${i});`).join("\n");
+  const advance = inputs.map(name => `${name} += 16;`).join("\n");
+  // Each original vector load contributes both words of a pure expression.
+  // On private memory it is safe to rearrange those reads before the store.
+  const exact = (word: number) => fold(Array.from({ length: taps }, (_, tap) =>
+    column(start + 8 * word + tap * laneBytes)));
+  return `
+    function ${helper}(dst: usize, ${inputs.map(name => `${name}: usize`).join(", ")}, blocks: u32): u32 {
+      const span = u64(blocks) << 4;
+      const limit = u64(memory.size()) << 16;
+      let fast = blocks >= 8 && u64(dst) + span <= limit;
+      ${guards}
+      let remaining = blocks;
+      if (fast) {
+        // Leave two vectors so the pipeline can read four words ahead.
+        remaining = 2;
+        const stop = dst + (usize(blocks - remaining) << 4);
+        ${seed.join("\n")}
+        while (dst != stop) {
+          ${loop.join("\n")}
+          ${prefix}.write(dst, ${lo}, ${hi});
+          ${carry.join("\n")}
+          ${advance}
+          dst += 16;
+        }
+      }
+      while (remaining--) {
+        ${prefix}.write(dst, ${exact(0)}, ${exact(1)});
+        ${advance}
+        dst += 16;
+      }
+      return blocks;
+    }
+  `;
 }
 
 function pairedSteps({ lane, laneBytes, max }: WordWindow, prefix: string, combine: string) {
@@ -132,6 +189,23 @@ export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borro
     const helper = `${prefix}Window${definitions.length}`;
     definitions.push(streamBody(window, helper, prefix, borrow, paired));
     result.push(wordStreamSetup(stream, [window.source], helper, statement));
+  }
+  return result;
+}
+
+export function streamRowWordWindows(fn: FunctionDeclaration, prefix: string, balanced: boolean,
+  match: (call: CallExpression, aliases: ReadonlyMap<string, Expression>) => RowWordWindow | undefined, definitions: string[],
+  statement: (text: string) => Statement,
+): WordStreamSetup[] {
+  const result: WordStreamSetup[] = [];
+  for (const rowCount of [2, 3, 4, 5]) for (const stream of wordStreamLoops(fn, rowCount + 1, true)) {
+    const window = match(stream.call, stream.aliases);
+    if (!window || window.rows.length !== rowCount || window.rows.includes(stream.dst) ||
+        !window.rows.every(row => stream.cursors.includes(row)) ||
+        Math.floor(window.taps / 2) * window.laneBytes > 8) continue;
+    const helper = `${prefix}RowWindow${definitions.length}`;
+    definitions.push(rowStreamBody(window, helper, prefix, balanced));
+    result.push(wordStreamSetup(stream, window.rows, helper, statement, true));
   }
   return result;
 }

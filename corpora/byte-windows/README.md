@@ -2,6 +2,56 @@
 
 Each loop combines three neighboring input bytes for horizontal unsigned maximum, minimum or XOR parity. The plain SIMD and automatic variants compile the same AssemblyScript source. The handwritten version uses three overlapping 64-bit loads to reconstruct the three logical 16-byte vectors. A bounds check guards the fast path, with the ordinary sequence preserving individual load traps.
 
+## Rectangular extrema without SIMD
+
+The [5×5 fixtures](rectangular-words.ts) use ordinary AssemblyScript SIMD
+for byte dilation, byte erosion, and signed halfword peak detection.
+The transform matches rectangular trees of integer minima or maxima over
+independent row cursors. It reduces each column to a 64-bit GP word,
+then builds the horizontal windows from overlapping smaller extrema.
+The steady-state loop reads two words per row for each 16-byte result
+and carries the overlapping intermediate words into the next block.
+
+The fast loop checks each row's bounds and forward overlap. Short,
+overlapping, or out-of-bounds runs use exact-width packed reads inside the
+original iteration order. The store checks the high word first to preserve
+writes made before a trap. Both paths avoid temporary vector allocation.
+The matcher rejects incomplete rows and unconsumed loop declarations.
+
+```sh
+npm run build:transform
+root=build/rectangular-swar
+sh corpora/byte-windows/rows-swar.sh arm64 build
+sh corpora/byte-windows/rows-swar.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/byte-windows/wago.go
+sh corpora/byte-windows/rows-swar.sh arm64 check build/twitter.min.json "$root/runner/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: rectangular SWAR extrema' -- \
+  sh corpora/byte-windows/rows-swar.sh arm64 measure build/twitter.min.json "$root/runner/wago"
+node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" rows-wide-swar
+```
+
+The Wago build uses a serial vertical reduction. The balanced reduction
+exhausted the pinned ARM64 compiler's GP registers. The handwritten
+Wago variant outlines its column helper so it compiles. The check script
+compares each profile against an independent per-pixel reference.
+
+At 1 MiB on M4 Max, input rates and ratios span the three kernels.
+
+| Engine | Automatic SWAR MiB/s | vs. direct polyfill | vs. handwritten SWAR | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1,001–1,017 | 91.9–92.5× | 1.01–1.04× | 0.38× |
+| JavaScriptCore | 1,134–1,151 | 84.7–86.9× | 1.01× | 0.41–0.42× |
+| Wago | 837–847 | 94.0–96.0× | 0.94–1.04× | 0.31–0.32× |
+
+The rates for the JS engines use separate pairs for the plain SIMD,
+direct polyfill, and handwritten comparisons. The 64 KiB results are
+in the accompanying summary. The ARM64 speed profiles emit exactly the
+measured modules for these 5×5 filters. Use `AS_SIMD_WORD_ROW_WINDOWS=0`
+to recover the previous path. `balanced` and `chain` opt in to the two
+reductions for other matched rectangular windows. The M4 ran on battery
+with background virtualization and desktop activity. [Both sizes and all schedules](rectangular-swar-results/arm64-summary.jsonl),
+[raw samples and host snapshot](rectangular-swar-results/arm64.tar.gz).
+
 ## Three-row extrema
 
 For a three-tap integer minimum or maximum across several rows, the

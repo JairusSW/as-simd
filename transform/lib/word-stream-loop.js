@@ -4,14 +4,30 @@ import { wordFor } from "./word-map-fusion.js";
 export function wordStreamName(expr) {
     return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
-export function wordStreamLoops(fn, count) {
+export function wordStreamLoops(fn, count, allowAliases = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
     const result = [];
     for (const loop of fn.body.statements) {
-        if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement) ||
-            loop.body.statements.length !== count + 1)
+        if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+            continue;
+        const body = loop.body.statements;
+        const storeIndex = body.length - count - 1;
+        if (storeIndex < 0 || (!allowAliases && storeIndex !== 0))
+            continue;
+        const aliases = new Map();
+        for (const init of body.slice(0, storeIndex)) {
+            if (!(init instanceof VariableStatement))
+                break;
+            const [decl] = init.declarations;
+            if (init.declarations.length !== 1 || !(decl.flags & 8) || !decl.initializer ||
+                (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) ||
+                aliases.has(decl.name.text))
+                break;
+            aliases.set(decl.name.text, decl.initializer);
+        }
+        if (aliases.size !== storeIndex)
             continue;
         const { condition } = loop;
         if (!(condition instanceof UnaryPostfixExpression) || condition.operator !== 88)
@@ -19,7 +35,7 @@ export function wordStreamLoops(fn, count) {
         const blocks = wordStreamName(condition.operand);
         if (!blocks || !simpleType(params.get(blocks), "u32"))
             continue;
-        const [store, ...advances] = loop.body.statements;
+        const [store, ...advances] = body.slice(storeIndex);
         const call = store instanceof ExpressionStatement ? store.expression : undefined;
         if (!(call instanceof CallExpression) || call.args.length !== 2)
             continue;
@@ -35,19 +51,25 @@ export function wordStreamLoops(fn, count) {
             return cursor && simpleType(params.get(cursor), "usize") ? [cursor] : [];
         });
         if (cursors.length === count && new Set(cursors).size === count && cursors.includes(dst))
-            result.push({ loop, call, dst, cursors, blocks });
+            result.push({ loop, call, dst, cursors, blocks, aliases });
     }
     return result;
 }
-export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statement) {
+export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statement, complete = false) {
     const cursors = [dst, ...sources];
     const done = helper + "Done";
     const advances = cursors.map(cursor => `${cursor} += usize(${done}) << 4;`);
-    return { loop, setup: statement(`{
+    const advance = statement(`{
     const ${done} = ${helper}(${[...cursors, blocks].join(", ")});
     ${advances.join("\n")}
-    ${blocks} -= ${done};
-  }`) };
+    ${blocks} ${complete ? "= u32.MAX_VALUE" : "-= " + done};
+  }`);
+    if (!complete)
+        return { loop, setup: advance };
+    const setup = statement("if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else {}");
+    setup.ifTrue = loop;
+    setup.ifFalse = advance;
+    return { loop, setup, replace: true };
 }
 export function wordIndexedStreams(fn) {
     if (!(fn.body instanceof BlockStatement))

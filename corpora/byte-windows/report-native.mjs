@@ -7,10 +7,11 @@ import { gunzipSync } from "node:zlib";
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
   ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "wide-swar-cutoff", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
-    "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
+    "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const binaryMorphology = mode === "binary-morphology" || mode === "native-binary-morphology";
+const shortRounds = binaryMorphology || mode?.startsWith("wide-swar") || mode === "rows-wide-swar";
 const digest = path => hash(join(dir, path + ".wasm"));
 const parse = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -21,7 +22,21 @@ const median = values => [...values].sort((a, b) => a - b)[4];
 const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
-for (const file of readdirSync(receipts)) {
+const captures = new Set(readdirSync(receipts));
+if (mode === "rows-wide-swar") {
+  const arch = captures.has("arm64-wago-forward-65536.jsonl") ? "arm64" : "x64";
+  for (const size of [65536, 1048576]) for (const order of ["forward", "reverse"]) {
+    const names = ["wago", ...["v8", "jsc"].flatMap(engine =>
+      ["plain-to-balanced", "fallback-to-balanced", "control-to-balanced", "hand-to-balanced", "balanced-to-chain"]
+        .map(pair => engine + "-" + pair))];
+    for (const name of names) {
+      const capture = `${arch}-${name}-${order}-${size}.jsonl`;
+      assert.ok(captures.has(capture), `missing capture ${capture}`);
+    }
+  }
+}
+
+for (const file of captures) {
   const pairs = /^(x64|arm64)-(v8|jsc|wago)(?:-(.+?))?-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   const pairHost = pairs && (pairs[1] === "x64" ? "hub" : "arm64");
   const wago = pairs?.[2] === "wago" ? [file, pairHost, mode ?? "pairs", pairs[4]] :
@@ -56,6 +71,7 @@ for (const file of readdirSync(receipts)) {
       "rows-wide-single": ["plain", "hand", "current", "rows-tree1"],
       "rows-wide-loop": ["plain", "hand", "current", "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top"],
       "rows-wide-index": ["plain", "hand", "current", "rows-tree1-chain", "rows-tree1-chain-index", "rows-tree4", "rows-tree4-index"],
+      "rows-wide-swar": ["plain", "fallback", "control", "hand", "chain"],
       "rows-gradient": ["plain", "hand", "current", "rows-gradient2", "rows-gradient4", "rows-gradient8"],
       "rows-gradient-default": ["plain", "hand", "current", "default"],
       "rows-gradient-stream": ["plain", "hand", "current", "rows-gradient4", "rows-gradient-stream4", "rows-gradient-stream8"],
@@ -88,7 +104,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
-          : Math.min((binaryMorphology || suite.startsWith("wide-swar") ? 4194304 : 16777216) / row.size, 32768));
+          : Math.min((shortRounds ? 4194304 : 16777216) / row.size, 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
@@ -121,7 +137,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = binaryMorphology || suite.startsWith("wide-swar") ? 4194304 :
+      const bytes = shortRounds ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, Math.floor(bytes / row.length));

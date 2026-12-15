@@ -1,4 +1,4 @@
-import type { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
+import type { CallExpression, Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
 import { type WordStreamSetup } from "./word-stream-loop.js";
 export type WordWindow = {
     source: string;
@@ -8,7 +8,11 @@ export type WordWindow = {
     start: number;
     taps: number;
 };
+export type RowWordWindow = WordWindow & {
+    rows: string[];
+};
 export declare function qualifiedPairedWindow(window: WordWindow): boolean;
 type PairSchedule = "all" | "v8" | "jsc";
 export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule): WordStreamSetup[];
+export declare function streamRowWordWindows(fn: FunctionDeclaration, prefix: string, balanced: boolean, match: (call: CallExpression, aliases: ReadonlyMap<string, Expression>) => RowWordWindow | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
 export {};

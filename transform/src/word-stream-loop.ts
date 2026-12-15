@@ -10,24 +10,39 @@ export function wordStreamName(expr: Expression): string | undefined {
   return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
 
-type WordStream = { loop: WhileStatement; call: CallExpression; dst: string; cursors: string[]; blocks: string };
-type IndexedWordStream = Omit<WordStream, "loop" | "cursors"> & {
+type WordStream = {
+  loop: WhileStatement; call: CallExpression; dst: string; cursors: string[]; blocks: string;
+  aliases: ReadonlyMap<string, Expression>;
+};
+type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
   loop: ForStatement; index: string; pointer: (expr: Expression) => string | undefined;
 };
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
-export function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[] {
+export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases = false): WordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
   const result: WordStream[] = [];
   for (const loop of fn.body.statements) {
-    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement) ||
-        loop.body.statements.length !== count + 1) continue;
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
+    const body = loop.body.statements;
+    const storeIndex = body.length - count - 1;
+    if (storeIndex < 0 || (!allowAliases && storeIndex !== 0)) continue;
+    const aliases = new Map<string, Expression>();
+    for (const init of body.slice(0, storeIndex)) {
+      if (!(init instanceof VariableStatement)) break;
+      const [decl] = init.declarations;
+      if (init.declarations.length !== 1 || !(decl.flags & CommonFlags.Const) || !decl.initializer ||
+          (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) ||
+          aliases.has(decl.name.text)) break;
+      aliases.set(decl.name.text, decl.initializer);
+    }
+    if (aliases.size !== storeIndex) continue;
     const { condition } = loop;
     if (!(condition instanceof UnaryPostfixExpression) || condition.operator !== Token.Minus_Minus) continue;
     const blocks = wordStreamName(condition.operand);
     if (!blocks || !simpleType(params.get(blocks), "u32")) continue;
-    const [store, ...advances] = loop.body.statements;
+    const [store, ...advances] = body.slice(storeIndex);
     const call = store instanceof ExpressionStatement ? store.expression : undefined;
     if (!(call instanceof CallExpression) || call.args.length !== 2) continue;
     const dst = wordStreamName(call.args[0]);
@@ -40,22 +55,27 @@ export function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStr
       return cursor && simpleType(params.get(cursor), "usize") ? [cursor] : [];
     });
     if (cursors.length === count && new Set(cursors).size === count && cursors.includes(dst))
-      result.push({ loop, call, dst, cursors, blocks });
+      result.push({ loop, call, dst, cursors, blocks, aliases });
   }
   return result;
 }
 
 export function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[],
-  helper: string, statement: (text: string) => Statement,
+  helper: string, statement: (text: string) => Statement, complete = false,
 ): WordStreamSetup {
   const cursors = [dst, ...sources];
   const done = helper + "Done";
   const advances = cursors.map(cursor => `${cursor} += usize(${done}) << 4;`);
-  return { loop, setup: statement(`{
+  const advance = statement(`{
     const ${done} = ${helper}(${[...cursors, blocks].join(", ")});
     ${advances.join("\n")}
-    ${blocks} -= ${done};
-  }`) };
+    ${blocks} ${complete ? "= u32.MAX_VALUE" : "-= " + done};
+  }`);
+  if (!complete) return { loop, setup: advance };
+  const setup = statement("if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else {}") as IfStatement;
+  setup.ifTrue = loop;
+  setup.ifFalse = advance;
+  return { loop, setup, replace: true };
 }
 
 export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[] {

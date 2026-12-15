@@ -55,7 +55,8 @@ import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
-import { qualifiedPairedWindow, streamWordWindows, type WordWindow } from "./word-window-stream.js";
+import { qualifiedPairedWindow, streamRowWordWindows, streamWordWindows,
+  type RowWordWindow, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
@@ -547,15 +548,18 @@ function wordWindow(expr: Expression, injected: readonly string[]) {
   return { method, start, middle, end };
 }
 
-function widerWordWindow(expr: Expression, injected: readonly string[], minTaps = 5): WordWindow | undefined {
-  if (!(expr instanceof CallExpression)) return;
-  const method = laneOperation(expr, injected)?.[0];
+function windowExtrema(expr: Expression, injected: readonly string[], maxLoads: number, maxDepth: number,
+  resolve = (value: Expression): Expression => value) {
+  const root = resolve(expr);
+  if (!(root instanceof CallExpression)) return;
+  const method = laneOperation(root, injected)?.[0];
   const match = method && /^(min|max)<([iu](8|16|32))>$/.exec(method);
   if (!match) return;
   const [, op, lane, bits] = match;
   const loads: Expression[] = [];
-  function flatten(term: Expression, depth: number): boolean {
-    if (!(term instanceof CallExpression) || loads.length >= 9 || depth > 8) return false;
+  function flatten(input: Expression, depth: number): boolean {
+    const term = resolve(input);
+    if (!(term instanceof CallExpression) || loads.length >= maxLoads || depth > maxDepth) return false;
     if (operation(term) === "load") {
       loads.push(term);
       return true;
@@ -563,15 +567,56 @@ function widerWordWindow(expr: Expression, injected: readonly string[], minTaps 
     return term.args.length === 2 && laneOperation(term, injected)?.[0] === method &&
       term.args.every(input => flatten(input, depth + 1));
   }
-  if (!flatten(expr, 0) || loads.length < minTaps) return;
+  if (!flatten(expr, 0)) return;
+  return { lane, laneBytes: Number(bits) / 8, max: op === "max", loads };
+}
+
+function widerWordWindow(expr: Expression, injected: readonly string[], minTaps = 5): WordWindow | undefined {
+  const extrema = windowExtrema(expr, injected, 9, 8);
+  if (!extrema || extrema.loads.length < minTaps) return;
+  const { lane, laneBytes, max, loads } = extrema;
   const window = windowOffsets(loads);
   if (!window) return;
   const { source, offsets } = window;
   offsets.sort((a, b) => a - b);
-  const laneBytes = Number(bits) / 8;
   const start = offsets[0];
   if (offsets.some((offset, i) => offset !== start + i * laneBytes)) return;
-  return { source, lane, laneBytes, max: op === "max", start, taps: offsets.length };
+  return { source, lane, laneBytes, max, start, taps: offsets.length };
+}
+
+function rowWordWindow(expr: Expression, injected: readonly string[],
+  aliases: ReadonlyMap<string, Expression>): RowWordWindow | undefined {
+  const visited = new Set<string>();
+  const extrema = windowExtrema(expr, injected, 45, 44, value => {
+    if (!(value instanceof IdentifierExpression)) return value;
+    const alias = aliases.get(value.text);
+    if (!alias) return value;
+    visited.add(value.text);
+    return alias;
+  });
+  // An unread declaration might trap or have other observable effects.
+  if (!extrema || visited.size !== aliases.size) return;
+  const { lane, laneBytes, max, loads } = extrema;
+  const groups = new Map<string, number[]>();
+  for (const load of loads) {
+    const address = windowOffsets([load]);
+    if (!address) return;
+    const offsets = groups.get(address.source) ?? [];
+    offsets.push(address.offsets[0]);
+    groups.set(address.source, offsets);
+  }
+  const rows = [...groups.keys()];
+  if (rows.length < 2 || rows.length > 5) return;
+  const first = groups.get(rows[0])!;
+  const taps = first.length;
+  if (taps < 3 || taps > 9) return;
+  const start = Math.min(...first);
+  if (start > 0xffffffc0) return;
+  for (const offsets of groups.values()) {
+    offsets.sort((a, b) => a - b);
+    if (offsets.length !== taps || offsets.some((offset, i) => offset !== start + i * laneBytes)) return;
+  }
+  return { source: rows[0], rows, lane, laneBytes, max, start, taps };
 }
 
 function selectedStreamWindow(window: WordWindow, engine: string | undefined): boolean {
@@ -805,6 +850,10 @@ export function lowerWordExpressions(
   const pairFloatBinaryMemory = (process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset) === "words";
   let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
     allowStream;
+  const rowWindow = process.env["AS_SIMD_WORD_ROW_WINDOWS"];
+  const defaultRows = rowWindow === undefined && streamArm;
+  const balancedRows = rowWindow === "balanced" || (defaultRows && engine !== "wago");
+  let streamRows = allowStream && (defaultRows || rowWindow === "chain" || rowWindow === "balanced");
   let windows = windowMode === "1" || windowMode === "direct" ||
     windowMode === "wide-tree" || windowMode === "wide-load";
   const counterSetting = process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"];
@@ -859,7 +908,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamBias || streamUnary || streamFloatUnary || streamFloatBinary ||
+      if ((streamWindows || streamRows || streamSaturation || streamBias || streamUnary || streamFloatUnary || streamFloatBinary ||
           streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
@@ -867,6 +916,7 @@ export function lowerWordExpressions(
           node.declarations?.some(decl => streamMemoryNames.has(decl.name.text))))
       )) {
         streamWindows = false;
+        streamRows = false;
         streamSaturation = false;
         streamBias = false;
         streamUnary = false;
@@ -1471,6 +1521,13 @@ export function lowerWordExpressions(
         return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
           ? window : undefined;
       }, definitions, statement, pairedWindows) : [];
+    if (streamRows && statement) streamLoops.push(...streamRowWordWindows(fn, prefix, balancedRows, (call, aliases) => {
+      if (operation(call) !== "store" || call.typeArguments?.length) return;
+      const window = rowWordWindow(call.args[1], injected, aliases);
+      if (!window || (defaultRows && (window.rows.length !== 5 || window.taps !== 5 || window.start !== 0 ||
+          (window.lane !== "u8" && (window.lane !== "i16" || !window.max))))) return;
+      return window;
+    }, definitions, statement));
     const adaptiveSaturation = streamArm && process.env["AS_SIMD_WORD_SAT_ADAPTIVE"] !== "0";
     const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
       saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ? engine === "wago" ? "wago-adaptive" : "adaptive" :
