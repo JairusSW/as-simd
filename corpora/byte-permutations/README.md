@@ -204,3 +204,50 @@ for width in 4 8 8-shifts; do
   node corpora/stream-cursors/report-tiles.mjs "$input" "$AS_SIMD_UNARY_MODULES/results/arm64"
 done
 ```
+
+### Ryzen 9 5950X
+
+The same corpus ran on the AMD64 remote under atock with Node 26.4.0,
+Bun 1.4.0, and Wago `227dfd64`. The table reports rates in MiB/s
+at 1 MiB. Parentheses give the gain over the matched SIMD-free build.
+Every selected schedule gained in both module orders at both sizes.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Swap red and blue | 13,028 (1.14×) | 11,972 (1.09×) | 10,431 (1.22×) |
+| Move alpha to the end | 15,901 (1.12×) | 14,233 (1.12×) | 11,923 (1.19×) |
+| Separate stereo bytes | Previous schedule | Previous schedule | 5,395 (1.05×) |
+
+The AMD64 profiles select `4-serial` for two-channel swaps. It keeps
+four vectors per iteration and stores each packed word immediately.
+For 32-bit rotations, V8 selects `8`, JavaScriptCore selects
+`8-shifts`, and Wago selects `4-serial`. Wago also selects `4`
+for the stereo pattern. The selected builds achieved 1.17–1.77×
+handwritten SWAR and 0.27–0.76× plain SIMD at 1 MiB.
+
+The matcher accepts typed shuffles such as `i16x8.shuffle` and
+`v128.shuffle<u16>` when the underlying byte permutation meets the
+same word-local proof. Its indexed loop matching also works on AMD64.
+The typed fixtures cover integer and floating-point lanes and check
+output and trap behavior against native SIMD.
+
+For an AMD64 capture, use `x64` in the build and measure commands
+above and include `4-serial` in the width list. To verify the AMD64
+defaults and replay this capture against the rebuilt binaries:
+
+```sh
+atock -t test -- sh -eu -c '
+  AS_SIMD_UNARY_MODULES=build/swar-permutation-selected sh corpora/cohort/word-unary.sh x64 verify-permutation
+  node corpora/byte-permutations/check-channel-default.mjs build/swar-permutation-selected/x64 build/swar-permutation-4/x64 build/swar-permutation-8/x64 build/swar-permutation-4-serial/x64 build/swar-permutation-8-shifts/x64
+  AS_SIMD_UNARY_MODULES=build/swar-permutation-typed sh corpora/cohort/word-unary.sh x64 check-permutation-lanes
+'
+out=build/ryzen-channel-streams/replay
+mkdir -p "$out"
+tar -xzf corpora/byte-permutations/channel-streams-ryzen.tar.gz -C "$out"
+for width in 4 8 8-shifts 4-serial; do
+  export AS_SIMD_UNARY_MODULES="build/swar-permutation-$width" AS_SIMD_BUFFER_PHASE=0
+  node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$width"
+done
+```
+
+[Ryzen receipts, host snapshot, and verified summaries](channel-streams-ryzen.tar.gz)
