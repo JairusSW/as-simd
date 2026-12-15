@@ -264,8 +264,14 @@ export default class AsSimdTransform extends Transform {
     const encodeMasks = encodeMaskOverride === "0" ? undefined : selectLaneMasks ? "expose" :
       encodeMaskOverride === "1" || tunedEncodeMasks ? "fused" : undefined;
     const tunedBmp = tunedEncodeMasks && encodeMaskOverride !== "0" && engine === "v8";
-    const bmpDefault = tunedBmp ? "1" : tunedEncodeMasks && encodeMaskOverride !== "0" && armWago ? "pair" : "0";
-    const bmpSetting = process.env["AS_SIMD_UTF_ENCODE_BMP"] ?? bmpDefault;
+    const bmpOverride = process.env["AS_SIMD_UTF_ENCODE_BMP"];
+    const bmpStoresOverride = process.env["AS_SIMD_UTF_BMP_STORES"];
+    const coldBmp = tunedEncodeMasks && armJs && encodeMaskOverride !== "0" &&
+      bmpOverride === undefined && bmpStoresOverride === undefined;
+    const bmpDefault = coldBmp ? engine === "v8" ? "quad" : "pair" :
+      tunedBmp ? "1" : tunedEncodeMasks && encodeMaskOverride !== "0" && armWago ? "pair" : "0";
+    const bmpSetting = bmpOverride ?? bmpDefault;
+    const bmpStores = bmpStoresOverride ?? (coldBmp ? engine === "v8" ? "cold-tile" : "cold-overlap" : undefined);
     const bmpEncode = bmpSetting === "pair" || bmpSetting === "quad" ? bmpSetting :
       bmpSetting === "1" ? "single" : undefined;
     const decodeDispatchSetting = process.env["AS_SIMD_UTF_DECODE_DISPATCH"];
@@ -287,7 +293,8 @@ export default class AsSimdTransform extends Transform {
         ? engine === "wago" ? "public" : "public-mixed" : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
-          encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp, decodeDispatch, encodeProbes, shortEncode) &&
+          encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp,
+          decodeDispatch, encodeProbes, shortEncode, bmpStores) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled UTF transcoding runs");
     }

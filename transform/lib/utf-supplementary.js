@@ -512,7 +512,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode, bmpStores) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -524,7 +524,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const owner = files.get("utf8");
     const sampled = encode === "entry-sampled";
     const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
-    const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
+    const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle, bmpStores);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
     const wrappedPrefix = twoByteEncode === "prefix" || twoByteEncode === "prefix-mixed" ||
@@ -534,8 +534,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     if (sampled && encoded)
         scheduleUtfSampledEncoder(parser, owner);
     const prefix = wrappedPrefix && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
-    const stores = process.env["AS_SIMD_UTF_BMP_STORES"];
-    if (bmp && bmpEncode !== "single" && (stores === "cold-tile" || stores === "cold-overlap"))
+    if (bmp && bmpEncode !== "single" && (bmpStores === "cold-tile" || bmpStores === "cold-overlap"))
         wrapUtfBmpPrefix(parser, owner);
     if (placement === "off" && !fixedWidth && !continuation) {
         const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);

@@ -13,6 +13,8 @@ const tunedBmpEntry = swarBmpEntry && options.includes("--tuned-wago");
 assert.ok(!tunedBmpEntry || arch === "arm64");
 const groups = options.includes("--bmp-groups");
 const stores = options.includes("--bmp-stores");
+const storesPublic = options.includes("--bmp-public");
+assert.ok(!storesPublic || stores);
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
 const highMasks = options.includes("--high-masks");
@@ -25,7 +27,7 @@ const inline = options.includes("--two-inline");
 const publicEntry = options.includes("--two-public");
 const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -37,8 +39,8 @@ if (!existsSync(root + "/node_modules/utf-as")) symlinkSync(utf, root + "/node_m
 assert.equal(realpathSync(root + "/node_modules/utf-as"), realpathSync(utf));
 const fixture = "corpora/utf-as/native-simdutf";
 copyFileSync(fixture + "/batch.ts", root + "/batch.ts");
-const entry = publicEntry ? "full-mask-entry.ts" : "batch.ts";
-if (publicEntry) copyFileSync(fixture + "/" + entry, root + "/" + entry);
+const entry = storesPublic ? "bmp-public-entry.ts" : publicEntry ? "full-mask-entry.ts" : "batch.ts";
+if (entry !== "batch.ts") copyFileSync(fixture + "/" + entry, root + "/" + entry);
 
 const asc = resolve("node_modules/.bin/asc");
 const transform = resolve("transform/lib/index.js");
@@ -74,6 +76,7 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   ...(!probes && !short && !highMasks && !stores && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
   ...(!fields && !probes && !short && !highMasks && !stores && { AS_SIMD_LANE_FIELDS: "0" }),
   ...(!highMasks && !stores && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
+  ...(!stores && { AS_SIMD_UTF_BMP_STORES: "overlap" }),
   ...flags,
 }, stdio: "inherit" });
 build(root, "stock", {}, entry);
@@ -81,13 +84,18 @@ if (stores) {
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
     const flags = { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
-    build(root, `bmp-store-control-${engine}`, flags);
+    build(root, `bmp-store-control-${engine}`, { ...flags, AS_SIMD_UTF_BMP_STORES: "overlap" }, entry);
     for (const [, width, mode] of bmpStoreProfiles) build(root, bmpStoreFile(width, mode, engine), {
       ...flags, AS_SIMD_UTF_ENCODE_BMP: width, AS_SIMD_UTF_BMP_STORES: mode,
-    });
+    }, entry);
     const modules = bmpStoreProfiles.map(([, width, mode]) =>
       readFileSync(`${root}/${bmpStoreFile(width, mode, engine)}.wasm`).toString("base64"));
     assert.equal(new Set(modules).size, modules.length, engine);
+    build(root, `bmp-store-selected-${engine}`, flags, entry);
+    const selected = arch !== "arm64" || engine === "wago" ? `bmp-store-control-${engine}` :
+      engine === "v8" ? bmpStoreFile("quad", "cold-tile", engine) : bmpStoreFile("pair", "cold-overlap", engine);
+    assert.deepEqual(readFileSync(`${root}/bmp-store-selected-${engine}.wasm`), readFileSync(`${root}/${selected}.wasm`),
+      `${arch}/${engine} deployed BMP stores`);
   }
   process.exit(0);
 }

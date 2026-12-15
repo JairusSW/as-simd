@@ -7,7 +7,7 @@ export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "pref
 export declare function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean;
 export declare function scheduleUtfSampledEncoder(parser: Parser, owner: Source): boolean;
 export type UtfBmpSchedule = "single" | "pair" | "quad";
-export declare function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean): boolean;
+export declare function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean, storeSetting?: string): boolean;
 export declare function wrapUtfBmpPrefix(parser: Parser, owner: Source): boolean;
 export declare function scheduleUtfEncodeMasks(parser: Parser, owner: Source, expose: boolean): boolean;
 export declare function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule: UtfTwoByteEncode): boolean;

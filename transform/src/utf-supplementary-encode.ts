@@ -1,6 +1,6 @@
 import {
   ASTBuilder, BlockStatement, CallExpression, CommonFlags, FunctionDeclaration, IdentifierExpression, IfStatement,
-  NamespaceDeclaration, Node, Parser, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
+  NamespaceDeclaration, Node, Parser, ReturnStatement, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
@@ -369,7 +369,7 @@ export function scheduleUtfSampledEncoder(parser: Parser, owner: Source): boolea
 export type UtfBmpSchedule = "single" | "pair" | "quad";
 
 /** Pack homogeneous three-byte BMP lanes before the generic table packing. */
-export function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean): boolean {
+export function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean, storeSetting?: string): boolean {
   const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
@@ -386,7 +386,6 @@ export function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: Ut
     [0, 1, 2, 3].flatMap(i => [2 * (first + i), 2 * (first + i) + 1, 16 + 2 * (first + i)])
       .concat([17, 17, 17, 17]).join(", ");
   const vectors = schedule === "quad" ? 4 : 2;
-  const storeSetting = process.env["AS_SIMD_UTF_BMP_STORES"];
   const resume = storeSetting === "tile-resume" && schedule !== "single";
   const cold = storeSetting === "cold-tile" || storeSetting === "cold-overlap";
   const exact = resume || storeSetting === "cold-tile" ? "tile" :
@@ -539,6 +538,17 @@ export function wrapUtfBmpPrefix(parser: Parser, owner: Source): boolean {
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
   if (!encoder || !owner.statements.some(stmt =>
     stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdBmpRun")) return false;
+  const namespace = owner.statements.find((stmt): stmt is NamespaceDeclaration =>
+    stmt instanceof NamespaceDeclaration && stmt.name.text === "UTF8");
+  const publicEncoder = namespace?.members.find((stmt): stmt is FunctionDeclaration =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === "encodeUnsafe");
+  const publicBody = publicEncoder?.body;
+  if (!(publicBody instanceof BlockStatement)) return false;
+  const scalarFallback = publicBody.statements.at(-1);
+  if (!(scalarFallback instanceof ReturnStatement) ||
+      !(scalarFallback.value instanceof CallExpression) ||
+      !(scalarFallback.value.expression instanceof IdentifierExpression) ||
+      scalarFallback.value.expression.text !== "scalarEncode") return false;
   const source = new Source(SourceKind.User, owner.normalizedPath, `
 function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32 {
   const sourceEnd = <u64>src + <u64>len * 2;
@@ -572,18 +582,29 @@ function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32
   return tail < 0 ? -1 : bytes + tail;
 }
 
-export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+@inline function __asSimdProbeBmpPrefix(src: usize, len: i32, dst: usize): i32 {
   if (len >= 68 && len <= 0x2aaaaaaa) {
     const first = load<u16>(src);
     let tag = first & 0xf800;
     if (first <= 0x7f && <u64>src + 34 <= (<u64>memory.size() << 16))
       tag = load<u16>(src, 32) & 0xf800;
     if (tag != 0 && tag != 0xd800) {
-      const bytes = __asSimdTryBmpPrefix(src, len, dst, first);
-      if (bytes != 0) return bytes;
+      return __asSimdTryBmpPrefix(src, len, dst, first);
     }
   }
-  return ${bmpFallback}(src, len, dst);
+  return 0;
+}
+
+export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+  const bytes = __asSimdProbeBmpPrefix(src, len, dst);
+  return bytes != 0 ? bytes : ${bmpFallback}(src, len, dst);
+}
+
+function __asSimdBmpPublicFallback(): void {
+  if (ASC_FEATURE_SIMD && !nullTerminated && errorMode == ErrorMode.WTF8) {
+    const bytes = __asSimdProbeBmpPrefix(str, len, buf);
+    if (bytes > 0) return <usize>bytes;
+  }
 }
 `);
   const previous = parser.currentSource;
@@ -591,11 +612,16 @@ export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
   try {
     const tokenizer = new Tokenizer(source);
     const prefix = parser.parseTopLevelStatement(tokenizer);
+    const probe = parser.parseTopLevelStatement(tokenizer);
     const entry = parser.parseTopLevelStatement(tokenizer);
-    if (!(prefix instanceof FunctionDeclaration) || !(entry instanceof FunctionDeclaration)) return false;
+    const publicFallback = parser.parseTopLevelStatement(tokenizer);
+    if (!(prefix instanceof FunctionDeclaration) || !(probe instanceof FunctionDeclaration) ||
+        !(entry instanceof FunctionDeclaration) || !(publicFallback instanceof FunctionDeclaration) ||
+        !(publicFallback.body instanceof BlockStatement)) return false;
     encoder.name = Node.createIdentifierExpression(bmpFallback, encoder.name.range);
     encoder.flags &= ~CommonFlags.Export;
-    owner.statements.push(prefix, entry);
+    owner.statements.push(prefix, probe, entry);
+    publicBody.statements.splice(publicBody.statements.length - 1, 0, ...publicFallback.body.statements);
     return true;
   } finally {
     parser.currentSource = previous;
