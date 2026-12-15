@@ -76,6 +76,29 @@ the result rounds once to FP32. Both modes use the existing guarded
 fallback when scale loads could trap or a group contains a NaN.
 [OCP MX 1.1, §§5.4.1 and 6.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/#page=14).
 
+With the four-block group held constant, the M4 Max capture produced
+the following 1 MiB rates. Throughput counts one operand, including
+its scale bytes.
+
+| Runtime | Packed exponents, SIMD | Paired FP64 scaling, SIMD | Packed exponents, SIMD-free |
+| --- | ---: | ---: | ---: |
+| V8 | 6,946 MiB/s (0.975×) | 7,505 MiB/s (1.027×) | 3,535 MiB/s (0.996×) |
+| JavaScriptCore | 12,210 MiB/s (1.011×) | 12,345 MiB/s (1.008×) | 3,113 MiB/s (1.037×) |
+| Wago | 7,629 MiB/s (1.002×) | 4,121 MiB/s (0.531×) | 2,518 MiB/s (1.017×) |
+
+The paired scaling schedule on V8 also gained 5.0% at 64 KiB, with
+gains in both process orders at both sizes. JavaScriptCore's
+SIMD-free packed exponent schedule improved both sizes against its
+four-block control. That control is already an opt-in grouping on
+JavaScriptCore, so the comparison does not establish a gain against
+the default. The host ran on AC with VM activity.
+[Raw samples and replayed summaries](results/arm64-mx-fp4-pipeline.tar.gz).
+
+Wago replayed 13,052 oracle cases for each native and SIMD-free
+variant at group widths two and four. The checker places all 509
+finite combined scale exponents in each packed position and checks
+ordered cancellation, NaN scales, and traps at memory boundaries.
+
 ```sh
 atock -t test -- sh -eu -c '
   npm run build:transform
