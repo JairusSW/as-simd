@@ -16,6 +16,7 @@ import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
+import { specializeFloatDecodePairs } from "./float-decode-pairs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
@@ -433,6 +434,12 @@ export default class AsSimdTransform extends Transform {
     if (privateMemory && fallback.packedStoreScratch) this.wordScratchPreset ??= "private";
     const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
       (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
+    const decodePairs = process.env["AS_SIMD_COMPACT_DECODE_PAIRS"];
+    if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
+      const formats = decodePairs.split(",");
+      const widths = ([4, 6, 8] as const).filter(width => decodePairs === "all" || formats.includes(`fp${width}`));
+      if (widths.length) specializeFloatDecodePairs(parser, new Set(widths));
+    }
     if (privateMemory && !canSpecialize &&
         (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {
       const owner = fp4Source(parser);

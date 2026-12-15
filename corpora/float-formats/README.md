@@ -1729,3 +1729,30 @@ each change. Use `AS_SIMD_UPPER_LANES=1` to try the general shuffle rule
 on other functions. The host ran on battery with a background VM
 and desktop activity. [Both sizes and all schedules](results/arm64-decode-schedules.jsonl),
 [raw samples and host snapshot](results/arm64-decode-schedules.tar.gz).
+
+### Decoding two compact values per lookup
+
+In SIMD-free speed builds, `AS_SIMD_COMPACT_DECODE_PAIRS=all` tests pair
+lookup for FP4, FP6, and FP8. Select individual widths with `fp4`, `fp6`,
+`fp8`, or a comma-separated list. FP4 reads both signed FP32 results from
+a 2 KiB table. FP6 and FP8 combine two magnitude lookups into one packed
+word, restore both signs in integer registers, and widen into a single
+64-bit store. The shared tables occupy 4 KiB per FP6 format and 64 KiB
+per FP8 format. The transform checks the matching library source before
+generating table entries. Scaled MX decoding keeps its existing arithmetic.
+
+The bit oracle checks every possible adjacent pair per format, including
+signed zeros, subnormals, NaN payloads, and infinities. The build also checks
+overlapping buffers, tail lengths, and writes before memory-boundary traps.
+The timing fixture samples all packed byte values with a deterministic
+pseudorandom stream.
+
+```sh
+npm run build:transform
+sh corpora/float-formats/build-pair-lookup.sh arm64
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/pair-lookup-wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: paired compact float decoding' -- \
+  sh corpora/float-formats/measure.sh "$root/pair-lookup-wago/wago" pair-lookup
+node corpora/float-formats/report.mjs "$root/pair-lookup-results" arm64 pair-lookup
+```

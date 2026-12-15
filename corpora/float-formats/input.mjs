@@ -19,7 +19,7 @@ for (let offset = 0; offset < input.length; offset += 4) {
     }
     continue;
   }
-  if (fixture === "fp8-convert" || fixture === "bf16-encode") {
+  if (fixture === "fp8-convert" || fixture === "bf16-encode" || fixture === "pair-lookup") {
     // Sample raw bits, including both signs and all exponents.
     input.writeUInt32LE(state >>> 0, offset);
     continue;
