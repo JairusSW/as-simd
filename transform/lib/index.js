@@ -42,7 +42,7 @@ import { foldScalarRotations, optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
 import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
-import { lowerUtfValidatorWords, mergeUtfValidatorChunks, shareUtfValidatorNibbles, utfWordSchedule } from "./utf-validator.js";
+import { lowerUtfValidatorWords, matchedValidators, mergeUtfValidatorChunks, shareUtfValidatorNibbles, specializeUtfValidatorTiles, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
 import { FullMaskTests, SignTests } from "./threshold-reduction.js";
@@ -338,6 +338,11 @@ export default class AsSimdTransform extends Transform {
             if (scheduleBlakeColumns(parser, blakeColumns === "1") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled the four BLAKE3 compression columns");
         }
+        const fixedValidator = process.env["AS_SIMD_UTF8_FIXED_VALIDATE"] ??
+            (speedProfile && armJs && engine === "v8" ? "entry-call" : "0");
+        const fixedValidators = canSpecialize &&
+            (fixedValidator === "1" || fixedValidator === "latin" || fixedValidator === "entry" || fixedValidator === "entry-call")
+            ? [...matchedValidators(parser)] : [];
         const dirtyBlocks = process.env["AS_SIMD_UTF8_DIRTY_BLOCKS"] ??
             (tunedX64Validator() ? "merged" : "0");
         if (canSpecialize && dirtyBlocks === "merged") {
@@ -350,6 +355,9 @@ export default class AsSimdTransform extends Transform {
             if (shared && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error(`[as-simd] shared high nibbles across ${shared} UTF-8 chunk dispatches`);
         }
+        if (specializeUtfValidatorTiles(parser, fixedValidators, fixedValidator) &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] added fixed-width UTF-8 validation groups");
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);
         const jsonWordTarget = simdTarget();

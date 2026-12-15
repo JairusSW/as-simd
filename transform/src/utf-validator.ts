@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, ImportStatement, Parser,
-  Source, SourceKind, Tokenizer, WhileStatement,
+  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, ImportStatement, Parser,
+  Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
 // Both units contribute to the exact validator being lowered. Resolve the
@@ -243,7 +243,7 @@ function __asSimdUtfDispatchWords(): void {
 `;
 }
 
-function* matchedValidators(parser: Parser): Iterable<Source> {
+export function* matchedValidators(parser: Parser): Iterable<Source> {
   const sources = new Map(parser.sources.map(source => [source.internalPath, source]));
   for (const owner of parser.sources) {
     if (!owner.internalPath.endsWith("/utf/validate") || digest(owner) !== validatorDigest) continue;
@@ -253,6 +253,208 @@ function* matchedValidators(parser: Parser): Iterable<Source> {
     if (!common || digest(common) !== commonDigest) continue;
     yield owner;
   }
+}
+
+/** Prove a group of complete characters before skipping the general validator. */
+function fixedUtfTiles(entry: boolean): string {
+  const phases = [0, 1, 2].map(phase => {
+    const mask = [], tag = [];
+    for (let lane = 0; lane < 16; lane++) {
+      const lead = (lane + 16 * phase) % 3 === 0;
+      mask.push(lead ? 240 : 192);
+      tag.push(lead ? 224 : 128);
+    }
+    return `if (phase == ${phase}) {
+      mask = u8x16(${mask.join(",")});
+      tag = u8x16(${tag.join(",")});
+    }`;
+  });
+  const pairMask = Array.from({ length: 8 }, () => "224,192").join(",");
+  const pairTag = Array.from({ length: 8 }, () => "192,128").join(",");
+  const blocks = Array.from({ length: 12 }, (_, i) =>
+    i < 4 ? `b${i}` : i === 11 ? "last" : `v128.load(ptr, ${i * 16})`);
+  const reduction = (exprs: string[]): string => exprs.length === 1 ? exprs[0] :
+    `v128.or(${reduction(exprs.slice(0, exprs.length >> 1))}, ${reduction(exprs.slice(exprs.length >> 1))})`;
+  const fixed = (width: 2 | 3) => reduction(blocks.map((block, i) =>
+    width === 2 ? `__asSimdUtfPairErrors(${block})` : `__asSimdUtfTripleErrors(${block}, ${i % 3})`));
+  const helpers = `
+@inline function __asSimdUtfPairErrors(input: v128): v128 {
+  const mask = u8x16(${pairMask});
+  const tag = u8x16(${pairTag});
+  const overlong = i8x16.eq(v128.and(input, i8x16.splat(-2)), i8x16.splat(-64));
+  return v128.or(v128.xor(v128.and(input, mask), tag), overlong);
+}
+@inline function __asSimdUtfTripleErrors(input: v128, phase: i32): v128 {
+  let mask = i8x16.splat(0), tag = i8x16.splat(0);
+  ${phases.join(" else ")}
+  // E0 and ED need additional second-byte limits. The general path handles them.
+  const exceptions = v128.or(i8x16.eq(input, i8x16.splat(-32)), i8x16.eq(input, i8x16.splat(-19)));
+  return v128.or(v128.xor(v128.and(input, mask), tag), exceptions);
+}
+@inline function __asSimdUtfFixedPairs(ptr: usize, b0: v128, b1: v128, b2: v128, b3: v128, last: v128): bool {
+  return !v128.any_true(${fixed(2)});
+}
+@inline function __asSimdUtfFixedTriples(ptr: usize, b0: v128, b1: v128, b2: v128, b3: v128, last: v128): bool {
+  return !v128.any_true(${fixed(3)});
+}
+`;
+  if (entry) return helpers + `
+function __asSimdUtfFixedPrefix(buf: usize, len: i32): i32 {
+  if (len < 384 || len > 0x7fffffbf ||
+      u64(buf) + u32(len) > (u64(memory.size()) << 16)) return 0;
+  const lead = load<u8>(buf);
+  if (lead < 0xc2 || lead >= 0xf0) return 0;
+  const pairs = lead < 0xe0;
+  const next = load<u8>(buf, 192);
+  if (next < 0xc2 || next >= 0xf0 || (next < 0xe0) != pairs) return 0;
+  let pos = 0;
+  while (pos <= len - 192) {
+    const ptr = buf + usize(pos);
+    const b0 = v128.load(ptr), b1 = v128.load(ptr, 16);
+    const b2 = v128.load(ptr, 32), b3 = v128.load(ptr, 48);
+    const last = v128.load(ptr, 176);
+    if (pairs ? !__asSimdUtfFixedPairs(ptr, b0, b1, b2, b3, last) :
+        !__asSimdUtfFixedTriples(ptr, b0, b1, b2, b3, last)) break;
+    pos += 192;
+  }
+  return pos;
+}
+function __asSimdUtfFixedEntry(): void {
+  pos = __asSimdUtfFixedPrefix(buf, len);
+  if (pos) prevInput = v128.load(buf + usize(pos) - 16);
+}
+`;
+  return helpers + `
+function __asSimdUtfFixedState(): void {
+  const __fixedLimit = len >= 192 && len <= 0x7fffffbf &&
+    u64(buf) + u32(len) <= (u64(memory.size()) << 16) ? len - 192 : -1;
+  let __fixedRetry = 0;
+}
+function __asSimdUtfFixedDispatch(): void {
+  let __fixed = false;
+  if (pos <= __fixedLimit && pos >= __fixedRetry) {
+    const __lead = i8x16.extract_lane_u(b0, 0);
+    if (__lead >= 0xc2 && __lead <= 0xef && !v128.any_true(prevIncomplete)) {
+      const __last = v128.load(basePtr, 176);
+      __fixed = __lead < 0xe0 ? __asSimdUtfFixedPairs(basePtr, b0, b1, b2, b3, __last) :
+        __asSimdUtfFixedTriples(basePtr, b0, b1, b2, b3, __last);
+      if (__fixed) {
+        b3 = __last;
+        pos += 128;
+      }
+    }
+    if (!__fixed) __fixedRetry = pos + 128;
+  }
+  if (!__fixed) {}
+}
+`;
+}
+
+function latinUtfTiles(): string {
+  const vectors = ["b0", "b1", "b2", "b3"];
+  const joinFlags = (term: (name: string) => string) => vectors
+    .map((name, i) => `(u64(${term(name)}) << ${i * 16})`).join(" | ");
+  return `
+@inline function __asSimdUtfLatinSpecial(input: v128): v128 {
+  const overlong = i8x16.eq(v128.and(input, i8x16.splat(-2)), i8x16.splat(-64));
+  return v128.or(overlong, i8x16.ge_u(input, i8x16.splat(-32)));
+}
+@inline function __asSimdUtfLatinTile(b0: v128, b1: v128, b2: v128, b3: v128,
+  previous: v128, incomplete: v128): bool {
+  const special = v128.or(
+    v128.or(__asSimdUtfLatinSpecial(b0), __asSimdUtfLatinSpecial(b1)),
+    v128.or(__asSimdUtfLatinSpecial(b2), __asSimdUtfLatinSpecial(b3)));
+  if (v128.any_true(special)) return false;
+  const tail = i32x4.extract_lane(incomplete, 3);
+  if (tail) {
+    const last = i8x16.extract_lane_u(previous, 15);
+    if ((tail & 0xffffff) || last < 0xc2 || last >= 0xe0) return false;
+  }
+  const high = ${joinFlags(name => `i8x16.bitmask(${name})`)};
+  const leading = ${joinFlags(name => `i8x16.bitmask(i8x16.ge_u(${name}, i8x16.splat(-64)))`)};
+  // Reject missing and stray continuations. A lead at the last byte is
+  // carried by the caller's original is_incomplete check.
+  return (high ^ leading) == ((leading << 1) | u64(tail != 0));
+}
+function __asSimdUtfLatinState(): void {
+  let __latinRetry = 0;
+}
+function __asSimdUtfLatinDispatch(): void {
+  if (pos < __latinRetry || !__asSimdUtfLatinTile(b0, b1, b2, b3, prevInput, prevIncomplete)) {
+    if (pos >= __latinRetry && pos <= 0x7ffffeff) __latinRetry = pos + 256;
+  }
+  prevIncomplete = is_incomplete(b3);
+}
+`;
+}
+
+const fixedEntryCall = `
+function __asSimdUtfValidateGeneral(buf: usize, len: i32): bool { return false; }
+function __asSimdUtfFixedEntryCall(buf: usize, len: i32): bool {
+  let done = 0;
+  if (len >= 384 && len <= 0x7fffffbf && u64(buf) + u32(len) <= (u64(memory.size()) << 16)) {
+    const lead = load<u8>(buf);
+    if (lead >= 0xc2 && lead < 0xf0) done = __asSimdUtfFixedPrefix(buf, len);
+  }
+  if (done == len && done != 0) return true;
+  return __asSimdUtfValidateGeneral(buf + usize(done), len - done);
+}
+`;
+
+export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Source[], mode: string | undefined): number {
+  const latin = mode === "latin";
+  const entryCall = mode === "entry-call";
+  const entry = entryCall || mode === "entry";
+  let rewrites = 0;
+  for (const owner of owners) {
+    const fn = owner.statements.find(stmt =>
+      stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
+    if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
+    const loop = fn.body.statements[4];
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
+    const last = loop.body.statements[4], dispatch = loop.body.statements[5];
+    if (!(last instanceof VariableStatement) || !(dispatch instanceof IfStatement) ||
+        !(dispatch.ifFalse instanceof BlockStatement)) continue;
+    const helpers = latin ? 2 : entry ? 5 : 4;
+    const declarations = parseValidatorFunctions(parser, owner, latin ? latinUtfTiles() : fixedUtfTiles(entry),
+      helpers + (entry ? 1 : 2));
+    if (entryCall) {
+      const [general, guarded] = parseValidatorFunctions(parser, owner, fixedEntryCall, 2);
+      if (declarations.length !== helpers + 1 || !general || !(guarded?.body instanceof BlockStatement)) continue;
+      // A successful prefix consumes complete characters and whole
+      // validator blocks. The suffix keeps the original scratch layout.
+      general.body = fn.body;
+      fn.body = guarded.body;
+      owner.statements.push(...declarations.slice(0, helpers), general);
+      rewrites++;
+      continue;
+    }
+    const state = declarations[helpers]?.body, dirty = declarations[helpers + 1]?.body;
+    if (entry && state instanceof BlockStatement) {
+      fn.body.statements.splice(4, 0, ...state.statements);
+      owner.statements.push(...declarations.slice(0, helpers));
+      rewrites++;
+      continue;
+    }
+    if (!(state instanceof BlockStatement) || !(dirty instanceof BlockStatement)) continue;
+    const fallback = dirty.statements[latin ? 0 : 2];
+    if (!(fallback instanceof IfStatement)) continue;
+    if (latin) {
+      if (!(fallback.ifTrue instanceof BlockStatement)) continue;
+      // Both arms compute the same carry after b3. Keep that operation
+      // outside the conditional instead of adding it twice.
+      fallback.ifTrue.statements.push(...dispatch.ifFalse.statements.slice(0, -1));
+    } else {
+      fallback.ifTrue = dispatch.ifFalse;
+      const lastValue = last.declarations[0];
+      lastValue.flags = (lastValue.flags & ~CommonFlags.Const) | CommonFlags.Let;
+    }
+    dispatch.ifFalse = dirty;
+    fn.body.statements.splice(4, 0, ...state.statements);
+    owner.statements.push(...declarations.slice(0, helpers));
+    rewrites++;
+  }
+  return rewrites;
 }
 
 function parseValidatorFunctions(parser: Parser, owner: Source, text: string, count: number): FunctionDeclaration[] {

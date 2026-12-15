@@ -101,6 +101,17 @@ func main() {
 		must(err)
 		inputs = append(inputs, fixture{name, input})
 	}
+	if documents := os.Getenv("AS_SIMD_UTF8_FIXED_DOCS"); documents != "" {
+		inputs = append(inputs,
+			fixture{"pairs", []byte(strings.Repeat("Приветмир", 4096))},
+			fixture{"triples", []byte(strings.Repeat("你好世界日本語", 4096))},
+		)
+		for _, name := range []string{"chinese", "japanese", "russian", "korean"} {
+			input, err := os.ReadFile(filepath.Join(documents, name+".html"))
+			must(err)
+			inputs = append(inputs, fixture{name, input})
+		}
+	}
 	capacity := 0
 	for _, in := range inputs {
 		capacity = max(capacity, len(in.bytes))
