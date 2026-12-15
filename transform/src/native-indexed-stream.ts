@@ -37,17 +37,19 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
-    for (const stream of wordIndexedStreams(fn)) {
-      const { loop, call, dst, blocks, pointer } = stream;
+    for (const stream of wordIndexedStreams(fn, true)) {
+      const { loop, call, dst, blocks, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
       const loads = new Map<CallExpression, string>();
+      const declared = new Map<string, Expression>();
       let budget = 24;
       function closed(expr: Expression): boolean {
         if (--budget < 0) return false;
         if (expr instanceof ParenthesizedExpression) return closed(expr.expression);
         if (expr instanceof UnaryPrefixExpression && expr.operator === Token.Minus) return closed(expr.operand);
         if (expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression) return true;
+        if (expr instanceof IdentifierExpression) return declared.has(expr.text);
         if (!(expr instanceof CallExpression)) return false;
         const target = intrinsic(expr);
         if (!target) return false;
@@ -60,9 +62,16 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
         }
         return (ns === "v128" ? bitwise.has(method) : lanes.has(ns) && arithmetic.test(method)) && expr.args.every(closed);
       }
-      if (!closed(call.args[1]) || !loads.size || loads.size > 3) continue;
+      for (const { name, initializer } of locals) {
+        if (!closed(initializer)) break;
+        declared.set(name, initializer);
+      }
+      if (declared.size !== locals.length || !closed(call.args[1]) || !loads.size || loads.size > 3) continue;
       if (profile !== "all") {
-        const root = call.args[1] instanceof CallExpression ? intrinsic(call.args[1])?.join(".") : undefined;
+        let value = call.args[1];
+        while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
+          value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text)!;
+        const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
         const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
           root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
         const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s");
@@ -85,7 +94,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const body = (setup.statements.at(-1) as WhileStatement).body as BlockStatement;
       for (const [access, base] of [[call, dst] as const, ...loads])
         access.args[0] = Node.createIdentifierExpression(cursors.get(base)!, access.args[0].range);
-      body.statements.unshift(Node.createExpressionStatement(call));
+      body.statements.unshift(...locals.map(local => local.statement), Node.createExpressionStatement(call));
       fn.body.statements[fn.body.statements.indexOf(loop)] = setup;
     }
   }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [dir, engine, ordered, arch = "arm64"] = process.argv.slice(2);
+const [dir, engine, ordered, arch = "arm64", fixture = "native"] = process.argv.slice(2);
 const native = engine === "native";
 const profiles = ["plain", "control", "auto", "default"];
 const modules = profiles.map(profile => ({ profile,
@@ -71,7 +71,8 @@ if (native) {
   const defaults = readFileSync(`${dir}/default.wat`, "utf8").split(/^ \(func /m);
   for (const name of names) {
     const multi = ["pcmMix", "bitmapDifference", "raidParity"].includes(name);
-    const start = `$corpora/word-indexed/${multi ? "native" : "index"}/${name} `;
+    const source = multi || fixture === "native-locals" ? fixture : "index";
+    const start = `$corpora/word-indexed/${source}/${name} `;
     assert.match(control.find(part => part.startsWith(start)), /loop \$for-loop/);
     assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);
     const selected = arch === "arm64" && !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias");

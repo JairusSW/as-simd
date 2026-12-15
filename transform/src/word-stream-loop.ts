@@ -16,6 +16,7 @@ type WordStream = {
 };
 type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
   loop: ForStatement; index: string; pointer: (expr: Expression) => string | undefined;
+  locals: readonly { name: string; initializer: Expression; statement: VariableStatement }[];
 };
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
@@ -78,7 +79,7 @@ export function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: read
   return { loop, setup, replace: true };
 }
 
-export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[] {
+export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false): IndexedWordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
   const result: IndexedWordStream[] = [];
@@ -90,7 +91,7 @@ export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[]
     if (!(loop instanceof ForStatement)) continue;
     const form = wordFor(loop, true);
     if (!form || !simpleType(params.get(form.blocks), "u32") || params.has(form.i) ||
-        form.statements.length < 1 || form.statements.length > 2) continue;
+        form.statements.length < 1 || form.statements.length > (allowLocals ? 9 : 2)) continue;
     const index = (expr: Expression) => {
       const value = unwrap(expr);
       if (wordStreamName(value) === form.i) return true;
@@ -111,15 +112,23 @@ export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[]
     const store = form.statements[form.statements.length - 1];
     const call = store instanceof ExpressionStatement ? store.expression : undefined;
     if (!(call instanceof CallExpression) || call.args.length !== 2) continue;
+    const locals: IndexedWordStream["locals"][number][] = [];
     let offsetName: string | undefined;
-    if (form.statements.length === 2) {
-      const init = form.statements[0];
-      const decl = init instanceof VariableStatement && init.declarations.length === 1 && init.declarations[0];
-      if (!decl || !(decl.flags & CommonFlags.Const) || !decl.initializer || !offset(decl.initializer) ||
-          (decl.type && !simpleType(decl.type, "usize") && !simpleType(decl.type, "u32")) ||
-          params.has(decl.name.text) || decl.name.text === form.i) continue;
-      offsetName = decl.name.text;
+    const names = new Set([form.i, ...params.keys()]);
+    for (const [i, statement] of form.statements.slice(0, -1).entries()) {
+      if (!(statement instanceof VariableStatement) || statement.declarations.length !== 1) break;
+      const [decl] = statement.declarations;
+      const name = decl.name.text;
+      if (!(decl.flags & CommonFlags.Const) || !decl.initializer || names.has(name)) break;
+      if (i === 0 && offset(decl.initializer) &&
+          (!decl.type || simpleType(decl.type, "usize") || simpleType(decl.type, "u32"))) {
+        offsetName = name;
+      } else if (allowLocals && (!decl.type || simpleType(decl.type, "v128"))) {
+        locals.push({ name, initializer: decl.initializer, statement });
+      } else break;
+      names.add(name);
     }
+    if (locals.length + Number(offsetName !== undefined) !== form.statements.length - 1) continue;
     const pointer = (expr: Expression): string | undefined => {
       const value = unwrap(expr);
       if (!(value instanceof BinaryExpression) || value.operator !== Token.Plus) return;
@@ -131,7 +140,7 @@ export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[]
       return undefined;
     };
     const dst = pointer(call.args[0]);
-    if (dst) result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer });
+    if (dst) result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer, locals });
   }
   return result;
 }

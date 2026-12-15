@@ -2,11 +2,13 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
+fixture=${2:-native}
+case "$fixture" in native|native-locals) ;; *) exit 2 ;; esac
 for engine in v8 jsc wago; do
-  out="build/word-indexed-stream/native/$arch/$engine"
+  out="build/word-indexed-stream/$fixture/$arch/$engine"
   mkdir -p "$out"
   for profile in plain hand control auto default; do
-    source=corpora/word-indexed/native.ts
+    source="corpora/word-indexed/$fixture.ts"
     indexed=0
     set -- --transform ./transform
     case "$profile" in
@@ -25,5 +27,5 @@ for engine in v8 jsc wago; do
       "$@" "$source" --config none --enable simd --exportRuntime -O3 \
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done
-  node corpora/word-indexed/check.mjs "$out" native "$engine" "$arch"
+  node corpora/word-indexed/check.mjs "$out" native "$engine" "$arch" "$fixture"
 done
