@@ -155,6 +155,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
     packedLoads = new Set();
     inlineExits = new Set();
+    conditionalCounts = new Set();
+    lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"] === "1";
     unscheduled = new Set();
     scheduled = new Set();
     deferredMagnitude = new Set();
@@ -168,7 +170,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             probe += ".";
         for (const func of this.unscheduled) {
             if (this.scheduled.has(func) ||
-                (!this.deferredMagnitude.has(func) && (!this.inlineExits.has(func) || !this.packedLoads.has(func))))
+                (!this.deferredMagnitude.has(func) &&
+                    ((!this.inlineExits.has(func) && !this.conditionalCounts.has(func)) || !this.packedLoads.has(func))))
                 continue;
             const info = b.getFunctionInfo(func);
             const trial = this.module.addFunction(probe, info.params, info.results, info.vars, this.module.copyExpression(info.body));
@@ -432,6 +435,19 @@ export class VectorOptimizer extends ExpressionRewriter {
                 }
                 break;
             case b.UnaryId:
+                if (this.lateLoops && this.lateMaskCounts) {
+                    const count = b.getExpressionInfo(expr);
+                    if (count.op === b.PopcntInt32 && b.getExpressionId(count.value) === b.UnaryId) {
+                        const mask = b.getExpressionInfo(count.value);
+                        if (mask.op === b.BitmaskVecI8x16) {
+                            const vector = b.getExpressionInfo(mask.value);
+                            const value = vector.id === b.LocalSetId
+                                ? b.getExpressionInfo(vector.value) : vector;
+                            if (value.id === b.IfId && b.getExpressionId(value.condition) === b.LocalGetId)
+                                this.conditionalCounts.add(this.currentFunction);
+                        }
+                    }
+                }
                 rewritten = this.reduction.rewrite(expr);
                 if (this.floatRounding && rewritten === expr)
                     rewritten = eliminateFloatRounding(this.module, expr);

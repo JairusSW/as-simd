@@ -3,8 +3,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 action=$1
 root=build/structural-mask
+case "$action" in *-batch) root=build/structural-batch ;; esac
 case "$action" in
-  build)
+  build|build-batch)
     shift
     mkdir -p "$root"
     src=corpora/sparse-classes/structural-mask.ts
@@ -12,21 +13,37 @@ case "$action" in
     for stem in plain hand; do
       hand=0
       if [ "$stem" = hand ]; then hand=1; fi
-      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" -o "$root/$stem.wasm"
+      input="$src"
+      if [ "$action:$stem" = build-batch:hand ]; then input=corpora/sparse-classes/structural-batch-hand.ts; fi
+      "$asc" "$input" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" -o "$root/$stem.wasm"
     done
     for target in "$@"; do
       dir="$root/$target"
       mkdir -p "$dir"
       for profile in control:0 auto:1; do
         name=${profile%:*}
-        AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_ROTATED_BYTE_SETS="${profile#*:}" \
+        (
+          export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}"
+          if [ "$action" = build-batch ]; then
+            unset AS_SIMD_ROTATED_BYTE_SETS
+            export AS_SIMD_LATE_MASK_COUNTS="${profile#*:}"
+          else
+            export AS_SIMD_ROTATED_BYTE_SETS="${profile#*:}" AS_SIMD_LATE_MASK_COUNTS=0
+          fi
           "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
             -o "$dir/$name.wasm" -t "$dir/$name.wat"
+        )
       done
       cp "$root/plain.wasm" "$root/hand.wasm" "$dir/"
       if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then exit 1; fi
-      if [ "${target%-*}" = arm64 ]; then
+      if [ "$action" = build-batch ]; then
+        test "$(rg -c 'loop .*?-lane-count-inner$' "$dir/auto.wat")" -eq 2
+        if rg -q 'loop .*?-lane-count-inner$' "$dir/control.wat"; then exit 1; fi
+        node corpora/sparse-classes/check-structural-batch.mjs \
+          "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      elif [ "${target%-*}" = arm64 ]; then
         env -u AS_SIMD_ROTATED_BYTE_SETS AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${target#*-}" \
+          AS_SIMD_LATE_MASK_COUNTS=0 \
           "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
             -o "$dir/default.wasm"
         case "$target" in
@@ -37,7 +54,7 @@ case "$action" in
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
     done
     ;;
-  measure)
+  measure|measure-batch)
     arch=$2
     input=$3
     wago=$4

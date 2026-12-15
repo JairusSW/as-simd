@@ -45,6 +45,8 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly lateLoops;
     private readonly packedLoads;
     private readonly inlineExits;
+    private readonly conditionalCounts;
+    private readonly lateMaskCounts;
     private readonly unscheduled;
     private readonly scheduled;
     private readonly deferredMagnitude;

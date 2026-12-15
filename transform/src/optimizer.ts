@@ -161,6 +161,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
   private readonly packedLoads = new Set<number>();
   private readonly inlineExits = new Set<number>();
+  private readonly conditionalCounts = new Set<number>();
+  private readonly lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"] === "1";
   private readonly unscheduled = new Set<number>();
   private readonly scheduled = new Set<number>();
   private readonly deferredMagnitude = new Set<number>();
@@ -173,7 +175,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     while (this.module.getFunction(probe)) probe += ".";
     for (const func of this.unscheduled) {
       if (this.scheduled.has(func) ||
-          (!this.deferredMagnitude.has(func) && (!this.inlineExits.has(func) || !this.packedLoads.has(func))))
+          (!this.deferredMagnitude.has(func) &&
+            ((!this.inlineExits.has(func) && !this.conditionalCounts.has(func)) || !this.packedLoads.has(func))))
         continue;
       const info = b.getFunctionInfo(func);
       const trial = this.module.addFunction(probe, info.params, info.results, info.vars,
@@ -452,6 +455,21 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         break;
       case b.UnaryId:
+        if (this.lateLoops && this.lateMaskCounts) {
+          const count = b.getExpressionInfo(expr) as b.UnaryInfo;
+          if (count.op === b.PopcntInt32 && b.getExpressionId(count.value) === b.UnaryId) {
+            const mask = b.getExpressionInfo(count.value) as b.UnaryInfo;
+            if (mask.op === b.BitmaskVecI8x16) {
+              const vector = b.getExpressionInfo(mask.value);
+              // An inlined predicate selector can still be an if here.
+              // Revisit after local propagation has selected its branch.
+              const value = vector.id === b.LocalSetId
+                ? b.getExpressionInfo((vector as b.LocalSetInfo).value) : vector;
+              if (value.id === b.IfId && b.getExpressionId((value as b.IfInfo).condition) === b.LocalGetId)
+                this.conditionalCounts.add(this.currentFunction);
+            }
+          }
+        }
         rewritten = this.reduction.rewrite(expr);
         if (this.floatRounding && rewritten === expr) rewritten = eliminateFloatRounding(this.module, expr);
         if (this.byteDots && rewritten === expr)
