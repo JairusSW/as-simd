@@ -13,6 +13,47 @@ function pureAddress(expr: Expression): boolean {
 }
 
 type Method = (expr: CallExpression) => string | undefined;
+
+/** Recover the lane bias and rounding of a twice-averaged packed blend. */
+export function packedQuarter(expr: CallExpression, operation: Method, lane: Method) {
+  function unmask(input: Expression) {
+    if (input instanceof CallExpression) {
+      if (operation(input) === "not" && input.args.length === 1)
+        return { value: input.args[0], mask: -1 };
+      if (operation(input) === "xor" && input.args.length === 2) {
+        const [value, splat] = input.args;
+        if (splat instanceof CallExpression && splat.args.length === 1 && /^splat<i(8|16)>$/.test(lane(splat) ?? "") &&
+            splat.args[0] instanceof IntegerLiteralExpression)
+          return { value, mask: i64_to_f64(splat.args[0].value), splat: lane(splat) };
+      }
+    }
+    return { value: input, mask: 0 };
+  }
+  const outer = unmask(expr);
+  if (!(outer.value instanceof CallExpression) || outer.value.args.length !== 2) return;
+  const avgr = lane(outer.value);
+  const bits = avgr === "avgr<u8>" ? 8 : avgr === "avgr<u16>" ? 16 : 0;
+  if (!bits) return;
+  const a = unmask(outer.value.args[0]), mean = unmask(outer.value.args[1]);
+  if (!(a.value instanceof IdentifierExpression) || !(mean.value instanceof CallExpression) ||
+      mean.value.args.length !== 2 || lane(mean.value) !== avgr) return;
+  const x = unmask(mean.value.args[0]), y = unmask(mean.value.args[1]);
+  if (!(x.value instanceof IdentifierExpression) || !(y.value instanceof IdentifierExpression)) return;
+  const full = (1 << bits) - 1, top = 1 << (bits - 1);
+  const masks = [outer, a, mean, x, y];
+  if (masks.some(operand => operand.splat && operand.splat !== `splat<i${bits}>`)) return;
+  const [outMask, aMask, midMask, xMask, yMask] = masks.map(operand => operand.mask & full);
+  if (aMask !== outMask || xMask !== yMask || midMask !== (xMask ^ outMask)) return;
+  const floor = (mask: number) => (mask & (top >> 1)) !== 0;
+  const sign = (mask: number) => mask ^ (floor(mask) ? full : 0);
+  const mode = sign(outMask);
+  if ((mode !== 0 && mode !== top) || mode !== sign(xMask)) return;
+  const b = a.value.text === x.value.text ? y.value : a.value.text === y.value.text ? x.value : undefined;
+  if (b) return { a: a.value, b, type: `${mode ? "i" : "u"}${bits}`,
+    bias: (floor(xMask) ? 0 : 1) + (floor(outMask) ? 0 : 2) };
+  return undefined;
+}
+
 type NarrowOptions = {
   averages?: boolean;
   differences?: boolean;
@@ -218,43 +259,56 @@ function matchNarrowing(
   }
   if (weighted) {
     const ns = bytes ? "i8x16" : "i16x8";
-    if (signed || !injected.includes(ns)) return;
+    if (!injected.includes(ns)) return;
     const two = (value: Expression) =>
       value instanceof IntegerLiteralExpression && i64_to_f64(value.value) === 2;
     const add = `add<i${wide}>`;
-    function splat(value: Expression, expected: number): boolean {
+    function splat(value: Expression): number | undefined {
       const op = call(value, false);
       const n = op?.args[0];
       if (!op || op.args.length !== 1 || lane(op) !== `splat<i${wide}>` ||
-          !(n instanceof IntegerLiteralExpression) || i64_to_f64(n.value) !== expected) return false;
-      call(value);
-      return true;
+          !(n instanceof IntegerLiteralExpression)) return;
+      return i64_to_f64(n.value);
     }
     function half(value: Expression, part: string) {
       const shr = call(value);
-      if (!shr || shift(shr) !== `shr<u${wide}>` || shr.args.length !== 2 || !two(shr.args[1])) return;
+      if (!shr || shift(shr) !== `shr<${signedness}${wide}>` || shr.args.length !== 2 || !two(shr.args[1])) return;
       const rounded = pair(shr.args[0], add);
       if (!rounded) return;
-      const sum = splat(rounded[1], 2) ? rounded[0] : splat(rounded[0], 2) ? rounded[1] : undefined;
-      const terms = sum && pair(sum, add);
+      const rightBias = splat(rounded[1]), leftBias = splat(rounded[0]);
+      const bias = rightBias ?? leftBias ?? 0;
+      if (bias < 0 || bias > 3) return;
+      if (rightBias !== undefined) call(rounded[1]);
+      else if (leftBias !== undefined) call(rounded[0]);
+      const terms = rightBias !== undefined ? pair(rounded[0], add) :
+        leftBias !== undefined ? pair(rounded[1], add) : rounded;
       if (!terms) return;
       for (const [product, other] of [terms, [terms[1], terms[0]]]) {
         const factor = pair(product, `mul<i${wide}>`);
         if (!factor) continue;
-        const input = splat(factor[1], 3) ? factor[0] : splat(factor[0], 3) ? factor[1] : undefined;
-        const inputs = input && operands([input, other], part);
-        if (inputs && !inputs.signed) return inputs;
+        const constant = splat(factor[1]) === 3 ? 1 : splat(factor[0]) === 3 ? 0 : -1;
+        if (constant < 0) continue;
+        call(factor[constant]);
+        const inputs = operands([factor[1 - constant], other], part);
+        if (inputs && inputs.signed === signed) return { ...inputs, bias };
       }
       return undefined;
     }
     const low = half(root.args[0], "low"), high = low && half(root.args[1], "high");
-    if (!low || !high || low.a.text !== high.a.text || low.b.text !== high.b.text ||
+    if (!low || !high || low.bias !== high.bias || low.a.text !== high.a.text || low.b.text !== high.b.text ||
         !privateAliases() || reads.has(low.a.text) || reads.has(low.b.text)) return;
-    const not = (expr: Expression) => intrinsic(root.range, "v128", "not", [expr]);
+    const full = (1 << width) - 1, sign = signed ? 1 << (width - 1) : 0;
+    const inner = sign ^ (low.bias & 1 ? 0 : full), outer = sign ^ (low.bias & 2 ? 0 : full);
+    const mask = (value: Expression, bits: number) => {
+      if (!bits) return value;
+      if (bits === full) return intrinsic(root.range, "v128", "not", [value]);
+      const constant = Node.createIntegerLiteralExpression(i64_new(bits), root.range);
+      return intrinsic(root.range, "v128", "xor", [value, intrinsic(root.range, ns, "splat", [constant])]);
+    };
     const average = (a: Expression, b: Expression) => intrinsic(root.range, ns, "avgr_u", [a, b]);
-    // Reuse the corresponding rounded-average identity in the word builder.
     const a = Node.createIdentifierExpression(low.a.text, low.a.range);
-    return { replacement: average(low.a, not(average(not(a), not(low.b)))), used };
+    const mean = average(mask(a, inner), mask(low.b, inner));
+    return { replacement: mask(average(mask(low.a, outer), mask(mean, inner ^ outer)), outer), used };
   }
   if (saturation) {
     const left = call(root.args[0]), right = call(root.args[1]);

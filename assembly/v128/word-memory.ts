@@ -225,25 +225,30 @@ export namespace FloatOps {
   return 0x8000000080000000;
 }
 
-@inline function quarterBlendWord<T, Multiply>(a: u64, b: u64): u64 {
+@inline function quarterBlendWord<T, Multiply>(a: u64, b: u64, bias: u32): u64 {
+  const sign = isSigned<T>() ? laneTop<T>() : 0;
+  a ^= sign;
+  b ^= sign;
   if (isBoolean<Multiply>()) {
     const width = sizeof<T>() * 8;
     const even: u64 = sizeof<T>() == 1 ? 0x00ff00ff00ff00ff : 0x0000ffff0000ffff;
-    const round: u64 = sizeof<T>() == 1 ? 0x0002000200020002 : 0x0000000200000002;
-    // Each wide lane holds 3*a + b + 2 even for maximum input codes.
+    const round: u64 = u64(bias) * (sizeof<T>() == 1 ? 0x0001000100010001 : 0x0000000100000001);
+    // Each wide lane holds 3*a + b + bias even for maximum input codes.
     const lo = 3 * (a & even) + (b & even) + round;
     const hi = 3 * ((a >> width) & even) + ((b >> width) & even) + round;
-    return ((lo >> 2) & even) | ((hi << (width - 2)) & ~even);
+    return (((lo >> 2) & even) | ((hi << (width - 2)) & ~even)) ^ sign;
   }
   const lowBits: u64 = sizeof<T>() == 1 ? 0x0101010101010101 : 0x0001000100010001;
-  // floor((a + b) / 2), followed by ceil((a + mean) / 2).
-  // The half-differences fit their original lanes without carry or borrow.
-  const mean = (a & b) + (((a ^ b) & ~lowBits) >> 1);
-  return (a | mean) - (((a ^ mean) & ~lowBits) >> 1);
+  // The half-differences fit their original lanes without carry or
+  // borrow. Each stage chooses its rounding at compile time.
+  const inner = (((a ^ b) & ~lowBits) >> 1);
+  const mean = (bias & 1) != 0 ? (a | b) - inner : (a & b) + inner;
+  const outer = (((a ^ mean) & ~lowBits) >> 1);
+  return ((bias & 2) != 0 ? (a | mean) - outer : (a & mean) + outer) ^ sign;
 }
 
-@inline export function quarterBlend<T, Multiply>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
-  return publishLanePair<T>(quarterBlendWord<T, Multiply>(aLo, bLo), quarterBlendWord<T, Multiply>(aHi, bHi));
+@inline export function quarterBlend<T, Multiply>(aLo: u64, aHi: u64, bLo: u64, bHi: u64, bias: u32 = 2): u64 {
+  return publishLanePair<T>(quarterBlendWord<T, Multiply>(aLo, bLo, bias), quarterBlendWord<T, Multiply>(aHi, bHi, bias));
 }
 
 @inline export function unbiasPackedDot<T>(biased: u64, bias: u64): u64 {

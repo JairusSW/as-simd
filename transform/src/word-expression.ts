@@ -33,7 +33,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
-import { foldWordNarrowing } from "./word-narrow.js";
+import { foldWordNarrowing, packedQuarter } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic, type FloatMemoryMode } from "./float-words.js";
 import { floatNarrowPack } from "./word-float-narrow.js";
@@ -1972,6 +1972,22 @@ export function lowerWordExpressions(
         if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
           mapLoads = undefined;
         if (op !== "load" && !load) vectorOps++;
+        if (wordQuarter && injected.includes("v128") &&
+            (op === "not" || op === "xor" || lane?.[0].startsWith("avgr<"))) {
+          const blend = packedQuarter(expr, operation, laneMethod);
+          if (blend) {
+            const left = match(blend.a, bindings);
+            const right = left && match(blend.b, bindings);
+            if (!left || !right) return;
+            floats?.publish();
+            const name = "w" + steps.length;
+            const multiply = quarterOption === "multiply" ? "bool" : "i32";
+            steps.push(`const ${name}lo = ${prefix}.quarterBlend<${blend.type}, ${multiply}>(` +
+              `${left}lo, ${left}hi, ${right}lo, ${right}hi, ${blend.bias}); ` +
+              `const ${name}hi = ${prefix}.lane.take_hi();`);
+            return name;
+          }
+        }
         if (wordDifferences && op === "or" && expr.args.length === 2) {
           const [forward, reverse] = expr.args;
           if (forward instanceof CallExpression && reverse instanceof CallExpression) {
@@ -2248,30 +2264,6 @@ export function lowerWordExpressions(
                 `${packedNibbleLookup(plan, input + "hi", name + "hi", bounded, shift)} ` +
                 `${prefix}.publishLanePair<i8>(${name}lo, ${name}hi);`);
               return name;
-            }
-          }
-          if (wordQuarter && injected.includes("v128") && (method === "avgr<u8>" || method === "avgr<u16>")) {
-            const invert = (input: Expression | undefined) =>
-              input instanceof CallExpression && operation(input) === "not" && input.args.length === 1
-                ? input.args[0] : undefined;
-            const [a, average] = expr.args;
-            const inner = invert(average);
-            if (a instanceof IdentifierExpression && inner instanceof CallExpression &&
-                laneMethod(inner) === method && inner.args.length === 2) {
-              const x = invert(inner.args[0]), y = invert(inner.args[1]);
-              if (x instanceof IdentifierExpression && y instanceof IdentifierExpression &&
-                  (a.text === x.text || a.text === y.text)) {
-                const left = match(a, bindings);
-                const right = left && match(a.text === x.text ? y : x, bindings);
-                if (!left || !right) return;
-                floats?.publish();
-                const name = "w" + steps.length;
-                const type = method === "avgr<u8>" ? "u8" : "u16";
-                const multiply = quarterOption === "multiply" ? "bool" : "i32";
-                steps.push(`const ${name}lo = ${prefix}.quarterBlend<${type}, ${multiply}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
-                  `const ${name}hi = ${prefix}.lane.take_hi();`);
-                return name;
-              }
             }
           }
           const gainType = (saturatingGain === "1" || saturatingGain === "all") &&

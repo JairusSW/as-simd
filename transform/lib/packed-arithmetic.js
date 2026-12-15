@@ -112,6 +112,23 @@ export function fusePackedArithmetic(m, expr, func = 0) {
                 return m.i16x8.q15mulr_sat_s(a, right);
             }
         }
+        if (weightedAverageEnabled()) {
+            const low = weightedHalf(m, sub.left, bytesOut, signed, false);
+            const high = low && weightedHalf(m, sub.right, bytesOut, signed, true);
+            if (low && high && low.bias === high.bias && sameInputs(...low.inputs, ...high.inputs, false)) {
+                const bits = bytesOut ? 8 : 16;
+                const sign = signed ? 1 << (bits - 1) : 0;
+                const full = (1 << bits) - 1;
+                const inner = sign ^ (low.bias & 1 ? 0 : full);
+                const outer = sign ^ (low.bias & 2 ? 0 : full);
+                const mask = (value, bits) => bits === 0 ? value :
+                    bits === full ? m.v128.not(value) : m.v128.xor(value, lane.splat(m.i32.const(bits)));
+                const [a, c] = low.inputs;
+                const saved = m.local.get(local(a), b.v128);
+                const mean = lane.avgr_u(mask(saved, inner), mask(c, inner));
+                return mask(lane.avgr_u(mask(a, outer), mask(mean, inner ^ outer)), outer);
+            }
+        }
         let floorDefault = false;
         if (signed) {
             const setting = process.env["AS_SIMD_SIGNED_AVERAGE"];
@@ -142,14 +159,6 @@ export function fusePackedArithmetic(m, expr, func = 0) {
                 }
             }
             return expr;
-        }
-        if (!signed && weightedAverageEnabled()) {
-            const low = weightedHalf(m, sub.left, bytesOut, false);
-            const high = low && weightedHalf(m, sub.right, bytesOut, true);
-            if (low && high && sameInputs(...low, ...high, false)) {
-                const a = m.local.get(local(low[0]), b.v128);
-                return lane.avgr_u(low[0], m.v128.not(lane.avgr_u(m.v128.not(a), m.v128.not(low[1]))));
-            }
         }
         if (!signed && func) {
             const average = fuseBoxAverage(m, func, sub, bytesOut);
@@ -279,9 +288,10 @@ function weightedAverageEnabled() {
     const engine = process.env["AS_SIMD_ENGINE"];
     return simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
 }
-function weightedHalf(m, expr, bytes, high) {
+function weightedHalf(m, expr, bytes, signed, high) {
     const shift = b.getExpressionInfo(expr);
-    if (shift.id !== b.SIMDShiftId || shift.op !== (bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4))
+    const shr = bytes ? signed ? b.ShrSVecI16x8 : b.ShrUVecI16x8 : signed ? b.ShrSVecI32x4 : b.ShrUVecI32x4;
+    if (shift.id !== b.SIMDShiftId || shift.op !== shr)
         return;
     const count = b.getExpressionInfo(shift.shift);
     if (count.id !== b.ConstId || count.value !== 2)
@@ -291,10 +301,12 @@ function weightedHalf(m, expr, bytes, high) {
     const sum = b.getExpressionInfo(shift.vec);
     if (sum.id !== b.BinaryId || sum.op !== add)
         return;
-    const pair = integerSplat(m, sum.right, width) === 2 ? sum.left :
-        integerSplat(m, sum.left, width) === 2 ? sum.right : 0;
-    if (!pair)
+    const rightBias = integerSplat(m, sum.right, width);
+    const leftBias = integerSplat(m, sum.left, width);
+    const bias = rightBias ?? leftBias ?? 0;
+    if (bias < 0 || bias > 3)
         return;
+    const pair = rightBias !== undefined ? sum.left : leftBias !== undefined ? sum.right : shift.vec;
     const weighted = b.getExpressionInfo(pair);
     if (weighted.id !== b.BinaryId || weighted.op !== add)
         return;
@@ -307,9 +319,9 @@ function weightedHalf(m, expr, bytes, high) {
             integerSplat(m, product.left, width) === 3 ? product.right : 0;
         if (!input)
             continue;
-        const inputs = extendedInputs({ ...weighted, left: input, right: other }, bytes, false, high);
+        const inputs = extendedInputs({ ...weighted, left: input, right: other }, bytes, signed, high);
         if (inputs && (candidate === weighted.left || high || inputs.every(x => b.getExpressionId(x) === b.LocalGetId)))
-            return inputs;
+            return { inputs, bias };
     }
     return undefined;
 }

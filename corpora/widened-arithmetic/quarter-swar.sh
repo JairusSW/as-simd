@@ -4,14 +4,34 @@ cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
 action=${2:?build or measure}
 suite=quarter-swar
-root=build/$suite
+root=${AS_SIMD_QUARTER_ROOT:-build/$suite}
+bias=${AS_SIMD_QUARTER_BIAS:-2}
+signed=${AS_SIMD_QUARTER_SIGNED:-0}
+case "$bias:$signed" in [0123]:[01]) ;; *) exit 2 ;; esac
 case "$action" in
   build)
-    for engine in v8 jsc wago; do
+    src=corpora/widened-arithmetic/quarter-swar.ts
+    mkdir -p "$root/$arch"
+    if [ "$bias:$signed" != 2:0 ]; then
+      if [ "$bias" = 0 ]; then
+        sed -E 's/i(16x8|32x4)\.add\((lo|hi), i(16x8|32x4)\.splat\(2\)\)/\2/g;
+                s/i16x8\.add\(i16x8\.splat\(2\), hi\)/hi/g' \
+          "$src" > "$root/$arch/interpolation.ts"
+      else
+        sed "s/splat(2)/splat($bias)/g" "$src" > "$root/$arch/interpolation.ts"
+      fi
+      if [ "$signed" = 1 ]; then
+        sed 's/_u(/_s(/g' "$root/$arch/interpolation.ts" > "$root/$arch/signed.ts"
+        src="$root/$arch/signed.ts"
+      else
+        src="$root/$arch/interpolation.ts"
+      fi
+    fi
+    for engine in ${AS_SIMD_QUARTER_ENGINES:-v8 jsc wago}; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
       for profile in plain native polyfill control hand auto multiply; do
-        src=corpora/widened-arithmetic/quarter-swar.ts
+        source="$src"
         simd=--disable
         optimize=1
         fold=0
@@ -20,32 +40,38 @@ case "$action" in
           plain) simd=--enable; set -- ;;
           native) simd=--enable ;;
           polyfill) optimize=0 ;;
-          hand) src=corpora/widened-arithmetic/quarter-swar-hand.ts; set -- ;;
+          hand) source=corpora/widened-arithmetic/quarter-swar-hand.ts
+            set -- --use "BLEND_BIAS=$bias" --use "BLEND_SIGNED=$signed" ;;
           auto) fold=1 ;;
           multiply) fold=multiply ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
           AS_SIMD_WEIGHTED_AVERAGE=1 AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" \
-          node_modules/.bin/asc "$src" --config none "$simd" simd -O3 --exportRuntime "$@" \
+          node_modules/.bin/asc "$source" --config none "$simd" simd -O3 --exportRuntime "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$simd" = --disable ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
-      rg -q -F 'i8x16.avgr_u' "$dir/native.wat"
-      rg -q -F 'i16x8.avgr_u' "$dir/native.wat"
+      grep -q -F 'i8x16.avgr_u' "$dir/native.wat"
+      grep -q -F 'i16x8.avgr_u' "$dir/native.wat"
       (
-        unset AS_SIMD_WORD_WEIGHTED_AVERAGE
+        unset AS_SIMD_WORD_WEIGHTED_AVERAGE AS_SIMD_WEIGHTED_AVERAGE
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          node_modules/.bin/asc corpora/widened-arithmetic/quarter-swar.ts --config none --disable simd \
+          node_modules/.bin/asc "$src" --config none --disable simd \
           --transform ./transform -O3 --exportRuntime -o "$dir/default.wasm"
         if [ "$arch" = arm64 ]; then
           cmp "$dir/default.wasm" "$dir/auto.wasm"
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "$src" --config none --enable simd \
+            --transform ./transform -O3 --exportRuntime -o "$dir/native-default.wasm"
+          cmp "$dir/native-default.wasm" "$dir/native.wasm"
         else
           cmp "$dir/default.wasm" "$dir/control.wasm"
         fi
       )
-      node corpora/widened-arithmetic/check-weighted-average.mjs "$dir"/*.wasm
+      AS_SIMD_QUARTER_BIAS="$bias" AS_SIMD_QUARTER_SIGNED="$signed" \
+        node corpora/widened-arithmetic/check-weighted-average.mjs "$dir"/*.wasm
       node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" \
         "$dir/hand.wasm" "$dir/auto.wasm" "$dir/multiply.wasm"
       node --input-type=module - "$dir" <<'JS'
@@ -64,16 +90,24 @@ for (const mode of ["auto", "multiply"]) {
 }
 JS
     done
-    # Changing the high half to weight the other frame is a different map.
+    if [ "$bias:$signed" != 2:0 ]; then exit 0; fi
+    # The two halves must weight the same input and use the same rounding.
     sed 's/extend_high_i8x16_u(a)/extend_high_i8x16_u(b)/;s/extend_high_i16x8_u(a)/extend_high_i16x8_u(b)/;
          s/extend_high_i8x16_u(b));/extend_high_i8x16_u(a));/;s/extend_high_i16x8_u(b),/extend_high_i16x8_u(a),/' \
       corpora/widened-arithmetic/quarter-swar.ts > "$root/$arch/reversed.ts"
-    for fold in 0 1; do
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" \
-        node_modules/.bin/asc "$root/$arch/reversed.ts" --config none --disable simd \
-        --transform ./transform -O3 -o "$root/$arch/reversed-$fold.wasm"
+    sed '/shr_u(i16x8.add(i16x8.splat(2), hi)/s/splat(2)/splat(1)/;
+         /shr_u(i32x4.add(hi, i32x4.splat(2))/s/splat(2)/splat(1)/' \
+      corpora/widened-arithmetic/quarter-swar.ts > "$root/$arch/mixed-bias.ts"
+    for control in reversed mixed-bias; do
+      for feature in enable disable; do
+        for fold in 0 1; do
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WEIGHTED_AVERAGE="$fold" AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" \
+            node_modules/.bin/asc "$root/$arch/$control.ts" --config none "--$feature" simd \
+            --transform ./transform -O3 -o "$root/$arch/$control-$feature-$fold.wasm"
+        done
+        cmp "$root/$arch/$control-$feature-0.wasm" "$root/$arch/$control-$feature-1.wasm"
+      done
     done
-    cmp "$root/$arch/reversed-0.wasm" "$root/$arch/reversed-1.wasm"
     ;;
   measure)
     export AS_SIMD_BUFFER_PHASE=0

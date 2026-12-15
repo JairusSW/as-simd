@@ -322,6 +322,39 @@ node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.
 Set `AS_SIMD_WORD_WEIGHTED_AVERAGE=0` to disable the SWAR fold,
 `=1` to enable it, or `=multiply` for the packed multiply experiment.
 
+### Signed crossfades and rounding
+
+The same rewrite handles signed 8- and 16-bit samples and the four
+integer biases in `(3*a + b + bias) >> 2`. The low bit selects
+upward rounding for the inner average. The next bit selects upward
+rounding for the outer average. Signed input is centered in the
+unsigned lane range by flipping the sign bit, then flipped back after
+both averages. This preserves the arithmetic shift for negative PCM
+samples. The packed implementation uses an AND plus addition for a
+floor average, and an OR plus subtraction for a ceiling average. It
+masks the differences before shifting so adjacent lanes cannot
+exchange bits.
+
+Build the signed half-up blend with the commands below. Change
+`AS_SIMD_QUARTER_BIAS` to `0`, `1`, or `3` to check the other
+rounding modes, and use a separate build directory for each mode.
+Set `AS_SIMD_QUARTER_SIGNED=0` for unsigned samples. The build runs a
+scalar output check on every byte pair and 65,536 halfword pairs and
+checks oversized and overlapping spans against plain SIMD.
+
+```sh
+export AS_SIMD_QUARTER_SIGNED=1 AS_SIMD_QUARTER_BIAS=2
+export AS_SIMD_QUARTER_ROOT=build/quarter-signed
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/widened-arithmetic/quarter-swar.sh arm64 build
+'
+atock -t bench -d 'as-simd: signed 3:1 crossfades' -e 30m -- \
+  sh corpora/widened-arithmetic/quarter-swar.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
+  "$AS_SIMD_QUARTER_ROOT/results/arm64" quarter-swar
+```
+
 ## Rounded four-tap box filters
 
 The two-row box filters use `(a + b + c + d + 2) >> 2` for each unsigned

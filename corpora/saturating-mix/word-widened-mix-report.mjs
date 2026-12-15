@@ -6,7 +6,8 @@ const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2)
 const quarter = suite === "quarter-swar";
 const box = suite === "box-average";
 assert.ok(quarter || box || suite === "word-widened-mix");
-const receipts = results ?? `build/${suite}/results/${arch}`;
+const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || `build/${suite}`;
+const receipts = results ?? `${root}/results/${arch}`;
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = hash(input);
 const median = samples => {
@@ -30,7 +31,7 @@ const read = (name, order, size) =>
   readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
 for (const engine of ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(profile =>
-    [profile, hash(`build/${suite}/${arch}/${engine}/${profile}.wasm`)]));
+    [profile, hash(`${root}/${arch}/${engine}/${profile}.wasm`)]));
   for (const size of [65536, 1048576]) {
     const roundMiB = box ? 32 : 4;
     const calls = roundMiB * 1048576 / size;

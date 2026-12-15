@@ -1,5 +1,11 @@
-import { CallExpression, FunctionDeclaration } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, FunctionDeclaration, IdentifierExpression } from "assemblyscript/dist/assemblyscript.js";
 type Method = (expr: CallExpression) => string | undefined;
+export declare function packedQuarter(expr: CallExpression, operation: Method, lane: Method): {
+    a: IdentifierExpression;
+    b: IdentifierExpression;
+    type: string;
+    bias: number;
+} | undefined;
 type NarrowOptions = {
     averages?: boolean;
     differences?: boolean;
