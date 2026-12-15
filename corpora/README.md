@@ -437,6 +437,9 @@ The x64 transform recognizes two counts of the same halfword predicate. It packs
 
 These additional scans use the json-as Twitter payload encoded as UTF-16LE. The original 24-program mean excludes them. Each ratio is the median of nine paired rounds. [Plain SIMD](results/hub-utf16-classes-native.jsonl), [isolated rule](results/hub-utf16-classes-isolated.jsonl), [handwritten SIMD](results/hub-utf16-classes-hand.jsonl).
 
+The [structural comparison corpus](utf16-classes/structural.md) checks a
+separate rule for fusing comparisons on the original UTF-16 lanes.
+
 From the repository root, rebuild and run the comparison under the measuring host's shared benchmark lock. Substitute `classes-isolated.wasm` or `classes-hand.wasm` for the first module to reproduce the other columns.
 
 ```sh
