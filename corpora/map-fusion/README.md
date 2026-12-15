@@ -148,13 +148,31 @@ source and the handwritten build measures the guarded one-pass source.
 
 #### Scheduling the automatically fused loop
 
-The `masked-fused-loads` suite gives the two-pass source to both
-transformed builds. Its control uses the runtime's existing profile.
-Its candidate uses `AS_SIMD_GROUPED_LOCALS=4e`, which addresses all
-three streams from their ends with one shared offset. The grouped loop
-checks the entire span and runs the remaining vectors in the original
-fused loop. The oracle checks all three modules, including the
+The ARM64 Wago speed profile uses one shared end-relative offset for the
+three streams when the optimizer fuses a masked luma or PCM map from
+two passes. The grouped loop checks the entire span and runs the
+remaining vectors in the original fused loop. The `masked-fused-loads`
+suite gives the two-pass source to both transformed builds. Its Wago
+control uses the previous descending-load schedule, and its candidate
+uses `AS_SIMD_GROUPED_LOCALS=4e`. The oracle also checks the
 untransformed two-pass source.
+
+| Wago on M4 Max | Input | MiB/s | vs. previous fused schedule | vs. handwritten SIMD | vs. plain two-pass SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Masked luma | 64 KiB | 27,843 | 1.12× | 1.73× | 2.43× |
+| Masked PCM | 64 KiB | 27,838 | 1.14× | 1.65× | 2.45× |
+| Masked luma | 1 MiB | 32,086 | 1.15× | 1.87× | 2.67× |
+| Masked PCM | 1 MiB | 33,046 | 1.16× | 1.77× | 2.69× |
+
+At 4 KiB the Wago gains were 4% on both maps. The V8 PCM variant
+gained 56% over its control at 4 KiB and lost 14% at 64 KiB.
+At 1 MiB both V8 maps were within 2% of their controls. The
+JavaScriptCore results were within 5% of their controls across all
+three sizes. Both JavaScript engines retain their previous schedules.
+The shipped Wago build matches the measured candidate byte for byte.
+[Wasm and both timing orders](qualification-results/masked-fused-loads-arm64/arm64.tar.gz),
+[hashes](qualification-results/masked-fused-loads-arm64/sha256.txt),
+[summary](qualification-results/masked-fused-loads-arm64/summary.jsonl).
 
 ```sh
 atock -t test -- sh -eu -c '

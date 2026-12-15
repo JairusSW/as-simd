@@ -89,6 +89,9 @@ for mode in $modes; do
   if [ "$suite" = masked-fused-loads ]; then
     unset AS_SIMD_GROUPED_LOCALS
     if [ "$mode" = auto ]; then export AS_SIMD_GROUPED_LOCALS="${AS_SIMD_MAP_LOCAL_WIDTH:-4e}"; fi
+    if [ "$mode" = control ] && [ "$target" = arm64 ] && [ "$engine" = wago ]; then
+      export AS_SIMD_GROUPED_LOCALS=4r
+    fi
   fi
   if [ "$suite" = word-chain ]; then
     case "$mode" in

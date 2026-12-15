@@ -820,7 +820,8 @@ export class VectorLoopUnroller {
     const defaultLocalGroup = localGroupSetting === undefined && groupOption === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
       target === "arm64" && engine === "wago";
-    const localGroup = /^([24])([re]?)$/.exec(localGroupSetting ?? (defaultLocalGroup ? "4r" : ""));
+    const defaultLocalMode = loop.name.endsWith("-as-simd-fused-map") ? "4e" : "4r";
+    const localGroup = /^([24])([re]?)$/.exec(localGroupSetting ?? (defaultLocalGroup ? defaultLocalMode : ""));
     if (this.speedBuild && header && grouped && !tail && body.length && localGroup) {
       const mode = localGroup[2] === "e" ? "locals-end-desc" : localGroup[2] === "r" ? "locals-desc" : "locals";
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
