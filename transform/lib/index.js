@@ -126,24 +126,26 @@ export default class AsSimdTransform extends Transform {
         const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? defaultPoly;
         const polyPairMinimum = polyWords === "pair" ? 128 : polyWords === "pair-large" ? 1024 : 0;
         const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
+        const packedChaCha = chachaStream === "1" || chachaStream === "row-tail";
         const bulkMemory = options.hasFeature(8);
-        const tunedAead = speedProfile && (polyWords === "1" || polyPairMinimum > 0) && chachaStream === "1" &&
+        const tunedAead = speedProfile && (polyWords === "1" || polyPairMinimum > 0) && packedChaCha &&
             (armJs || (arm64 && engine === "wago" && bulkMemory));
         const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ?? (tunedAead ? "interleave-tail" : undefined);
-        const openMode = openSchedule === "serial" || openSchedule === "interleave" || openSchedule === "interleave-tail"
+        const openMode = openSchedule === "serial" || openSchedule === "serial-tail" ||
+            openSchedule === "interleave" || openSchedule === "interleave-tail"
             ? openSchedule : undefined;
         const sealSchedule = process.env["AS_SIMD_AEAD_SEAL"] ?? (tunedAead ? "interleave" : undefined);
         const sealMode = sealSchedule === "serial" || sealSchedule === "interleave" ? sealSchedule : undefined;
         const aeadDispatch = process.env["AS_SIMD_AEAD_DISPATCH"] ?? (tunedAead && bulkMemory ? "copy" : "inner");
         const aeadGroups = process.env["AS_SIMD_AEAD_GROUPS"];
         const aeadPipeline = canSpecialize && (openMode || sealMode)
-            ? prepareChaChaPoly(parser, openMode, sealMode, polyWords === "factored" || engine === "wago", aeadDispatch === "guard" || aeadDispatch === "copy" ? aeadDispatch : "inner", aeadGroups === "split" || aeadGroups === "pair" ? aeadGroups : "legacy") : undefined;
+            ? prepareChaChaPoly(parser, openMode, sealMode, polyWords === "factored" || engine === "wago", aeadDispatch === "guard" || aeadDispatch === "copy" ? aeadDispatch : "inner", aeadGroups === "split" || aeadGroups === "pair" || aeadGroups === "row2" ? aeadGroups : "legacy") : undefined;
         if (privateMemory && (polyWords === "1" || polyWords === "factored" || polyPairMinimum > 0) &&
             packPoly1305Words(parser, polyWords === "factored" || engine === "wago", polyPairMinimum) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed Poly1305 products into 26-bit limbs");
         }
-        if (canSpecialize && chachaStream === "1" && packChaChaStream(parser) &&
+        if (canSpecialize && packedChaCha && packChaChaStream(parser, chachaStream === "row-tail") &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed four ChaCha20 blocks into SIMD lanes");
         }

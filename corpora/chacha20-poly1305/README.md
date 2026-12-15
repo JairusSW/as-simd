@@ -329,3 +329,50 @@ Substitute `auth`, `auth-tuned`, `groups`, or `groups-tuned` in the build,
 measurement, and report commands above. The fused schedule checks cover
 all 256 suffix lengths, segmented messages, counter overflow, and OpenSSL
 fixtures with all-zero and all-ones ciphertext.
+
+## AMD64 group schedules
+
+The AMD64 sweep compares upstream, handwritten four-block SIMD, the
+handwritten cipher with packed authentication, separate optimized stages,
+and several fused schedules. The serial schedule uses the same
+four-block SIMD cipher, 26-bit Poly1305 arithmetic, staging, and tail
+handling as the interleaved control. Both operations check complete
+ciphertext or plaintext and tags against OpenSSL. A separate BigInt
+oracle checks the standalone Poly1305 implementation.
+
+The row-pair schedule holds two blocks in eight SIMD state vectors. Each
+vector holds a row of four ChaCha words. Lane permutations switch
+between column and diagonal rounds, and the final stores write the rows
+in block order. The fusion interleaves eight integer Poly1305 updates
+with each pair. The standalone cipher also uses the same row layout for
+a complete two-block tail when the counter can advance safely. The
+upstream scalar loop covers smaller tails and counter-overflow paths.
+
+Use `AS_SIMD_AEAD_GROUPS=row2` with `AS_SIMD_CHACHA20_STREAM=row-tail`
+to select the full row-pair candidate. The build checks the fused
+functions and the two-block counter guard in WAT. The checked fixtures
+include the 128-byte and 256-byte cipher boundaries, all 256 AEAD tail
+lengths, segmented messages, staging buffers, and writes before a
+counter-overflow trap.
+
+```sh
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+atock -t build -- sh -eu -c '
+  npm run build:transform
+  node corpora/chacha20-poly1305/build.mjs x64 ../as-chacha20poly1305 groups-x64
+'
+atock -t build -- env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  sh corpora/json-as/digit-runs/build-wago.sh build/aead-wago \
+  corpora/chacha20-poly1305/wago.go "$revision"
+```
+
+On the AMD64 timing host, put Node and Bun on `PATH`, and run the
+measurement from the repository root with the built Wasm and Wago runner.
+
+```sh
+atock -a codex -t bench -d 'as-simd: AMD64 ChaCha20-Poly1305 group schedules' -e 4m -- \
+  sh corpora/chacha20-poly1305/measure.sh x64 build/aead-results \
+  build/aead-wago/wago 40aa8e2f4d6be40040bc2dca142cf85482c389a0 groups-x64
+node corpora/chacha20-poly1305/report.mjs x64 build/aead-results \
+  40aa8e2f4d6be40040bc2dca142cf85482c389a0 groups-x64
+```

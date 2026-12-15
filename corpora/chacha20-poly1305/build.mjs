@@ -7,7 +7,7 @@ import { fourBlockStream } from "./stream4.mjs";
 
 const [arch, checkout = "../as-chacha20poly1305", suite = "manual"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
-assert.ok(["manual", "auto", "pipeline", "tails", "seal", "dispatch", "groups", "auth", "groups-tuned", "auth-tuned"].includes(suite));
+assert.ok(["manual", "auto", "pipeline", "tails", "seal", "dispatch", "groups", "auth", "groups-tuned", "auth-tuned", "groups-x64"].includes(suite));
 const fixture = "corpora/chacha20-poly1305";
 const root = `build/chacha20-poly1305/${suite === "manual" ? "" : suite + "-"}${arch}`;
 const revision = "75a7a23255ee3f752988ba1a508672c154163b70";
@@ -18,8 +18,10 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !n
 const names = profiles(suite);
 const authOnly = suite.startsWith("auth");
 const groupSuite = suite.startsWith("groups");
+const x64Groups = suite === "groups-x64";
+if (x64Groups) assert.equal(arch, "x64");
 const tuned = suite.endsWith("-tuned");
-const sharedSource = authOnly || groupSuite || ["tails", "seal", "dispatch"].includes(suite);
+const sharedSource = authOnly || (groupSuite && !x64Groups) || ["tails", "seal", "dispatch"].includes(suite);
 
 for (const engine of ["v8", "jsc", "wago"]) {
   const dir = join(root, engine);
@@ -32,10 +34,12 @@ for (const engine of ["v8", "jsc", "wago"]) {
     const source = join(work, "entry.ts");
     writeFileSync(source, entry);
     const simd = !authOnly && !["stock", "scalar-words"].includes(name);
-    const groups = groupSuite ? tuned ? "legacy" : name.slice("groups-".length) : undefined;
+    const groups = groupSuite && name.startsWith("groups-") ? tuned ? "legacy" : name.slice("groups-".length) : undefined;
+    const serial = x64Groups && name === "aead-serial";
     const dispatch = groups ? "copy" : name.startsWith("aead-") ? name.slice(5) : "";
-    const open = suite === "seal" || dispatch ? "interleave-tail" : name.startsWith("open-") ? name.slice(5) : undefined;
-    const seal = dispatch ? "interleave" : name.startsWith("seal-") ? name.slice(5) : "0";
+    const open = serial ? "serial-tail" :
+      suite === "seal" || dispatch ? "interleave-tail" : name.startsWith("open-") ? name.slice(5) : undefined;
+    const seal = serial ? "serial" : dispatch ? "interleave" : name.startsWith("seal-") ? name.slice(5) : "0";
     if (simd && !name.startsWith("auto-") && !open) {
       const file = join(upstream, "assembly/chacha20.ts");
       const original = readFileSync(file, "utf8");
@@ -50,7 +54,9 @@ for (const engine of ["v8", "jsc", "wago"]) {
       "words4", "auto-stream", "auto-both"].includes(name);
     const args = [
       source, "--config", "none", "--enable", "bulk-memory", ...(simd ? ["--enable", "simd"] : []),
-      ...(transform ? ["--transform", "./transform"] : []), "-O3", "-o", wasm,
+      ...(transform ? ["--transform", "./transform"] : []), "-O3",
+      ...(x64Groups && name === "groups-row2" ? ["-t", join(dir, name + ".wat")] : []),
+      "-o", wasm,
     ];
     const target = { ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
     const explicitPoly = name.endsWith("-selected") ? (engine === "v8" ? "pair" : "pair-large") :
@@ -59,13 +65,21 @@ for (const engine of ["v8", "jsc", "wago"]) {
     const armJs = arch === "arm64" && engine !== "wago";
     execFileSync("node_modules/.bin/asc", args, { stdio: "inherit", env: {
       ...target, AS_SIMD_POLY1305_WORDS: explicitPoly,
-      AS_SIMD_CHACHA20_STREAM: open || name.startsWith("auto-") ? "1" : "0",
+      AS_SIMD_CHACHA20_STREAM: groups === "row2" ? "row-tail" : open || name.startsWith("auto-") ? "1" : "0",
       AS_SIMD_AEAD_OPEN: open ?? "0", AS_SIMD_AEAD_SEAL: seal,
-      AS_SIMD_AEAD_DISPATCH: dispatch || "inner",
+      AS_SIMD_AEAD_DISPATCH: serial ? "copy" : dispatch || "inner",
       AS_SIMD_AEAD_GROUPS: groups ?? "legacy",
     } });
+    if (x64Groups && name === "groups-row2") {
+      const wat = readFileSync(join(dir, name + ".wat"), "utf8");
+      for (const symbol of ["ChaChaPolyOpen", "ChaChaPolySeal"])
+        assert.ok(wat.includes("__asSimd" + symbol), `${engine}: missing ${symbol} SIMD lowering`);
+      const start = wat.indexOf("/doStreamXORUpdate (");
+      const stream = wat.slice(start, wat.indexOf("\n (func ", start));
+      assert.match(stream, /i32\.const 128\s+i32\.ge_u[\s\S]*i32\.const -3\s+i32\.le_u/);
+    }
     if (authOnly) execFileSync("wasm-tools", ["validate", "--features", "all,-simd,-relaxed-simd", wasm]);
-    const selected = tuned ? armJs && name.endsWith("-selected") :
+    const selected = x64Groups ? false : tuned ? armJs && name.endsWith("-selected") :
       authOnly ? armJs && name === "scalar-words" :
       suite === "groups" ? arch === "arm64" && groups === "legacy" :
       suite === "dispatch" ? arch === "arm64" && name === "aead-copy" :
@@ -89,8 +103,9 @@ for (const engine of ["v8", "jsc", "wago"]) {
       assert.deepEqual(readFileSync(defaults), readFileSync(wasm));
     }
   }
-  const compare = suite === "auto" ? ["auto-stream", "auto-both"] : ["control", "words"];
-  const pairs = sharedSource || suite === "pipeline"
+  const compare = x64Groups ? ["simd4", "auto-both"] :
+    suite === "auto" ? ["auto-stream", "auto-both"] : ["control", "words"];
+  const pairs = sharedSource || suite === "pipeline" || x64Groups
     ? names.slice(1).map((name, i) => [names[i], name])
     : [compare];
   for (const pair of pairs) assert.notDeepEqual(...pair.map(name => readFileSync(join(dir, name + ".wasm"))));
