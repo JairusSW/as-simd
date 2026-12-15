@@ -255,6 +255,12 @@ export function* matchedValidators(parser: Parser): Iterable<Source> {
   }
 }
 
+function orVectors(terms: string[]): string {
+  if (terms.length === 1) return terms[0];
+  const middle = terms.length >> 1;
+  return `v128.or(${orVectors(terms.slice(0, middle))}, ${orVectors(terms.slice(middle))})`;
+}
+
 /** Prove a group of complete characters before skipping the general validator. */
 function fixedUtfTiles(entry: boolean): string {
   const phases = [0, 1, 2].map(phase => {
@@ -273,9 +279,7 @@ function fixedUtfTiles(entry: boolean): string {
   const pairTag = Array.from({ length: 8 }, () => "192,128").join(",");
   const blocks = Array.from({ length: 12 }, (_, i) =>
     i < 4 ? `b${i}` : i === 11 ? "last" : `v128.load(ptr, ${i * 16})`);
-  const reduction = (exprs: string[]): string => exprs.length === 1 ? exprs[0] :
-    `v128.or(${reduction(exprs.slice(0, exprs.length >> 1))}, ${reduction(exprs.slice(exprs.length >> 1))})`;
-  const fixed = (width: 2 | 3) => reduction(blocks.map((block, i) =>
+  const fixed = (width: 2 | 3) => orVectors(blocks.map((block, i) =>
     width === 2 ? `__asSimdUtfPairErrors(${block})` : `__asSimdUtfTripleErrors(${block}, ${i % 3})`));
   const helpers = `
 @inline function __asSimdUtfPairErrors(input: v128): v128 {
@@ -401,8 +405,46 @@ function __asSimdUtfFixedEntryCall(buf: usize, len: i32): bool {
 }
 `;
 
+const latinSampleVectors = Array.from({ length: 8 }, (_, i) => `b${i}`);
+const latinEntryCall = `
+function __asSimdUtfValidateGeneral(buf: usize, len: i32): bool { return false; }
+function __asSimdUtfLatinSample(ptr: usize): bool {
+  ${latinSampleVectors.map((name, i) => `const ${name} = v128.load(ptr, ${i * 16});`).join("\n  ")}
+  if (!i8x16.bitmask(${orVectors(latinSampleVectors)})) return false;
+  if (v128.any_true(${orVectors(latinSampleVectors.map(name => `i8x16.ge_u(${name}, i8x16.splat(-32))`))})) return false;
+  return ${latinSampleVectors.map(name => `popcnt(i8x16.bitmask(${name}))`).join(" + ")} >= 24;
+}
+function __asSimdUtfLatinEntry(buf: usize, len: i32): bool {
+  if (len >= 65536 && len <= 0x7fffffbf &&
+      u64(buf) + u32(len) <= (u64(memory.size()) << 16)) {
+    const step = usize(len >>> 3);
+    let hits = 0;
+    for (let sample = 1; sample < 8; ++sample) {
+      if (__asSimdUtfLatinSample(buf + usize(sample) * step) && ++hits == 2)
+        return __asSimdUtfValidateLatin(buf, len);
+    }
+  }
+  return __asSimdUtfValidateGeneral(buf, len);
+}
+`;
+
+function installLatinTile(fn: FunctionDeclaration, state: BlockStatement, dirty: BlockStatement): boolean {
+  if (!(fn.body instanceof BlockStatement)) return false;
+  const loop = fn.body.statements[4];
+  const dispatch = loop instanceof WhileStatement && loop.body instanceof BlockStatement && loop.body.statements[5];
+  const fallback = dirty.statements[0];
+  if (!(dispatch instanceof IfStatement) || !(dispatch.ifFalse instanceof BlockStatement) ||
+      !(fallback instanceof IfStatement) || !(fallback.ifTrue instanceof BlockStatement)) return false;
+  // Both arms compute the same carry after b3.
+  fallback.ifTrue.statements.push(...dispatch.ifFalse.statements.slice(0, -1));
+  dispatch.ifFalse = dirty;
+  fn.body.statements.splice(4, 0, ...state.statements);
+  return true;
+}
+
 export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Source[], mode: string | undefined): number {
-  const latin = mode === "latin";
+  const latinEntry = mode === "latin-entry";
+  const latin = latinEntry || mode === "latin";
   const entryCall = mode === "entry-call";
   const entry = entryCall || mode === "entry";
   let rewrites = 0;
@@ -437,18 +479,30 @@ export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Sou
       continue;
     }
     if (!(state instanceof BlockStatement) || !(dirty instanceof BlockStatement)) continue;
-    const fallback = dirty.statements[latin ? 0 : 2];
-    if (!(fallback instanceof IfStatement)) continue;
-    if (latin) {
-      if (!(fallback.ifTrue instanceof BlockStatement)) continue;
-      // Both arms compute the same carry after b3. Keep that operation
-      // outside the conditional instead of adding it twice.
-      fallback.ifTrue.statements.push(...dispatch.ifFalse.statements.slice(0, -1));
-    } else {
-      fallback.ifTrue = dispatch.ifFalse;
-      const lastValue = last.declarations[0];
-      lastValue.flags = (lastValue.flags & ~CommonFlags.Const) | CommonFlags.Let;
+    if (latinEntry) {
+      // Keep the original loop intact for documents that miss the probe.
+      const [candidate] = parseValidatorFunctions(parser, owner,
+        `function __asSimdUtfValidateLatin(buf: usize, len: i32): bool ${ASTBuilder.build(fn.body)}`, 1);
+      const [general, sample, guarded] = parseValidatorFunctions(parser, owner, latinEntryCall, 3);
+      if (!candidate || !general || !sample || !(guarded?.body instanceof BlockStatement) ||
+          !installLatinTile(candidate, state, dirty)) continue;
+      general.body = fn.body;
+      fn.body = guarded.body;
+      owner.statements.push(...declarations.slice(0, helpers), candidate, sample, general);
+      rewrites++;
+      continue;
     }
+    if (latin) {
+      if (!installLatinTile(fn, state, dirty)) continue;
+      owner.statements.push(...declarations.slice(0, helpers));
+      rewrites++;
+      continue;
+    }
+    const fallback = dirty.statements[2];
+    if (!(fallback instanceof IfStatement)) continue;
+    fallback.ifTrue = dispatch.ifFalse;
+    const lastValue = last.declarations[0];
+    lastValue.flags = (lastValue.flags & ~CommonFlags.Const) | CommonFlags.Let;
     dispatch.ifFalse = dirty;
     fn.body.statements.splice(4, 0, ...state.statements);
     owner.statements.push(...declarations.slice(0, helpers));

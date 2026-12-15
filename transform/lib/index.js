@@ -338,10 +338,11 @@ export default class AsSimdTransform extends Transform {
             if (scheduleBlakeColumns(parser, blakeColumns === "1") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled the four BLAKE3 compression columns");
         }
-        const fixedValidator = process.env["AS_SIMD_UTF8_FIXED_VALIDATE"] ??
-            (speedProfile && armJs && engine === "v8" ? "entry-call" : "0");
+        const fixedDefault = !speedProfile || engine !== "v8" ? "0" :
+            armJs ? "entry-call" : simdTarget() === "x64" ? "latin-entry" : "0";
+        const fixedValidator = process.env["AS_SIMD_UTF8_FIXED_VALIDATE"] ?? fixedDefault;
         const fixedValidators = canSpecialize &&
-            (fixedValidator === "1" || fixedValidator === "latin" || fixedValidator === "entry" || fixedValidator === "entry-call")
+            ["1", "latin", "latin-entry", "entry", "entry-call"].includes(fixedValidator)
             ? [...matchedValidators(parser)] : [];
         const dirtyBlocks = process.env["AS_SIMD_UTF8_DIRTY_BLOCKS"] ??
             (tunedX64Validator() ? "merged" : "0");

@@ -12,12 +12,14 @@ export AS_SIMD_UTF8_FIXED_DOCS="$out/source/assembly/__benches__/fixtures/simdut
 suite=fixed
 if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = 1 ]; then suite=fixed-entry; fi
 if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = call ]; then suite=fixed-entry-call; fi
+if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = latin ]; then suite=latin-entry; fi
 for spec in v8:node jsc:bun wago:wago; do
   engine=${spec%:*}
   command=${spec#*:}
   set -- "$arch-plain" "$arch-$engine-current" "$arch-$engine-fixed" "$arch-$engine-latin"
   if [ "$suite" = fixed-entry ]; then set -- "$arch-plain" "$arch-$engine-current" "$arch-$engine-entry"; fi
   if [ "$suite" = fixed-entry-call ]; then set -- "$arch-plain" "$arch-$engine-current" "$arch-$engine-entry-call"; fi
+  if [ "$suite" = latin-entry ]; then set -- "$arch-plain" "$arch-$engine-current" "$arch-$engine-latin-entry"; fi
   for order in forward reverse; do
     if [ "$command" = wago ]; then
       "$runner" "$out" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$@"

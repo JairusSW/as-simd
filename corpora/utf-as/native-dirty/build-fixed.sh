@@ -32,6 +32,7 @@ for engine in v8 jsc wago; do
   modes="current fixed latin"
   if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = 1 ]; then modes="current entry"; fi
   if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = call ]; then modes="current entry-call"; fi
+  if [ "${UTF_FIXED_ENTRY_ONLY:-0}" = latin ]; then modes="current latin-entry"; fi
   set -- "$arch-plain"
   for mode in $modes; do
     enabled=0
@@ -39,6 +40,7 @@ for engine in v8 jsc wago; do
     if [ "$mode" = latin ]; then enabled=latin; fi
     if [ "$mode" = entry ]; then enabled=entry; fi
     if [ "$mode" = entry-call ]; then enabled=entry-call; fi
+    if [ "$mode" = latin-entry ]; then enabled=latin-entry; fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF8_FIXED_VALIDATE="$enabled" \
       "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform \
       -o "$out/$arch-$engine-$mode.wasm" -t "$out/$arch-$engine-$mode.wat"
@@ -53,13 +55,18 @@ for engine in v8 jsc wago; do
   done
   node corpora/utf-as/validator/run.mjs "$out" "$json/$json_payloads" check "$@"
   node corpora/utf-as/native-dirty/check-fixed.mjs "$out" "$@"
-  if [ "$arch-$engine" = arm64-v8 ] && [ "${UTF_FIXED_ENTRY_ONLY:-0}" = call ]; then
+  selected=
+  case "$arch-$engine-${UTF_FIXED_ENTRY_ONLY:-0}" in
+    arm64-v8-call) selected=entry-call ;;
+    x64-v8-latin) selected=latin-entry ;;
+  esac
+  if [ -n "$selected" ]; then
     (
       unset AS_SIMD_UTF8_FIXED_VALIDATE
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform \
         -o "$out/$arch-$engine-default.wasm"
     )
-    cmp "$out/$arch-$engine-default.wasm" "$out/$arch-$engine-entry-call.wasm"
+    cmp "$out/$arch-$engine-default.wasm" "$out/$arch-$engine-$selected.wasm"
   fi
 done

@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -51,6 +51,8 @@ for (const file of readdirSync(receipts)) {
     ? [`${arch}-plain`, `${arch}-${hint}-current`, `${arch}-${hint}-entry`]
     : suite === "fixed-entry-call"
     ? [`${arch}-plain`, `${arch}-${hint}-current`, `${arch}-${hint}-entry-call`]
+    : suite === "latin-entry"
+    ? [`${arch}-plain`, `${arch}-${hint}-current`, `${arch}-${hint}-latin-entry`]
     : profiles.map(profile => arch + "-" + profile);
   const hashes = new Map(flavors.map(profile =>
     [profile, hash(readFileSync(join(dir, profile + ".wasm")))]));

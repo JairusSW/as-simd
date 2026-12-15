@@ -9,7 +9,7 @@ for (const profile of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(join(dir, profile + ".wasm")), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });
-  const ptr = api.__pin(api.__new(4096, 1)) + 3;
+  const ptr = api.__pin(api.__new(131072, 1)) + 3;
   modules.push({ api, ptr });
 }
 assert.ok(modules.length >= 2);
@@ -57,6 +57,18 @@ for (const head of ["Ж", "界"]) {
   }
   for (const tail of [[0x80], [0xc0, 0x80], [0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80]]) {
     check(Buffer.concat([prefix, Buffer.from(tail)]));
+  }
+}
+// Make the document sampler take the mixed ASCII / two-byte path.
+// Damage a byte at an ordinary chunk boundary, a sample, or a tail.
+const sampled = Buffer.from(("Жёлтый трамвай and ASCII. ").repeat(2421));
+assert.ok(sampled.length >= 65536 && sampled.length < 131069);
+check(sampled);
+for (const offset of [15, 16, 31, 32, 63, 64, 127, 128, sampled.length >>> 3, sampled.length - 4]) {
+  for (const byte of [0x41, 0x80, 0xbf, 0xc1, 0xe0, 0xed, 0xf4, 0xff]) {
+    const input = Buffer.from(sampled);
+    input[offset] = byte;
+    check(input);
   }
 }
 console.log("Fixed-width validation preserved Node's verdict and the exported scratch bytes.");
