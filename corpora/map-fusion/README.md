@@ -567,6 +567,32 @@ atock -t bench -d 'as-simd: staged loads in fused statistics' -e 4m -- \
 AS_SIMD_MAP_BUILD_DIR="$root" node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 ```
 
+#### Carrying the byte offset through the batch
+
+Moving the block-to-byte shift out of the group kept the staged-load
+build within 2.5% of the matched control across the three ARM64 runtimes
+at 64 KiB and 1 MiB. These are the 1 MiB Wago results against the shipped
+staged-load schedule.
+
+| Workload | Carried offset with staged loads, MiB/s | Change |
+| --- | ---: | ---: |
+| PCM mix, peak, and rail count | 19,498 | −2.5% |
+| Luma blend, sum, and count | 28,088 | 0.0% |
+| Float blend, strict sum, and count | 23,813 | −0.9% |
+
+With the carried offset and ordinary loads, Wago lost 10–13% on PCM,
+11–12% on luma, and 2–4% on float across the two sizes. The experiments
+remain opt-in. The default builds still match the previous binaries
+byte for byte.
+[Wasm and raw timings](qualification-results/statistics-carried-offsets-arm64/arm64.tar.gz),
+[hashes](qualification-results/statistics-carried-offsets-arm64/sha256.txt),
+[staged-carry results](qualification-results/statistics-carried-offsets-arm64/staged-carry.jsonl),
+[carry results](qualification-results/statistics-carried-offsets-arm64/carry.jsonl).
+
+Use `AS_SIMD_MAP_LOAD_SCHEDULE=staged-carry` or `carry` and
+`AS_SIMD_MAP_LOAD_CONTROL=staged-end` in the build above. Set
+`AS_SIMD_MAP_BUILD_DIR` to a separate directory for each schedule.
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
