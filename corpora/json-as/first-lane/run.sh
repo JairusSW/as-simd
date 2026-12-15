@@ -35,15 +35,20 @@ if [ "$events" = escape-owned ]; then
   control=1
   profiles="owned"
 fi
-if [ "$events" = long ] || [ "$events" = closes ]; then
+if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
   if [ "$events" = closes ]; then
     out="$root/close-runs"
     profiles="run word"
     setting=AS_SIMD_JSON_CLOSE_RUNS
     rebuild_native=1
-  else
+  elif [ "$events" = long ]; then
     out="$root/string-events-long"
     profiles="long long-gp"
+  else
+    out="$root/string-events-exact"
+    profiles="exact"
+    setting=AS_SIMD_JSON_STRING_EVENTS
+    rebuild_native=1
   fi
   mkdir -p "$out"
   workloads=$(node -e 'for (const {name} of require(process.argv[1]).corpora) console.log(name)' \

@@ -22,7 +22,7 @@ export function owned(start: usize, end: usize): usize { return plainStringEnd<b
 `);
 writeFileSync(out + "/entry.ts", 'export { discard, owned } from "./assembly/deserialize/cursor";\n');
 const modules = [];
-const modes = ["0", "pair", "tail", "both", "long", "long-gp"];
+const modes = ["0", "pair", "tail", "both", "long", "long-gp", "exact"];
 for (const mode of modes) {
   const file = out + "/" + mode + ".wasm";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
@@ -48,7 +48,7 @@ function invoke(entry, method, start, end) {
     return "trap";
   }
 }
-for (const length of [8, 16, 32]) {
+for (const length of [8, 16, 32, 48]) {
   for (const { view, base } of modules) {
     for (let lane = 0; lane < length; ++lane) view.setUint16(base + 1 + lane * 2, 0xe041, true);
     view.setUint16(base + 1 + length * 2, 34, true);
