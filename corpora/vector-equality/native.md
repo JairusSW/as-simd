@@ -199,3 +199,29 @@ ordered SIMD tail for short and potentially trapping spans. The
 `--sampled-auto-mixed` corpus build compares those schedules with
 plain SIMD, the automatic SIMD and SWAR profiles, and the handwritten
 mixed loop.
+
+| Runtime | 64 KiB vs native SIMD | 1 MiB vs native SIMD | 1 MiB vs handwritten mixed | 1 MiB vs automatic SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.080× | 0.961× | 1.160× | 1.238× |
+| JavaScriptCore | 1.134× | 0.940× | 1.136× | 1.226× |
+| Wago | 1.114× | 1.134× | 1.225× | 1.071× |
+
+These are geometric means across all four kernels on M4 Max. At 1 MiB,
+Wago reached 37,384–37,721 MiB/s in direct pairs against the automatic
+native SIMD profile. The eight-record mixed loop also beat the
+eight-record GP-only loop by 7–25% at 1 MiB across the three engines.
+[Wasm and timing receipts](sampled-auto-mixed-arm64.tar.gz).
+Replay uses the original archive's inputs and the `sampled-auto-mixed` profile.
+
+The `--sampled-adaptive` build compares two further opt-in schedules:
+
+- `AS_SIMD_NATIVE_RECORD_COUNT=field-adaptive` selects the mixed loop
+  from 64 KiB on Wago and from 64 through 128 KiB on V8 and
+  JavaScriptCore. The existing four-record SIMD schedule handles smaller
+  inputs and the JS runtimes' larger inputs.
+- `AS_SIMD_NATIVE_RECORD_COUNT=shuffle4` gathers selected bytes from
+  record differences into contiguous comparison lanes. Four alpha bytes
+  fit in an i32 lane; eight selected bytes fit in an i64 lane.
+
+The build checks both cutoffs, either input at the end of memory, and
+aliased inputs against plain SIMD.
