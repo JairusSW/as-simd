@@ -251,10 +251,10 @@ function bodyExpression(block: BlockStatement, index: number): Expression | unde
   return stmt instanceof ExpressionStatement ? stmt.expression : undefined;
 }
 
-/** Replace a complete ordered vector loop without importing a vector fallback. */
-export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
-  mode: WordPrefixMode, lanes: string, parse: (text: string) => Statement): number {
-  const names = new Set([...reserved, "load", "store", "u64", "usize", "u32"]);
+type EmitPrefix = (src: string, dst: string, stride: number, width: number, xor: boolean, prefix: string) => string | undefined;
+
+function rewriteOrderedPrefixes(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  names: ReadonlySet<string>, parse: (text: string) => Statement, emit: EmitPrefix): number {
   let prefix = "__as_simd_prefix";
   while (source.text.includes(prefix)) prefix += "_";
   let serial = 0;
@@ -300,10 +300,11 @@ export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap
     const one = bodyExpression(block, end + 3), two = bodyExpression(block, end + 4);
     if (!(advance(one, src) && advance(two, dst) || advance(one, dst) && advance(two, src))) return false;
 
-    // Both source words are read before either store. The high store
-    // tests the full destination span before any low bytes change.
-    const replacement = parse(packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, `${prefix}${serial++}_`));
+    const text = emit(src, dst, stride, width, xor, `${prefix}${serial}_`);
+    if (!text) return false;
+    const replacement = parse(text);
     if (!(replacement instanceof BlockStatement)) return false;
+    serial++;
     const [state, iteration] = replacement.statements;
     loop.body = iteration;
     // Keep the loop's original condition, increment and lexical scope.
@@ -322,6 +323,56 @@ export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap
     }
     return true;
   }, true);
+}
+
+/** Replace a complete ordered vector loop without importing a vector fallback. */
+export function schedulePackedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  mode: WordPrefixMode, lanes: string, parse: (text: string) => Statement): number {
+  const names = new Set([...reserved, "load", "store", "u64", "usize"]);
+  // The high store checks the full span before any low bytes change.
+  return rewriteOrderedPrefixes(source, aliases, names, parse,
+    (src, dst, stride, width, xor, prefix) => packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix));
+}
+
+/** Leave the local scan in SIMD and keep the inter-block update in GP registers. */
+export function scheduleMixedPrefixCarries(source: Source, aliases: ReadonlyMap<string, string> | undefined,
+  parse: (text: string) => Statement): number {
+  const names = new Set([...reserved, "u32", "u64", "usize", "i8", "i16", "i32", "i64"]);
+  return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
+    if (16 % stride) return;
+    const local = prefix + "Local", carry = prefix + "Carry", total = prefix + "Total";
+    const op = xor ? "v128.xor" : `i${width * 8}x${16 / width}.add`;
+    const lanes = `i${stride * 8}x${16 / stride}`;
+    const scalar = stride === 8 ? "u64" : "u32";
+    const extract = `${lanes}.extract_lane${stride < 4 ? "_u" : ""}`;
+    const scan: string[] = [];
+    for (let offset = stride; offset < 16; offset *= 2) {
+      const mask = Array.from({ length: 16 }, (_, i) => i < offset ? 0 : 16 + i - offset);
+      scan.push(`${local} = ${op}(${local}, i8x16.shuffle(i8x16.splat(0), ${local}, ${mask}));`);
+    }
+    let next = xor ? `${carry} ^ ${total}` : `${carry} + ${total}`;
+    if (!xor && stride !== width) {
+      // Mask the high bit of each lane before the packed sum. Restore
+      // its parity afterwards so carries never enter an adjacent lane.
+      let high = 0n;
+      for (let bit = width * 8 - 1; bit < stride * 8; bit += width * 8) high |= 1n << BigInt(bit);
+      const mask = `0x${high.toString(16)}`;
+      next = `((${carry} & ~${mask}) + (${total} & ~${mask})) ^ ((${carry} ^ ${total}) & ${mask})`;
+    }
+    return `{
+      let ${carry}: ${scalar} = 0;
+      {
+        let ${local} = v128.load(${src});
+        ${scan.join("\n")}
+        const ${total} = <${scalar}>${extract}(${local}, ${16 / stride - 1});
+        const ${prefix}Output = ${op}(${local}, ${lanes}.splat(<i${stride * 8}>${carry}));
+        ${carry} = ${next};
+        v128.store(${dst}, ${prefix}Output);
+        ${src} += 16;
+        ${dst} += 16;
+      }
+    }`;
+  });
 }
 
 function unshadowedParameter(fn: FunctionDeclaration, name: string): boolean {

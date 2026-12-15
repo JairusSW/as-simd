@@ -31,7 +31,7 @@ import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerNativeIndexedStreams, type NativeIndexedProfile } from "./native-indexed-stream.js";
-import { schedulePackedPrefixCarries, schedulePrefixCarries } from "./prefix-carry.js";
+import { scheduleMixedPrefixCarries, schedulePackedPrefixCarries, schedulePrefixCarries } from "./prefix-carry.js";
 import type { WordPrefixMode } from "./prefix-words.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
@@ -188,8 +188,11 @@ export function injectPortableVectors(
     (prefixEngine === "v8" || prefixEngine === "jsc" || prefixEngine === "wago") &&
     parser.options?.shrinkLevelHint === 0;
   const schedulePrefixes = !injectV128 && privateSimd && process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
-    (prefixMode === "1" || (prefixMode === undefined && tunedPrefix)) && (parser.options?.optimizeLevelHint ?? 0) >= 3;
+    (prefixMode === "1" || prefixMode === "mixed" || (prefixMode === undefined && tunedPrefix)) &&
+    (parser.options?.optimizeLevelHint ?? 0) >= 3;
   for (const source of sources) {
+    if (schedulePrefixes && prefixMode === "mixed") scheduleMixedPrefixCarries(source,
+      parser.options?.globalAliases ?? undefined, text => parseStatement(parser, text, source));
     if (schedulePrefixes) schedulePrefixCarries(source, parser.options?.globalAliases ?? undefined,
       process.env["AS_SIMD_PREFIX_CONTIGUOUS"] === "1", process.env["AS_SIMD_PREFIX_NORMALIZE"] !== "0");
     if (nativeIndexedStreams) lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));

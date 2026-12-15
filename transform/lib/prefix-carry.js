@@ -239,8 +239,7 @@ function bodyExpression(block, index) {
     const stmt = block.statements[index];
     return stmt instanceof ExpressionStatement ? stmt.expression : undefined;
 }
-export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse) {
-    const names = new Set([...reserved, "load", "store", "u64", "usize", "u32"]);
+function rewriteOrderedPrefixes(source, aliases, names, parse, emit) {
     let prefix = "__as_simd_prefix";
     while (source.text.includes(prefix))
         prefix += "_";
@@ -292,9 +291,13 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
         const one = bodyExpression(block, end + 3), two = bodyExpression(block, end + 4);
         if (!(advance(one, src) && advance(two, dst) || advance(one, dst) && advance(two, src)))
             return false;
-        const replacement = parse(packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, `${prefix}${serial++}_`));
+        const text = emit(src, dst, stride, width, xor, `${prefix}${serial}_`);
+        if (!text)
+            return false;
+        const replacement = parse(text);
         if (!(replacement instanceof BlockStatement))
             return false;
+        serial++;
         const [state, iteration] = replacement.statements;
         loop.body = iteration;
         fn.body.statements = fn.body.statements.map(stmt => stmt === beforeLoop ? state : stmt);
@@ -313,6 +316,48 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
         }
         return true;
     }, true);
+}
+export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse) {
+    const names = new Set([...reserved, "load", "store", "u64", "usize"]);
+    return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix));
+}
+export function scheduleMixedPrefixCarries(source, aliases, parse) {
+    const names = new Set([...reserved, "u32", "u64", "usize", "i8", "i16", "i32", "i64"]);
+    return rewriteOrderedPrefixes(source, aliases, names, parse, (src, dst, stride, width, xor, prefix) => {
+        if (16 % stride)
+            return;
+        const local = prefix + "Local", carry = prefix + "Carry", total = prefix + "Total";
+        const op = xor ? "v128.xor" : `i${width * 8}x${16 / width}.add`;
+        const lanes = `i${stride * 8}x${16 / stride}`;
+        const scalar = stride === 8 ? "u64" : "u32";
+        const extract = `${lanes}.extract_lane${stride < 4 ? "_u" : ""}`;
+        const scan = [];
+        for (let offset = stride; offset < 16; offset *= 2) {
+            const mask = Array.from({ length: 16 }, (_, i) => i < offset ? 0 : 16 + i - offset);
+            scan.push(`${local} = ${op}(${local}, i8x16.shuffle(i8x16.splat(0), ${local}, ${mask}));`);
+        }
+        let next = xor ? `${carry} ^ ${total}` : `${carry} + ${total}`;
+        if (!xor && stride !== width) {
+            let high = 0n;
+            for (let bit = width * 8 - 1; bit < stride * 8; bit += width * 8)
+                high |= 1n << BigInt(bit);
+            const mask = `0x${high.toString(16)}`;
+            next = `((${carry} & ~${mask}) + (${total} & ~${mask})) ^ ((${carry} ^ ${total}) & ${mask})`;
+        }
+        return `{
+      let ${carry}: ${scalar} = 0;
+      {
+        let ${local} = v128.load(${src});
+        ${scan.join("\n")}
+        const ${total} = <${scalar}>${extract}(${local}, ${16 / stride - 1});
+        const ${prefix}Output = ${op}(${local}, ${lanes}.splat(<i${stride * 8}>${carry}));
+        ${carry} = ${next};
+        v128.store(${dst}, ${prefix}Output);
+        ${src} += 16;
+        ${dst} += 16;
+      }
+    }`;
+    });
 }
 function unshadowedParameter(fn, name) {
     let shadowed = false;

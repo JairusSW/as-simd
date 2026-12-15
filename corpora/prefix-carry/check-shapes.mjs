@@ -53,12 +53,12 @@ function writeShapes(carryLast) {
 }
 
 function build(mode, suffix = "") {
-  const native = mode === "plain";
+  const native = mode === "plain" || mode === "mixed";
   const wasm = join(out, `${mode}${suffix}.wasm`);
   const wat = join(out, `${mode}${suffix}.wat`);
   execFileSync("node_modules/.bin/asc", [source, "--config", "none", native ? "--enable" : "--disable", "simd",
-    "-O3", "-o", wasm, "-t", wat, ...(native ? [] : ["--transform", "./transform"])], {
-    env: { ...process.env, AS_SIMD_WORD_PREFIX_CARRY: mode }, stdio: "inherit",
+    "-O3", "-o", wasm, "-t", wat, ...(mode === "plain" ? [] : ["--transform", "./transform"])], {
+    env: { ...process.env, AS_SIMD_WORD_PREFIX_CARRY: mode, AS_SIMD_PREFIX_CARRY: mode }, stdio: "inherit",
   });
   if (!native) {
     const bodies = readFileSync(wat, "utf8").split(/^ \(func /m)
@@ -66,16 +66,24 @@ function build(mode, suffix = "") {
     assert.equal(bodies.length, shapes.length);
     assert.ok(bodies.every(body => /\bi64\.load\b/.test(body) && !/\bcall\b/.test(body)), mode);
   }
+  if (mode === "mixed") {
+    const bodies = readFileSync(wat, "utf8").split(/^ \(func /m)
+      .filter(body => /^\$.*\/shapes\/(?:add|xor)\d+_\d+\b/.test(body));
+    assert.equal(bodies.filter(body => /\bi(?:8x16|16x8|32x4|64x2)\.extract_lane/.test(body)).length,
+      shapes.filter(({ stride }) => 16 % stride === 0).length);
+  }
   return wasm;
 }
 
 const modes = ["shift", "multiply", "independent"];
 writeShapes(false);
 const modules = [build("plain"), ...modes.map(mode => build(mode))];
+modules.push(build("mixed"));
 writeShapes(true);
 for (const [i, mode] of modes.entries()) {
   const late = build(mode, "-carry-last");
   assert.ok(readFileSync(late).equals(readFileSync(modules[i + 1])), `${mode} depends on carry placement`);
 }
+modules.push(build("mixed", "-carry-last"));
 execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", ...modules], { stdio: "inherit" });
 console.log(`Both carry placements match native SIMD for all ${shapes.length} shapes in each packed schedule.`);

@@ -111,6 +111,14 @@ on shifted overlaps, and after traps, and requires call-free generated loops.
 The corpus build also checks grayscale, RGB, RGBA, stereo PCM, and XOR
 against a scalar oracle.
 
+The same batch tests `AS_SIMD_PREFIX_CARRY=mixed` in SIMD-enabled builds.
+When the channel group divides the vector evenly, the local prefix stays in
+SIMD and a GP word accumulates the inter-block carry. The vector store uses a
+broadcast of the old carry, while the next carry uses the local prefix's
+last channel group. Multi-channel packed additions mask off lane high bits
+so carries stay within their lanes. RGB keeps the existing vector schedule.
+The JavaScript runs pair the mixed schedule directly with handwritten SIMD.
+
 ```sh
 npm run build:transform
 node corpora/prefix-carry/check-shapes.mjs

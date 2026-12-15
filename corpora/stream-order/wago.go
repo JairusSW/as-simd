@@ -274,7 +274,7 @@ func main() {
 				profiles = append(profiles, "contiguous")
 			}
 			if suite == "prefix-carry-words" {
-				profiles = append(profiles, "multiply", "independent")
+				profiles = append(profiles, "multiply", "independent", "mixed")
 			}
 			kernels = []string{"pngGraySub", "pngRgbSub", "pngRgbaSub", "pcmStereoDelta", "xorDelta"}
 		case "native-magnitude", "native-magnitude-compose":
