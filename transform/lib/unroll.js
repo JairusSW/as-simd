@@ -443,6 +443,7 @@ export class VectorLoopUnroller {
     forwardPatterns;
     reversePatterns;
     equalInputs;
+    equalBitwiseInputs;
     outlineTail;
     recordCount;
     deltaCount;
@@ -466,6 +467,8 @@ export class VectorLoopUnroller {
         const tunedEqual = tunedReverse && (engine === "v8" || engine === "jsc");
         this.equalInputs = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
             (process.env["AS_SIMD_BULK_EQUAL_INPUTS"] ?? (tunedEqual ? "1" : "0")) === "1";
+        this.equalBitwiseInputs = speedBuild && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+            process.env["AS_SIMD_BULK_EQUAL_BITWISE"] === "1";
         this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
             (process.env["AS_SIMD_REVERSE_BULK"] ?? (tunedReverse ? "1" : "0")) === "1";
         const patterns = process.env["AS_SIMD_BULK_MEMORY"] === "0" ? "0" :
@@ -475,7 +478,8 @@ export class VectorLoopUnroller {
     }
     rewrite(expr, func) {
         const original = this.outlineTail ? b.getFunctionInfo(func) : undefined;
-        const alias = this.equalInputs ? bulkEqualInputLoop(this.module, expr) : undefined;
+        const alias = this.equalInputs || this.equalBitwiseInputs
+            ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs) : undefined;
         const fallback = this.rewriteLoop(expr, func);
         const result = alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
         if (!original || result === expr || original.results !== b.none ||

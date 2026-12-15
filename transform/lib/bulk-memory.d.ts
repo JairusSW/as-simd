@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-export declare function bulkEqualInputLoop(m: b.Module, expr: number): {
+export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean, bitwiseMaps: boolean): {
     condition: number;
     fast: number;
 } | undefined;

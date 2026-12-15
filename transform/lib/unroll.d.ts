@@ -15,6 +15,7 @@ export declare class VectorLoopUnroller {
     private readonly forwardPatterns;
     private readonly reversePatterns;
     private readonly equalInputs;
+    private readonly equalBitwiseInputs;
     private readonly outlineTail;
     private readonly recordCount?;
     private readonly deltaCount?;

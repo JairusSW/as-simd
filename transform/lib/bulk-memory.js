@@ -26,11 +26,53 @@ for (const op of [b.EqVecI8x16, b.EqVecI16x8, b.EqVecI32x4, b.EqVecI64x2])
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
-export function bulkEqualInputLoop(m, expr) {
+const bitwiseTruth = new Map([
+    [b.AndVec128, (left, right) => left & right],
+    [b.AndNotVec128, (left, right) => left & ~right],
+    [b.OrVec128, (left, right) => left | right],
+    [b.XorVec128, (left, right) => left ^ right],
+]);
+function equalBitwiseInputs(value, load) {
+    const op = bitwiseTruth.get(value.op);
+    if (!op)
+        return;
+    const columns = [0xaa, 0xcc, 0xf0];
+    const inputs = [];
+    const read = (expr) => {
+        const input = load(expr);
+        if (input === undefined)
+            return;
+        return columns[inputs.push(input) - 1];
+    };
+    const term = (expr) => {
+        const pair = node(expr, b.BinaryId);
+        if (!pair)
+            return read(expr);
+        const combine = bitwiseTruth.get(pair.op);
+        const left = read(pair.left), right = read(pair.right);
+        return combine && left !== undefined && right !== undefined ? combine(left, right) : undefined;
+    };
+    const left = term(value.left), right = term(value.right);
+    if (left === undefined || right === undefined || inputs.length !== 3)
+        return;
+    const table = op(left, right);
+    const alternatives = [];
+    for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+        const agree = ~(columns[i] ^ columns[j]) & 255;
+        const result = table & agree;
+        const column = columns.findIndex(value => (value & agree) === result);
+        if (result === 0 || result === agree || column >= 0)
+            alternatives.push({ left: inputs[i], right: inputs[j],
+                result: result === 0 ? 0 : result === agree ? 255 : { source: inputs[column] } });
+    }
+    return alternatives.length ? { inputs, alternatives } : undefined;
+}
+export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps) {
     const loop = node(expr, b.LoopId);
     if (!loop || loop.type !== b.none || !m.hasMemory() ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) || m.getMemoryInfo().shared)
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+        m.getMemoryInfo().shared)
         return;
     const header = node(loop.body, b.BlockId);
     if (header?.children.length !== 2)
@@ -45,7 +87,7 @@ export function bulkEqualInputLoop(m, expr) {
         !guard || guard.ifFalse || local(guard.condition) !== saved.index)
         return;
     const block = node(guard.ifTrue, b.BlockId);
-    if (!block || block.children.length < 3 || block.children.length > 5)
+    if (!block || block.children.length < 3 || block.children.length > 6)
         return;
     const store = node(block.children[0], b.StoreId);
     const jump = node(block.children.at(-1), b.BreakId);
@@ -53,18 +95,20 @@ export function bulkEqualInputLoop(m, expr) {
         !jump || jump.name !== loop.name || jump.condition || jump.value)
         return;
     const pair = node(store.value, b.BinaryId);
-    const operation = pair && equalInputOperations.get(pair.op);
-    if (operation === undefined || !pair)
+    if (!pair)
         return;
+    const operation = binaryMaps ? equalInputOperations.get(pair.op) : undefined;
     const loadPointer = (expr) => {
         const load = node(expr, b.LoadId);
         return load?.type === b.v128 && load.bytes === 16 && !load.isAtomic && !load.offset
             ? local(load.ptr) : undefined;
     };
     const dst = local(store.ptr), left = loadPointer(pair.left), right = loadPointer(pair.right);
-    if (dst === undefined || left === undefined || right === undefined)
+    const ternary = bitwiseMaps && equalBitwiseInputs(pair, loadPointer);
+    const binaryCase = operation !== undefined && left !== undefined && right !== undefined;
+    if (dst === undefined || !binaryCase && !ternary)
         return;
-    const cursors = new Set([dst, left, right]);
+    const cursors = new Set(ternary ? [dst, ...ternary.inputs] : [dst, left, right]);
     const pending = new Set(cursors);
     if (pending.has(counter.index) || pending.has(saved.index))
         return;
@@ -84,12 +128,25 @@ export function bulkEqualInputLoop(m, expr) {
     const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const inside = (index) => m.i64.le_u(m.i64.add(m.i64.extend_u(get(index)), m.i64.extend_u(bytes())), limit());
     const size = m.i32.and(m.i32.ge_u(count(), int(64)), m.i32.lt_u(count(), int(0x10000000)));
-    const safe = m.i32.and(inside(dst), inside(left));
-    const valid = operation === "copy" ? m.i32.and(safe, m.i32.or(m.i32.le_u(get(dst), get(left)), m.i32.ge_u(m.i32.sub(get(dst), get(left)), bytes()))) : safe;
-    const condition = m.if(m.i32.eq(get(left), get(right)), m.if(size, valid, int(0)), int(0));
-    const write = operation === "copy"
-        ? m.if(m.i32.ne(get(dst), get(left)), m.memory.copy(get(dst), get(left), bytes()))
-        : m.memory.fill(get(dst), int(operation), bytes());
+    const forward = (source) => m.i32.or(m.i32.le_u(get(dst), get(source)), m.i32.ge_u(m.i32.sub(get(dst), get(source)), bytes()));
+    const copy = (source) => m.if(m.i32.ne(get(dst), get(source)), m.memory.copy(get(dst), get(source), bytes()));
+    const equal = (left, right) => m.i32.eq(get(left), get(right));
+    let condition, write;
+    if (ternary) {
+        const matches = ({ left, right }) => equal(left, right);
+        const matched = ternary.alternatives.map(matches).reduce((a, d) => m.i32.or(a, d));
+        const safe = [...cursors].map(inside).reduce((a, d) => m.i32.and(a, d));
+        const forwardOrder = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), typeof alternative.result === "number" ? int(1) : forward(alternative.result.source), otherwise), int(0));
+        condition = m.if(matched, m.if(size, m.i32.and(safe, forwardOrder), int(0)), int(0));
+        write = ternary.alternatives.reduceRight((otherwise, alternative) => m.if(matches(alternative), typeof alternative.result === "number" ? m.memory.fill(get(dst), int(alternative.result), bytes()) :
+            copy(alternative.result.source), otherwise), m.nop());
+    }
+    else {
+        const safe = m.i32.and(inside(dst), inside(left));
+        const valid = operation === "copy" ? m.i32.and(safe, forward(left)) : safe;
+        condition = m.if(equal(left, right), m.if(size, valid, int(0)), int(0));
+        write = operation === "copy" ? copy(left) : m.memory.fill(get(dst), int(operation), bytes());
+    }
     const fast = m.block(null, [
         write,
         ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), bytes()))),

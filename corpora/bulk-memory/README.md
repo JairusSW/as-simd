@@ -230,3 +230,32 @@ Use the [pinned Twitter payload](../cohort#reproduce). Set
 `AS_SIMD_BULK_EQUAL_INPUTS=0` to disable the shortcut or `1` to try it on
 another runtime. Replay the archive using the corresponding layout
 directory and the same reporting environment.
+
+## Equal inputs in three-stream bitwise maps
+
+`AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
+combinations for a map made from two `and`, `andnot`, `or`, or `xor`
+operations over three vector loads. When a pair of pointers is equal
+and the result is a constant byte or one surviving input, the guarded
+path uses a fill or copy. If the surviving input is the output buffer,
+the path only advances the original cursors and counter.
+
+The rule checks the complete span of every original load, including
+loads whose values cancel. A copy keeps the original loop when a
+forward overlap can propagate earlier stores. Tests cover all pointer
+pairings, overlaps in both directions, traps after earlier stores,
+wrapped lengths, and live cursor and count values.
+
+```sh
+npm run build:transform
+export AS_SIMD_EQUAL_INPUT_SUITE=equal-bitwise-maps
+root=build/equal-bitwise-maps
+input=build/twitter.min.json
+sh corpora/bulk-memory/equal-inputs.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: three-stream alias folding' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/equal"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results/arm64/separate"
+```
