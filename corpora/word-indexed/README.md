@@ -296,6 +296,28 @@ plain SIMD, the previous SIMD-free lowering, and the optimized SIMD-free
 lowering. It also includes handwritten SIMD and an unchanged bitwise map
 as controls.
 
+On M4 Max at 1 MiB with disjoint inputs, the optimized build produced
+the following input throughputs. The JavaScript throughput column uses
+the direct pair with plain SIMD. Wago timed all four profiles in the
+same rounds.
+
+| Runtime | Kernel | Optimized SWAR (MiB/s) | vs. prior SWAR | vs. plain SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | PCM residual | 20,982 | 105.77× | 0.57× | 0.59× |
+| V8 | Luma blend | 13,466 | 67.97× | 0.36× | 0.38× |
+| JavaScriptCore | PCM residual | 21,799 | 93.68× | 0.58× | 0.59× |
+| JavaScriptCore | Luma blend | 14,064 | 60.33× | 0.39× | 0.38× |
+| Wago | PCM residual | 12,209 | 76.62× | 0.48× | 0.43× |
+| Wago | Luma blend | 6,645 | 41.87× | 0.25× | 0.24× |
+
+The old fallback allocated vector objects in the hot loop. The packed
+build removes those allocations and retains the ordered tail. With both
+inputs pointing to the same span, the optimized build measured
+43.77–121.89× the old fallback and 0.26–0.54× plain SIMD at 1 MiB.
+Both 64 KiB and 1 MiB captures ran in both module orders. The host was
+on AC power with a background VM and build activity.
+[Raw samples and replayed summaries](results/indexed-arithmetic-arm64.tar.gz).
+
 The pointer-walking versions of those kernels use three cursors in
 `while (blocks--)` loops. Set `AS_SIMD_WORD_CURSOR_ARITHMETIC=1` to
 try the packed lowering, or use `AS_SIMD_EQUAL_INPUT_SUITE=equal-cursor-swar`
