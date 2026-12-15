@@ -27,7 +27,7 @@ arch=arm64
 root=build/word-residuals
 sh corpora/frame-difference/swar.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: frame and PCM residual schedules' -- \
+atock -t bench -d 'as-simd: frame and PCM residual schedules' -- \
   sh corpora/frame-difference/swar.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"
@@ -88,3 +88,21 @@ the same scalar oracle.
 Use `AS_SIMD_RESIDUAL_SATURATED=1` with both the build and measurement
 commands above. This selects the saturated-difference source and
 writes the modules and measurements under `build/word-residuals-saturated`.
+
+## Compare-and-select and 32-bit residuals
+
+[The compare-and-select source](selected.ts) chooses between `x - y`
+and `y - x` using a signed or unsigned lane comparison. Both directions
+agree on equal lanes, so the strict and inclusive comparisons yield the
+same magnitude. Native fusion turns the expression into lane max minus
+lane min while keeping the original input loads in order. The SIMD-free
+fusion uses the packed borrow correction for 8-, 16-, and 32-bit lanes.
+The signed 32-bit kernel also exercises the direct extrema-subtract form.
+The result uses the full unsigned width, including the distance between
+the smallest and largest signed values.
+
+Use `AS_SIMD_RESIDUAL_SELECT=1` with the build and measurement commands
+and set `root=build/word-residuals-select`. This also builds a `native`
+variant, which uses `AS_SIMD_SELECTED_DIFFERENCES=1` to enable the native
+comparison rewrite. The `auto` variant uses SIMD-free fusion and the
+32-bit handwritten references use independent scalar comparisons.

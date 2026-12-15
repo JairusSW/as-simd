@@ -95,6 +95,7 @@ func main() {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
@@ -682,9 +683,13 @@ func main() {
 		case "word-widened-mix":
 			profiles = []string{"plain", "native", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"}
-		case "word-residuals":
+		case "word-residuals", "word-residuals-select":
 			profiles = []string{"plain", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"residualU8", "residualI8", "residualU16", "residualI16"}
+			if suite == "word-residuals-select" {
+				profiles = append(profiles, "native")
+				kernels = append(kernels, "residualU32", "residualI32")
+			}
 		case "generic-unsigned":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"genericByteDelta", "genericPCMResidual", "genericTagMask", "genericFingerprint"}
@@ -1228,7 +1233,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
 			raster || genericLanes || suite == "image-moments" || suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "end-tiles-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "word-permutation-stream" || suite == "word-indexed-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapChannel || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1269,7 +1274,7 @@ func main() {
 		(stableAverage && os.Getenv("AS_SIMD_STABLE_AVERAGE_SINGLE_PASS") == "1") {
 		calls = 1
 	}
-	if len(os.Args) == 6 && (quarterSwar || orderedStreams || widenedMix || os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
+	if len(os.Args) == 6 && (quarterSwar || orderedStreams || widenedMix || os.Args[5] == "word-midpoints" || wordResiduals || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
 		os.Args[5] == "float-formats-lookup" || strings.HasPrefix(os.Args[5], "float-formats-pair-lookup") || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
 		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-bf16-encode" || os.Args[5] == "float-formats-fp32-scale" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
 		calls = 4194304 / length

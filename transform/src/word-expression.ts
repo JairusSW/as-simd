@@ -2030,6 +2030,29 @@ export function lowerWordExpressions(
             return name;
           }
         }
+        if (wordDifferences && op === "bitselect" && expr.args.length === 3) {
+          const [whenTrue, whenFalse, predicate] = expr.args;
+          if (whenTrue instanceof CallExpression && whenFalse instanceof CallExpression && predicate instanceof CallExpression &&
+              whenTrue.args.length === 2 && whenFalse.args.length === 2 && predicate.args.length === 2) {
+            const comparison = /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(laneMethod(predicate) ?? "");
+            if (comparison) {
+              const [, relation, type, width] = comparison;
+              const [a, b] = relation.startsWith("l") ? predicate.args : [...predicate.args].reverse();
+              const same = (left: Expression, right: Expression) => left instanceof IdentifierExpression &&
+                right instanceof IdentifierExpression && left.text === right.text;
+              const subtract = new RegExp(`^sub<[iu]${width}>$`);
+              // A true a < b mask chooses b-a. Equality produces zero
+              // in either direction, so inclusive predicates also match.
+              if (a instanceof IdentifierExpression && b instanceof IdentifierExpression &&
+                  subtract.test(laneMethod(whenTrue) ?? "") && subtract.test(laneMethod(whenFalse) ?? "") &&
+                  same(whenTrue.args[0], b) && same(whenTrue.args[1], a) &&
+                  same(whenFalse.args[0], a) && same(whenFalse.args[1], b)) {
+                vectorOps += 3;
+                return emitAbsoluteDifference(a, b, type, bindings);
+              }
+            }
+          }
+        }
         if (wordDifferences && op === "or" && expr.args.length === 2) {
           const [forward, reverse] = expr.args;
           if (forward instanceof CallExpression && reverse instanceof CallExpression) {
@@ -2331,11 +2354,11 @@ export function lowerWordExpressions(
               return name;
             }
           }
-          if (wordDifferences && (method === "sub<i8>" || method === "sub<i16>")) {
+          if (wordDifferences && /^sub<[iu](8|16|32)>$/.test(method)) {
             const [maximum, minimum] = expr.args;
             if (maximum instanceof CallExpression && minimum instanceof CallExpression &&
                 maximum.args.length === 2 && minimum.args.length === 2) {
-              const type = /^max<([iu](?:8|16))>$/.exec(laneMethod(maximum) ?? "")?.[1];
+              const type = /^max<([iu](?:8|16|32))>$/.exec(laneMethod(maximum) ?? "")?.[1];
               const [a, b] = maximum.args, [c, d] = minimum.args;
               if (type?.slice(1) === method.slice(5, -1) && laneMethod(minimum) === `min<${type}>` &&
                   a instanceof IdentifierExpression && b instanceof IdentifierExpression &&

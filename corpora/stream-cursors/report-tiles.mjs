@@ -111,6 +111,7 @@ const suiteProfiles = {
   "word-gain": ["plain", "polyfill", "control", "hand", "auto"],
   "word-shifts": ["plain", "polyfill", "control", "hand", "auto"],
   "word-residuals": ["plain", "polyfill", "control", "hand", "auto"],
+  "word-residuals-select": ["plain", "polyfill", "control", "hand", "auto", "native"],
   "image-moments": ["plain", "auto", "polyfill", "swar", "packed", "inline"],
   "raster-auto-batch": ["plain", "hand", "auto", "auto-mixed", "gp-batch", "auto-batch"],
   "raster-auto-early": ["plain", "hand", "auto", "auto-mixed", "auto-early", "auto-early-single"],
@@ -202,7 +203,7 @@ let pairs = 0;
 const prefixWordPairs = new Map();
 const prefixKernels = ["pngGraySub", "pngRgbSub", "pngRgbaSub", "pcmStereoDelta", "xorDelta"];
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave|widths|transpose)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline|-tile(?:-preset)?)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|generic-(?:unsigned|ordered|bitmasks)|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|word-wide|bulk-copy|indexed-copy|narrow-reductions|factor-weights)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|horizontal-extrema(?:-swar)?|wide-sign-counts|word-sign-loop|equal-(?:(?:input|indexed|bitwise)-maps|mask-trees|wide-words|indexed-(?:cursors|selected|native-layout|swar(?:-bulk)?)|cursor-swar|bitwise-swar)|word-(?:scratch-cohort|unary-stream|permutation-stream|indexed-stream)|word-midpoints|word-residuals|raster-(?:comparison|auto-(?:mixed|early|batch))|image-moments|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|map-forward-windows(?:-tuned)?|word-stride4-gather|channel-shuffle|lane-memory|lane-shuffle-share|prefix-carry(?:-mutable|-words)?|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc(?:-mixed|-copy(?:-schedule|-split|-entry)?)?)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|word-predicate-counters|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave|widths|transpose)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline|-tile(?:-preset)?)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|generic-(?:unsigned|ordered|bitmasks)|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|word-wide|bulk-copy|indexed-copy|narrow-reductions|factor-weights)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|horizontal-extrema(?:-swar)?|wide-sign-counts|word-sign-loop|equal-(?:(?:input|indexed|bitwise)-maps|mask-trees|wide-words|indexed-(?:cursors|selected|native-layout|swar(?:-bulk)?)|cursor-swar|bitwise-swar)|word-(?:scratch-cohort|unary-stream|permutation-stream|indexed-stream)|word-midpoints|word-residuals(?:-select)?|raster-(?:comparison|auto-(?:mixed|early|batch))|image-moments|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|map-forward-windows(?:-tuned)?|word-stride4-gather|channel-shuffle|lane-memory|lane-shuffle-share|prefix-carry(?:-mutable|-words)?|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc(?:-mixed|-copy(?:-schedule|-split|-entry)?)?)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|word-predicate-counters|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -242,7 +243,7 @@ for (const file of readdirSync(receipts)) {
   const indexedWord = suite === "word-indexed-stream";
   const permutation = suite === "word-permutation-stream";
   const wordUnary = suite === "word-unary-stream" || indexedWord || permutation;
-  const residuals = suite === "word-residuals" || suite === "word-gain" || suite === "word-widened-gain" || suite === "word-shifts";
+  const residuals = suite.startsWith("word-residuals") || suite === "word-gain" || suite === "word-widened-gain" || suite === "word-shifts";
   const predicateCounters = suite === "word-predicate-counters";
   const rangeShifts = suite === "range-shifts";
   const wrappingShifts = suite === "wrapping-shifts";
@@ -299,7 +300,7 @@ for (const file of readdirSync(receipts)) {
     permutation ? ["swapRedBlue", "moveAlphaToEnd", "separateStereoBytes"] : undefined;
   if (indexedWord && indexedKernels && process.env.AS_SIMD_INDEXED_NATIVE === "1") indexedKernels.push("pcmMix", "bitmapDifference", "raidParity");
   const kernels = indexedKernels?.length ?? maskKernels?.length ?? (laneMemory ? 2 : prefixCarry ? 5 : raster ? 1 : forwardedWindows ? 3 : ["adler-word-group", "adler-word-batch", "adler-word-wide", "adler-bulk-copy", "adler-indexed-copy", "adler-narrow-reductions", "adler-factor-weights", "weighted-average"].includes(suite) ? 2 : adler || suite.startsWith("flac-") || suite.startsWith("chacha-") || mixed ? 1 : suite === "wide-sign-counts" || suite === "word-sign-loop" || rotatedFingerprint || suite === "word-stride4-gather" || suite === "native-quad-channels" || stereoStores || guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (magnitude || suite.startsWith("horizontal-extrema") || constantPairs || wrappingShifts || rangeShifts || suite === "widened-paired-products" || suite === "word-shifts" || equalInputMaps || suite.startsWith("word-popcount-") || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || groupedPopcounts || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels || suite === "native-channel-interleave" ? 5 :
-    inPlace || selected ? 10 : suite === "lane-alignment" || anchor ? 6 :
+    inPlace || selected ? 10 : suite === "lane-alignment" || anchor || suite === "word-residuals-select" ? 6 :
     predicateCounters || residuals || saturatingGain || genericLanes || suite === "word-midpoints" || suite === "channel-shuffle" || suite === "native-stereo-shuffles" || byteDots || halfwordDots || unary || suite.startsWith("affine-counts") || suite === "byte-alignment" || suite.startsWith("reverse-") || suite.endsWith("pattern-fill") ? 4 : 24);
   const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
@@ -383,7 +384,9 @@ for (const file of readdirSync(receipts)) {
       "factor-hand": ["hand", engine === "jsc" ? "factor-mixed" : "factor-vector"],
     }[profile] : suite === "adler-word-wide" && ["auto-plain", "auto-hand"].includes(profile)
       ? [profile.slice(5), "auto"] : undefined;
-    const mixedPair = chachaPair ?? windowPair ?? adlerPair ?? (profile === "auto-mixed-hand" && raster ? ["hand", "auto-mixed"] :
+    const mixedPair = chachaPair ?? windowPair ?? adlerPair ?? (suite === "word-residuals-select" &&
+      ["native", "auto-plain"].includes(profile) ? ["plain", profile === "native" ? "native" : "auto"] :
+      profile === "auto-mixed-hand" && raster ? ["hand", "auto-mixed"] :
       profile === "auto-mixed" && raster ? ["auto", profile] :
       raster && (profile.startsWith("auto-early") || profile === "auto-batch" || profile === "gp-batch") ? ["auto-mixed", profile] :
       raster ? [profile.startsWith("gp-") || profile === "sparse" ? "hand" : "plain", profile] :

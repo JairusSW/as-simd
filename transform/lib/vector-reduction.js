@@ -242,6 +242,32 @@ export class VectorReductionRewriter {
     constructor(module) {
         this.module = module;
     }
+    fuseAbsoluteDifference(expr) {
+        const select = b.getExpressionInfo(expr);
+        if (select.op !== b.BitselectVec128)
+            return expr;
+        const compare = b.getExpressionInfo(select.c);
+        if (compare.id !== b.BinaryId)
+            return expr;
+        const order = integerComparisons.get(compare.op);
+        if (!order)
+            return expr;
+        const a = order.greater ? compare.right : compare.left;
+        const c = order.greater ? compare.left : compare.right;
+        if (b.getExpressionId(a) !== b.LocalGetId || b.getExpressionId(c) !== b.LocalGetId)
+            return expr;
+        const sub = { 8: b.SubVecI8x16, 16: b.SubVecI16x8, 32: b.SubVecI32x4 }[order.bits];
+        const first = b.getExpressionInfo(select.a);
+        const second = b.getExpressionInfo(select.b);
+        if (first.id !== b.BinaryId || first.op !== sub || second.id !== b.BinaryId || second.op !== sub ||
+            !matchesSaved(first.left, c) || !matchesSaved(first.right, a) || !preserves(first.right, c) ||
+            !sameThreshold(second.left, a) || !sameThreshold(second.right, c))
+            return expr;
+        const combine = (op, left, right) => raw._BinaryenBinary(this.module.ptr, op, left, right);
+        const max = (order.greater ? extremum : reversedExtremum).get(compare.op);
+        const min = (order.greater ? reversedExtremum : extremum).get(compare.op);
+        return combine(sub, combine(max, first.left, first.right), combine(min, second.left, second.right));
+    }
     fuseExtremum(expr) {
         const select = b.getExpressionInfo(expr);
         if (select.op !== b.BitselectVec128)

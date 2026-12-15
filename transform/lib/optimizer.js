@@ -159,6 +159,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
+    selectedDifferences = process.env["AS_SIMD_SELECTED_DIFFERENCES"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
@@ -409,7 +410,9 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = selectOneInputSwizzle(this.module, expr);
                 break;
             case b.SIMDTernaryId:
-                if (this.laneClamp)
+                if (this.selectedDifferences)
+                    rewritten = this.reduction.fuseAbsoluteDifference(expr);
+                if (rewritten === expr && this.laneClamp)
                     rewritten = this.reduction.fuseExtremum(expr);
                 break;
             case b.StoreId: {

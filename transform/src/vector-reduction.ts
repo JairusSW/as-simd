@@ -249,6 +249,31 @@ export class VectorReductionRewriter {
 
   constructor(private readonly module: b.Module) {}
 
+  fuseAbsoluteDifference(expr: number): number {
+    const select = b.getExpressionInfo(expr) as b.SIMDTernaryInfo;
+    if (select.op !== b.BitselectVec128) return expr;
+    const compare = b.getExpressionInfo(select.c) as b.BinaryInfo;
+    if (compare.id !== b.BinaryId) return expr;
+    const order = integerComparisons.get(compare.op);
+    if (!order) return expr;
+    const a = order.greater ? compare.right : compare.left;
+    const c = order.greater ? compare.left : compare.right;
+    if (b.getExpressionId(a) !== b.LocalGetId || b.getExpressionId(c) !== b.LocalGetId) return expr;
+    const sub = { 8: b.SubVecI8x16, 16: b.SubVecI16x8, 32: b.SubVecI32x4 }[order.bits];
+    const first = b.getExpressionInfo(select.a) as b.BinaryInfo;
+    const second = b.getExpressionInfo(select.b) as b.BinaryInfo;
+    if (first.id !== b.BinaryId || first.op !== sub || second.id !== b.BinaryId || second.op !== sub ||
+        !matchesSaved(first.left, c) || !matchesSaved(first.right, a) || !preserves(first.right, c) ||
+        !sameThreshold(second.left, a) || !sameThreshold(second.right, c)) return expr;
+
+    const combine = (op: number, left: number, right: number) => raw._BinaryenBinary(this.module.ptr, op, left, right);
+    // Keep the first arm first. Its operands can include the original load
+    // and tee, which must run before the second arm reads the saved values.
+    const max = (order.greater ? extremum : reversedExtremum).get(compare.op)!;
+    const min = (order.greater ? reversedExtremum : extremum).get(compare.op)!;
+    return combine(sub, combine(max, first.left, first.right), combine(min, second.left, second.right));
+  }
+
   // The comparison mask selects an entire integer lane from one arm.
   // Keep both original arms, including assignments that save a load.
   fuseExtremum(expr: number): number {
