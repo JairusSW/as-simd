@@ -277,6 +277,22 @@ atock -t bench -d 'as-simd: adaptive field counts' -e 6m -- env AS_SIMD_BUN="$(c
 
 ### AMD64 comparison
 
+On the Ryzen 9 5950X, Wago's AMD64 speed profile selects
+`shuffle4` for sampled fields. The ratios below are geometric means across
+the four kernels from paired captures in both module orders.
+
+| Runtime | 64 KiB packed SIMD vs four-record SIMD | 1 MiB packed SIMD vs four-record SIMD | 1 MiB mixed vs eight-record SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 0.957× | 0.961× | 0.929× |
+| JavaScriptCore | 1.028× | 1.001× | 0.994× |
+| Wago | 1.044× | 1.086× | 0.870× |
+
+At 1 MiB on Wago, packed SIMD reached **29,811–33,196 MiB/s**, or
+**1.95–2.08× plain SIMD**. At 64 KiB it reached **27,131–28,905 MiB/s**,
+or **1.80–2.00× plain SIMD**. The AMD64 V8 and JavaScriptCore defaults
+use their existing schedules.
+[Wasm, raw timings, inputs, and runtime revisions](sampled-adaptive-ryzen.tar.gz).
+
 Build the same fixture with the x64 compiler profile. The corpus
 explicitly enables packed equality helpers and eight-record SWAR batching
 for its SWAR candidate. Its native control uses four SIMD records per
@@ -301,3 +317,8 @@ Stage the three `sampled-adaptive-x64-*` Wasm directories, the two
 on the Ryzen host. Run `measure-full.sh x64 "$fixture" "$out" "$size" sampled-adaptive`
 in a single exclusive `atock --on remote -t bench` job for 64 KiB and
 1 MiB. Set `AS_SIMD_EQUALITY_WAGO` to the staged Linux runner.
+
+To replay, extract the archive, point `AS_SIMD_EQUALITY_MODULES` at the
+extracted directory, and run `report-full.mjs x64` with the corresponding
+file under `sample-inputs`, timing directory under `results`, and
+`sampled-adaptive` profile.
