@@ -29,7 +29,7 @@ assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase
 const skewText = process.env.AS_SIMD_OUTPUT_SKEW;
 const skew = skewText === undefined ? undefined : Number(skewText);
 assert.ok(skew === undefined || (phase !== undefined && outputAlias === undefined && outputSpans === 1 &&
-  Number.isInteger(skew) && skew >= 0 && skew < 16 && String(skew) === skewText));
+  Number.isInteger(skew) && skew >= 0 && skew < 4096 && String(skew) === skewText));
 const padding = phase === undefined ? 0 : 63;
 const aliasFirst = outputAlias === "first-input";
 assert.ok(outputAlias === undefined || (aliasFirst && outputSpans === 1) ||
@@ -46,7 +46,10 @@ if (outputAlias) provenance.outputAlias = outputAlias;
 if (inputAlias) provenance.inputAlias = inputAlias;
 if (fourInputs) provenance.inputSpans = 4;
 if (phase !== undefined) provenance.bufferPhases = [];
-if (skew !== undefined) provenance.outputPhases = [];
+if (skew !== undefined) {
+  provenance.outputPhases = [];
+  provenance.outputSkew = skew;
+}
 const variants = [];
 for (const path of [baseline, candidate]) {
   const wasm = readFileSync(path);

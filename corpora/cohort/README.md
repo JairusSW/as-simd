@@ -1327,6 +1327,10 @@ sweep above. Throughput is the geometric mean in MiB/s.
 
 [Ryzen build manifest, raw samples, and per-kernel rates](results/deployment/a4da7f94/x64).
 
+The AMD64 follow-up recovered the one-byte-offset PCM regression in V8
+and JavaScriptCore and the corresponding JavaScriptCore RAID parity
+regression. [PCM and parity schedule comparison](../stream-order/pcm-x64).
+
 ### JavaScriptCore single-input loop widths
 
 The width sweep measures compact loops and two-, four-, and eight-vector
