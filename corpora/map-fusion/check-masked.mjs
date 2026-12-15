@@ -53,7 +53,12 @@ for (const kernel of kernels) {
   const loop = schedule === "fused-locals" ? /\bloop \$[^\s]+-as-simd-fused-map-as-simd-grouped-locals/ :
     staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ :
     schedule === "exact" ? /\bloop \$[^\s]+-exact-[\d-]+-as-simd-fused-map/ : /\bloop \$[^\s]+-as-simd-fused-map/;
-  if (schedule !== "word-exact") assert.match(body, loop, kernel);
+  if (schedule === "word-exact") {
+    assert.match(body, /\bi64\.load\b/, kernel);
+    if (width === "static") assert.doesNotMatch(body, /\bselect\b/, kernel);
+    else assert.match(body, /\bselect\b/, kernel);
+    assert.doesNotMatch(body, /\bcall \$[^\s]*\/__new\b/, kernel);
+  } else assert.match(body, loop, kernel);
 }
 await compare(binaries, kernels);
 if (exact) {

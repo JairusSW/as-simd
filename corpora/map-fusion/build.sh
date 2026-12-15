@@ -114,7 +114,7 @@ for mode in $modes; do
       control|auto|default)
         set -- --disable simd "$@"
         export AS_SIMD_WORD_MAP_EXACT_INPUTS=0
-        if [ "$mode" = auto ]; then export AS_SIMD_WORD_MAP_EXACT_INPUTS=1; fi
+        if [ "$mode" = auto ]; then export AS_SIMD_WORD_MAP_EXACT_INPUTS="${AS_SIMD_MAP_WORD_EXACT_MODE:-1}"; fi
         if [ "$mode" = default ]; then unset AS_SIMD_WORD_MAP_EXACT_INPUTS; fi
         ;;
     esac
@@ -162,7 +162,8 @@ case "$suite" in
       echo "The SIMD-free exact-input candidate did not change the module." >&2
       exit 1
     fi
-    node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" word-exact 4r "$dir/control.wasm"
+    node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" \
+      word-exact "${AS_SIMD_MAP_WORD_EXACT_MODE:-1}" "$dir/control.wasm"
     exit 0;;
 esac
 if [ "$source" = statistics ]; then

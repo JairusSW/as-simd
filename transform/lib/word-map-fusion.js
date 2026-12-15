@@ -287,7 +287,9 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
     const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
     const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
     const engine = process.env["AS_SIMD_ENGINE"];
-    const exactMapInputs = process.env["AS_SIMD_WORD_MAP_EXACT_INPUTS"] === "1";
+    const exactInputMode = process.env["AS_SIMD_WORD_MAP_EXACT_INPUTS"];
+    const staticExactInputs = exactInputMode === "static";
+    const exactMapInputs = staticExactInputs || exactInputMode === "1";
     const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
         (engine === "v8" || engine === "jsc");
     const localDefinitions = new Map();
@@ -376,17 +378,24 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             for (const [src, loc] of cached)
                 if (src !== first.dst && lastInputRead.get(src) > 0)
                     exact.set(src, `${loc}Aliases`);
+            if (staticExactInputs && exact.size > 2)
+                exact.clear();
             if (exact.size)
                 forwarded.add(first.dst);
         }
-        const externalLoads = new Map((packed ? [] : [...cached]).map(([src, loc]) => [src,
-            `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
+        const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
+        const externalLoads = new Map((packed ? [] : [...cached]).map(([src, loc]) => {
+            const omit = staticExactInputs && ![...first.sources.values()].includes(src) ? exact.get(src) : undefined;
+            const load = (half) => `${prefix}.${half}(${src} + ${offset})`;
+            return [src, `const ${loc}Lo = ${omit ? `${omit} ? u64(0) : ` : ""}${load("low")};
+        const ${loc}Hi = ${omit ? `${omit} ? u64(0) : ` : ""}${load("high")};`];
+        }));
         const deferLoads = stages.length > 2 || forwarded.size > 0;
         const loads = deferLoads ? [] : [...externalLoads.values()];
         const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
         const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
-        const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
         const calls = [];
+        const literals = new Map();
         for (const dst of destinations) {
             for (const src of inputs) {
                 if (dst === src)
@@ -408,7 +417,7 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             }
             const steps = map.store.steps.slice();
             const params = ["p0: usize"], args = [`${map.dst} + ${offset}`];
-            const scalar = `${tag}Scalar${stage}`;
+            let scalarIndex = 0;
             for (const load of map.store.loads) {
                 const p = `p${load.argument}`;
                 steps[load.step] = `const ${load.word}lo = ${p}Lo; const ${load.word}hi = ${p}Hi; ${prefix}.remember(${load.word}hi);`;
@@ -416,6 +425,8 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             for (let arg = 1; arg < map.store.types.length; arg++) {
                 const p = `p${arg}`, src = map.sources.get(arg);
                 if (src === undefined) {
+                    const scalar = `${tag}Scalar${stage}_${arg}`;
+                    literals.set(scalar, map.scalars[scalarIndex++]);
                     params.push(`${p}: ${map.store.types[arg]}`);
                     args.push(scalar);
                 }
@@ -504,24 +515,33 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
         ${flushBatch}
       }
     ` : `for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) { ${iteration} }`;
+        const runLoop = (flags) => `${flags}\n${countScratch}\n${loop}\n${publish}`;
+        const aliases = [...exact];
+        const select = (index, flags) => {
+            if (index === aliases.length)
+                return runLoop(flags);
+            const [src, flag] = aliases[index];
+            return `if (${src} == ${first.dst}) {
+        ${select(index + 1, flags + `const ${flag} = true;\n`)}
+      } else {
+        ${select(index + 1, flags + `const ${flag} = false;\n`)}
+      }`;
+        };
         const wrapper = parse(`{
       const ${span} = u64(${first.blocks}) << 4;
       const ${limit} = u64(memory.size()) << 16;
       if (${checks.join(" && ")}) {
-        ${[...exact].map(([src, flag]) => `const ${flag} = ${src} == ${first.dst};`).join("\n")}
-        ${countScratch}
-        ${loop}
-        ${publish}
+        ${staticExactInputs ? select(0, "") :
+            runLoop(aliases.map(([src, flag]) => `const ${flag} = ${src} == ${first.dst};`).join("\n"))}
       }
     }`);
         const branch = wrapper.statements[2];
-        const pending = new Map(stages.map((stage, i) => [`${tag}Scalar${i}`, stage.scalars.slice()]));
         walk(branch.ifTrue, node => {
             if (node instanceof CallExpression) {
-                node.args = node.args.map(arg => pending.get(name(arg) ?? "")?.shift() ?? arg);
+                node.args = node.args.map(arg => literals.get(name(arg) ?? "") ?? arg);
             }
             else if (node instanceof VariableDeclaration) {
-                const literal = pending.get(name(node.initializer) ?? "")?.shift();
+                const literal = literals.get(name(node.initializer) ?? "");
                 if (literal)
                     node.initializer = literal;
             }

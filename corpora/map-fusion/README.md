@@ -158,6 +158,12 @@ uses the two words just produced for the output. The original
 disjointness and bounds checks still send shifted overlaps and
 potentially trapping spans to the original passes.
 
+`AS_SIMD_WORD_MAP_EXACT_INPUTS=static` dispatches on pointer equality
+once per call and compiles each path with fixed input choices. The
+grouped loops then forward the packed words without a select on
+each vector. Set `AS_SIMD_MAP_WORD_EXACT_MODE=static` when building
+the fixture to measure this schedule.
+
 The `masked-word-exact-inputs` suite uses the same luma and PCM
 operations in expressions the packed-word transform can lower.
 It validates the candidate with Wasm SIMD disabled and compares
