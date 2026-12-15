@@ -31,6 +31,10 @@ median paired speedup and median throughput in MiB/s. The build verifies
 SIMD-free binaries and compares all profiles on regular, overlapping, unaligned
 and trapping inputs before timing.
 
+The script holds the separately measured qword scheduling pass off throughout
+the affine sweep. The [combined PCG result](../qword-products/README.md) includes
+both passes under the V8 and JavaScriptCore target profiles.
+
 ## Measurements
 
 Speedups over stock AssemblyScript SIMD for 1 MiB buffers are shown below.

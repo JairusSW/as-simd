@@ -6,6 +6,8 @@ arch=${2:?arm64 or x64}
 out=${AS_SIMD_INTEGER_AFFINE_DIR:-build/integer-affine/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 profiles="plain native-control native hand polyfill word-control word word-hand"
+# Hold the separately measured qword scheduler fixed in this affine sweep.
+export AS_SIMD_I64_PRODUCT=0
 
 if [ "$action" = build ]; then
   for engine in v8 jsc wago; do
