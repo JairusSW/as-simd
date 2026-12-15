@@ -151,7 +151,7 @@ function reuseHalf(first, second, seen, maskLocal) {
     seen.add(hi.index);
     return first;
 }
-export function fuseNarrowMasks(m, expr) {
+export function fuseNarrowMasks(m, expr, func) {
     const narrow = b.getExpressionInfo(expr);
     const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
         narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
@@ -165,7 +165,18 @@ export function fuseNarrowMasks(m, expr) {
         high: [b.ExtendHighSVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4],
     };
     const seen = new Set();
-    return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions, (a, c) => reuseHalf(a, c, seen)) || expr;
+    let reads;
+    return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions, (a, c) => {
+        const value = reuseHalf(a, c, seen);
+        if (!value || !func || b.getExpressionId(value) !== b.LocalSetId)
+            return value;
+        if (!reads) {
+            reads = new LocalReadCounts(m);
+            reads.scan(func);
+        }
+        const tee = b.getExpressionInfo(value);
+        return reads.complete && reads.counts.get(tee.index) === 1 ? tee.value : value;
+    }) || expr;
 }
 export function fuseWrappingNarrow(m, expr, func) {
     const narrow = b.getExpressionInfo(expr);

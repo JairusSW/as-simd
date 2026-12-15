@@ -146,7 +146,7 @@ function reuseHalf(first: number, second: number, seen: Set<number>, maskLocal?:
   return first;
 }
 
-export function fuseNarrowMasks(m: b.Module, expr: number): number {
+export function fuseNarrowMasks(m: b.Module, expr: number, func?: number): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
     narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
@@ -159,8 +159,20 @@ export function fuseNarrowMasks(m: b.Module, expr: number): number {
     high: [b.ExtendHighSVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4],
   };
   const seen = new Set<number>();
-  return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions,
-    (a, c) => reuseHalf(a, c, seen)) || expr;
+  let reads: LocalReadCounts | undefined;
+  return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions, (a, c) => {
+    const value = reuseHalf(a, c, seen);
+    if (!value || !func || b.getExpressionId(value) !== b.LocalSetId) return value;
+    // The high half consumed the only read of this temporary. Expose the
+    // original load so the stream scheduler sees the same loop as a direct
+    // narrow comparison.
+    if (!reads) {
+      reads = new LocalReadCounts(m);
+      reads.scan(func);
+    }
+    const tee = b.getExpressionInfo(value) as b.LocalSetInfo;
+    return reads.complete && reads.counts.get(tee.index) === 1 ? tee.value : value;
+  }) || expr;
 }
 
 /** An unsigned narrowing after an explicit lane mask is truncation. Move

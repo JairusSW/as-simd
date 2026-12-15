@@ -10,7 +10,8 @@ profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
   saturated-threshold|difference-gates) ;;
-  clip-gates|narrow-masks) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
+  clip-gates) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
+  narrow-masks) profiles="$profiles control fold"; pairs="$pairs control-native hand-native fold-native" ;;
   conditional-gates) profiles="plain swar-control swar"; pairs="swar-control:swar plain-swar" ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
@@ -55,12 +56,16 @@ case "${1:?build or measure}" in
         threshold_rule=1
         extrema_rule=1
         narrow_masks_rule=1
+        narrow_mask_locals=1
         bias_rule=0
         map_width=0
         case "$suite" in
           saturated-threshold|difference-gates) threshold_rule=$rule ;;
           clip-gates) extrema_rule=$rule; threshold_rule=$rule ;;
-          narrow-masks) narrow_masks_rule=$rule ;;
+          narrow-masks)
+            narrow_masks_rule=$rule
+            if [ "$profile" = fold ]; then narrow_mask_locals=0; fi
+            ;;
           saturated-bias) bias_rule=$rule ;;
           saturated-bias-map)
             bias_rule=1
@@ -78,6 +83,7 @@ case "${1:?build or measure}" in
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
           AS_SIMD_EXTREMA_THRESHOLD="$extrema_rule" \
           AS_SIMD_NARROW_MASKS="$narrow_masks_rule" \
+          AS_SIMD_NARROW_MASK_LOCALS="$narrow_mask_locals" \
           AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
           node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
             "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -111,10 +117,8 @@ case "${1:?build or measure}" in
           echo "Expected $suite lowering to change both builds for $engine" >&2
           exit 1
         fi
-        if [ "$suite" = clip-gates ]; then
-          cmp "$dir/native.wasm" "$dir/hand.wasm"
-          cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
-        fi
+        cmp "$dir/native.wasm" "$dir/hand.wasm"
+        cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
       elif [ "$suite" = saturated-bias ]; then
         test "$(rg -c 'loop .*as-simd-fused-map$' "$dir/native.wat")" -eq 2
         if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
@@ -189,7 +193,7 @@ JS
               swar-control:swar) set -- swar-control swar ;;
               swar-hand:swar|swar-one:swar) set -- "${pair%:*}" swar ;;
               plain-swar) set -- plain swar ;;
-              control-native|hand-native) set -- "${pair%-*}" native ;;
+              control-native|hand-native|fold-native) set -- "${pair%-*}" native ;;
             esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$out/input.bin" "$size" 8388608 \

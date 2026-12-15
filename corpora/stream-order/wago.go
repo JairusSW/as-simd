@@ -982,7 +982,7 @@ func main() {
 			profiles = []string{"plain", "hand", "control", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"highlightClip", "shadowClip", "negativeClip", "depthMarker", "exposureRail", "pcmUnclipped"}
 		case "narrow-masks":
-			profiles = []string{"plain", "hand", "control", "native", "swar-control", "swar-hand", "swar"}
+			profiles = []string{"plain", "hand", "control", "fold", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"lumaHighlights", "pcmFloorMask", "pcmHigherMask", "colorKeyMask"}
 		case "saturated-threshold":
 			profiles = []string{"plain", "hand", "native", "swar-control", "swar-hand", "swar"}

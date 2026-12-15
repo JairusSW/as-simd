@@ -28,6 +28,10 @@ if (maps) {
   profiles.push("control");
   pairs.push(["control-native", "control", "native"], ["hand-native", "hand", "native"]);
 }
+if (narrow) {
+  profiles.push("fold");
+  pairs.push(["fold-native", "fold", "native"]);
+}
 const orders = ["forward", "reverse"];
 const sha = file => createHash("sha256").update(readFileSync(`${root}/${file}`)).digest("hex");
 const input = sha("input.bin");
@@ -50,7 +54,7 @@ const mean = rates => {
 for (const size of [65536, 1048576]) {
   for (const engine of ["v8", "jsc", "wago"]) {
     const hashes = Object.fromEntries(profiles.map(profile => [profile, sha(`${engine}/${profile}.wasm`)]));
-    if (!bias && !conditional && !narrow) {
+    if (!bias && !conditional) {
       assert.equal(hashes.native, hashes.hand);
       assert.equal(hashes.swar, hashes["swar-hand"]);
     }
@@ -112,6 +116,11 @@ for (const size of [65536, 1048576]) {
         extra.nativePairedHand = rate("hand-native", "native");
         extra.nativeVsControl = extra.nativePairedControl / extra.nativeControl;
         extra.nativeVsHand = extra.nativePairedHand / extra.hand;
+      }
+      if (narrow) {
+        extra.fold = rate("fold-native", "fold");
+        extra.nativePairedFold = rate("fold-native", "native");
+        extra.nativeVsFold = extra.nativePairedFold / extra.fold;
       }
       console.log(JSON.stringify({ size, engine, kernel, plain, native, wordControl, word, wordPlain, wordPaired,
         nativeGain: native / plain, wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain,

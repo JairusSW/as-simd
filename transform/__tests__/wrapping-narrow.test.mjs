@@ -51,6 +51,21 @@ const overwrittenBody = b.getFunctionInfo(overwrittenMask.getFunction("mask")).b
 assert.equal(fuseNarrowMasks(overwrittenMask, overwrittenBody), overwrittenBody);
 overwrittenMask.dispose();
 
+for (const live of [false, true]) {
+  const narrow = `(i8x16.narrow_i16x8_s
+    (i16x8.gt_s (i16x8.extend_low_i8x16_u (local.tee 1 (v128.load (local.get 0)))) (i16x8.splat (i32.const 200)))
+    (i16x8.gt_s (i16x8.extend_high_i8x16_u (local.get 1)) (i16x8.splat (i32.const 200))))`;
+  const expr = live ? `(v128.xor ${narrow} (local.get 1))` : narrow;
+  const wasm = b.parseText(`(module (memory 1) (func $mask (param i32) (result v128) (local v128) ${expr}))`);
+  const func = wasm.getFunction("mask");
+  const { body } = b.getFunctionInfo(func);
+  const candidate = live ? b.getExpressionInfo(body).left : body;
+  const result = b.emitText(fuseNarrowMasks(wasm, candidate, func));
+  assert.match(result, /i8x16\.gt_u/);
+  assert.equal(result.includes("local.tee"), live);
+  wasm.dispose();
+}
+
 // Exercise both narrowing widths, both shift kinds, and both saturation modes.
 const shifted = new b.Module();
 shifted.setFeatures(b.Features.SIMD128);
