@@ -52,15 +52,15 @@ for (const text of [...valid, ...malformed]) for (const terminated of [false, tr
   }
 }
 if (capture?.probe) {
-  const text = "世界漢字中文".repeat(24), input = Buffer.from(text, "utf16le");
+  const text = "世界漢字中文".repeat(24);
   const pageSize = 65536;
-  const snapshot = ({ api, base }, source, dest) => {
+  const snapshot = ({ api, base }, source, dest, content = text) => {
     const page = Buffer.from(api.memory.buffer, base, pageSize);
     page.fill(0xa5);
-    input.copy(page, source);
+    Buffer.from(content, "utf16le").copy(page, source);
     let result;
     try {
-      result = api.encodeMode(base + source, text.length, base + dest, false, 0);
+      result = api.encodeMode(base + source, content.length, base + dest, false, 0);
     } catch (error) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       result = "trap";
@@ -74,9 +74,22 @@ if (capture?.probe) {
     for (const [, width, stores] of candidates) {
       const name = bmpStoreFile(width, stores, engine);
       for (const [src, dst] of [[35, 37], [37, 35], [35, pageSize - text.length * 3],
-        [35, pageSize - text.length * 3 + 1], [pageSize - input.length + 1, 35]]) {
+        [35, pageSize - text.length * 3 + 1], [pageSize - text.length * 2 + 1, 35]]) {
         assert.deepEqual(snapshot(byName.get(name), src, dst), snapshot(control, src, dst),
           `${name}, overlapping or boundary span ${src} -> ${dst}`);
+      }
+    }
+    if (engine === "wago" && capture.id === "encode-bmp-isolated-tail") {
+      const selected = byName.get("bmp-store-selected-wago");
+      for (let length = 64; length <= 104; ++length) {
+        for (const heading of ["", "Heading: "]) {
+          for (const tail of ["界", "a", "é", "\ud800", "🚀"]) {
+            const content = heading + "界".repeat(length - heading.length - tail.length) + tail;
+            const dst = pageSize - length * 3;
+            assert.deepEqual(snapshot(selected, 35, dst, content), snapshot(control, 35, dst, content),
+              `Wago BMP fallback bytes at length ${length}, heading ${heading.length}, tail ${JSON.stringify(tail)}`);
+          }
+        }
       }
     }
   }
