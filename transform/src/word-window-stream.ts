@@ -1,5 +1,7 @@
 import type { CallExpression, Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
-import { wordStreamLoops, wordStreamSetup, type WordStreamSetup } from "./word-stream-loop.js";
+import {
+  indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, type WordStreamSetup,
+} from "./word-stream-loop.js";
 
 export type WordWindow = {
   source: string;
@@ -189,6 +191,24 @@ export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borro
     const helper = `${prefix}Window${definitions.length}`;
     definitions.push(streamBody(window, helper, prefix, borrow, paired));
     result.push(wordStreamSetup(stream, [window.source], helper, statement));
+  }
+  return result;
+}
+
+export function streamIndexedWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
+  match: (call: CallExpression, resolve: (expr: Expression) => Expression,
+    pointer: (expr: Expression) => string | undefined) => WordWindow | undefined,
+  definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule,
+): WordStreamSetup[] {
+  const result: WordStreamSetup[] = [];
+  for (const stream of wordIndexedStreams(fn, true)) {
+    const resolve = indexedWordLocals(stream);
+    if (!resolve) continue;
+    const window = match(stream.call, resolve, stream.pointer);
+    if (!window || window.source === stream.dst || Math.floor(window.taps / 2) * window.laneBytes > 8) continue;
+    const helper = `${prefix}Window${definitions.length}`;
+    definitions.push(streamBody(window, helper, prefix, borrow, paired));
+    result.push(wordIndexedSetup(stream, [window.source], helper, statement));
   }
   return result;
 }

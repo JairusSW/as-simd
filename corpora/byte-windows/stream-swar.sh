@@ -10,22 +10,25 @@ asc=node_modules/.bin/asc
 case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
   *-cutoff) root=build/word-window-cutoff ;;
+  *-indexed) root=build/word-window-indexed ;;
 esac
 
 case "$action" in
-  build|build-pairs)
+  build|build-pairs|build-indexed)
     suites="three wide live"
     lowering="control hand stream"
     if [ "$action" = build-pairs ]; then
       suites="three live"
       lowering="$lowering pairs"
     fi
+    if [ "$action" = build-indexed ]; then suites=wide; fi
     for suite in $suites; do
       case "$suite" in
         three) src=index; hand=hand ;;
         wide) src=wide; hand=wide-swar-hand ;;
         live) src=stream-swar-live ;;
       esac
+      if [ "$action" = build-indexed ]; then src=wide-indexed; fi
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         mkdir -p "$dir"
@@ -34,20 +37,27 @@ case "$action" in
         for profile in $lowering; do
           input=$src
           schedule=0
+          indexed=0
           case "$profile:$suite" in
             hand:live) continue ;;
             hand:*) input=$hand ;;
             stream:*) schedule=stream ;;
             pairs:*) schedule=pairs ;;
           esac
+          if [ "$action" = build-indexed ] && [ "$profile" = stream ]; then indexed=1; fi
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
+            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" \
             "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
               --exportRuntime --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         done
         rg -q '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat"
+        if [ "$action" = build-indexed ]; then
+          test "$(rg -o '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat" | sort -u | wc -l)" -eq 3
+        fi
         set --
         if [ "$suite" != three ]; then set -- --wide; fi
+        if [ "$action" = build-indexed ]; then set -- "$@" --large; fi
         set -- "$@" "$dir/native.wasm" "$dir/control.wasm" "$dir/stream.wasm"
         if [ "$suite" != live ]; then set -- "$@" "$dir/hand.wasm"; fi
         if [ "$action" = build-pairs ]; then
@@ -122,7 +132,7 @@ case "$action" in
       done
     done
     ;;
-  check|measure|check-pairs|measure-pairs)
+  check|measure|check-pairs|measure-pairs|check-indexed|measure-indexed)
     input=${3:?payload}
     wago=${4:?Wago window runner}
     suites="three wide"
@@ -130,6 +140,7 @@ case "$action" in
     controls="native control hand"
     case "$action" in
       *-pairs) suites=three; trial=pairs; controls="$controls stream" ;;
+      *-indexed) suites=wide ;;
     esac
     for suite in $suites; do
       out="$root/$suite/results"
@@ -137,7 +148,7 @@ case "$action" in
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
-        if [ "$action" = check ] || [ "$action" = check-pairs ]; then
+        if [ "${action#check}" != "$action" ]; then
           if [ "$engine" = wago ]; then
             AS_SIMD_WINDOW_SUITE="$suite" "$wago" "$dir" "$input" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles
           fi

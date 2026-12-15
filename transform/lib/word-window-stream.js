@@ -1,4 +1,4 @@
-import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
+import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, } from "./word-stream-loop.js";
 export function qualifiedPairedWindow(window) {
     return window.taps === 3 && window.lane === "u8" && window.start === 0;
 }
@@ -161,6 +161,21 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired));
         result.push(wordStreamSetup(stream, [window.source], helper, statement));
+    }
+    return result;
+}
+export function streamIndexedWordWindows(fn, prefix, borrow, match, definitions, statement, paired) {
+    const result = [];
+    for (const stream of wordIndexedStreams(fn, true)) {
+        const resolve = indexedWordLocals(stream);
+        if (!resolve)
+            continue;
+        const window = match(stream.call, resolve, stream.pointer);
+        if (!window || window.source === stream.dst || Math.floor(window.taps / 2) * window.laneBytes > 8)
+            continue;
+        const helper = `${prefix}Window${definitions.length}`;
+        definitions.push(streamBody(window, helper, prefix, borrow, paired));
+        result.push(wordIndexedSetup(stream, [window.source], helper, statement));
     }
     return result;
 }

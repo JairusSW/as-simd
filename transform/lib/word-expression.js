@@ -19,7 +19,7 @@ import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
-import { qualifiedPairedWindow, streamRowWordWindows, streamWordWindows } from "./word-window-stream.js";
+import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
@@ -449,22 +449,23 @@ function pointerInitializer(expr) {
     return expr instanceof CallExpression && expr.expression instanceof IdentifierExpression &&
         expr.expression.text === "usize" && !expr.typeArguments?.length && expr.args.length === 1;
 }
-function windowOffsets(loads) {
+function windowOffsets(loads, pointer = wordStreamName) {
     let name;
     const offsets = [];
     for (const load of loads) {
-        if (!(load instanceof CallExpression) || operation(load) !== "load" ||
+        if (!(load instanceof CallExpression) || operation(load) !== "load" || load.typeArguments?.length ||
             load.args.length < 1 || load.args.length > 2)
             return;
         const [ptr, literal] = load.args;
-        if (!(ptr instanceof IdentifierExpression) || (name && name !== ptr.text))
+        const base = pointer(ptr);
+        if (!base || (name && name !== base))
             return;
         if (literal && !(literal instanceof IntegerLiteralExpression))
             return;
         const offset = literal ? i64_to_f64(literal.value) : 0;
         if (offset < 0 || offset > 0xfffffff7)
             return;
-        name = ptr.text;
+        name = base;
         offsets.push(offset);
     }
     return name === undefined ? undefined : { source: name, offsets };
@@ -512,12 +513,12 @@ function windowExtrema(expr, injected, maxLoads, maxDepth, resolve = (value) => 
         return;
     return { lane, laneBytes: Number(bits) / 8, max: op === "max", loads };
 }
-function widerWordWindow(expr, injected, minTaps = 5) {
-    const extrema = windowExtrema(expr, injected, 9, 8);
+function widerWordWindow(expr, injected, minTaps = 5, resolve, pointer) {
+    const extrema = windowExtrema(expr, injected, 9, 8, resolve);
     if (!extrema || extrema.loads.length < minTaps)
         return;
     const { lane, laneBytes, max, loads } = extrema;
-    const window = windowOffsets(loads);
+    const window = windowOffsets(loads, pointer);
     if (!window)
         return;
     const { source, offsets } = window;
@@ -1497,14 +1498,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 privateValues.delete(node.text);
             });
         const slots = new Map();
-        const streamLoops = streamWindows && statement
-            ? streamWordWindows(fn, prefix, borrow, call => {
+        const streamLoops = [];
+        if (streamWindows && statement) {
+            const matchWindow = (call, resolve, pointer) => {
                 if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
                     return;
-                const window = widerWordWindow(call.args[1], injected, 3);
+                const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer);
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
-            }, definitions, statement, pairedWindows) : [];
+            };
+            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows));
+            if (process.env["AS_SIMD_WORD_INDEXED_WINDOWS"] === "1" && indexedOption !== "0" && !globalAliases?.has("usize"))
+                streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows));
+        }
         if (streamRows && statement)
             streamLoops.push(...streamRowWordWindows(fn, prefix, balancedRows, (call, aliases) => {
                 if (operation(call) !== "store" || call.typeArguments?.length)
