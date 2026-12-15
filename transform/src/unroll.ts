@@ -841,28 +841,36 @@ export class VectorLoopUnroller {
         const fallback = () => this.module.block(null, [
           fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
         ]);
-        const stream = process.env["AS_SIMD_TERNARY_PARITY_STREAM"] ?? "";
-        if (this.speedBuild && align && target === "arm64" && engine === "wago" && mode === "neutral-update" && stream) {
+        const stream = process.env["AS_SIMD_TERNARY_PARITY_STREAM"];
+        const store = node<b.StoreInfo>(body[0], b.StoreId);
+        const parity = store && node<b.BinaryInfo>(store.value, b.BinaryId)?.op === b.XorVec128;
+        if (this.speedBuild && align && target === "arm64" && engine === "wago" &&
+            mode === "neutral-update" && parity && stream !== "0") {
           const label = loop.name + "-as-simd-parity";
           const copyAt = (store: number, offsets: Map<number, number>, index: number) =>
             new InductionOffsets(this.module, offsets, index).copy(store);
-          const shifted = /^shift([1-9]|1[0-5])$/.exec(stream);
+          const shifted = /^shift([1-9]|1[0-5])$/.exec(stream ?? "");
           if (shifted) {
             const schedule = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
               label, 4, "fold-end-pipeline", copyAt, undefined, undefined, 4096,
               { mode: "xor-delta", phase: Number(shifted[1]) });
             if (schedule) return this.module.block(null, [schedule, fallback()]);
           }
-          const peeled = /^peel(4|8)$/.exec(stream);
-          if (peeled) {
-            const width = Number(peeled[1]);
-            const schedule = alignLaneMap(this.module, func, body, counterIndex, savedIndex, label, {
+          const peel = (width: number, otherwise: () => number,
+            phaseMinimums?: readonly (readonly [phase: number, minBlocks: number])[]) => {
+            const entry = stream === undefined ? `${label}-${width}` : label;
+            return alignLaneMap(this.module, func, body, counterIndex, savedIndex, entry, {
               width, minBlocks: 4096, maxSources: 3, wideLanes: false, unaryOps: false,
-              side: "shared", aliasMode: "require",
-            }, fallback, () => groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-              label + "-interior", width, "fold-end-pipeline", copyAt, undefined, undefined, width * 2));
-            if (schedule) return schedule;
+              side: "shared", aliasMode: "require", phaseMinimums,
+            }, otherwise, () => groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+              entry + "-interior", width, "fold-end-pipeline", copyAt, undefined, undefined, width * 2));
+          };
+          if (stream === undefined) {
+            const medium = () => peel(8, fallback, [[1, 4096], [2, 4096], [8, 4096]]) || fallback();
+            return peel(4, medium, [[1, 65536], [2, 65536]]) || medium();
           }
+          const peeled = /^peel(4|8)$/.exec(stream);
+          if (peeled) return peel(Number(peeled[1]), fallback) || fallback();
         }
         return fallback();
       }

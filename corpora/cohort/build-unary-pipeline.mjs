@@ -8,10 +8,11 @@ const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
   "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
-  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream"].includes(suite));
+  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream", "parity-stream-selected"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
-const parityStream = suite === "parity-stream";
+const paritySelected = suite === "parity-stream-selected";
+const parityStream = suite.startsWith("parity-stream");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -24,6 +25,7 @@ run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
   ...(parityStream || binaryPeelSelected || ["shifted-binary-selected", "shifted-binary-peeled"].includes(suite)
     ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: "0" }),
   ...(parityStream || binaryPeelSelected ? {} : { AS_SIMD_BINARY_PEEL: "0" }),
+  ...(paritySelected ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: "0" }),
 });
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -49,7 +51,8 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   const file = `${out}/${name}.wasm`;
   const settings = Object.fromEntries(Object.entries({
     AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
-    AS_SIMD_UNARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_PEEL: "0", ...extra,
+    AS_SIMD_UNARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_SHIFTED_STREAM: "0", AS_SIMD_BINARY_PEEL: "0",
+    AS_SIMD_TERNARY_PARITY_STREAM: "0", ...extra,
   }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
@@ -100,24 +103,38 @@ function peeledInterior(functions, name) {
 const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
 const wagoControl = suite.startsWith("shifted") || parityStream ? undefined : variant("wago", "0", "unary-control-wago");
 if (parityStream) {
-  const modes = ["peel4", "peel8", "shift1", "shift2", "shift8"];
-  const candidates = modes.map(mode => variant("wago", undefined, `parity-${mode}-wago`, {
+  const modes = paritySelected ? ["peel4", "peel8"] : ["peel4", "peel8", "shift1", "shift2", "shift8"];
+  const parityVariant = (name, mode) => variant("wago", undefined, name, {
     AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_PEEL: undefined,
     AS_SIMD_TERNARY_PARITY_STREAM: mode,
-  }));
-  verify(`${out}/wago.wasm`, candidates, new Set(["raidParity"]));
+  });
+  const candidates = modes.map(mode => parityVariant(`parity-${mode}-wago`, mode));
+  const selected = paritySelected ? parityVariant("parity-selected-wago", undefined) : undefined;
+  const control = paritySelected ? parityVariant("parity-prior-wago", "0") : `${out}/wago.wasm`;
+  verify(control, [...candidates, ...(selected ? [selected] : [])], new Set(["raidParity"]));
+  function parityInterior(functions, index = 0) {
+    const body = functions.find(text => text.split(" ", 1)[0].endsWith("/buffers/raidParity"));
+    const loops = [...body.matchAll(/^( +)loop (\$[^\n]*-parity(?:-[48])?-interior)\n([\s\S]*?)^\1end$/gm)];
+    const loop = loops[index];
+    assert.ok(loop, `raidParity interior ${index}`);
+    assert.doesNotMatch(loop[3], /i8x16\.shuffle/);
+    return normalizeLocals(loop[3].replace(/^ +/gm, "").replaceAll(loop[2], "$parity"));
+  }
   for (const [index, mode] of modes.entries()) {
     const functions = wat(candidates[index]);
     if (mode.startsWith("shift")) {
       assert.equal(shiftedLoop(functions, "raidParity").match(/i8x16\.shuffle/g)?.length, 4, mode);
     } else {
-      const body = functions.find(text => text.split(" ", 1)[0].endsWith("/buffers/raidParity"));
-      const loop = /^( +)loop \$[^\n]*-parity-interior\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
-      assert.ok(loop, mode);
-      assert.doesNotMatch(loop, /i8x16\.shuffle/);
+      parityInterior(functions);
     }
   }
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--parity-stream", `${out}/plain.wasm`, ...candidates]);
+  if (selected) {
+    assert.deepEqual(readFileSync(selected), readFileSync(`${out}/wago.wasm`));
+    for (const [index, candidate] of candidates.entries())
+      assert.equal(parityInterior(wat(selected), index), parityInterior(wat(candidate)), modes[index]);
+    run(process.execPath, ["corpora/stream-order/traps.mjs", "--long-pipeline", `${out}/plain.wasm`, selected]);
+  }
 } else if (suite === "shifted-binary-selected") {
   const control = variant("wago", undefined, "shift-binary-off-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: undefined });
   const candidate = variant("wago", undefined, "shift-both-inputs-wago", {

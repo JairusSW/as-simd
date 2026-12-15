@@ -14,6 +14,7 @@ const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
 const shiftedUnary = process.env.AS_SIMD_UNARY_SHIFTED_STREAM;
 const shiftedBinary = process.env.AS_SIMD_BINARY_SHIFTED_STREAM;
 const peeledBinary = process.env.AS_SIMD_BINARY_PEEL;
+const parityStream = process.env.AS_SIMD_TERNARY_PARITY_STREAM;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...optimized];
@@ -32,6 +33,7 @@ for (const profile of profiles) {
     ...(shiftedUnary === undefined ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: shiftedUnary }),
     ...(shiftedBinary === undefined ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: shiftedBinary }),
     ...(peeledBinary === undefined ? {} : { AS_SIMD_BINARY_PEEL: peeledBinary }),
+    ...(parityStream === undefined ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: parityStream }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {

@@ -1610,3 +1610,49 @@ Use the `shifted-binary-peel-js-selected` build to verify that the V8
 default emits the measured interiors, and that JavaScriptCore's
 default matches the control byte for byte.
 [Raw timings, manifests, and summaries](results/arm64-js-binary-shift-peel.tar.gz).
+
+### Aligning RAID parity updates on Wago
+
+The parity loop XORs two inputs into the old destination. The
+`AS_SIMD_TERNARY_PARITY_STREAM=peel8` schedule clips the original edge
+vectors so each destination byte is updated exactly once. It then
+processes the aligned interior in eight-vector groups. `peel4` uses
+four-vector groups. These schedules require all three buffers to share
+the same nonzero byte phase.
+
+The `shift1`, `shift2`, and `shift8` schedules combine the two aligned
+source vectors with XOR, shuffle the combined delta, and XOR it into
+the original destination vector. The two sources must share the named
+phase. This schedule also accepts a different destination phase. Both
+approaches keep the prior path for short buffers, partially overlapping
+spans, and potentially trapping accesses.
+
+Build with `node corpora/cohort/build-unary-pipeline.mjs parity-stream`.
+Use the cohort measurement and report commands with
+`AS_SIMD_COHORT_ALTERNATIVES=parity-peel4-wago,parity-peel8-wago,parity-shift1-wago`
+for phases zero and one. Substitute `parity-shift2-wago` or
+`parity-shift8-wago` at the respective phase. The checks cover
+nonzero initial destinations, exact aliases, shifted overlaps, tails,
+and bytes written before traps.
+
+The ARM64 Wago default uses eight-vector peeling at phases one, two,
+and eight. At 1 MiB and above it selects four-vector peeling at phases
+one and two. Set `AS_SIMD_TERNARY_PARITY_STREAM=0` to use the previous
+schedule. The selected-build check compares both generated interiors
+with the measured code and tests their output across the size cutoff.
+Run it with `node corpora/cohort/build-unary-pipeline.mjs parity-stream-selected`.
+
+On M4 Max, these selected variants improved in both process orders.
+Rates are MiB/s of input and the ratios are against plain SIMD.
+
+| Shared phase | 64 KiB, prior → peeled | 1 MiB, prior → peeled |
+| --- | ---: | ---: |
+| 1 byte | 20,169 → 25,004 (1.57×) | 21,825 → 26,310 (1.54×) |
+| 2 bytes | 22,412 → 26,669 (1.56×) | 24,096 → 27,879 (1.53×) |
+| 8 bytes | 22,340 → 26,728 (1.56×) | 22,768 → 26,107 (1.52×) |
+
+The shifted-delta variants reached 1.32–1.36× plain SIMD on the larger
+misaligned inputs. At phase zero, the prior schedule reached 1.41× at
+1 MiB. The peeled paths do not activate there. The host ran on AC with
+background VM and compilation activity.
+[Raw captures and replay summaries](results/arm64-wago-parity-stream.tar.gz).
