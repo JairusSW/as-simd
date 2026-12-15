@@ -51,7 +51,8 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
   if (shadowed) return;
   let prefix = "__as_simd_indexed";
   while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`))) prefix += "_";
-  const allowByteStride = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"] === "1";
+  const byteStrideMode = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"];
+  const allowByteStride = byteStrideMode === "1" || byteStrideMode === undefined && profile === "wago";
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;

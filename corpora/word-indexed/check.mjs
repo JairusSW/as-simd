@@ -76,7 +76,8 @@ if (native) {
     const start = `$corpora/word-indexed/${source}/${name} `;
     assert.match(control.find(part => part.startsWith(start)), /loop \$[^\n]*for-loop/);
     assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);
-    const selected = arch === "arm64" && !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias");
+    const selected = arch === "arm64" && (fixture === "native-bytes" ? ordered === "wago" :
+      !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias"));
     assert.match(defaults.find(part => part.startsWith(start)), selected ? /loop \$[^\n]+-as-simd-/ : /loop \$[^\n]*for-loop/);
   }
 }

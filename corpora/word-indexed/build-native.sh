@@ -4,9 +4,6 @@ cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
 fixture=${2:-native}
 case "$fixture" in native|native-locals|native-ranges|native-bytes) ;; *) exit 2 ;; esac
-if [ "$fixture" = native-bytes ]; then
-  export AS_SIMD_NATIVE_BYTE_STRIDE=1
-fi
 for engine in v8 jsc wago; do
   out="build/word-indexed-stream/$fixture/$arch/$engine"
   mkdir -p "$out"
@@ -20,6 +17,10 @@ for engine in v8 jsc wago; do
       auto) indexed=1 ;;
       default) indexed= ;;
     esac
+    if [ "$fixture" = native-bytes ]; then
+      unset AS_SIMD_NATIVE_BYTE_STRIDE
+      if [ "$profile" = auto ]; then export AS_SIMD_NATIVE_BYTE_STRIDE=1; fi
+    fi
     if [ -n "$indexed" ]; then
       set -- env AS_SIMD_NATIVE_INDEXED_STREAMS="$indexed" node_modules/.bin/asc "$@"
     else
@@ -36,6 +37,8 @@ for engine in v8 jsc wago; do
     if [ "$fixture" = native-bytes ]; then source=corpora/word-indexed/native-byte-kernels.ts; fi
     node_modules/.bin/asc "$source" --config none --enable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
       -O3 -o "$out/range-plain.wasm"
+    unset AS_SIMD_NATIVE_BYTE_STRIDE
+    if [ "$fixture" = native-bytes ]; then export AS_SIMD_NATIVE_BYTE_STRIDE=1; fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_INDEXED_STREAMS=1 \
       node_modules/.bin/asc "$source" --config none --enable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
         -O3 --transform ./transform -o "$out/range-auto.wasm"

@@ -223,18 +223,51 @@ containing the extracted samples to the reporter.
 
 ### Byte offsets
 
-Set `AS_SIMD_NATIVE_BYTE_STRIDE=1` to try the same native scheduler on
+The ARM64 Wago speed profile schedules
 `for (let offset: u32 = start; offset < end; offset += 16)` and equivalent
 `usize` loops on wasm32. The pass rounds the byte distance up to the number
 of complete vector accesses performed by the original loop. An end above
 `0xfffffff0` uses the original loop because its offset can wrap. The usual
-cursor bounds and overlap checks also apply.
+cursor bounds and overlap checks also apply. Set
+`AS_SIMD_NATIVE_BYTE_STRIDE=0` to disable the rule. The JavaScript profiles
+keep this experiment opt-in. Set both `AS_SIMD_NATIVE_INDEXED_STREAMS=1`
+and `AS_SIMD_NATIVE_BYTE_STRIDE=1` to reproduce the all-kernel candidate.
 [AssemblyScript kernels](native-byte-kernels.ts) · [Benchmark wrappers](native-bytes.ts).
 
-Build and check the fixture with `sh corpora/word-indexed/build-native.sh arm64 native-bytes`
-after `npm run build:transform`. Append `native-bytes` to the measurement
-command above. For replay, set `AS_SIMD_UNARY_MODULES="$root/native-bytes"`
-and pass `"$root/native-bytes/results/arm64"` to the reporter.
+These M4 Max rates are geometric means across the eight maps. JavaScript
+rates against plain SIMD use a separate direct pair from the previous
+transform comparison.
+
+| Runtime | Input | MiB/s | vs. plain SIMD | vs. previous transform |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 55,461 | 1.18× | 1.09× |
+| V8 | 1 MiB | 39,731 | 1.04× | 1.07× |
+| JavaScriptCore | 64 KiB | 71,047 | 1.70× | 1.34× |
+| JavaScriptCore | 1 MiB | 45,168 | 1.15× | 1.01× |
+| Wago | 64 KiB | 39,871 | 1.45× | 1.34× |
+| Wago | 1 MiB | 40,504 | 1.39× | 1.26× |
+
+Wago improved all eight maps against the previous profile at both sizes.
+At 1 MiB the individual gains ranged from 1.10× for RAID parity to 1.33×
+for thresholding, which reached 1.81× plain SIMD. The threshold, luma
+brightness, and vector gain maps all reached at least 1.50× plain SIMD
+at that size. The direct checks cover unsigned
+offsets, partial final vectors, overlap, and writes before a trap,
+including an offset that wraps near the top of the address space.
+[Archived Wasm and raw timing receipts](results/native-bytes/arm64.tar.gz),
+[hashes](results/native-bytes/sha256.txt), [summary](results/native-bytes/summary.jsonl).
+
+```sh
+atock -t build -- sh -eu -c '
+  npm run build:transform
+  sh corpora/word-indexed/build-native.sh arm64 native-bytes
+'
+atock -t bench -d 'as-simd: byte-offset maps' -e 4m -- \
+  sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$WAGO_RUNNER" native-bytes
+root=build/word-indexed-stream/native-bytes
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root" \
+  node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```
 
 ### SIMD-free buffer subranges
 
