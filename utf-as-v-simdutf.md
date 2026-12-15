@@ -1283,6 +1283,23 @@ tile cutoff, every two-byte code unit, malformed units at every tile position,
 overlapping buffers, and live packing-table edits. The complete encoder
 matches simdutf or Go across ten fixtures before timing.
 
+Dense two-byte text rates are MiB/s of UTF-16 input on M4 Max. Both tile
+sizes defer the padding store. Results combine both process orders, which
+agreed on the direction of all six 16-versus-32 comparisons.
+
+| Runtime | SIMD, 16 units | SIMD, 32 units | Mixed, 16 units | Mixed, 32 units | Stock utf-as | Native simdutf valid input |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 15,910 | 22,455 | 17,309 | 22,924 | 4,412 | 15,103 |
+| JavaScriptCore | 24,117 | 25,031 | 23,621 | 30,213 | 4,861 | 15,212 |
+| Wago | 14,746 | 23,446 | 11,379 | 13,529 | 2,570 | |
+
+The 32-unit mixed tile gained 21% over the same-width SIMD tile on
+JavaScriptCore and 2% on V8. Wago's all-SIMD tile gained 59% over its
+16-unit predecessor. The wider schedules stay opt-in. For example, on
+Chinese HTML the mixed JavaScriptCore prefix reached 20,819 MiB/s versus
+24,968 for default as-simd. The capture ran on AC power with an active VM
+and desktop activity. [Raw samples and verified summaries](corpora/utf-as/native-simdutf/results/encode-two-wide-arm64.tar.gz).
+
 ```sh
 npm run build:transform
 export UTF_WASM_DIR=build/utf-two-wide/arm64
