@@ -21,7 +21,10 @@ esac
 dir="${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}/$profile"
 split=${AS_SIMD_MAP_SPLIT_EXTREMA:-2}
 asc=node_modules/.bin/asc
-portable_word_channel=${AS_SIMD_MAP_PORTABLE_WORD_CHANNEL:-0}
+portable_word_channel=0
+if [ "$suite" = word-channel-chain ]; then
+  portable_word_channel=${AS_SIMD_MAP_PORTABLE_WORD_CHANNEL:-0}
+fi
 compile() (
   if [ "$portable_word_channel" = 1 ]; then
     unset AS_SIMD_TARGET AS_SIMD_ENGINE
@@ -219,13 +222,13 @@ case "$suite" in
     node corpora/stream-order/traps.mjs --kernels=crossWordChannelMap,constantChannelMap,typedChannelMap \
       "$dir/live-plain.wasm" "$dir/live-auto.wasm"
     node corpora/map-fusion/check-channel-ranges.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
-    if [ "$portable_word_channel" != 1 ] && [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
-      { [ -z "${AS_SIMD_WORD_REPLICATE_MASK+x}" ] ||
-        { [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ] && [ "$target" = arm64 ]; }; } &&
+    if [ "${AS_SIMD_MAP_WORD_CHANNEL_WIDTH:-4}" = 4 ] &&
+      { [ "$portable_word_channel" = 1 ] || [ "${AS_SIMD_MAP_WORD_REPLICATION:-0}" = 1 ] ||
+        [ -z "${AS_SIMD_WORD_REPLICATE_MASK+x}" ]; } &&
       { [ "$engine" = v8 ] || [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then
       (
         unset AS_SIMD_WORD_BYTE_MAP_CHAIN AS_SIMD_WORD_REPLICATE_MASK
-        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
+        compile corpora/map-fusion/channel-chains.ts \
           --config none --disable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
           -o "$dir/default.wasm"
       )

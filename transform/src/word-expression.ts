@@ -831,10 +831,10 @@ export function lowerWordExpressions(
   const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
   const channelEngine = engine === "v8" || engine === "jsc" || engine === "wago";
-  const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"] ??
-    ((target === "arm64" || target === "x64") && channelEngine ? "4" : "0"));
-  const foldByteReplication = (process.env["AS_SIMD_WORD_REPLICATE_MASK"] ??
-    (target === "arm64" && channelEngine ? "1" : "0")) === "1";
+  const packedChannelDefault = target === undefined && engine === undefined ||
+    (target === "arm64" || target === "x64") && channelEngine;
+  const byteMapWidth = Number(process.env["AS_SIMD_WORD_BYTE_MAP_CHAIN"] ?? (packedChannelDefault ? "4" : "0"));
+  const foldByteReplication = (process.env["AS_SIMD_WORD_REPLICATE_MASK"] ?? (packedChannelDefault ? "1" : "0")) === "1";
   let streamByteMap = allowStream && [2, 4, 8].includes(byteMapWidth) &&
     (source.text.includes("swizzle") || source.text.includes("shuffle")) &&
     ![...streamMemoryNames, ...injected].some(name => globalAliases?.has(name));
