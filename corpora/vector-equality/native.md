@@ -86,8 +86,11 @@ checks for zero. The packed GP path ORs the two XOR halves before
 applying the same 64-bit mask. Both paths can batch independent records
 under one loop branch.
 
-`AS_SIMD_CROSS_WIDTH_EQUALITY=1` enables this experiment with the
-full-mask optimization. The corpus checks alpha, packed depth,
+The ARM64 native speed profiles select this rewrite on V8,
+JavaScriptCore, and Wago. Set `AS_SIMD_CROSS_WIDTH_EQUALITY=0` to
+restore the previous native lowering. The SWAR experiment uses
+`AS_SIMD_CROSS_WIDTH_EQUALITY=1` with the full-mask optimization.
+The corpus checks alpha, packed depth,
 timestamps, and the upper bytes of UTF-16 code units. The captures
 include plain SIMD, automatic SIMD, rule-off SWAR, automatic SWAR, and
 a handwritten GP implementation.
@@ -108,6 +111,14 @@ call site and exposes the resulting loop to record batching.
 The `--sampled-helpers` build checks that all four SWAR loops batch
 records and contain no managed allocations.
 [Initial Wasm, inputs, and timing receipts](sampled-arm64.tar.gz).
+
+At 1 MiB, the allocation-free SWAR build reached 34,264–37,332 MiB/s
+on V8 and JavaScriptCore and 30,525–34,112 MiB/s on Wago in direct
+pairs against plain SIMD. Wago reached **1.71–2.04× plain SIMD**,
+**1.51–1.65× handwritten GP**, and **1.04–1.06× optimized native SIMD**
+across the four kernels. The JS engines reached **1.26–1.31×**
+handwritten GP. Their optimized native SIMD builds had higher throughput.
+[Allocation-free Wasm and timing receipts](sampled-helpers-arm64.tar.gz).
 
 ```sh
 root=build/corpora/vector-equality
@@ -133,3 +144,6 @@ atock -t bench -d 'as-simd: sampled record equality' -e 4m -- env AS_SIMD_BUN="$
 To replay the archive, pass its extracted directory as
 `AS_SIMD_EQUALITY_MODULES` and use its `sample-inputs` and
 `sampled-arm64-results` paths with the reporter.
+For the allocation-free capture, use `sampled-helpers` as the profile,
+pass the second archive directory as `AS_SIMD_EQUALITY_MODULES`, and use
+the original archive's two inputs.
