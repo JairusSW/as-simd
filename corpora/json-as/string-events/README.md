@@ -212,3 +212,68 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 20 --owner 'as-simd: full C
 ' sh "$wago" "$revision" "$out"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
+
+## Tiling long strings across SIMD and integer registers
+
+The opt-in `tiles` schedule checks 64 bytes per iteration with two
+narrowed SIMD masks and one clean-tile test. The `tiles-gp` schedule
+checks 48 bytes with SIMD and classifies the last two 64-bit words
+with packed integer flags. It keeps the first event in address order.
+The extra tile is entered only with at least 128 bytes remaining
+and a span proven in bounds. The original entry, short scans, and
+potentially trapping spans keep their access order.
+
+All 16 Classic layouts passed the complete model comparison in both
+module orders. Ratios are geometric means relative to the matched
+as-simd control. Validate throughput counts original UTF-8 input MiB/s.
+
+| Schedule | Runtime | Parse | Owned serialize | Validate | Validate MiB/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SIMD tiles | V8 | 0.985× | 1.002× | 0.993× | 3,413 |
+| SIMD tiles | JavaScriptCore | 0.987× | 0.995× | 0.954× | 3,484 |
+| SIMD tiles | Wago | 1.000× | 1.006× | 0.998× | 2,889 |
+| Mixed tiles | V8 | 0.981× | 1.001× | 0.967× | 3,307 |
+| Mixed tiles | JavaScriptCore | 0.938× | 1.002× | 0.903× | 3,272 |
+| Mixed tiles | Wago | 0.972× | 1.000× | 0.980× | 2,836 |
+
+The mixed schedule improved V8 minified Poet validation by 8.3% to
+7,445 MiB/s across both process orders. It slowed pretty GSOC 2018
+validation by 12.9% on V8 and 24.7% on JavaScriptCore. Both modes
+remain opt-in.
+
+The full-model build used json-as `05a114f0`, as-simd `9dc833fd`,
+AssemblyScript 0.28.20, and the same Wago code generation settings as
+the previous section. Both tiles also passed the exhaustive UTF-16
+event and trap oracle on json-as main `4bbe5d86`. The capture started
+on battery and resumed on
+AC with background VM activity. A stalled synchronous Python oracle
+pipe was replaced with asynchronous I/O before resuming. All 224
+receipts, including the 70 preserved before the restart, passed hash
+and sample replay. The resumed foreground client returned success
+after writing the final host snapshot, while the atock daemon
+recorded an orphaned-child exit. The archive keeps all three host
+snapshots.
+[Complete receipts and per-layout rates](results/tiles/arm64.tar.gz) ·
+[Geometric means](results/tiles/aggregate.jsonl) ·
+[Module hashes](results/tiles/manifest.json).
+
+```sh
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=tiles AS_SIMD_FIRST_LANE_JOBS=4
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+wago=build/json-string-events/tiles-wago
+out=build/json-classic/string-events-tiles/results
+atock -t build -d 'as-simd: Classic tiled string builds' -- sh -eu -c '
+  npm run build:transform
+  AS_SIMD_JSON_EVENTS_CHECK_MODES=0,tiles,tiles-gp node corpora/json-as/string-events/check.mjs
+  sh corpora/json-as/first-lane/run.sh build
+  sh corpora/json-as/digit-runs/build-wago.sh "$1" corpora/json-as/window-scan/wago.go "$2"
+' sh "$wago" "$revision"
+atock -t bench -d 'as-simd: Classic tiled string comparison' -e 12m -- \
+  sh corpora/json-as/first-lane/run.sh measure "$out" "$wago/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```
+
+For archive replay, point the reporter at the extracted `results`
+directory. Set `AS_SIMD_FIRST_LANE_RESUME=1` when continuing a partial
+run in the same directory with the same modules and settings.
