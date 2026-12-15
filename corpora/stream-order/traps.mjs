@@ -17,6 +17,8 @@ const sparseInputs = files[0] === "--sparse-inputs";
 if (sparseInputs) files.shift();
 const equalInputs = files[0] === "--equal-inputs";
 if (equalInputs) files.shift();
+const uniformOutput = files[0] === "--uniform-output";
+if (uniformOutput) files.shift();
 if (!files.length)
   files.push(
     "build/corpora/stream-order.wasm",
@@ -130,6 +132,17 @@ for (const name of Object.keys(variants[0]).filter(
       [[1, windowSize - 1025, windowSize - 1025], 64],
       [[windowSize - 1024, 1, 1], 64],
       [[25, windowSize - 48, windowSize - 48], 0x10000000],
+    );
+  }
+  if (uniformOutput) {
+    cases.push(
+      ...[4095, 4096, 4097, 4103].flatMap(count =>
+        ["uniform-white", "uniform-zero", "uniform-then-dense"].map(data => [[1, 70001, 150001], count, data])),
+      [[70009, 70001, 150001], 4097, "uniform-white"],
+      [[69993, 70001, 150001], 4097, "uniform-zero"],
+      [[70001, 70001, 150001], 4097, "uniform-then-dense"],
+      [[1, windowSize - 65536, 150001], 4097, "uniform-white"],
+      [[windowSize - 65536, 70001, 150001], 4097, "uniform-zero"],
     );
   }
   if (largeGroups) {
@@ -253,6 +266,13 @@ for (const name of Object.keys(variants[0]).filter(
       } else if (sparse === "dense-tail") {
         for (const offset of offsets.slice(1))
           region.fill(0, offset, offset + (count >>> 2) * 48);
+      } else if (typeof sparse === "string" && sparse.startsWith("uniform-")) {
+        const src = offsets[1];
+        if (sparse === "uniform-then-dense") {
+          const end = Math.min(windowSize, src + 16 * (Math.floor(count / 4) + 3));
+          for (let i = src; i < end; i++)
+            region[i] = name === "pcmMagnitude" ? 0 : 231 + (i - src) % 25;
+        } else region.fill(sparse === "uniform-zero" ? 0 : 255, src, src + count * 16);
       } else if (sparse === "fixed-point-tail") {
         region.fill(name === "lumaBrightness" ? 255 : 0, offsets[1], offsets[1] + (count >>> 3) * 112);
       } else if (typeof sparse === "string" && sparse.startsWith("blend-")) {

@@ -11,7 +11,7 @@ import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkEqualInputLoop, bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
-import { groupVectorStores } from "./grouped-stores.js";
+import { groupVectorStores, uniformOutputPrefix } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
@@ -483,7 +483,21 @@ export class VectorLoopUnroller {
         const alias = this.equalInputs || this.equalBitwiseInputs
             ? bulkEqualInputLoop(this.module, expr, this.equalInputs, this.equalBitwiseInputs) : undefined;
         const fallback = this.rewriteLoop(expr, func);
-        const result = alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
+        let result = alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
+        if (this.speedBuild && process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1" &&
+            process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
+            const loop = node(expr, b.LoopId);
+            const header = loop && node(loop.body, b.BlockId);
+            const guard = header && node(header.children[1], b.IfId);
+            const control = header && guard && decrementingCounter(header, guard);
+            const work = control && node(guard.ifTrue, b.BlockId);
+            const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
+            if (loop && control && work && jump?.name === loop.name && !jump.condition && !jump.value) {
+                const prefix = uniformOutputPrefix(this.module, func, work.children.slice(0, -1), control.counter, control.saved, loop.name + "-as-simd-uniform-output");
+                if (prefix)
+                    result = this.module.block(null, [prefix, result]);
+            }
+        }
         if (!original || result === expr || original.results !== b.none ||
             (original.body !== expr && !this.singleLoopBody(original.body, expr)))
             return result;

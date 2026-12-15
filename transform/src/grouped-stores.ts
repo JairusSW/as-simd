@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { binary, constant, local } from "./byte-loop.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -801,6 +802,84 @@ function fixedPointResult(m: b.Module, map: FixedPointMap, input: number): numbe
     return raw._BinaryenBinary(m.ptr, map.op, map.inputOnLeft ? input : constant, map.inputOnLeft ? constant : input);
   }
   return map.test === "abs8" ? m.i8x16.abs(input) : m.i16x8.abs(input);
+}
+
+/** Use one bulk fill for a long uniform prefix of a disjoint unary map. */
+export function uniformOutputPrefix(m: b.Module, func: number, body: number[], count: number, saved: number, label: string) {
+  if (!m.hasMemory() || !(m.getFeatures() & b.Features.BulkMemory) ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+      m.getMemoryInfo().shared || body.length !== 3) return 0;
+  if (b.getExpressionId(body[0]) !== b.StoreId) return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  const dst = local(store.ptr);
+  if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
+  const map = fixedPointMap(m, store.value);
+  if (!map || map.source === dst) return 0;
+  const src = map.source;
+  const load = b.getExpressionInfo(map.input) as b.LoadInfo;
+  if (load.bytes !== 16 || load.isAtomic || load.type !== b.v128) return 0;
+  const pending = new Set([src, dst]);
+  if (pending.has(count) || pending.has(saved)) return 0;
+  for (const expr of body.slice(1)) {
+    if (b.getExpressionId(expr) !== b.LocalSetId) return 0;
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    const add = binary(set.value, b.AddInt32);
+    if (set.isTee || !add || local(add.left) !== set.index || !constant(add.right, 16) ||
+        !pending.delete(set.index)) return 0;
+  }
+  const i = m.i32;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const wide = (index: number) => m.i64.extend_u(get(index));
+  const span = () => m.i64.shl(wide(count), m.i64.const(4));
+  const end = (index: number) => m.i64.add(wide(index), span());
+  const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
+  const valid = i.and(i.and(m.i64.le_u(end(src), limit()), m.i64.le_u(end(dst), limit())),
+    i.or(m.i64.le_u(end(src), wide(dst)), m.i64.le_u(end(dst), wide(src))));
+  const size = i.and(i.ge_u(get(count), i.const(4096)), i.lt_u(get(count), i.const(0x10000000)));
+  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
+  const fill = raw._BinaryenFunctionAddVar(func, b.i32);
+  const pattern = raw._BinaryenFunctionAddVar(func, b.v128);
+  const first = raw._BinaryenFunctionAddVar(func, b.v128);
+  const bytes = () => i.shl(get(tested), i.const(4));
+  const source = () => i.add(get(src), bytes());
+  const read = (address: number, offset: number) => m.v128.load(offset, load.align, address);
+  const width = 8;
+  const stop = label + "-end";
+  function scan(name: string, mapped: boolean) {
+    const end = name + "-stop";
+    const misses = Array.from({ length: width }, (_, index) => {
+      const input = read(source(), 16 * index);
+      return mapped ? m.v128.xor(fixedPointResult(m, map!, input), m.local.get(pattern, b.v128)) :
+        m.v128.xor(input, m.local.get(first, b.v128));
+    });
+    return m.block(end, [m.loop(name, m.block(null, [
+      m.br(end, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
+      m.br(end, m.v128.any_true(misses.reduce((left, right) => m.v128.or(left, right)))),
+      m.local.set(tested, i.add(get(tested), i.const(width))),
+      m.br(name),
+    ]))]);
+  }
+  const firstResult = raw._BinaryenFunctionAddVar(func, b.v128);
+  return m.if(m.if(size, valid, i.const(0)), m.block(null, [
+    m.local.set(first, read(get(src), 0)),
+    m.local.set(firstResult, fixedPointResult(m, map, m.local.get(first, b.v128))),
+    m.local.set(fill, m.i8x16.extract_lane_u(m.local.get(firstResult, b.v128), 0)),
+    m.local.set(pattern, m.i8x16.splat(get(fill))),
+    m.local.set(tested, i.const(0)),
+    m.block(stop, [
+      m.br(stop, m.v128.any_true(m.v128.xor(m.local.get(firstResult, b.v128), m.local.get(pattern, b.v128)))),
+      // Repeated input vectors prove uniform output without redoing the map.
+      // Check the mapped values once the inputs stop matching the first vector.
+      scan(label + "-repeat", false),
+      scan(label, true),
+    ]),
+    m.if(i.ge_u(get(tested), i.const(64)), m.block(null, [
+      m.memory.fill(get(dst), get(fill), bytes()),
+      m.local.set(dst, i.add(get(dst), bytes())),
+      m.local.set(src, i.add(get(src), bytes())),
+      m.local.set(count, i.sub(get(count), get(tested))),
+    ])),
+  ]));
 }
 
 function anyChanged(m: b.Module, values: number[], allOnes: boolean, fixed?: FixedPointMap): number {

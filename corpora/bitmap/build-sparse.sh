@@ -43,7 +43,10 @@ for arch in "$@"; do
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
         if [ "$suite" = fixed-point-maps ]; then
           unset AS_SIMD_FIXED_POINT_MAPS AS_SIMD_SPARSE_UPDATES
-          if [ "$variant" = control ]; then export AS_SIMD_FIXED_POINT_MAPS=0; fi
+          if [ "${AS_SIMD_FIXED_POINT_OUTPUT_PREFIX:-0}" = 1 ]; then
+            if [ "$variant" = auto ]; then export AS_SIMD_UNIFORM_OUTPUT_PREFIX=1;
+            else unset AS_SIMD_UNIFORM_OUTPUT_PREFIX; fi
+          elif [ "$variant" = control ]; then export AS_SIMD_FIXED_POINT_MAPS=0; fi
         fi
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
         if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
@@ -63,6 +66,12 @@ for arch in "$@"; do
     done
     for variant in $candidates; do
       if [ "$variant" = hand ] || { [ "$variant" = auto ] && [ "$arch" != arm64 ]; }; then continue; fi
+      if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_OUTPUT_PREFIX:-0}" = 1 ]; then
+        test "$(rg -c '^ +loop .*as-simd-uniform-output$' "$dir/$variant.wat")" -eq "$kernel_count"
+        test "$(rg -c '^ +memory.fill$' "$dir/$variant.wat")" -eq \
+          "$(($(rg -c '^ +memory.fill$' "$dir/control.wat") + kernel_count))"
+        continue
+      fi
       width=${variant#sparse}
       label=as-simd-grouped-stores
       case "$variant" in
@@ -97,6 +106,9 @@ for arch in "$@"; do
     done
     set -- "$dir/plain.wasm" "$dir/control.wasm"
     for variant in $candidates; do set -- "$@" "$dir/$variant.wasm"; done
+    if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_OUTPUT_PREFIX:-0}" = 1 ]; then
+      set -- --uniform-output "$@"
+    fi
     node corpora/stream-order/traps.mjs --large-groups --sparse-inputs "$@"
     if [ "$suite" = parity-alias ]; then
       test "$(rg -c '^\s+memory.copy$' "$dir/auto.wat")" -eq "$kernel_count"
