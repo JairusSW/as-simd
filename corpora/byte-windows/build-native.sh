@@ -5,6 +5,7 @@ dir=build/window-native
 asc=node_modules/.bin/asc
 fixture=corpora/byte-windows
 mkdir -p "$dir"
+node transform/__tests__/native-window-memory.test.mjs
 for profile in native current 0 1 2 3 4 roll2 roll4 roll8 reload4 reload8 overlap zero; do
   src="$fixture/index.ts"
   set -- --transform ./transform

@@ -14,16 +14,19 @@ if [ "$mode" = build-jsc-pairs ]; then
   mkdir -p "$out/jsc"
   asc=node_modules/.bin/asc
   "$asc" "$source" --config none --enable simd -O3 --exportRuntime -o "$out/jsc/plain.wasm"
-  for profile in current jsc-pairs; do
-    laneSetting=0
-    if [ "$profile" = jsc-pairs ]; then laneSetting=pairs-jsc; fi
+  for profile in current jsc-pairs jsc-selected; do
     (
-      unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
-      AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=jsc AS_SIMD_NATIVE_LANE_WINDOWS="$laneSetting" \
+      unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS AS_SIMD_NATIVE_LANE_WINDOWS
+      case "$profile" in
+        current) export AS_SIMD_NATIVE_LANE_WINDOWS=0 ;;
+        jsc-pairs) export AS_SIMD_NATIVE_LANE_WINDOWS=pairs-jsc ;;
+      esac
+      AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=jsc \
         "$asc" "$source" --config none --enable simd -O3 --exportRuntime --transform ./transform \
         -o "$out/jsc/$profile.wasm" -t "$out/jsc/$profile.wat"
     )
   done
+  cmp "$out/jsc/jsc-pairs.wasm" "$out/jsc/jsc-selected.wasm"
   node corpora/byte-windows/check-native.mjs --bounded "$out/jsc/plain.wasm" \
     "$out/jsc/current.wasm" "$out/jsc/jsc-pairs.wasm"
   node --input-type=module - "$out/jsc" <<'NODE'
@@ -110,7 +113,7 @@ for (const name of ["byte", "pcm", "depth"]) {
     assert.match(rolling, measuredGuard);
     assert.equal(selected, rolling.replace(measuredGuard, match => match.replace("const 64", "const 4096")),
       `${engine}/${name}, apart from the large-span cutoff`);
-  } else {
+  } else if (arch !== "arm64" || engine !== "jsc" || name === "byte") {
     assert.equal(selected, previous, `${engine}/${name}`);
   }
 }

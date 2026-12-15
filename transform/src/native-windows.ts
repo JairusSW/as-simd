@@ -135,7 +135,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   const laneWindows = speedBuild && setting === undefined && target === "arm64" && laneSetting !== "0"
     ? engine === "wago" || engine === "v8"
       ? { layout: "roll-lanes-stream4-index", minimum: laneMinimum, maximum: undefined }
-      : engine === "jsc" && laneSetting === "pairs-jsc"
+      : engine === "jsc" && (laneSetting === undefined || laneSetting === "pairs-jsc")
         ? { layout: "pairs4", minimum: laneMinimum, maximum: 8192 } : undefined
     : undefined;
   const wide = setting === undefined && (target === undefined || target === "arm64" || target === "x64")
@@ -226,9 +226,8 @@ export function reuseNativeWindows(
   const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
   const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
-      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
       body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4)) return 0;
-  if (binary && m.getFeatures() & b.Features.CustomPageSizes) return 0;
   const store = as<b.StoreInfo>(body[0], b.StoreId);
   if (!store || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
   const dst = local(store.ptr);

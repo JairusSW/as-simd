@@ -1153,7 +1153,7 @@ cropped image row. Bounds and overlap checks include that displacement.
 The ARM64 V8 and Wago speed profiles select this loop for halfword
 and word extrema starting at 64 KiB. Set `AS_SIMD_NATIVE_LANE_WINDOWS=0`
 to compare with the preceding defaults. Byte extrema and the JavaScriptCore
-profile retain their existing schedules.
+profile use their separately qualified schedules.
 
 The experiment uses three existing fixtures with live cursors. They
 compute an unsigned byte maximum, a signed PCM16 minimum, and an
@@ -1192,12 +1192,25 @@ reporter's third argument.
 
 #### JavaScriptCore pair reuse in a bounded range
 
-`AS_SIMD_NATIVE_LANE_WINDOWS=pairs-jsc` tries four-vector pair reuse for
-halfword and word extrema at 64–128 KiB on ARM64 JavaScriptCore. The
+The ARM64 JavaScriptCore speed profile selects four-vector pair reuse for
+halfword and word extrema from 64 through 128 KiB. The
 emitted loop retains one vector of adjacent extrema and uses one shuffle
 per output. The range guard passes shorter and longer buffers to the
 existing schedule. The correctness check exercises calls immediately
 below, at, and above both cutoffs.
+
+| Input | Buffer phase | PCM16 prior → paired (MiB/s) | Depth prior → paired (MiB/s) | Paired vs plain SIMD, PCM16 / depth |
+| --- | ---: | ---: | ---: | ---: |
+| 64 KiB | 0 | 55,669 → 73,005 | 55,879 → 72,348 | 1.68× / 1.70× |
+| 64 KiB | 1 | 51,301 → 65,090 | 51,018 → 64,976 | 1.59× / 1.58× |
+| 128 KiB | 0 | 44,944 → 60,113 | 47,028 → 59,901 | 1.47× / 1.51× |
+| 128 KiB | 1 | 43,983 → 53,866 | 44,715 → 55,192 | 1.44× / 1.44× |
+
+Phase 0 aligns both buffers to 64 bytes. Phase 1 offsets both by one
+byte. At 256 KiB and 1 MiB, PCM16 and depth stayed within 2% of the
+previous profile. At 32 KiB, PCM16 lost 4.6–6.1%. The byte filter's
+Wasm function body matched the control.
+[Wasm, timing receipts, and replay summaries](streamed-results/arm64-jsc-three-tap-pairs.tar.gz).
 
 ```sh
 export AS_SIMD_LANE_WINDOWS_DIR=build/three-tap-lanes-jsc/arm64
