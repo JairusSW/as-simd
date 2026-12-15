@@ -5,6 +5,46 @@ This corpus uses the public `JSON.Util.scanValueEnd` from json-as
 one complete JSON value. The measured operation includes scanning every
 input code unit through the closing root and excludes typed model construction.
 
+## Generic lane-equality folding on complete documents
+
+The lane-equality comparison holds all other as-simd rules fixed. It
+checks the three complete documents below and two synthetic arrays.
+These are the two-order ratios over the matched transform control for
+the full equality rule.
+
+| Host | Runtime | Canada | CITM Catalog | Twitter |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.030× | 1.005× | 1.002× |
+| M4 Max | JavaScriptCore | 0.999× | 0.987× | 1.001× |
+| M4 Max | Wago | 0.998× | 0.874× | 0.992× |
+| Ryzen 5950X | V8 | 0.994× | 0.993× | 0.995× |
+| Ryzen 5950X | JavaScriptCore | 1.005× | 0.997× | 0.988× |
+| Ryzen 5950X | Wago | 0.997× | 1.004× | 0.999× |
+
+On M4 Max Wago, the folded CITM scan dropped from 12,674 to 11,081 MiB/s.
+The new rule changed the terminator scan's three equality comparisons.
+The default now keeps that comparison shape on ARM64 Wago, and the
+resulting scanner is byte-identical to the matched control.
+On Ryzen Wago, the matched as-simd control already trailed stock SIMD on
+CITM and Twitter. Folded throughput on those inputs remained within
+0.4% of that control. [M4 receipts](results/lane-equality-arm64.tar.gz) ·
+[Ryzen receipts](../../utf16-classes/structural-ryzen.tar.gz).
+
+```sh
+arch=arm64
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+modules=build/json-structural/lane-equality/$arch
+inputs=build/json-structural/input
+runner=build/json-structural/lane-runner
+atock -t build -- node corpora/json-as/structural/build.mjs "$arch" lane-equality
+JSON_STRUCTURAL_SWEEP=lane-equality node corpora/json-as/structural/fixtures.mjs
+atock -t test -- node corpora/json-as/structural/check.mjs build/json-structural/oracle.wasm "$modules"/*/*.wasm
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/utf-length/swar-runs/wago.go "$revision"
+atock -t bench -d 'as-simd: complete documents with lane folding' -e 3m -- \
+  sh corpora/json-as/structural/measure-lane-equality.sh "$modules" "$inputs" "$modules/results" "$runner/wago" "$revision"
+node corpora/json-as/structural/report-lane-equality.mjs "$arch" "$modules" "$inputs" "$modules/results" "$revision"
+```
+
 The installed scanner normally takes a scalar event path when a SIMD
 window contains backslashes. The `escapes` variant computes the positions
 after odd backslash runs with two independent word additions, then applies

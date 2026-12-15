@@ -19,10 +19,10 @@ The AssemblyScript corpus exercises the original predicates, the
 transform, and equivalent handwritten masked checks. Its correctness
 check walks every UTF-16 unit through all eight vector lanes at an
 unaligned address. The transform test also covers i32 lanes, wrapping
-comparisons, and trapping loads. The native ARM64 V8, JavaScriptCore,
-and Wago speed profiles enable halfword folding by default.
-`AS_SIMD_LANE_EQUALITY=1` also enables the 32-bit lane and SIMD-free
-rules. Set `AS_SIMD_LANE_EQUALITY=0` to disable folding.
+comparisons, and trapping loads. The ARM64 and AMD64 V8, JavaScriptCore,
+and Wago speed profiles enable halfword folding in native and SIMD-free
+builds. Set `AS_SIMD_LANE_EQUALITY=1` to include 32-bit lanes, or
+`AS_SIMD_LANE_EQUALITY=0` to disable folding.
 
 The SIMD-free transform uses the same set analysis on builtin
 bitmask expressions. It keeps the lane matches in two GP words and
@@ -54,8 +54,29 @@ and the stock SIMD control rebuilt byte for byte after restoring the observable 
 scratch state. [Raw 64 KiB and 1 MiB receipts](structural-arm64.tar.gz).
 
 The three native ARM64 defaults rebuild the measured structural
-modules byte for byte. The base 24-program ARM64 cohort is byte-identical
-with folding on or off and passed the output checks in both builds.
+modules byte for byte. The SIMD-free defaults likewise match the measured
+count module on V8, JavaScriptCore, and Wago. ARM64 Wago keeps the three
+separate comparisons in the complete JSON terminator scanner. That
+scanner rebuilds byte for byte against the control after the restriction.
+
+## Ryzen 9 5950X results
+
+These are the two-order rates at 1 MiB, in MiB/s.
+
+| Engine | Structural stock → folded | Structural vs handwritten | Closing stock → folded |
+| --- | ---: | ---: | ---: |
+| V8 | 7,941 → 26,795 | 2.08× | 15,191 → 29,094 |
+| JavaScriptCore | 19,849 → 26,258 | 1.16× | 22,133 → 30,078 |
+| Wago | 14,760 → 24,103 | 1.44× | 16,855 → 24,408 |
+
+SIMD-free structural counts gained 2.66× on V8, 3.19× on
+JavaScriptCore, and 2.71× on Wago over their matched SIMD-free control.
+The folded counts reached 4,141, 4,829, and 4,272 MiB/s in those same
+pairs. [Ryzen receipts and per-case summaries](structural-ryzen.tar.gz).
+
+The AMD64 defaults reproduce the measured native and SIMD-free modules.
+Both architectures' 24-program native and SIMD-free cohorts are
+byte-identical with folding on or off and passed their output checks.
 
 ```sh
 out=build/utf16-structural
@@ -70,6 +91,7 @@ atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/ut
 node corpora/utf16-classes/structural-fixtures.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json "$out/inputs"
 atock -t bench -d 'as-simd: fused UTF-16 structural comparisons' -e 3m -- \
   sh corpora/utf16-classes/measure-structural.sh "$out" "$wago/wago" "$revision" "$words"
+node corpora/utf16-classes/report-structural.mjs arm64 "$out" "$out/inputs" "$revision" "$words"
 ```
 
 Use the Classic source preparation to pin the input to json-as

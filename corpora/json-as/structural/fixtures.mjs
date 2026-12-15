@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 const out = process.argv[2] ?? "build/json-structural/input";
@@ -74,5 +75,15 @@ if (["half", "half-tail"].includes(process.env.JSON_STRUCTURAL_SWEEP)) {
     samples.push([source + "_child", short]);
   }
 }
-for (const [name, text] of samples)
-  writeFileSync(join(out, name + ".utf16le"), Buffer.from(text, "utf16le"));
+const scanFixtures = [];
+for (const [name, text] of samples) {
+  const file = name + ".utf16le";
+  const bytes = Buffer.from(text, "utf16le");
+  writeFileSync(join(out, file), bytes);
+  if (process.env.JSON_STRUCTURAL_SWEEP === "lane-equality") {
+    const length = bytes.length;
+    scanFixtures.push({ name, dir: "scan", file, kernel: "scanBytes", length, units: length, want: length,
+      sha256: createHash("sha256").update(bytes).digest("hex") });
+  }
+}
+if (scanFixtures.length) writeFileSync(join(out, "manifest.json"), JSON.stringify(scanFixtures, null, 2) + "\n");

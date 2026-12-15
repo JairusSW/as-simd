@@ -9,9 +9,11 @@ import { jsonStructuralWordHelpers } from "../../../transform/lib/json-structura
 const [arch, stage] = process.argv.slice(2);
 const childStage = stage === "prefix" || stage === "prefix-select";
 const wagoWords = stage === "words-wago";
+const laneEquality = stage === "lane-equality";
 assert.ok(["arm64", "x64"].includes(arch));
 const out = resolve("build/json-structural");
-const modules = out + (childStage ? "/prefix/" : wagoWords ? "/wago-qualified/" : "/") + arch;
+const modules = out + (childStage ? "/prefix/" : wagoWords ? "/wago-qualified/" :
+  laneEquality ? "/lane-equality/" : "/") + arch;
 const root = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const upstream = out + "/upstream";
 const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
@@ -30,6 +32,11 @@ const archive = execFileSync("git", [
 execFileSync("tar", ["-x", "-C", upstream], { input: archive });
 if (!existsSync(upstream + "/node_modules")) symlinkSync(root + "/node_modules", upstream + "/node_modules");
 copyFileSync(source + "/entry.ts", fixture + "/index.ts");
+if (laneEquality) {
+  writeFileSync(fixture + "/index.ts", readFileSync(fixture + "/index.ts", "utf8") + `
+export function scanBytes(ptr: usize, bytes: u32): usize { return scan(ptr, bytes) - ptr; }
+`);
+}
 if (childStage) {
   copyFileSync(source + "/children.ts", fixture + "/children.ts");
   writeFileSync(fixture + "/index.ts",
@@ -70,6 +77,7 @@ const profiles = stage === "words" ? ["words", "words-packed", "default-words"] 
   stage === "prefix-select" ? ["plain", "default", "auto-half-prefix-select"] :
   stage === "late-events" ? ["plain", "default", "classify", "auto-late", "auto-lut", "shipping"] :
   stage === "classify" ? ["classify", "auto-classify"] :
+  laneEquality ? ["plain", "lane-control", "lane-folded"] :
   stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse", "default"] :
   stage === "sparse-events" ? ["plain", "bits", ...sparseEvents] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
@@ -101,7 +109,7 @@ try {
       const previous = arch === "arm64" ? engine === "wago" ? "sparse" : "bits" : "0";
       const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
-        mode === "shipping" ? wideDefault : mode === "default" || wordDefault ? undefined :
+        mode === "shipping" ? wideDefault : mode === "default" || wordDefault || laneEquality ? undefined :
           mode.startsWith("auto-") ? mode.slice(5) : forceScanner && mode !== "polyfill" ? mode : "0";
       mkdirSync(dir, { recursive: true });
       execFileSync(resolve("node_modules/.bin/asc"), [
@@ -115,6 +123,7 @@ try {
       ], { stdio: "inherit", env: {
         ...env, JSON_MODE: mode === "swar" ? "SWAR" : "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
+        ...(laneEquality ? { AS_SIMD_LANE_EQUALITY: mode === "lane-folded" ? "1" : "0" } : {}),
         ...(maskSchedule === undefined ? {} : { AS_SIMD_JSON_STRUCTURAL: maskSchedule }),
       } });
     }
