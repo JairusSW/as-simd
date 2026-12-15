@@ -29,3 +29,16 @@ pinned Wago driver. The report combines forward and reverse runs and gives the
 median paired speedup and median throughput in MiB/s. The build verifies
 SIMD-free binaries and compares all profiles on regular, overlapping, unaligned
 and trapping inputs before timing.
+
+The existing 24-application cohort can also be rebuilt with the rule enabled
+and disabled. The identity receipts record the module hashes for all nine
+profiles on each architecture.
+
+```sh
+for affine in 0 1; do
+  atock -t build -- env AS_SIMD_INTEGER_AFFINE="$affine" AS_SIMD_COHORT_SWAR=1 \
+    AS_SIMD_COHORT_DIR="build/affine-cohort-$arch-$affine" \
+    node corpora/cohort/build.mjs "$arch"
+done
+node corpora/cohort/compare-builds.mjs "build/affine-cohort-$arch-0" "build/affine-cohort-$arch-1"
+```

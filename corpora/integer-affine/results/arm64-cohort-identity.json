@@ -1,0 +1,53 @@
+{
+  "arch": "arm64",
+  "asc": "Version 0.28.21",
+  "baselineCommit": "3bf98a53f19f5a91783f98de1e693f3d5e8adda8",
+  "commit": "3bf98a53f19f5a91783f98de1e693f3d5e8adda8",
+  "profiles": {
+    "plain": {
+      "sha256": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "hand": {
+      "sha256": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "v8": {
+      "sha256": "5e7c6eee44945e384d00dc54fd161b89e50ea51006491e6c2f66da269dd43b07",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "jsc": {
+      "sha256": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "wago": {
+      "sha256": "ee05a61a25e54d4f899398661fb93878c097286ea0fd93233531acbd5113a88d",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "polyfill": {
+      "sha256": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "swar-v8": {
+      "sha256": "82aad4c7a4cc1367d13a0f5f56942f4a82c786469460223533351f28b4ebdf98",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "swar-jsc": {
+      "sha256": "e18161dbc1412cd70b9c012b1bbcf761be03a9eba31c3777fb0a9bbaabd41995",
+      "identical": true,
+      "changedExportBodies": []
+    },
+    "swar-wago": {
+      "sha256": "ede399178f52f40503420e506d32e4a080fe3044eed2131e790bc409c840e7e4",
+      "identical": true,
+      "changedExportBodies": []
+    }
+  }
+}
