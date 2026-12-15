@@ -22,3 +22,12 @@ if cmp -s "$out/control.wasm" "$out/count.wasm" || cmp -s "$out/control.wasm" "$
   echo "Expected both variants to fold equality sets" >&2
   exit 1
 fi
+scratch="$out/scratch"
+mkdir -p "$scratch"
+for mode in 0 1; do
+  AS_SIMD_TARGET="${AS_SIMD_TARGET:-arm64}" AS_SIMD_ENGINE="${AS_SIMD_ENGINE:-v8}" \
+    AS_SIMD_LANE_EQUALITY="$mode" AS_SIMD_RANGE_POPCOUNT=1 \
+    "$asc" corpora/utf16-classes/structural-scratch.ts --config none --disable simd --exportRuntime \
+    -O3 --transform ./transform -o "$scratch/$mode.wasm"
+done
+node corpora/utf16-classes/check-structural-scratch.mjs "$scratch/0.wasm" "$scratch/1.wasm"

@@ -684,9 +684,9 @@ export namespace FloatOps {
 ): i32 {
   const lowFlags = laneSetFlags<T, Negative>(lo, bias, fixed, expected, extra, hasExtra);
   const highFlags = laneSetFlags<T, Negative>(hi, bias, fixed, expected, extra, hasExtra);
-  // Publish the same high halves as the unfused final comparison and
-  // combined vector operation before returning the scalar reduction.
-  const lastHigh = expandLaneFlags<T>(equalLaneFlags<T, Negative>(hi, last));
+  // The generic lane fallback implements inequality as equality followed
+  // by a vector NOT, so its lane scratch keeps the equality mask in both cases.
+  const lastHigh = expandLaneFlags<T>(equalLaneFlags<T, i32>(hi, last));
   if (sizeof<T>() == 2) remember_i16x8_high(lastHigh);
   else remember_i32x4_high(lastHigh);
   remember(expandLaneFlags<T>(highFlags));
