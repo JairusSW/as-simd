@@ -828,6 +828,26 @@ sum use SIMD in all three builds, and all three use 124-vector batches.
 The packed byte counters receive at most two hits per vector, so each
 lane holds at most 248 before the batch is reduced.
 
+At 1 MiB on M4 Max, both packed alternatives lost against the
+matched SIMD count. The rates are relative to the separate
+all-SIMD control in each pair.
+
+| Runtime | Alternating SIMD and GP | GP count for every vector |
+| --- | ---: | ---: |
+| V8 | 0.875× | 0.696× |
+| JavaScriptCore | 0.955× | 0.670× |
+| Wago | 0.651× | 0.438× |
+
+The same ordering held at 64 KiB. In the Wago Wasm, the mixed luma
+group contains two byte comparisons and four lane extracts. The
+all-SIMD control contains four byte comparisons and zero lane
+extracts in that group. The measurements compare whole schedules.
+The shipped profile keeps the SIMD count.
+[Wasm and both timing orders](qualification-results/statistics-mixed-counts-arm64/arm64.tar.gz),
+[hashes](qualification-results/statistics-mixed-counts-arm64/sha256.txt),
+[mixed results](qualification-results/statistics-mixed-counts-arm64/mixed.jsonl),
+[GP results](qualification-results/statistics-mixed-counts-arm64/gp.jsonl).
+
 ```sh
 atock -t test -- sh -eu -c '
   npm run build:transform
@@ -839,6 +859,15 @@ atock -t test -- sh -eu -c '
     done
   done
 '
+atock -t bench -d 'as-simd: mixed predicate counting' -e 4m -- sh -eu -c '
+  export AS_SIMD_MAP_SUITE=statistics-mixed-counts
+  for schedule in mixed gp; do
+    export AS_SIMD_MAP_BUILD_DIR="build/map-statistics-counts-$schedule"
+    out="$AS_SIMD_MAP_BUILD_DIR/results"
+    sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$out" "$1" 65536 1048576
+    node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+  done
+' sh "$WAGO_RUNNER"
 ```
 
 ## Throughput
