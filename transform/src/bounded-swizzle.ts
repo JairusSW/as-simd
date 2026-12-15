@@ -3,7 +3,7 @@ import { integerSplat } from "./integer-splat.js";
 import { simpleNibbleLookup } from "./nibble-lookup-pattern.js";
 import { preserves } from "./vector-reduction.js";
 
-function literal(m: b.Module, expr: number): number[] | undefined {
+export function literalByteVector(m: b.Module, expr: number): number[] | undefined {
   let value = b.getExpressionInfo(expr);
   if (value.id === b.GlobalGetId) {
     const global = b.getGlobalInfo(
@@ -19,6 +19,8 @@ function literal(m: b.Module, expr: number): number[] | undefined {
   const bytes = (value as b.ConstInfo).value;
   return Array.isArray(bytes) ? bytes : undefined;
 }
+
+const literal = literalByteVector;
 
 // A strict swizzle selects one byte from its input or produces zero.
 // Compose the maps before other rules can change an inner swizzle to relaxed.

@@ -1,0 +1,103 @@
+import b from "assemblyscript/binaryen";
+import { literalByteVector } from "./bounded-swizzle.js";
+import { integerSplat } from "./integer-splat.js";
+const zero = { source: 0, keep: 0, flip: 0 };
+const identity = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
+const bitwise = new Set([b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128]);
+export function byteMapChain(m, values) {
+    let previous = identity;
+    let operations = 0;
+    let budget = 64;
+    for (const value of values) {
+        const locals = new Map();
+        function read(expr) {
+            if (--budget < 0)
+                return;
+            const node = b.getExpressionInfo(expr);
+            if (node.id === b.LoadId && node.type === b.v128)
+                return previous;
+            if (node.id === b.LocalGetId)
+                return locals.get(node.index);
+            if (node.id === b.LocalSetId) {
+                const tee = node;
+                if (!tee.isTee)
+                    return;
+                const captured = read(tee.value);
+                if (captured)
+                    locals.set(tee.index, captured);
+                return captured;
+            }
+            if (node.id === b.SIMDShuffleId) {
+                const shuffle = node;
+                const operand = (input) => read(input) ?? expandedBytes(m, input)?.map(flip => ({ ...zero, flip }));
+                const left = operand(shuffle.left), right = operand(shuffle.right);
+                if (!left || !right)
+                    return;
+                operations++;
+                return Array.from(shuffle.mask, index => index < 16 ? left[index] : right[index - 16]);
+            }
+            if (node.id !== b.BinaryId)
+                return;
+            const pair = node;
+            if (pair.op === b.SwizzleVecI8x16) {
+                const indices = expandedBytes(m, pair.right);
+                const input = indices && read(pair.left);
+                if (!indices || !input)
+                    return;
+                operations++;
+                return indices.map(index => input[index] ?? zero);
+            }
+            if (!bitwise.has(pair.op))
+                return;
+            const right = expandedBytes(m, pair.right);
+            const constant = right ?? (pair.op === b.AndNotVec128 ? undefined : expandedBytes(m, pair.left));
+            const input = constant && read(right ? pair.left : pair.right);
+            if (!constant || !input)
+                return;
+            operations++;
+            return input.map(({ source, keep, flip }, lane) => {
+                const c = constant[lane];
+                if (pair.op === b.XorVec128)
+                    return { source, keep, flip: flip ^ c };
+                if (pair.op === b.OrVec128)
+                    return { source, keep: keep & ~c, flip: flip | c };
+                const mask = pair.op === b.AndNotVec128 ? c ^ 255 : c;
+                return { source, keep: keep & mask, flip: flip & mask };
+            });
+        }
+        const next = read(value);
+        if (!next)
+            return;
+        previous = next;
+    }
+    const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
+    if (previous.every(byte => byte.keep === 0))
+        return (_input) => m.v128.const(constant);
+    const order = previous.map((byte, i) => byte.keep === 0 ? i + 16 : byte.source);
+    const keep = previous.map(byte => byte.keep || 255);
+    const flip = previous.map(byte => byte.keep ? byte.flip : 0);
+    const shuffle = order.some((source, i) => source !== i);
+    const mask = keep.some(bits => bits !== 255);
+    const xor = flip.some(Boolean);
+    if (Number(shuffle) + Number(mask) + Number(xor) >= operations)
+        return;
+    return (input) => {
+        let result = shuffle ? m.i8x16.shuffle(input, m.v128.const(constant), order) : input;
+        if (mask)
+            result = m.v128.and(result, m.v128.const(keep));
+        if (xor)
+            result = m.v128.xor(result, m.v128.const(flip));
+        return result;
+    };
+}
+function expandedBytes(m, expr) {
+    const bytes = literalByteVector(m, expr);
+    if (bytes)
+        return Array.from({ length: 16 }, (_, i) => bytes[i % bytes.length]);
+    for (const width of [16, 32]) {
+        const splat = integerSplat(m, expr, width);
+        if (splat !== undefined)
+            return Array.from({ length: 16 }, (_, i) => (splat >>> (i % (width / 8) * 8)) & 255);
+    }
+    return;
+}

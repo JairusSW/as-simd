@@ -10,6 +10,7 @@ case "$suite" in
   masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads) source=masked; modes="plain hand control auto default";;
   masked-word-exact-inputs) source=masked-words; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
+  channel-chain) source=channel-chains; modes="plain hand control auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
   word-uniform) source=chains; modes="control extrema saturation auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
@@ -38,6 +39,10 @@ for mode in $modes; do
   unset AS_SIMD_WORD_UNIFORM_EXTREMA AS_SIMD_WORD_UNIFORM_SATURATION
   unset AS_SIMD_MAP_SPLIT_EXTREMA
   export AS_SIMD_MAP_REDUCTION=0
+  if [ "$suite" = channel-chain ]; then
+    export AS_SIMD_MAP_BYTE_PERMUTATIONS=0
+    if [ "$mode" = auto ]; then export AS_SIMD_MAP_BYTE_PERMUTATIONS=1; fi
+  fi
   export AS_SIMD_MAP_EXTRA_REDUCTIONS=0
   if [ "$suite" = reduction ] && [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=1; fi
   if [ "$suite" = reduction4 ]; then
@@ -306,6 +311,23 @@ if [ "$source" = reductions ]; then
   exit 0
 fi
 test "$(rg -c 'loop \$[^ ]+-as-simd-fused-map$' "$dir/auto.wat")" -eq 3
+if [ "$suite" = channel-chain ]; then
+  test "$(rg -c 'loop \$[^ ]+-as-simd-fused-map$' "$dir/control.wat")" -eq 3
+  if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
+    echo 'Byte map composition must change the fused loop.' >&2
+    exit 1
+  fi
+  node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+  "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
+  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_BYTE_PERMUTATIONS=1 \
+    "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 --transform ./transform \
+      -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
+  rg -q 'loop \$[^ ]+-as-simd-fused-map$' "$dir/live-auto.wat"
+  node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  exit 0
+fi
 if [ "$suite" = clamp ]; then
   rg -q 'f32x4\.pmin' "$dir/auto.wat"
   node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand4.wasm" "$dir/auto.wasm"

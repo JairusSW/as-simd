@@ -7,6 +7,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
 import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
+import { byteMapChain } from "./byte-map-chain.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -946,6 +947,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     exactMapInputs;
     exactMapProfile;
     exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
+    composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] === "1";
     thresholdSchedule;
     batchByteCounts;
     batchByteSums;
@@ -1936,6 +1938,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
         const readsPrevious = (source) => source === dst || exact.includes(source);
+        const composed = this.composeByteMaps && later.length && !packedInput &&
+            first.sources.every(source => source === first.sources[0]) &&
+            later.every(stage => stage.sources.every(readsPrevious))
+            ? byteMapChain(m, stages.map(stage => stage.value)) : undefined;
         const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
         const auxiliary = new Set(laterReads);
         const readCounts = new Map();
@@ -2062,8 +2068,8 @@ export class VectorMapFusion extends ExpressionRewriter {
                 prepare.push(m.local.set(sourceValue, values[0]));
                 values[0] = sourceVector();
             }
-            let value = substitute.replace(first.value, values);
-            for (const stage of later) {
+            let value = composed ? composed(values[0]) : substitute.replace(first.value, values);
+            for (const stage of composed ? [] : later) {
                 const share = repeatedInput !== undefined && repeatsPrevious(stage);
                 if (share)
                     prepare.push(m.local.set(repeatedInput, value));

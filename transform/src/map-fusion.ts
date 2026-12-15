@@ -7,6 +7,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
 import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
+import { byteMapChain } from "./byte-map-chain.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -966,6 +967,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly exactMapInputs: boolean;
   private readonly exactMapProfile?: ReturnType<typeof exactMapSchedule>;
   private readonly exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
+  private readonly composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] === "1";
   private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
@@ -2003,6 +2005,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     const api = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
     const readsPrevious = (source: number) => source === dst || exact.includes(source);
+    const composed = this.composeByteMaps && later.length && !packedInput &&
+      first.sources.every(source => source === first.sources[0]) &&
+      later.every(stage => stage.sources.every(readsPrevious))
+      ? byteMapChain(m, stages.map(stage => stage.value)) : undefined;
     const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
     const auxiliary = new Set(laterReads);
     const readCounts = new Map<number, number>();
@@ -2129,8 +2135,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         prepare.push(m.local.set(sourceValue, values[0]));
         values[0] = sourceVector();
       }
-      let value = substitute.replace(first.value, values);
-      for (const stage of later) {
+      let value = composed ? composed(values[0]) : substitute.replace(first.value, values);
+      for (const stage of composed ? [] : later) {
         const share = repeatedInput !== undefined && repeatsPrevious(stage);
         if (share) prepare.push(m.local.set(repeatedInput, value));
         value = substitute.replace(stage.value, stage.sources.map(src =>

@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { simpleNibbleLookup } from "./nibble-lookup-pattern.js";
 import { preserves } from "./vector-reduction.js";
-function literal(m, expr) {
+export function literalByteVector(m, expr) {
     let value = b.getExpressionInfo(expr);
     if (value.id === b.GlobalGetId) {
         const global = b.getGlobalInfo(m.getGlobal(value.name));
@@ -17,6 +17,7 @@ function literal(m, expr) {
     const bytes = value.value;
     return Array.isArray(bytes) ? bytes : undefined;
 }
+const literal = literalByteVector;
 export function composeSwizzles(m, expr) {
     let current = b.getExpressionInfo(expr);
     if (current.op !== b.SwizzleVecI8x16 ||
