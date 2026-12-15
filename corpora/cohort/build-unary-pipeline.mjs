@@ -64,13 +64,13 @@ function verify(control, candidates, changed = expected) {
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", `${out}/plain.wasm`, ...candidates]);
 }
 
-function shiftedLoop(functions, name) {
+function shiftedLoop(functions, name, index = 0) {
   const body = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
   assert.ok(body, name);
-  const loop = /^( +)loop \$[^\n]+-shifted-windows\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
-  assert.ok(loop, name);
+  const loop = [...body.matchAll(/^( +)loop (\$[^\n]+-shifted-windows)\n([\s\S]*?)^\1end$/gm)][index];
+  assert.ok(loop, `${name} loop ${index}`);
   const locals = new Map();
-  return loop.replace(/(\blocal\.(?:get|set|tee) )\$?\d+/g, (match, op) => {
+  return loop[3].replaceAll(loop[2], "$shifted").replace(/(\blocal\.(?:get|set|tee) )\$?\d+/g, (match, op) => {
     const key = match.slice(op.length);
     if (!locals.has(key)) locals.set(key, locals.size);
     return op + locals.get(key);
@@ -84,14 +84,23 @@ if (suite === "shifted-binary-selected") {
   const candidate = variant("wago", undefined, "shift-both-inputs-wago", {
     AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: "both-inputs",
   });
+  const late = [1, 2].map(phase => variant("wago", undefined, `shift-late${phase}-wago`, {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: "late-inputs",
+    AS_SIMD_BINARY_SHIFTED_PHASE: String(phase),
+  }));
   const compiledDefault = variant("wago", undefined, "shift-binary-default-wago", {
     AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
   });
   const selected = new Set(["pcmResidual", "lumaBlend"]);
   verify(control, [`${out}/wago.wasm`], selected);
   assert.deepEqual(readFileSync(compiledDefault), readFileSync(`${out}/wago.wasm`));
-  const defaults = wat(compiledDefault), measured = wat(candidate);
-  for (const name of selected) assert.equal(shiftedLoop(defaults, name), shiftedLoop(measured, name), name);
+  const defaults = wat(compiledDefault);
+  assert.equal(shiftedLoop(defaults, "pcmResidual"), shiftedLoop(wat(candidate), "pcmResidual"));
+  assert.equal(shiftedLoop(defaults, "lumaBlend"), shiftedLoop(wat(late[0]), "lumaBlend"));
+  for (const name of selected)
+    assert.equal(shiftedLoop(defaults, name, 1), shiftedLoop(wat(late[1]), name), name);
+  run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
+    `${out}/plain.wasm`, compiledDefault]);
 } else if (suite === "shifted-binary-late") {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   const byteMaps = new Set(["lumaBlend", "bitmapDifference"]);

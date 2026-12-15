@@ -748,12 +748,17 @@ export class VectorLoopUnroller {
             const shiftOption = process.env["AS_SIMD_BINARY_SHIFTED_STREAM"];
             const phaseOption = process.env["AS_SIMD_BINARY_SHIFTED_PHASE"];
             const measuredShift = shiftOption === undefined && phaseOption === undefined;
-            const shiftMode = measuredShift ? "both-inputs" : shiftOption;
             const shiftPhase = Number(phaseOption ?? "1");
-            const shifted = this.speedBuild &&
-                (shiftMode === "first-input" || shiftMode === "second-input" || shiftMode === "both-inputs" || shiftMode === "late-inputs") &&
-                Number.isInteger(shiftPhase) && shiftPhase >= 1 && shiftPhase <= 15
-                ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-binary", 4, "end-pairs-desc", copyAt, "paired-binary", undefined, 4096, { mode: shiftMode, phase: shiftPhase, measured: measuredShift }) : 0;
+            const shift = (mode, phase) => groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + (measuredShift ? `-as-simd-binary-${mode}-${phase}` : "-as-simd-binary"), 4, "end-pairs-desc", copyAt, "paired-binary", undefined, 4096, { mode, phase, measured: measuredShift });
+            const shifted = [];
+            if (this.speedBuild) {
+                if (measuredShift)
+                    shifted.push(shift("both-inputs", 1), shift("late-inputs", 1), shift("late-inputs", 2));
+                else if ((shiftOption === "first-input" || shiftOption === "second-input" ||
+                    shiftOption === "both-inputs" || shiftOption === "late-inputs") &&
+                    Number.isInteger(shiftPhase) && shiftPhase >= 1 && shiftPhase <= 15)
+                    shifted.push(shift(shiftOption, shiftPhase));
+            }
             const pipelineOption = process.env["AS_SIMD_END_PIPELINE"];
             const forcedWidth = pipelineOption === "4" ? 4 : pipelineOption === "8" ? 8 : undefined;
             const topStore = node(body[0], b.StoreId);
@@ -770,9 +775,9 @@ export class VectorLoopUnroller {
             const paired = process.env["AS_SIMD_END_PAIRS"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-pairs", 4, "end-pairs", copyAt, "paired-binary", 16384, 4096) : 0;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-index", 4, "end-index", copyAt, undefined, undefined, 4096);
-            if (shifted || pipeline || tiled || folded || paired || fast)
+            if (shifted.some(Boolean) || pipeline || tiled || folded || paired || fast)
                 return this.module.block(null, [
-                    ...[shifted, pipeline, tiled, folded, paired, fast].filter(Boolean),
+                    ...[...shifted, pipeline, tiled, folded, paired, fast].filter(Boolean),
                     this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
         }

@@ -285,7 +285,8 @@ export function groupVectorStores(
     const measured = singleInput
       ? op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
         (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128)
-      : op.id === b.BinaryId && (op.op === b.SubVecI16x8 || op.op === b.AvgrUVecI8x16);
+      : op.id === b.BinaryId && (op.op === b.SubVecI16x8 ||
+        (shiftedStream.mode === "late-inputs" && op.op === b.AvgrUVecI8x16));
     if (shiftedStream.measured && !measured) return 0;
     const sources = [...reads.keys()];
     const matched = singleInput ? sources.length === 1 : selection === "paired-binary" && sources.length === 2;

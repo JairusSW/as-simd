@@ -1469,8 +1469,9 @@ with an active background VM.
 | Luma blend | 17,851 → 24,095 (1.35×) | 24,492 → 29,284 (1.20×) | 1.35× |
 | Bitmap difference | 14,658 → 24,889 (1.70×) | 32,665 → 29,713 (0.91×) | 1.36× |
 
-The ARM64 Wago speed profile selects reconstruction of both inputs for
-PCM residual and luma blend when the output also starts at phase one.
+This capture led the ARM64 Wago speed profile to select reconstruction of
+both inputs for PCM residual and luma blend when the output also starts at
+phase one. The result-shuffle follow-up below updates that selection.
 PCM mix and bitmap difference keep their previous defaults. The
 experiment stayed within 2% of the previous schedule on aligned spans.
 The selected build compares the two generated inner loops with the
@@ -1481,3 +1482,49 @@ Use the preceding timing commands with `root=build/binary-shifted`,
 `AS_SIMD_COHORT_ALTERNATIVES=shift-first-input-wago,shift-second-input-wago,shift-both-inputs-wago`,
 and `node corpora/cohort/build-unary-pipeline.mjs shifted-binary`.
 Use `shifted-binary-selected` to verify the default kernels.
+
+### Shuffling binary results after the lane operation
+
+On ARM64 Wago, `AS_SIMD_BINARY_SHIFTED_STREAM=late-inputs` applies a
+lane-local operation to two aligned inputs, keeps the previous aligned
+result, and shuffles the results into the original output spans. This
+uses four shuffles per four-vector group. Reconstructing both input
+streams uses eight. The source buffers must share the configured byte
+phase. The destination may have a different phase.
+
+Byte average and bitmap difference accept any nonzero phase. PCM mix
+and residual require a phase divisible by two. The whole-lane shift
+commutes with these operations. An odd-byte shift would change which
+bytes belong to each halfword. Potential memory traps and overlapping
+destinations use the ordered fallback. The final vector uses the
+original loads, which preserves exact-end behavior.
+
+Build with `node corpora/cohort/build-unary-pipeline.mjs shifted-binary-late`
+and set `AS_SIMD_COHORT_DIR` to the requested output directory. The build
+checks the shuffle counts, overlapping spans, destination skew, cutoff
+and group tails, and the output bytes before a trap. For phase 1 use
+`AS_SIMD_COHORT_ALTERNATIVES=shift-early1-wago,shift-late1-wago`
+with the timing and reporting commands above. For phase 2 use
+`shift-early2-wago,shift-late2-wago` in the same variable.
+
+At 1 MiB on M4 Max, the Wago rates were:
+
+| Offset | Operation | No shift | Shift inputs | Shift results | Shift results vs. plain SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 byte | Luma blend | 25,373 | 29,396 | 31,848 | 1.47× |
+| 1 byte | Bitmap difference | 32,671 | 29,441 | 31,741 | 1.47× |
+| 2 bytes | PCM mix | 31,870 | 29,034 | 31,130 | 1.48× |
+| 2 bytes | PCM residual | 25,841 | 28,991 | 31,260 | 1.43× |
+| 2 bytes | Luma blend | 25,883 | 29,889 | 31,991 | 1.45× |
+| 2 bytes | Bitmap difference | 32,123 | 28,332 | 31,311 | 1.44× |
+
+Rates are MiB/s of input. Wago now selects the result shuffle for luma
+blend at phases one and two, and for PCM residual at phase two, when the
+destination shares the input phase. These choices improved in both orders
+at 64 KiB and 1 MiB against the previous schedule for that phase. PCM
+residual at phase one keeps the input shuffles. PCM mix and bitmap
+difference keep their previous defaults because their large-buffer
+results favored the unshifted schedule. The build check for
+`shifted-binary-selected` compares the inner loops with the measured
+profiles. The host ran on AC with a busy background VM.
+[Receipts, build manifest, and summaries](results/arm64-wago-binary-shift-late.tar.gz).
