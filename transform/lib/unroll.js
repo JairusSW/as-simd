@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
-import { sampledEqualityEnabled, simdTarget } from "./target.js";
+import { exactMapSchedule, sampledEqualityEnabled, simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -753,7 +753,7 @@ export class VectorLoopUnroller {
             target === "arm64" && engine === "wago";
         const defaultLocalMode = loop.name.endsWith("-as-simd-fused-map") ? "4e" : "4r";
         const exactFusedMap = loop.name.includes("-exact-") && loop.name.endsWith("-as-simd-fused-map");
-        const defaultExactGroup = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") &&
+        const defaultExactGroup = exactMapSchedule(target, engine) === "staged" &&
             localGroupSetting === undefined && groupOption === undefined &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
         const exactLocalMode = process.env["AS_SIMD_EXACT_MAP_LOADS"] ?? (defaultExactGroup ? "4e" : "");

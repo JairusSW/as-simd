@@ -202,13 +202,36 @@ atock -t bench -d 'as-simd: native exact-alias loads' -e 4m -- \
 node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 ```
 
-#### Reproducing the AMD64 comparison
+#### AMD64 exact-alias profiles
 
 The Ryzen comparison uses the same source and first-input alias as
 the ARM64 comparison. It tests exact-input fusion alone, then
 shared cursors with descending loads in two-vector groups or
 end-relative four-vector groups. The three builds use the same
 plain, handwritten, and prior-profile Wasm.
+
+On the Ryzen 9 5950X, V8 selects exact-input fusion alone.
+JavaScriptCore and Wago also stage four vectors and share the
+destination cursor. At 1 MiB with the destination equal to the
+first input, the selected schedules measured:
+
+| Runtime | Map | MiB/s | vs. plain SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Luma | 22,981 | 2.42× | 1.75× |
+| V8 | PCM | 30,201 | 2.70× | 1.50× |
+| JavaScriptCore | Luma | 24,456 | 1.99× | 1.26× |
+| JavaScriptCore | PCM | 30,498 | 2.37× | 1.43× |
+| Wago | Luma | 16,819 | 2.67× | 1.65× |
+| Wago | PCM | 20,960 | 2.94× | 1.66× |
+
+Wago's selected schedule reached 2.47–2.69× the previous transform
+at 1 MiB. In the disjoint measurements, none of the selected
+profiles fell more than 1% below the control across both sizes.
+The selected defaults match the timed AMD64 binaries byte for byte.
+[Linux AMD64 Wasm, input, host, and raw timing receipts](qualification-results/masked-exact-maps-ryzen/ryzen-5950x.tar.gz),
+[hashes](qualification-results/masked-exact-maps-ryzen/sha256.txt),
+[exact fusion summary](qualification-results/masked-exact-maps-ryzen/exact-first-input.jsonl),
+[four-vector summary](qualification-results/masked-exact-maps-ryzen/4e-first-input.jsonl).
 
 ```sh
 atock -t build -d 'as-simd: AMD64 exact-alias maps' -- sh -eu -c '

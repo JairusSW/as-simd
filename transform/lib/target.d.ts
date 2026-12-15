@@ -1,6 +1,7 @@
 export declare function simdTarget(): string | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
 export declare function wordProfileEnabled(option: string): boolean;
+export declare function exactMapSchedule(target: string | undefined, engine: string | undefined): "fusion" | "staged" | undefined;
 export declare function sampledEqualityEnabled(speedBuild: boolean, native?: boolean): boolean;
 export declare function maskedRecordSchedule(speedBuild: boolean): "scratch" | "unfactored" | "factor" | undefined;
 export declare function packedArithmeticSchedule(): {

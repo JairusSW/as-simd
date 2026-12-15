@@ -11,6 +11,15 @@ export function targetScheduleEnabled(setting, portable) {
 export function wordProfileEnabled(option) {
     return (process.env[option] ?? process.env["AS_SIMD_WORD_ARITHMETIC"]) === "1";
 }
+export function exactMapSchedule(target, engine) {
+    if (target !== "arm64" && target !== "x64")
+        return;
+    if (engine === "jsc" || engine === "wago")
+        return "staged";
+    if (engine === "v8")
+        return target === "arm64" ? "staged" : "fusion";
+    return undefined;
+}
 export function sampledEqualityEnabled(speedBuild, native = false) {
     const setting = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"];
     const target = simdTarget();

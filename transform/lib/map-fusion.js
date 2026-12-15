@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
 import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, matchVariableRotate, shiftI64Lane, shiftRuntimeI64Lane } from "./mixed-lanes.js";
 import { matchWordByteRotate } from "./byte-rotate.js";
-import { simdTarget, targetScheduleEnabled } from "./target.js";
+import { exactMapSchedule, simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
 import { saturatedThreshold } from "./saturated-threshold.js";
@@ -935,7 +935,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
     tuneReductionLoads;
     exactMapInputs;
-    tuneExactMapInputs;
+    exactMapProfile;
     exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
     thresholdSchedule;
     batchByteCounts;
@@ -988,7 +988,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         this.tuneReductionLoads = wagoArmSpeed;
         const exactMapInputs = process.env["AS_SIMD_MAP_EXACT_INPUTS"];
         this.exactMapInputs = speedBuild && exactMapInputs === "1";
-        this.tuneExactMapInputs = speedBuild && exactMapInputs === undefined && target === "arm64" && knownEngine;
+        if (speedBuild && exactMapInputs === undefined)
+            this.exactMapProfile = exactMapSchedule(target, engine);
         this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (wagoArmSpeed ? "1" : "0")) === "1";
         const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
         this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
@@ -1896,7 +1897,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     fuse(stages, original, reductions) {
         const [first, ...later] = stages;
         const { dst } = first;
-        const tuned = this.tuneExactMapInputs && later.length === 1 && !reductions.length && exactMaskedBlend(first, later[0]);
+        const tuned = this.exactMapProfile !== undefined && later.length === 1 && !reductions.length && exactMaskedBlend(first, later[0]);
         const auxiliary = (this.exactMapInputs || tuned) && !first.packedInput
             ? [...new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)))] : [];
         if (!auxiliary.length || auxiliary.length > 2)
@@ -1933,7 +1934,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             readCounts.set(source, (readCounts.get(source) ?? 0) + 1);
         }
         const sources = [...readCounts.keys()];
-        const tunedCursors = this.exactMapCursors === undefined && this.tuneExactMapInputs &&
+        const tunedCursors = this.exactMapCursors === undefined && this.exactMapProfile === "staged" &&
             later.length === 1 && !reductions.length && exactMaskedBlend(first, later[0]);
         const sharedOutput = exact.length && (tunedCursors || this.exactMapCursors === "1") ? slot(b.i32) : undefined;
         const usesOutput = (source) => sharedOutput !== undefined && readsPrevious(source);
