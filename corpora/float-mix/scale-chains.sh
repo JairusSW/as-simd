@@ -10,6 +10,7 @@ adaptive=0
 case "$action" in
   *-adaptive) adaptive=1; action=${action%-adaptive} ;;
 esac
+if [ "$action" = verify-default ] && [ "$arch" = x64 ]; then adaptive=1; fi
 if [ "$adaptive" = 1 ]; then
   out=${AS_SIMD_SCALE_CHAINS_DIR:-build/scale-chains-adaptive/$arch}
   profiles="plain native-control tile8 probe8 adaptive8"
@@ -86,8 +87,8 @@ function body(profile, name) {
 }
 for (const name of ["audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"]) {
   const f64 = name === "invertedEnvelope" || name === "scientificGain";
-  const grouped = f64 && (engine === "jsc" || arch === "x64" && engine === "wago" && name === "scientificGain");
-  assert.equal(body("default-native", name), body(grouped ? "tile8" : "native-control", name), `${arch}/${engine}/${name}`);
+  const native = f64 && arch === "x64" ? "adaptive8" : f64 && engine === "jsc" ? "tile8" : "native-control";
+  assert.equal(body("default-native", name), body(native, name), `${arch}/${engine}/${name}`);
   if (arch === "arm64")
     assert.equal(body("default-word", name), body(f64 ? "prior-word" : "word", name), `${arch}/${engine}/${name} packed words`);
 }

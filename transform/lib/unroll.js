@@ -534,7 +534,11 @@ export class VectorLoopUnroller {
             : undefined;
         const dense = this.rewriteLoop(expr, func);
         const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
-        const scale = /^(probe|adaptive)(4|8)$/.exec(process.env["AS_SIMD_NATIVE_FLOAT_SCALE"] ?? "");
+        const scaleSetting = process.env["AS_SIMD_NATIVE_FLOAT_SCALE"];
+        const engine = process.env["AS_SIMD_ENGINE"];
+        const tunedScale = scaleSetting === undefined && simdTarget() === "x64" &&
+            (engine === "v8" || engine === "jsc" || engine === "wago");
+        const scale = /^(probe|adaptive)(4|8)$/.exec(scaleSetting ?? (tunedScale ? "adaptive8" : ""));
         const loop = (tile || scale) && this.speedBuild ? node(expr, b.LoopId) : undefined;
         const header = loop?.type === b.none ? node(loop.body, b.BlockId) : undefined;
         const guard = header && node(header.children[1], b.IfId);
@@ -546,7 +550,7 @@ export class VectorLoopUnroller {
         const tiled = tile && loop && control && body
             ? groupVectorStores(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-disjoint-tiles", Number(tile[2]), tile[1] === "reverse" ? "reverse-tiles" : "disjoint-tiles", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096) : 0;
         const sampled = scale && loop && control && body
-            ? scheduleNativeFloatScale(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-native-float-scale", Number(scale[2]), 0, scale[1] === "probe" ? "probe" : "adaptive") : 0;
+            ? scheduleNativeFloatScale(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-native-float-scale", Number(scale[2]), tunedScale ? 3 : 0, scale[1] === "probe" ? "probe" : "adaptive") : 0;
         const fallback = tiled || sampled
             ? this.module.block(null, [...(tiled ? [tiled] : []), ...(sampled ? [sampled] : []), dense]) : dense;
         let result = fallback;
@@ -736,9 +740,7 @@ export class VectorLoopUnroller {
         const target = simdTarget();
         if (this.speedBuild && header && grouped && !tail) {
             const scaleSetting = process.env["AS_SIMD_NATIVE_FLOAT_SCALE"];
-            const tunedF64Steps = scaleSetting === undefined
-                ? engine === "jsc" && (target === "arm64" || target === "x64") ? 3 : target === "x64" && engine === "wago" ? 4 : 0
-                : 0;
+            const tunedF64Steps = scaleSetting === undefined && engine === "jsc" && target === "arm64" ? 3 : 0;
             const scaleWidth = tunedF64Steps ? 8 : Number(scaleSetting);
             if ([1, 2, 4, 8].includes(scaleWidth)) {
                 const scale = scheduleNativeFloatScale(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-float-scale", scaleWidth, tunedF64Steps);

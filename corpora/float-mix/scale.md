@@ -115,13 +115,11 @@ stock SIMD comparison for each fixture.
 | Ryzen 5950X JavaScriptCore | Scientific gain | 32,760 (2.25×) | 32,008 (2.18×) |
 | Ryzen 5950X Wago | Scientific gain | 25,113 (1.84×) | 19,486 (1.49×) |
 
-JavaScriptCore selects eight-vector tiles for binary64 chains with at
-least three scale operations on ARM64 and AMD64. AMD64 Wago selects the
-same tile for binary64 chains with at least four scale operations.
-The selected wide-exponent cases stayed within 3% of the preceding
-native profiles at 1 MiB. Other native combinations include the opt-in
-Ryzen V8 scientific gain schedule, which reached 3.97× stock SIMD at
-64 KiB and 3.09× at 1 MiB on normal input.
+The ARM64 JavaScriptCore speed profile selects eight-vector tiles for
+binary64 chains with at least three scale operations. The AMD64 rows
+record the fixed-tile schedule. The adaptive AMD64 defaults appear
+below. The fixed-tile Ryzen V8 scientific gain schedule reached 3.97×
+stock SIMD at 64 KiB and 3.09× at 1 MiB on normal input.
 
 The M4 SIMD-free speed profiles use sampled exponent adjustment for
 binary32 chains. The 1 MiB normal-input rates were 34,862–37,319 MiB/s
@@ -165,3 +163,33 @@ atock -t bench -d 'as-simd: adaptive gain chains' -e 5m -- \
   sh corpora/float-mix/scale-chains.sh measure-adaptive x64
 node corpora/float-mix/scale-report.mjs build/scale-chains-adaptive/x64 --adaptive
 ```
+
+The AMD64 V8, JavaScriptCore, and Wago speed profiles select the
+adaptive eight-vector schedule for binary64 chains with at least three
+scale operations. `AS_SIMD_NATIVE_FLOAT_SCALE=probe8` runs the entry
+probe and retains the tile loop through the span.
+`AS_SIMD_NATIVE_FLOAT_SCALE=adaptive8` also enables the handoff and
+allows both precisions. `AS_SIMD_NATIVE_FLOAT_SCALE=0` disables the
+scale-chain schedule.
+
+On the Ryzen 5950X at 1 MiB, the selected schedules reached the
+following input MiB/s and speedups against stock SIMD in direct pairs.
+
+| Runtime | Binary64 kernel | Normal input | Mixed input |
+| --- | --- | ---: | ---: |
+| V8 | Inverted envelope | 32,036 (3.23×) | 25,089 (2.39×) |
+| V8 | Scientific gain | 32,392 (3.37×) | 27,022 (2.70×) |
+| JavaScriptCore | Inverted envelope | 32,620 (2.29×) | 25,568 (1.86×) |
+| JavaScriptCore | Scientific gain | 31,812 (2.21×) | 29,281 (2.04×) |
+| Wago | Inverted envelope | 26,041 (2.07×) | 17,826 (1.59×) |
+| Wago | Scientific gain | 26,304 (1.92×) | 18,749 (1.43×) |
+
+On wide-exponent and segmented inputs, V8 and JavaScriptCore stayed
+within 1% of the regular SIMD optimizer with scale-chain scheduling
+disabled. Wago's scientific gain reached 0.96× that control on both
+inputs. At 1 KiB the V8 binary64 cases reached 1.56–1.63× that control
+on normal input and 0.98–1.00× on wide input. Run
+`sh corpora/float-mix/scale-chains.sh verify-default x64` against the
+adaptive build to confirm the selected functions match the benchmarked
+Wasm. The [adaptive archive](scale-chains-adaptive-x64.tar.gz) includes
+both comparison baselines, all four distributions, and raw samples.
