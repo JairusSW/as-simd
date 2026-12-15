@@ -1,5 +1,5 @@
 import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
-import { wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup } from "./word-stream-loop.js";
+import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
 function integer(expr) {
     if (expr instanceof IntegerLiteralExpression)
@@ -20,8 +20,10 @@ function uniformBound(expr, bits, operation) {
     return `u64(0x${(BigInt.asUintN(Number(bits), BigInt(value)) *
         (0xffffffffffffffffn / ((1n << width) - 1n))).toString(16)})`;
 }
-function unaryMap(expr, prefix, vector, lane, pointer = wordStreamName) {
+const identity = (expr) => expr;
+function unaryMap(expr, prefix, vector, lane, pointer = wordStreamName, resolve = identity) {
     function load(value) {
+        value = resolve(value);
         return value instanceof CallExpression && vector(value) === "load" && !value.typeArguments?.length &&
             value.args.length === 1 ? pointer(value.args[0]) : undefined;
     }
@@ -38,7 +40,7 @@ function unaryMap(expr, prefix, vector, lane, pointer = wordStreamName) {
     const [, op, sign, bits] = binary;
     const left = load(expr.args[0]);
     const src = left ?? load(expr.args[1]);
-    const bound = uniformBound(expr.args[left ? 1 : 0], bits, lane);
+    const bound = uniformBound(resolve(expr.args[left ? 1 : 0]), bits, lane);
     if (!src || !bound)
         return;
     const type = sign + bits;
@@ -65,7 +67,7 @@ function applySign(word, type, sign) {
         case "keep": return word;
     }
 }
-function floatMap(expr, vector, lane, pointer = wordStreamName) {
+function floatMap(expr, vector, lane, pointer = wordStreamName, resolve = identity) {
     const fuseSigns = process.env["AS_SIMD_WORD_FLOAT_SIGN"] !== "0";
     const method = lane(expr) ?? "";
     const outer = floatBinary.exec(method) ?? (fuseSigns ? floatSign.exec(method) : null);
@@ -73,11 +75,13 @@ function floatMap(expr, vector, lane, pointer = wordStreamName) {
         return;
     const [, , type] = outer;
     function constant(value) {
+        value = resolve(value);
         if (!(value instanceof CallExpression) || lane(value) !== `splat<${type}>` || value.args.length !== 1)
             return;
         return floatStreamLiteral(value.args[0], type);
     }
     function chain(value, depth) {
+        value = resolve(value);
         if (!(value instanceof CallExpression) || depth > 3)
             return;
         if (vector(value) === "load" && !value.typeArguments?.length && value.args.length === 1) {
@@ -147,22 +151,28 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
     if (binaryWidth)
         loops.push(...wordStreamLoops(fn, 3));
-    for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn) : [])]) {
-        const expr = stream.call.args[1];
-        if (vector(stream.call) !== "store" || stream.call.typeArguments?.length || !(expr instanceof CallExpression))
+    for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true) : [])]) {
+        if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
             continue;
         const forLoop = "pointer" in stream ? stream : undefined;
+        const resolve = forLoop?.locals.length ? indexedWordLocals(forLoop) : identity;
+        if (!resolve)
+            continue;
+        const expr = resolve(stream.call.args[1]);
+        if (!(expr instanceof CallExpression))
+            continue;
         const method = forLoop ? lane(expr) : undefined;
         if (forLoop && indexed !== "all") {
             const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
             const magnitude = indexed === "v8" && method === "abs<i16>";
             const floatMap = (method === "add<f32>" || method === "mul<f32>") &&
-                expr.args.every(arg => arg instanceof CallExpression && (vector(arg) === "load" || lane(arg) === "splat<f32>"));
+                expr.args.map(resolve).every(arg => arg instanceof CallExpression && (vector(arg) === "load" || lane(arg) === "splat<f32>"));
             if (!byteMap && !magnitude && !floatMap)
                 continue;
         }
         const pointer = forLoop?.pointer ?? wordStreamName;
-        const binary = binaryWidth && (forLoop ? indexed === "all" : "cursors" in stream && stream.cursors.length !== 2)
+        const binary = binaryWidth && (forLoop ? indexed === "all" && !forLoop.locals.length :
+            "cursors" in stream && stream.cursors.length !== 2)
             ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer) : undefined;
         const single = !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
         if (binary && binaryPreset) {
@@ -172,8 +182,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             if (!(binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding))
                 continue;
         }
-        const float = single && floatWidth ? floatMap(expr, vector, lane, pointer) : undefined;
-        const unary = float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer) : undefined);
+        const float = single && floatWidth ? floatMap(expr, vector, lane, pointer, resolve) : undefined;
+        const unary = float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
         const sources = binary?.sources ?? (unary ? [unary.src] : []);
         if (!sources.length || sources.some(src => src === stream.dst || "cursors" in stream && !stream.cursors.includes(src)))
             continue;

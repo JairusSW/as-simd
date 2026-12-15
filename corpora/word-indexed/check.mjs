@@ -82,14 +82,19 @@ if (native) {
 if (engine && !native) {
   function allocates(profile, name) {
     const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
-    const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/index/${name} `));
+    const source = fixture === "swar-locals" ? "native-locals" : "index";
+    const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/${source}/${name} `));
     assert.ok(body, `${profile}/${name} must have a compiled body`);
     return /call \$[^\s]*\/__new\b/.test(body);
   }
-  for (const name of ["lumaBrightness", "thresholdImage", "vectorBias"]) {
-    assert.ok(allocates("control", name), `control/${name} allocation`);
-    assert.equal(allocates("auto", name), ordered !== "1", `auto/${name} allocation`);
-    assert.equal(allocates("default", name), engine === "jsc" && name === "thresholdImage", `default/${name} allocation`);
+  if (fixture === "swar-locals") {
+    for (const name of names) assert.equal(allocates("auto", name), false, `auto/${name} allocation`);
+  } else {
+    for (const name of ["lumaBrightness", "thresholdImage", "vectorBias"]) {
+      assert.ok(allocates("control", name), `control/${name} allocation`);
+      assert.equal(allocates("auto", name), ordered !== "1", `auto/${name} allocation`);
+      assert.equal(allocates("default", name), engine === "jsc" && name === "thresholdImage", `default/${name} allocation`);
+    }
   }
 }
 console.log("Indexed maps matched SIMD at unaligned spans, overlapping addresses, traps, and IEEE floating-point boundaries.");

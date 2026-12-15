@@ -1,6 +1,6 @@
 import {
   BinaryExpression, BlockStatement, CallExpression, CommonFlags, Expression, ExpressionStatement, ForStatement, FunctionDeclaration, IfStatement,
-  IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, Statement, Token, UnaryPostfixExpression,
+  IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, Statement, Token, UnaryPostfixExpression, UnaryPrefixExpression,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
@@ -143,6 +143,39 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false)
     if (dst) result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer, locals });
   }
   return result;
+}
+
+/** Resolve single-use indexed temporaries without mutating the ordered fallback. */
+export function indexedWordLocals({ call, locals }: IndexedWordStream): ((expr: Expression) => Expression) | undefined {
+  const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
+  const consumed = new Set<string>();
+  function visit(expr: Expression, before: number): boolean {
+    if (expr instanceof IdentifierExpression) {
+      const binding = bindings.get(expr.text);
+      if (!binding) return true;
+      if (binding.index >= before || consumed.has(binding.name)) return false;
+      consumed.add(binding.name);
+      return visit(binding.initializer, binding.index);
+    }
+    if (expr instanceof CallExpression) return expr.args.every(arg => visit(arg, before));
+    if (expr instanceof ParenthesizedExpression) return visit(expr.expression, before);
+    if (expr instanceof UnaryPostfixExpression || expr instanceof UnaryPrefixExpression) return visit(expr.operand, before);
+    if (expr instanceof BinaryExpression) return visit(expr.left, before) && visit(expr.right, before);
+    return true;
+  }
+  // An unused initializer can still trap. The packed helper may only replace
+  // the full loop when every declaration belongs to the matched expression.
+  if (!visit(call.args[1], locals.length) || consumed.size !== locals.length) return;
+  return (expr: Expression) => {
+    for (;;) {
+      if (expr instanceof ParenthesizedExpression) expr = expr.expression;
+      else if (expr instanceof IdentifierExpression) {
+        const binding = bindings.get(expr.text);
+        if (!binding) return expr;
+        expr = binding.initializer;
+      } else return expr;
+    }
+  };
 }
 
 export function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[],

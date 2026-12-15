@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, ForStatement, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPostfixExpression, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, ForStatement, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPostfixExpression, UnaryPrefixExpression, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
 import { wordFor } from "./word-map-fusion.js";
 export function wordStreamName(expr) {
@@ -151,6 +151,46 @@ export function wordIndexedStreams(fn, allowLocals = false) {
             result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer, locals });
     }
     return result;
+}
+export function indexedWordLocals({ call, locals }) {
+    const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
+    const consumed = new Set();
+    function visit(expr, before) {
+        if (expr instanceof IdentifierExpression) {
+            const binding = bindings.get(expr.text);
+            if (!binding)
+                return true;
+            if (binding.index >= before || consumed.has(binding.name))
+                return false;
+            consumed.add(binding.name);
+            return visit(binding.initializer, binding.index);
+        }
+        if (expr instanceof CallExpression)
+            return expr.args.every(arg => visit(arg, before));
+        if (expr instanceof ParenthesizedExpression)
+            return visit(expr.expression, before);
+        if (expr instanceof UnaryPostfixExpression || expr instanceof UnaryPrefixExpression)
+            return visit(expr.operand, before);
+        if (expr instanceof BinaryExpression)
+            return visit(expr.left, before) && visit(expr.right, before);
+        return true;
+    }
+    if (!visit(call.args[1], locals.length) || consumed.size !== locals.length)
+        return;
+    return (expr) => {
+        for (;;) {
+            if (expr instanceof ParenthesizedExpression)
+                expr = expr.expression;
+            else if (expr instanceof IdentifierExpression) {
+                const binding = bindings.get(expr.text);
+                if (!binding)
+                    return expr;
+                expr = binding.initializer;
+            }
+            else
+                return expr;
+        }
+    };
 }
 export function wordIndexedSetup({ loop, index, dst, blocks }, sources, helper, statement, ordered) {
     const args = [dst, ...sources, blocks].join(", ");

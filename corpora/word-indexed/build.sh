@@ -4,12 +4,18 @@ cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
 root=build/word-indexed-stream
 ordered=${2:-0}
-if [ "$ordered" = 1 ]; then root="$root/ordered"; fi
+fixture=index
+case "$ordered" in
+  1) root="$root/ordered" ;;
+  locals) root="$root/locals"; fixture=swar-locals; ordered=1 ;;
+  0) ;;
+  *) exit 2 ;;
+esac
 for engine in v8 jsc wago; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
   for profile in plain hand control auto default; do
-    source=corpora/word-indexed/index.ts
+    source="corpora/word-indexed/$fixture.ts"
     feature=--disable
     indexed=0
     tail=0
@@ -17,7 +23,10 @@ for engine in v8 jsc wago; do
     case "$profile" in
       plain) feature=--enable; set -- ;;
       hand) source=corpora/word-indexed/hand.ts; feature=--enable; set -- ;;
-      control) indexed="$ordered" ;;
+      control)
+        indexed="$ordered"
+        if [ "$fixture" = swar-locals ]; then indexed=0; fi
+        ;;
       auto) indexed=1; tail="$ordered" ;;
       default) indexed=; tail= ;;
     esac
@@ -43,5 +52,5 @@ for engine in v8 jsc wago; do
   if [ "$engine" = v8 ]; then magnitude=3; fi
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/default.wat")" = "$magnitude"
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/default.wat")" = 2
-  node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered"
+  node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
 done
