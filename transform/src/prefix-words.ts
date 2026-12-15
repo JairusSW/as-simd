@@ -9,11 +9,18 @@ export function packedPrefixLoop(src: string, dst: string, count: string, stride
     `${lanes}.i${width * 8}x${8 / width}.add(${a}, ${b})`;
   const distance = stride * 8;
   const endShift = 64 - distance;
+  const carryMask = `0x${((1n << BigInt(distance)) - 1n).toString(16)}`;
+  const singleLaneCarry = !xor && stride === width && width < 8;
+  const sumCarry = (a: string, b: string): string => singleLaneCarry
+    ? `((${a}) + (${b})) & ${carryMask}` : combine(a, b);
+  const rotateCarry = (phase: number): string =>
+    `(((${carry} << ${distance - phase}) | (${carry} >> ${phase})) & ${carryMask})`;
   let repeated = 0n;
   for (let bit = 0; bit < 64; bit += distance) repeated |= 1n << BigInt(bit);
   const spread = (word: string) => repeated === 1n ? word : `(${word}) * 0x${repeated.toString(16)}`;
   const local: string[] = [];
-  const independent = mode === "independent" && width === 1 && stride === 1;
+  const independent = mode === "independent";
+  const next = prefix + "Next";
 
   if (64 % distance === 0) {
     // Each packed word scans independently. The previous block only
@@ -31,14 +38,12 @@ export function packedPrefixLoop(src: string, dst: string, count: string, stride
     }
     if (independent) {
       const middle = prefix + "Middle";
-      const next = prefix + "Next";
-      const apply = (a: string, b: string) => xor ? `${a} ^ (${b})` : `(${a} + (${b})) & 255`;
-      const total = `(${lo} >> 56) ${xor ? "^" : "+"} (${hi} >> 56)`;
-      local.push(`const ${middle} = ${apply(carry, `${lo} >> 56`)};
-        const ${next} = ${apply(carry, total)};
+      const lowTotal = `${lo} >> ${endShift}`, highTotal = `${hi} >> ${endShift}`;
+      const total = singleLaneCarry ? `(${lowTotal}) + (${highTotal})` : combine(lowTotal, highTotal);
+      local.push(`const ${middle} = ${sumCarry(carry, lowTotal)};
+        const ${next} = ${sumCarry(carry, total)};
         ${lo} = ${combine(lo, spread(carry))};
-        ${hi} = ${combine(hi, spread(middle))};
-        ${carry} = ${next};`);
+        ${hi} = ${combine(hi, spread(middle))};`);
     } else local.push(`${lo} = ${combine(lo, spread(carry))};
       ${hi} = ${combine(hi, spread(`${lo} >> ${endShift}`))};`);
   } else {
@@ -48,9 +53,10 @@ export function packedPrefixLoop(src: string, dst: string, count: string, stride
       local.push(`${hi} = ${combine(hi, shifted)};`);
       if (bits < 64) local.push(`${lo} = ${combine(lo, `${lo} << ${bits}`)};`);
     }
-    const phase = 64 % distance;
-    const mask = ((1n << BigInt(distance)) - 1n).toString(16);
-    const rotated = `(((${carry} << ${distance - phase}) | (${carry} >> ${phase})) & 0x${mask})`;
+    // At the high word and the final channel group, the stream starts at
+    // different channel phases than it does at the start of the block.
+    const rotated = rotateCarry(64 % distance);
+    if (independent) local.push(`const ${next} = ${sumCarry(rotateCarry(128 % distance), `${hi} >> ${endShift}`)};`);
     local.push(`${lo} = ${combine(lo, spread(carry))};
       ${hi} = ${combine(hi, spread(rotated))};`);
   }
@@ -60,7 +66,7 @@ export function packedPrefixLoop(src: string, dst: string, count: string, stride
       let ${lo} = load<u64>(${src});
       let ${hi} = load<u64>(${src}, 8);
       ${local.join("\n")}
-      ${independent ? "" : `${carry} = ${hi} >> ${endShift};`}
+      ${carry} = ${independent ? next : `${hi} >> ${endShift}`};
       store<u64>(${dst}, ${hi}, 8);
       store<u64>(${dst}, ${lo});
       ${src} += 16;

@@ -97,9 +97,10 @@ the loop.
 At `-O3` with SIMD disabled, `AS_SIMD_WORD_PREFIX_CARRY=shift` selects the
 packed shift-and-add or shift-and-XOR schedule. `multiply` builds grayscale
 prefixes by multiplying even and odd byte groups separately in 16-bit fields.
-`independent` also computes the next byte carry from both word totals before
-adding the current carry to either output. The other channel widths use the
-same schedule in all three builds. Use `0` to force the scalar polyfill control.
+`independent` also computes the next channel group from the local word totals
+before adding the current carry to either output. When the channel group spans
+the two words, it rotates the incoming channels for the final group and uses
+the local high-word total. Use `0` to force the scalar polyfill control.
 
 The shape check exercises all 23 lane-width and stride combinations in
 mutable and separate-local source forms. It compares the three scalar
