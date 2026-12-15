@@ -381,6 +381,14 @@ the measured terminal profile emit the same Wasm for the 24 programs.
 The indexed fixture makes the same comparison. Set
 `AS_SIMD_BULK_EQUAL_INPUTS=0` for the earlier profile.
 
+The enabled indexed build reached **72,358 MiB/s for PCM residual**,
+**69,053 MiB/s for luma blend**, and **68,969 MiB/s for bitmap
+difference** with equal inputs at 1 MiB on M4 Max. Those rates are
+**2.73×**, **2.64×**, and **3.39×** plain SIMD. With separate aligned
+inputs, the three maps stayed within 2.4% of the previous native
+Wago profile at 64 KiB and 1 MiB.
+[Default indexed capture](equal-native-layout-results/terminal-indexed-arm64.tar.gz).
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
