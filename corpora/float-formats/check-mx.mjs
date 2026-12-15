@@ -498,6 +498,33 @@ for (const path of paths) {
     }
   }
 
+  // Put each finite exponent sum in each packed halfword position.
+  // Adjacent blocks have different signs and magnitudes so a carry or
+  // permutation between exponent lanes changes the result.
+  const signedFP4 = [
+    lhsFP4,
+    lhsFP4.map(code => code ^ 8),
+    Array.from({ length: 32 }, (_, i) => (i * 3 + 2) & 7),
+    Array.from({ length: 32 }, (_, i) => i === 0 ? 9 : 0),
+  ];
+  const blockSums = signedFP4.map((codes, block) => {
+    raw.set(pack(lhsFP4, 4), a + block * 16);
+    raw.set(pack(codes, 4), b + block * 16);
+    return blockDot(lhsFP4, codes, formats[0], formats[0]);
+  });
+  for (let sum = 0; sum <= 508; ++sum) {
+    let expected = 0;
+    for (let block = 0; block < 4; ++block) {
+      const exponent = (sum + block * 127) % 509;
+      const low = Math.max(0, exponent - 254);
+      const high = exponent - low;
+      raw[aScales + block] = block & 1 ? low : high;
+      raw[bScales + block] = block & 1 ? high : low;
+      expected += blockSums[block] * 2 ** (exponent - 254);
+    }
+    checkDot(4, 0, 0, f(expected), `with four distinct sums starting at ${sum}`);
+  }
+
   const endOfMemory = raw.byteLength;
   raw[aScales] = 255;
   raw[bScales] = 127;

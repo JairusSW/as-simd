@@ -81,6 +81,17 @@ import {
     + fp4WordDot(load<u32>(a, 12), load<u32>(b, 12), table);
 }
 
+/** Return the exact sums of two adjacent blocks in the low two lanes. */
+@inline export function dotFP4BlockPairQuarterUnits(a: usize, b: usize): v128 {
+  const left = accumulateFP4(a, b, i32x4.splat(0));
+  const right = accumulateFP4(a + 16, b + 16, i32x4.splat(0));
+  const pairs = i32x4.add(
+    i32x4.shuffle(left, right, 0, 4, 2, 6),
+    i32x4.shuffle(left, right, 1, 5, 3, 7),
+  );
+  return i32x4.add(pairs, i32x4.shuffle(pairs, pairs, 2, 3, 0, 1));
+}
+
 @inline export function dotFP4Block(a: usize, b: usize): f32 {
   return f32(dotFP4BlockQuarterUnits(a, b)) * 0.25;
 }

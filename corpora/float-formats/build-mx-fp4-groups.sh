@@ -5,10 +5,40 @@ out=build/float-formats
 arch=${AS_SIMD_TARGET:-$(node -p 'process.arch')}
 asc=node_modules/.bin/asc
 build() {
-  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$1" AS_SIMD_MX_FP4_GROUP="$2" \
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$1" AS_SIMD_MX_FP4_GROUP="$2" AS_SIMD_MX_FP4_PIPELINE="${6:-0}" \
     "$asc" "corpora/float-formats/$4.ts" --config none "$3" simd \
     --transform ./transform --exportRuntime -O3 -o "$5"
 }
+if [ "${1:-}" = pipeline ]; then
+  for variant in simd-1 simd-2 swar-1; do
+    feature=--enable
+    validation=all,-relaxed-simd
+    if [ "$variant" = swar-1 ]; then
+      feature=--disable
+      validation=all,-simd,-relaxed-simd
+    fi
+    for engine in v8 jsc wago; do
+      dir="$out/fp4-pairs-mx-scale-pipeline-$variant/$engine"
+      mkdir -p "$dir"
+      build "$engine" 4 "$feature" bench-fp4-dot "$dir/prior.wasm"
+      build "$engine" 4 "$feature" bench-fp4-dot "$dir/packed.wasm" "${variant##*-}"
+      wasm-tools validate --features "$validation" "$dir/packed.wasm"
+      if cmp -s "$dir/prior.wasm" "$dir/packed.wasm"; then
+        echo "Expected the MXFP4 pipeline to change $variant on $engine" >&2
+        exit 1
+      fi
+      for width in 2 4; do
+        build "$engine" "$width" "$feature" index "$dir/check-$width.wasm" "${variant##*-}"
+        wasm-tools validate --features "$validation" "$dir/check-$width.wasm"
+      done
+      node corpora/float-formats/check-mx.mjs "$dir/check-2.wasm" "$dir/check-4.wasm"
+    done
+  done
+  for size in 65536 1048576; do
+    node corpora/float-formats/input.mjs "$out/fp4-pairs-input-$size.bin" fp4-pairs "$size"
+  done
+  exit
+fi
 for backend in simd swar; do
   feature=--enable
   validation=all,-relaxed-simd

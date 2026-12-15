@@ -1,5 +1,5 @@
 import { decodeFloats, decodeScaledMXBlock } from "./buffers";
-import { dotFormats, dotFP4Block, dotFP4BlockQuarterUnits, dotTable } from "./dot";
+import { dotFormats, dotFP4Block, dotFP4BlockPairQuarterUnits, dotFP4BlockQuarterUnits, dotTable } from "./dot";
 import { FloatFormat, encodeFiniteMXFloat, encodeFloat, floatBits } from "./formats";
 import { encodeFourFloats, storeCompactSixteen } from "./vector";
 
@@ -258,14 +258,14 @@ export function decodeMX(
 @inline function scaleFP4QuarterUnits(sum: i32, exponent: u32): f64 {
   // Every 32-element block sums to at most 4608 quarter units in magnitude.
   // The quarter adjustment subtracts 2 from the binary64 exponent bias.
-  if (AS_SIMD_MX_FP4_SCALE == 2) {
+  if (isDefined(AS_SIMD_MX_FP4_SCALE) && AS_SIMD_MX_FP4_SCALE == 2) {
     const magnitude = u32(abs(sum));
     const shift = clz<u32>(magnitude);
     const fraction = u64((magnitude << shift) & 0x7fffffff) << 21;
     const bits = (u64(exponent + 31 - shift) << 52) | fraction | (u64(u32(sum) >> 31) << 63);
     return reinterpret<f64>(select<u64>(bits, 0, sum != 0));
   }
-  if (AS_SIMD_MX_FP4_SCALE == 3) {
+  if (isDefined(AS_SIMD_MX_FP4_SCALE) && AS_SIMD_MX_FP4_SCALE == 3) {
     // Build two values in the same binade with a common offset and subtract
     // them exactly. Their FP64 ulp is the scaled size of one quarter unit.
     const base = u64(exponent + 52) << 52;
@@ -283,6 +283,19 @@ export function decodeMX(
 @inline function fp4ScalePair(total: f64, a: usize, b: usize, left: u32, right: u32): f64 {
   total += scaledFP4Block(a, b, (left & 255) + (right & 255));
   return total + scaledFP4Block(a + 16, b + 16, (left >> 8) + (right >> 8));
+}
+
+@inline function fp4BiasedScalePair(total: f64, a: usize, b: usize, first: u32, second: u32): f64 {
+  if (ASC_FEATURE_SIMD && AS_SIMD_MX_FP4_PIPELINE == 2) {
+    const sums = f64x2.convert_low_i32x4_s(dotFP4BlockPairQuarterUnits(a, b));
+    const scales = i64x2.replace_lane(i64x2.splat(i64(first) << 52), 1, i64(second) << 52);
+    const scaled = f64x2.mul(sums, scales);
+    // Preserve the scalar accumulation order across the two blocks.
+    total += f64x2.extract_lane(scaled, 0);
+    return total + f64x2.extract_lane(scaled, 1);
+  }
+  total += scaleFP4QuarterUnits(dotFP4BlockQuarterUnits(a, b), first);
+  return total + scaleFP4QuarterUnits(dotFP4BlockQuarterUnits(a + 16, b + 16), second);
 }
 
 /** Sum scaled MX block products in FP64, then round the final result to FP32. */
@@ -307,8 +320,17 @@ export function decodeMX(
         // of 255. Resume the original order for NaNs and any preceding traps.
         const nan = ((~left - 0x01010101) & left) | ((~right - 0x01010101) & right);
         if (nan & 0x80808080) break;
-        total = fp4ScalePair(total, a, b, left & 65535, right & 65535);
-        if (width == 4) total = fp4ScalePair(total, a + 32, b + 32, left >> 16, right >> 16);
+        if (isDefined(AS_SIMD_MX_FP4_PIPELINE) && AS_SIMD_MX_FP4_PIPELINE != 0) {
+          // Each exponent plus its bias fits in 11 bits. Spaced halfwords
+          // let two GP additions compute four independent biased exponents.
+          const even = (left & 0x00ff00ff) + (right & 0x00ff00ff) + 0x02ff02ff;
+          const odd = ((left >> 8) & 0x00ff00ff) + ((right >> 8) & 0x00ff00ff) + 0x02ff02ff;
+          total = fp4BiasedScalePair(total, a, b, even & 65535, odd & 65535);
+          if (width == 4) total = fp4BiasedScalePair(total, a + 32, b + 32, even >> 16, odd >> 16);
+        } else {
+          total = fp4ScalePair(total, a, b, left & 65535, right & 65535);
+          if (width == 4) total = fp4ScalePair(total, a + 32, b + 32, left >> 16, right >> 16);
+        }
         a += width << 4;
         b += width << 4;
       }

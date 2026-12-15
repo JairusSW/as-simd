@@ -60,3 +60,33 @@ for variant in simd-2 simd-4 swar-2 swar-4; do
   node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
 done
 ```
+
+## Packed exponent arithmetic and paired scaling
+
+With `AS_SIMD_MX_FP4_PIPELINE=1`, the group adds its scale codes in
+two packed GP values, one for even blocks and one for odd blocks. Each
+halfword holds a scale-code sum plus the binary64 exponent bias for
+quarter units. The largest finite result is 1,275, so it fits without
+carrying into the neighboring halfword.
+
+Mode `2` also reduces two SIMD block dots into separate lanes, widens
+them to FP64, and scales them with one `f64x2.mul`. Each product is
+exact in FP64. The final additions still execute in block order and
+the result rounds once to FP32. Both modes use the existing guarded
+fallback when scale loads could trap or a group contains a NaN.
+[OCP MX 1.1, §§5.4.1 and 6.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/#page=14).
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/float-formats/build-mx-fp4-groups.sh pipeline
+'
+atock -t bench -d 'as-simd: MXFP4 packed exponent and scaling schedules' -- sh -eu -c '
+  root=build/float-formats
+  for variant in simd-1 simd-2 swar-1; do
+    profile=fp4-pairs-mx-scale-pipeline-$variant
+    sh corpora/float-formats/measure.sh "$1" "$profile"
+    node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+  done
+' sh "$WAGO_STREAM_RUNNER"
+```
