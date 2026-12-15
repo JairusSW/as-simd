@@ -4,3 +4,7 @@ export declare class ShuffleWidener extends ExpressionRewriter {
     private readonly zeros;
     protected rewrite(expr: number): number;
 }
+export declare class UpperLaneInterleaver extends ExpressionRewriter {
+    rewrites: number;
+    protected rewrite(expr: number): number;
+}

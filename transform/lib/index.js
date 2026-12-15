@@ -19,7 +19,7 @@ import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
-import { ShuffleWidener } from "./shuffle-widen.js";
+import { ShuffleWidener, UpperLaneInterleaver } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -424,6 +424,14 @@ export default class AsSimdTransform extends Transform {
             process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
         }
+        const bf16Prequiet = process.env["AS_SIMD_BF16_PREQUIET"] ??
+            (speedProfile && (armJs || armWago) ? "1" : "0");
+        if (canSpecialize && bf16Prequiet === "1" &&
+            !options.globalAliases?.has("AS_SIMD_BF16_PREQUIET") &&
+            parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
+                source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
+            (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_PREQUIET", "1");
+        }
         const mxFP4Scale = process.env["AS_SIMD_MX_FP4_SCALE"] ??
             (speedProfile && canSpecialize && (armJs || armWago) ? (engine === "jsc" ? "3" : "1") : undefined);
         if ((mxFP4Scale === "1" || mxFP4Scale === "2" || mxFP4Scale === "3") &&
@@ -561,6 +569,22 @@ export default class AsSimdTransform extends Transform {
                 widenedShuffles = widener.rewrites;
             }
             vectors.run();
+            const upperLanes = process.env["AS_SIMD_UPPER_LANES"];
+            if (speedBuild && (upperLanes === "1" || (upperLanes === undefined && simdTarget() === "arm64" &&
+                (roundEngine === "v8" || roundEngine === "jsc")))) {
+                const upper = new UpperLaneInterleaver(module);
+                if (upperLanes === "1")
+                    upper.run();
+                else
+                    for (const name of ["assembly/float/buffers/decodeFloats", "~lib/as-simd/assembly/float/buffers/decodeFloats"]) {
+                        const fn = module.getFunction(name);
+                        if (fn)
+                            upper.runFunction(fn);
+                    }
+                widenedShuffles += upper.rewrites;
+                if (debug && upper.rewrites)
+                    console.error(`[as-simd] interleaved ${upper.rewrites} upper-lane widens`);
+            }
             const strictDot = strictByteDotSchedule(module);
             if (strictDot) {
                 const dots = new StrictByteDots(module, strictDot);

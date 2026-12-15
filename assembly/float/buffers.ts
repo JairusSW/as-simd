@@ -9,12 +9,21 @@ import {
 export function decodeFloats(dst: usize, src: usize, count: usize, format: FloatFormat): void {
   if (format == FloatFormat.BF16) {
     if (ASC_FEATURE_SIMD) {
+      let narrow = false;
+      if (isDefined(AS_SIMD_BF16_PREQUIET) && AS_SIMD_BF16_PREQUIET == 1) narrow = true;
       while (count >= 8) {
-        const packed = v128.load(src);
+        let packed = v128.load(src);
+        if (narrow) {
+          // Clear the sign for classification, then set the quiet bit on
+          // the original lane so its sign and payload survive widening.
+          const magnitude = v128.and(packed, i16x8.splat(0x7fff));
+          const nan = i16x8.gt_s(magnitude, i16x8.splat(0x7f80));
+          packed = v128.or(packed, v128.and(nan, i16x8.splat(0x0040)));
+        }
         const low = i32x4.shl(i32x4.extend_low_i16x8_u(packed), 16);
         const high = i32x4.shl(i32x4.extend_high_i16x8_u(packed), 16);
-        v128.store(dst, quietNaNs(low));
-        v128.store(dst, quietNaNs(high), 16);
+        v128.store(dst, narrow ? low : quietNaNs(low));
+        v128.store(dst, narrow ? high : quietNaNs(high), 16);
         src += 16;
         dst += 32;
         count -= 8;

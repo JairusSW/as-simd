@@ -1683,3 +1683,49 @@ shared exponent. V8 and Wago use direct FP64 conversion. JavaScriptCore
 uses an exact FP64 subtraction after constructing two significands in
 GP registers. Both preserve the ordered FP64 accumulation and final
 FP32 rounding. [Conformance, rates, and reproduction](mx-fp4-scale.md).
+
+### FP4 and BF16 decode schedules
+
+The upper-lane interleave replaces an integer widen followed by a
+constant shift of one narrow lane width with a shuffle against zero.
+The rule covers byte, halfword and word inputs. The BF16 prequiet
+schedule tests the packed halfwords for NaN and sets their quiet bits
+before widening. It combines two four-lane NaN checks into one
+eight-lane check and preserves the signs and payload bits. The
+experiment compares both schedules individually and together.
+
+```sh
+npm run build:transform
+sh corpora/float-formats/build-decode-schedules.sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/decode-schedules-wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: FP4 and BF16 decode schedules' -- \
+  sh corpora/float-formats/measure.sh "$root/decode-schedules-wago/wago" decode-schedules
+node corpora/float-formats/report.mjs "$root/decode-schedules-results" "$(node -p 'process.arch')" decode-schedules
+```
+
+The build checks each schedule against the floating-point bit oracles
+and validates the Wasm with relaxed SIMD disabled. The paired V8 and
+JavaScriptCore runs and the rotating Wago runs check the decoded buffers
+before recording throughput. Rates count packed input bytes.
+
+Throughput in MiB/s on an Apple M4 Max for 524,288 BF16 input bytes or
+131,072 FP4 input bytes per call. Each arrow compares the selected
+ARM64 speed profile with that engine's previous as-simd profile.
+
+| Engine | FP4 decode | BF16 decode |
+| --- | ---: | ---: |
+| V8 | 6,280 → 6,559 (1.04×) | 14,343 → 25,142 (1.75×) |
+| JavaScriptCore | 6,823 → 8,996 (1.32×) | 18,199 → 33,156 (1.82×) |
+| Wago | 3,513 → 3,464 (0.99×) | 12,523 → 14,269 (1.14×) |
+
+The JavaScript profiles use both changes in the library decoder.
+Wago uses the packed BF16 classification and keeps its widen and
+shift instructions. The shuffle alone reached 0.16× the BF16
+control on Wago at the larger size. The build checks that each
+engine's new default matches its measured module byte for byte.
+Use `AS_SIMD_BF16_PREQUIET=0` or `AS_SIMD_UPPER_LANES=0` to isolate
+each change. Use `AS_SIMD_UPPER_LANES=1` to try the general shuffle rule
+on other functions. The host ran on battery with a background VM
+and desktop activity. [Both sizes and all schedules](results/arm64-decode-schedules.jsonl),
+[raw samples and host snapshot](results/arm64-decode-schedules.tar.gz).

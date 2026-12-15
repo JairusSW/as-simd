@@ -95,3 +95,39 @@ export class ShuffleWidener extends ExpressionRewriter {
     return keepWrite ? m.block(null, [m.drop(zero), extended], b.v128) : extended;
   }
 }
+
+const upperWidening = new Map<number, readonly [number, number, number, number, number]>([
+  [b.ShlVecI16x8, [1, b.ExtendLowUVecI8x16ToVecI16x8, b.ExtendHighUVecI8x16ToVecI16x8,
+    b.ExtendLowSVecI8x16ToVecI16x8, b.ExtendHighSVecI8x16ToVecI16x8]],
+  [b.ShlVecI32x4, [2, b.ExtendLowUVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4,
+    b.ExtendLowSVecI16x8ToVecI32x4, b.ExtendHighSVecI16x8ToVecI32x4]],
+  [b.ShlVecI64x2, [4, b.ExtendLowUVecI32x4ToVecI64x2, b.ExtendHighUVecI32x4ToVecI64x2,
+    b.ExtendLowSVecI32x4ToVecI64x2, b.ExtendHighSVecI32x4ToVecI64x2]],
+]);
+
+/** An interleave with zero can widen and place the value in the upper bytes at once. */
+export class UpperLaneInterleaver extends ExpressionRewriter {
+  rewrites = 0;
+
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) !== b.SIMDShiftId) return expr;
+    const { op, vec, shift } = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
+    const lanes = upperWidening.get(op);
+    if (!lanes || b.getExpressionId(vec) !== b.UnaryId || b.getExpressionId(shift) !== b.ConstId)
+      return expr;
+    const [width, lowU, highU, lowS, highS] = lanes;
+    const { op: extend, value } = b.getExpressionInfo(vec) as b.UnaryInfo;
+    const bits = (b.getExpressionInfo(shift) as b.ConstInfo).value;
+    const high = extend === highU || extend === highS;
+    if (bits !== width * 8 || (!high && extend !== lowU && extend !== lowS)) return expr;
+
+    // The shift discards all bits introduced by either kind of extension.
+    const half = high ? 8 : 0;
+    const mask = Array.from({ length: 16 }, (_, byte) => {
+      const index = half + Math.floor(byte / (width * 2)) * width + byte % width;
+      return byte % (width * 2) < width ? index : 16 + index;
+    });
+    this.rewrites++;
+    return this.module.i8x16.shuffle(this.module.v128.const(Array(16).fill(0)), value, mask);
+  }
+}

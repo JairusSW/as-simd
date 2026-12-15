@@ -26,6 +26,14 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  decode-schedules)
+    suite=float-formats-decode-schedules
+    modules="$out/decode-schedules/$(node -p 'process.arch')"
+    results="$out/decode-schedules-results"
+    input="$out/decode-schedules-input.bin"
+    profile_engines=1
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   signal-native)
     suite=float-formats-signal-native
     modules="$out/signal-native/$(node -p 'process.arch')"
@@ -188,6 +196,7 @@ for size in 65536 1048576; do
     if [ "$signal_rounding" = 1 ]; then
       comparisons="plain:default prior:default default:edges2 default:edges4 default:edges8 plain:edges4 hand:edges4"
     fi
+    if [ "$suite" = float-formats-decode-schedules ]; then comparisons="control:upper control:narrow control:combined"; fi
     for runtime in $runtimes; do
       runtime_modules="$modules"
       if [ "$profile_engines" = 1 ]; then
@@ -199,7 +208,8 @@ for size in 65536 1048576; do
         if [ "$order" = forward ]; then set -- "$control" "$compare"; else set -- "$compare" "$control"; fi
         prefix=""
         if [ "$signal" = 1 ]; then prefix="$control-"; fi
-        if [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ] || [ "$signal_rounding" = 1 ]; then
+        if [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ] || [ "$signal_rounding" = 1 ] ||
+          [ "$suite" = float-formats-decode-schedules ]; then
           prefix="$control-$compare-"
         fi
         "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \

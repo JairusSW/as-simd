@@ -755,6 +755,9 @@ func main() {
 		case "float-formats-swar":
 			profiles = []string{"prior", "swar"}
 			kernels = []string{"fp4Decode", "bf16Decode"}
+		case "float-formats-decode-schedules":
+			profiles = []string{"control", "upper", "narrow", "combined"}
+			kernels = []string{"fp4Decode", "bf16Decode"}
 		case "float-formats-dot":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Dot", "e3m2Dot", "e4m3Dot", "e5m2Dot", "fp16Dot", "bf16Dot"}

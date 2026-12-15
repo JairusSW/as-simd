@@ -15,6 +15,7 @@ const signal = process.argv[4] === "signal" || signalComparison;
 const nativeStrictDot = process.argv[4] === "native-strict-dot";
 const strictDot = process.argv[4] === "strict-dot" || nativeStrictDot;
 const swar = process.argv[4] === "swar";
+const decodeSchedules = process.argv[4] === "decode-schedules";
 const dotLookup = process.argv[4] === "dot-lookup";
 const prepared = ["prepared-compact", "prepared-grouped"].includes(process.argv[4]);
 const compactDots = process.argv[4] === "compact-dots" || prepared;
@@ -23,7 +24,7 @@ const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
 const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
 const fp4PairInput = /^fp4-(pairs|batch)-/.test(process.argv[4] ?? "");
-const profileEngines = signal || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]) ||
+const profileEngines = signal || decodeSchedules || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]) ||
   process.argv[4]?.startsWith("fp4-pairs-mx-scale-");
 const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
@@ -37,12 +38,13 @@ const convert = /^convert(?:-(?:compact-)?swar|-packed|-fp6(?:-words|-mul)?)?$/.
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
 const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;
-const phaseZero = signal || compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
+const phaseZero = signal || decodeSchedules || compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxEncode ? "mx-encode-input.bin" : mxDecode ? "mx-decode-input.bin" : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
+const inputFile = decodeSchedules ? "decode-schedules-input.bin" : fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxEncode ? "mx-encode-input.bin" : mxDecode ? "mx-decode-input.bin" : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const stagedProfiles = ["floatStages2", "floatStages4", "floatStages8"];
-const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "staged4", "staged8"] : ["one", "two", "four"]).flatMap(schedule =>
+const comparisons = decodeSchedules ? ["upper", "narrow", "combined"].map(mode => ["control", mode]) :
+  strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "staged4", "staged8"] : ["one", "two", "four"]).flatMap(schedule =>
   ["control", "plain", "hand"].map(control => [control, schedule])) : signalNative ? [
   ...["hand", "default", "loads4", ...stagedProfiles].map(candidate => ["plain", candidate]),
   ...stagedProfiles.map(candidate => ["hand", candidate]),
@@ -52,6 +54,7 @@ const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "stag
   signalMemory ? [["plain", "direct-memory"], ["auto", "direct-store"], ["auto", "direct-memory"],
   ["direct-store", "direct-memory"]] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
 const moduleRoot = signal ? join(out, process.argv[4], arch) :
+  decodeSchedules ? join(out, "decode-schedules", arch) :
   join(out, strictDot || packed || mx ? process.argv[4] : swar ? "decode" : "bench");
 const divisor = new Map(signal ? [
   ["quantizeEnvelope32", 1], ["gridOverlap64", 1], ["pseudoClamp32", 1],
@@ -76,7 +79,7 @@ const divisor = new Map(signal ? [
   ["fp4Dot", 1], ["fp4Decode", 8], ["bf16Decode", 2], ["bf16Encode", 1],
   ["fp32Dot", 1], ["fp64Dot", 1],
 ]);
-if (swar)
+if (swar || decodeSchedules)
   for (const key of divisor.keys()) if (!key.endsWith("Decode")) divisor.delete(key);
 if (strictDot)
   for (const key of divisor.keys()) if (key !== "fp32Dot" && key !== "fp64Dot") divisor.delete(key);
@@ -125,7 +128,7 @@ for (const size of [65536, 1048576]) {
     const profileCount = wago ? new Set(comparisons.flat()).size : 1;
     for (const profiles of comparisons) {
       const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
-      const receipt = strictDot || signalComparison ? `${profiles.join("-")}-${runtime}` :
+      const receipt = strictDot || signalComparison || decodeSchedules ? `${profiles.join("-")}-${runtime}` :
         signal ? `${profiles[0]}-${runtime}` : runtime;
       const captures = wagoCaptures ?? orders.map(order => read(receipt, order, size));
       for (const rows of captures) assert.equal(rows.length, divisor.size * profileCount);
@@ -161,7 +164,7 @@ for (const size of [65536, 1048576]) {
           return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
         });
         const [baseline, candidate] = rates;
-        const throughputs = strictDot || signalComparison ? { control: profiles[0], variant: profiles[1], baseline, candidate } :
+        const throughputs = strictDot || signalComparison || decodeSchedules ? { control: profiles[0], variant: profiles[1], baseline, candidate } :
           signal ? { control: profiles[0], baseline, automatic: candidate } :
           fp4Split ? { chained: baseline, split: candidate } :
           fp4Auto ? { hand: baseline, automatic: candidate } :
