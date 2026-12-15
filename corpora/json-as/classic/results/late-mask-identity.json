@@ -1,0 +1,27 @@
+{
+  "asSimd": "032ed98153e04967a5df20fad2ccf0115d8a0c03",
+  "jsonAs": "05a114f0f7223ee59513ea6c56a856933496fa58",
+  "asc": "Version 0.28.20",
+  "target": "arm64",
+  "engine": "v8",
+  "rows": [
+    {
+      "model": "twitter",
+      "bytes": 698611,
+      "off": "14cec340f9d333d3112c8a57e7b5152616fd2280f33aa7730bb0ef555bdc6d3f",
+      "on": "14cec340f9d333d3112c8a57e7b5152616fd2280f33aa7730bb0ef555bdc6d3f"
+    },
+    {
+      "model": "canada",
+      "bytes": 180709,
+      "off": "acdf3caaaa0c0f75dd3a614b522ce5508be561079cfcbbde04ca54c7cbd4f285",
+      "on": "acdf3caaaa0c0f75dd3a614b522ce5508be561079cfcbbde04ca54c7cbd4f285"
+    },
+    {
+      "model": "citm_catalog",
+      "bytes": 326369,
+      "off": "74a626217bb8aff0ee94e76e88e8df1c64d1f4fd708cc915aca3dae393f44833",
+      "on": "74a626217bb8aff0ee94e76e88e8df1c64d1f4fd708cc915aca3dae393f44833"
+    }
+  ]
+}

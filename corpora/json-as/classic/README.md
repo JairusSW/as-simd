@@ -66,6 +66,12 @@ three engines. Extracting the event position in GP registers improved
 V8 validation by 2.3% across the corpus and by 24% on pretty Poet.
 The schedule remains opt-in. [Exact continuation results](../string-events#exact-events-in-the-long-discard-scan).
 
+The late SIMD mask-count batching pass produced byte-identical ARM64
+V8 Wasm with the pass on and off for the pinned Twitter, Canada, and
+CITM Catalog models. This comparison covers the full parse,
+serialize, and validate modules before wasm-opt.
+[Module hashes](results/late-mask-identity.json).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.
