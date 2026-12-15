@@ -7,10 +7,33 @@ if (fixture === "fp4-pairs" && ![65536, 1048576].includes(pairSpan)) throw Error
 const input = Buffer.alloc(pairSpan ? 2 * pairSpan + 16 :
   fixture === "signal" ? 2 * 1048576 + 16 : 1048576);
 let state = 0x46345038;
-for (let offset = 0; offset < input.length; offset += 4) {
+function nextBits() {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  return state >>> 0;
+}
+if (fixture === "pair-lookup-normal") {
+  // A three-byte group contains complete FP4, FP6 and FP8 groups.
+  // Keep both signs but exclude zero, subnormal and non-finite codes.
+  for (let offset = 0; offset + 2 < input.length;) {
+    const bits = nextBits();
+    const fp4 = [0, 4, 8, 12, 16, 20].every(shift => ((bits >>> shift) & 7) >= 2);
+    const fp6 = [0, 6, 12, 18].every(shift => ((bits >>> shift) & 31) >= 8);
+    const fp8 = [0, 8, 16].every(shift => {
+      const magnitude = (bits >>> shift) & 127;
+      return magnitude >= 8 && magnitude <= 123;
+    });
+    if (fp4 && fp6 && fp8) {
+      input.writeUIntLE(bits & 0xffffff, offset, 3);
+      offset += 3;
+    }
+  }
+  writeFileSync(process.argv[2], input);
+  process.exit(0);
+}
+for (let offset = 0; offset < input.length; offset += 4) {
+  nextBits();
   if (fixture === "signal") {
     // Keep both FP32 halves and FP64 words finite with useful signed values.
     if ((offset & 7) === 0) {

@@ -922,13 +922,15 @@ func main() {
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
-		case "float-formats-pair-lookup", "float-formats-pair-lookup-default", "float-formats-pair-lookup-signed", "float-formats-pair-lookup-signed-padded":
+		case "float-formats-pair-lookup", "float-formats-pair-lookup-default", "float-formats-pair-lookup-signed", "float-formats-pair-lookup-signed-padded", "float-formats-pair-lookup-x64":
 			profiles = []string{"prior", "packed"}
 			switch os.Args[5] {
 			case "float-formats-pair-lookup-default":
 				profiles[1] = "default"
 			case "float-formats-pair-lookup-signed", "float-formats-pair-lookup-signed-padded":
 				profiles = []string{"fp4", strings.TrimPrefix(os.Args[5], "float-formats-pair-lookup-")}
+			case "float-formats-pair-lookup-x64":
+				profiles = []string{"plain", "native", "grouped", "integer", "prior", "fp4", "packed", "signed", "signed-padded"}
 			}
 			kernels = []string{"fp4Decode", "e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
 		case "float-formats-compact-dots":

@@ -47,12 +47,12 @@ for (const [format, e, f, bias] of [[0, 2, 1, 1], [1, 2, 3, 1], [2, 3, 2, 3], [3
     assert.deepEqual(new Uint32Array(memory.buffer, dst, count), expected, `${paths[i]} ${format} all code pairs`);
   }
 
-  const end = new Uint8Array(256);
+  const end = new Uint8Array(1024);
   for (let i = 0; i < end.length; ++i) end[i] = (i * 73 + 45) & 255;
-  for (const count of [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31]) {
+  for (const count of [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 63, 64, 65, 72, 129]) {
     const packed = Math.ceil(count * width / 8);
-    for (const [src, dst] of [[1, 91], [1, 1], [7, 1], [1, 7], [256 - packed, 1],
-      [256 - packed + 1, 1], [1, 256 - count * 4], [1, 256 - count * 4 + 1]]) {
+    for (const [src, dst] of [[1, 91], [1, 400], [1, 1], [7, 1], [1, 7], [end.length - packed, 1],
+      [end.length - packed + 1, 1], [1, end.length - count * 4], [1, end.length - count * 4 + 1]]) {
       const results = apis.map(({ exports, base, memory }) => {
         const scratch = memory.subarray(window - end.length);
         const nearEnd = base + window - end.length;

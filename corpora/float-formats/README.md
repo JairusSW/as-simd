@@ -1825,3 +1825,88 @@ defaults emit the measured Wasm byte for byte, and compares the native
 SIMD builds across all settings. Use `pair-lookup-signed` or
 `pair-lookup-signed-padded` as `mode` in the commands above. Both
 measure against the explicit `fp4` profile.
+
+### AMD64 compact decode
+
+The AMD64 speed profiles use an integer-SIMD widening loop for unscaled
+FP6 and FP8 buffers. Each group unpacks eight input codes into halfwords.
+A byte shuffle supplies the correction for subnormal magnitudes. The
+loop constructs the resulting binary32 high halfwords, including signs,
+NaN payloads and infinity, then interleaves zeros to store the eight
+binary32 values. The loop applies when the spans are disjoint, in bounds,
+and contain at least 64 values. Small inputs and spans that could trap
+or overlap use the previous loop.
+
+The SIMD-free profiles use the padded signed lookup for FP6 and FP8
+and the two-result table for FP4. The tables contain the final binary32
+bits, including signed zero. Wasm SIMD and relaxed SIMD are unnecessary
+for this path. Set `AS_SIMD_COMPACT_INTEGER_DECODE=0` or
+`AS_SIMD_COMPACT_DECODE_PAIRS=0` to recover the respective prior profile.
+
+The conformance check compares every adjacent FP4, FP6, and FP8 code pair
+with an independent bit oracle. The boundary cases include the new
+dispatch cutoff, tails, overlapping spans, and the writes preceding
+a trap. The floating-point and MX suites cover the rest of the public
+buffer, scalar, and arithmetic APIs.
+
+The Ryzen 9 5950X confirmation decoded 1 MiB of output per call. These
+are packed input MiB/s, with the speedup over plain SIMD in parentheses,
+using the two run orders and a deterministic input covering all codes.
+
+| Format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 | 1,496 (2.84×) | 1,848 (1.90×) | 2,512 (6.04×) |
+| FP6 E3M2 | 1,545 (2.51×) | 1,875 (2.46×) | 2,413 (5.20×) |
+| FP8 E4M3FN | 2,705 (2.77×) | 3,064 (2.62×) | 3,904 (5.04×) |
+| FP8 E5M2 | 2,058 (2.30×) | 2,717 (2.61×) | 3,229 (4.94×) |
+
+The normal-only input yielded 1.43–3.70× plain SIMD at the same size.
+JavaScriptCore E4M3FN was the 1.43× case. The automatic JavaScript
+profiles ran at 0.95–1.19× the handwritten integer schedule on the
+all-code input and 0.96–1.21× on the normal-only input. The SIMD-free
+profiles gained 2.98–5.49× over the prior SIMD-free FP4 decoder and
+1.51–1.85× over the prior SIMD-free FP6 and FP8 decoders across both
+inputs at 1 MiB. [Raw samples, module hashes and verified tables](results/x64-compact-decode.tar.gz).
+
+Build the profiles and stage them for measurement.
+
+```sh
+atock -t build -- sh -eu -c '
+  npm run build:transform
+  sh corpora/float-formats/build-pair-lookup.sh x64
+'
+root=build/float-formats/pair-lookup/x64
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go "$revision"
+printf '%s\n' "$revision" > "$root/wago-revision"
+mkdir -p "$root/applications"
+cp corpora/applications/run.mjs "$root/applications/"
+cp corpora/host-snapshot.mjs corpora/float-formats/measure-pair-x64.sh "$root/"
+cp build/float-formats/pair-lookup-input.bin "$root/"
+node corpora/float-formats/input.mjs "$root/pair-lookup-normal.bin" pair-lookup-normal
+```
+
+Copy the three engine directories, Wago runner and revision, input
+files, and JavaScript runner scripts to an AMD64 host with Node and
+Bun. From that directory, run both inputs in one benchmark hold.
+
+```sh
+atock -a codex -t bench -d 'as-simd: AMD64 compact decode' -e 4m -- sh -eu -c '
+  for fixture in raw normal; do
+    case "$fixture" in raw) input=pair-lookup-input.bin ;; normal) input=pair-lookup-normal.bin ;; esac
+    output=results-$fixture
+    mkdir -p "$output"
+    sha256sum v8/*.wasm jsc/*.wasm wago/*.wasm "$input" > "$output/inputs.sha256"
+    AS_SIMD_COMPACT_INPUT="$input" AS_SIMD_COMPACT_RESULTS="$output" sh measure-pair-x64.sh confirm
+  done
+'
+```
+
+The original screen used the handwritten integer-lane code under the
+`integer` profile name. Copy `hand.wasm` over that profile in a separate
+staging directory and omit `confirm` to reproduce the schedule screen.
+The archived native controls use source at `0cfa03f5`. The confirmation
+builds the automatic integer profile at `7dbd9b79`.
+Read a capture with `node corpora/float-formats/report-pair-x64.mjs RESULTS [INPUT]`.
+Rates count packed input bytes, and both sizes refer to decoded output.
