@@ -57,3 +57,9 @@ export function packedArithmeticSchedule() {
         rotate32: explicitRotate ?? (target === "x64" || armJSC ? "scalar" : undefined),
     };
 }
+export function wideIntrinsicsEnabled() {
+    return (process.env["WAGO_PLUGINS"] ?? "")
+        .toLowerCase()
+        .split(/[\s,;]+/)
+        .includes("wide");
+}

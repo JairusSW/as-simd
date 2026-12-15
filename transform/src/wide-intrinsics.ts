@@ -362,17 +362,161 @@ interface KernelStore {
   inputs: number[];
 }
 
+class WideImports {
+  private readonly helpers = new Map<string, string>();
+  private readonly loads = new Map<number, string>();
+  private readonly stores = new Map<number, string>();
+  readonly carrier: binaryen.Type;
+
+  constructor(private readonly module: binaryen.Module) {
+    this.carrier = wideCarrier(module);
+  }
+
+  operation(bits: number, subopcode: number, kind: KernelKind, memory = false): string {
+    const suffix = memory ? "_memory" : "";
+    const key = `${bits}:${subopcode}${suffix}`;
+    const existing = this.helpers.get(key);
+    if (existing) return existing;
+    const name = `__as_simd_instruction_v${bits}_fd_${subopcode}${suffix}`;
+    const arity = kind === "unary" ? 1 : kind === "binary" ? 2 : 3;
+    const type = memory ? binaryen.i32 : this.carrier;
+    const params = binaryen.createType(Array.from({ length: arity + Number(memory) }, () => type));
+    this.module.addFunctionImport(
+      name,
+      INSTRUCTION_MODULE,
+      instructionName(bits, subopcode) + (memory ? ".memory" : ""),
+      params,
+      memory ? binaryen.none : this.carrier,
+    );
+    this.helpers.set(key, name);
+    return name;
+  }
+
+  load(bits: number): string {
+    const existing = this.loads.get(bits);
+    if (existing) return existing;
+    const name = `__as_simd_instruction_v${bits}_load`;
+    this.module.addFunctionImport(
+      name,
+      INSTRUCTION_MODULE,
+      `v${bits}.load`,
+      binaryen.i32,
+      this.carrier,
+    );
+    this.loads.set(bits, name);
+    return name;
+  }
+
+  store(bits: number): string {
+    const existing = this.stores.get(bits);
+    if (existing) return existing;
+    const name = `__as_simd_instruction_v${bits}_store`;
+    this.module.addFunctionImport(
+      name,
+      INSTRUCTION_MODULE,
+      `v${bits}.store`,
+      binaryen.createType([this.carrier, binaryen.i32]),
+      binaryen.none,
+    );
+    this.stores.set(bits, name);
+    return name;
+  }
+}
+
+const importsByModule = new WeakMap<binaryen.Module, WideImports>();
+
+function wideImports(module: binaryen.Module): WideImports {
+  let imports = importsByModule.get(module);
+  if (!imports) {
+    imports = new WideImports(module);
+    importsByModule.set(module, imports);
+  }
+  return imports;
+}
+
+type WideStreamValue =
+  | { address: Ref; offset: number }
+  | { kind: KernelKind; subopcode: number; inputs: WideStreamValue[] };
+
+function streamValue(expr: Ref, depth = 0): WideStreamValue | undefined {
+  if (depth > 6) return;
+  const info = binaryen.getExpressionInfo(expr);
+  if (info.type !== binaryen.v128) return;
+  if (info.id === binaryen.LoadId) {
+    const load = info as binaryen.LoadInfo;
+    if (!load.isAtomic && load.bytes === 16)
+      return { address: load.ptr, offset: load.offset >>> 0 };
+    return;
+  }
+  const operation = operationInfo(expr);
+  if (!operation) return;
+  let subopcode: number | undefined, operands: Ref[];
+  if (operation.kind === "unary") {
+    subopcode = unarySubopcode.get(operation.op);
+    operands = [(info as binaryen.UnaryInfo).value];
+  } else if (operation.kind === "binary") {
+    subopcode = binarySubopcode.get(operation.op);
+    const { left, right } = info as binaryen.BinaryInfo;
+    operands = [left, right];
+  } else {
+    subopcode = ternarySubopcode.get(operation.op);
+    const { a, b, c } = info as binaryen.SIMDTernaryInfo;
+    operands = [a, b, c];
+  }
+  // Each result lane must belong to the same 128-bit block at both widths.
+  // The direct carrier ABI lets us keep the complete expression in registers.
+  if (subopcode === undefined || subopcode >= 256) return;
+  const inputs: WideStreamValue[] = [];
+  for (const operand of operands) {
+    const input = streamValue(operand, depth + 1);
+    if (!input) return;
+    inputs.push(input);
+  }
+  return { kind: operation.kind, subopcode, inputs };
+}
+
+function liveStreamBundles(value: WideStreamValue): number {
+  if ("address" in value) return 1;
+  // Earlier operands stay resident while later operands are evaluated.
+  return Math.max(value.inputs.length + 1, ...value.inputs.map((input, i) => i + liveStreamBundles(input)));
+}
+
+/** Only call the returned emitter inside a loop with proven in-bounds spans
+ * and no write to the next block before it reads its inputs. */
+export function wideStreamStore(module: binaryen.Module, store: binaryen.StoreInfo, bytes: 32 | 64) {
+  const tree = streamValue(store.value);
+  if (!tree || "address" in tree) return;
+  const bits = bytes * 8;
+  const direct = tree.inputs.every(input => "address" in input);
+  // A 512-bit carrier can occupy two YMMs. Keep room for each lowering's
+  // working registers and avoid forcing a carrier value to spill.
+  if (!direct && liveStreamBundles(tree) > 4) return;
+  const emitStore = (address: (ptr: Ref, offset: number) => Ref): Ref => {
+    const imports = wideImports(module);
+    const dst = address(store.ptr, 0);
+    if (direct) {
+      const inputs = (tree.inputs as Extract<WideStreamValue, { address: Ref }>[])
+        .map(input => address(input.address, input.offset));
+      return module.call(imports.operation(bits, tree.subopcode, tree.kind, true), [dst, ...inputs], binaryen.none);
+    }
+    const emit = (node: WideStreamValue): Ref => {
+      if ("address" in node)
+        return module.call(imports.load(bits), [address(node.address, node.offset)], imports.carrier);
+      return module.call(imports.operation(bits, node.subopcode, node.kind), node.inputs.map(emit), imports.carrier);
+    };
+    return module.call(imports.store(bits), [emit(tree), dst], binaryen.none);
+  };
+  return { direct, emit: emitStore };
+}
+
 class KernelRewriter extends ExpressionRewriter {
   rewrites = 0;
-  readonly helpers = new Map<string, string>();
-  readonly loads = new Map<number, string>();
-  readonly stores = new Map<number, string>();
+  private readonly imports: WideImports;
   private readonly originalFunctions: string[] = [];
-  private readonly carrier: binaryen.Type;
 
   constructor(module: binaryen.Module) {
     super(module);
-    this.carrier = wideCarrier(module);
+    this.imports = wideImports(module);
     for (let i = 0, n = module.getNumFunctions(); i < n; i++) {
       this.originalFunctions.push(
         binaryen.getFunctionInfo(module.getFunctionByIndex(i)).name,
@@ -502,80 +646,26 @@ class KernelRewriter extends ExpressionRewriter {
     return expr;
   }
 
-  private helper(
-    bits: number,
-    subopcode: number,
-    _op: number,
-    kind: KernelKind = "binary",
-  ): string {
-    const key = `${bits}:${subopcode}`;
-    const existing = this.helpers.get(key);
-    if (existing) return existing;
-    const name = `__as_simd_instruction_v${bits}_fd_${subopcode}`;
-    const arity = kind === "unary" ? 1 : kind === "binary" ? 2 : 3;
-    const params = binaryen.createType(
-      Array.from({ length: arity }, () => this.carrier),
-    );
-    this.module.addFunctionImport(
-      name,
-      INSTRUCTION_MODULE,
-      instructionName(bits, subopcode),
-      params,
-      this.carrier,
-    );
-    this.helpers.set(key, name);
-    return name;
-  }
-
-  private load(bits: number): string {
-    const existing = this.loads.get(bits);
-    if (existing) return existing;
-    const name = `__as_simd_instruction_v${bits}_load`;
-    this.module.addFunctionImport(
-      name,
-      INSTRUCTION_MODULE,
-      `v${bits}.load`,
-      binaryen.i32,
-      this.carrier,
-    );
-    this.loads.set(bits, name);
-    return name;
-  }
-
-  private store(bits: number): string {
-    const existing = this.stores.get(bits);
-    if (existing) return existing;
-    const name = `__as_simd_instruction_v${bits}_store`;
-    this.module.addFunctionImport(
-      name,
-      INSTRUCTION_MODULE,
-      `v${bits}.store`,
-      binaryen.createType([this.carrier, binaryen.i32]),
-      binaryen.none,
-    );
-    this.stores.set(bits, name);
-    return name;
-  }
 
   private kernel(
     bits: number,
     subopcode: number,
-    op: number,
+    _op: number,
     kind: KernelKind,
     dst: number,
     inputs: number[],
   ): Ref {
-    const load = this.load(bits);
+    const load = this.imports.load(bits);
     const values = inputs.map((input) =>
-      this.module.call(load, [this.module.i32.const(input)], this.carrier),
+      this.module.call(load, [this.module.i32.const(input)], this.imports.carrier),
     );
     const result = this.module.call(
-      this.helper(bits, subopcode, op, kind),
+      this.imports.operation(bits, subopcode, kind),
       values,
-      this.carrier,
+      this.imports.carrier,
     );
     return this.module.call(
-      this.store(bits),
+      this.imports.store(bits),
       [result, this.module.i32.const(dst)],
       binaryen.none,
     );

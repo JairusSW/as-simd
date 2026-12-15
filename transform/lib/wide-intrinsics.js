@@ -331,16 +331,136 @@ function instructionName(bits, subopcode) {
         .replaceAll("f32x4", `f32x${4 * scale}`)
         .replaceAll("f64x2", `f64x${2 * scale}`);
 }
-class KernelRewriter extends ExpressionRewriter {
-    rewrites = 0;
+class WideImports {
+    module;
     helpers = new Map();
     loads = new Map();
     stores = new Map();
-    originalFunctions = [];
     carrier;
     constructor(module) {
-        super(module);
+        this.module = module;
         this.carrier = wideCarrier(module);
+    }
+    operation(bits, subopcode, kind, memory = false) {
+        const suffix = memory ? "_memory" : "";
+        const key = `${bits}:${subopcode}${suffix}`;
+        const existing = this.helpers.get(key);
+        if (existing)
+            return existing;
+        const name = `__as_simd_instruction_v${bits}_fd_${subopcode}${suffix}`;
+        const arity = kind === "unary" ? 1 : kind === "binary" ? 2 : 3;
+        const type = memory ? binaryen.i32 : this.carrier;
+        const params = binaryen.createType(Array.from({ length: arity + Number(memory) }, () => type));
+        this.module.addFunctionImport(name, INSTRUCTION_MODULE, instructionName(bits, subopcode) + (memory ? ".memory" : ""), params, memory ? binaryen.none : this.carrier);
+        this.helpers.set(key, name);
+        return name;
+    }
+    load(bits) {
+        const existing = this.loads.get(bits);
+        if (existing)
+            return existing;
+        const name = `__as_simd_instruction_v${bits}_load`;
+        this.module.addFunctionImport(name, INSTRUCTION_MODULE, `v${bits}.load`, binaryen.i32, this.carrier);
+        this.loads.set(bits, name);
+        return name;
+    }
+    store(bits) {
+        const existing = this.stores.get(bits);
+        if (existing)
+            return existing;
+        const name = `__as_simd_instruction_v${bits}_store`;
+        this.module.addFunctionImport(name, INSTRUCTION_MODULE, `v${bits}.store`, binaryen.createType([this.carrier, binaryen.i32]), binaryen.none);
+        this.stores.set(bits, name);
+        return name;
+    }
+}
+const importsByModule = new WeakMap();
+function wideImports(module) {
+    let imports = importsByModule.get(module);
+    if (!imports) {
+        imports = new WideImports(module);
+        importsByModule.set(module, imports);
+    }
+    return imports;
+}
+function streamValue(expr, depth = 0) {
+    if (depth > 6)
+        return;
+    const info = binaryen.getExpressionInfo(expr);
+    if (info.type !== binaryen.v128)
+        return;
+    if (info.id === binaryen.LoadId) {
+        const load = info;
+        if (!load.isAtomic && load.bytes === 16)
+            return { address: load.ptr, offset: load.offset >>> 0 };
+        return;
+    }
+    const operation = operationInfo(expr);
+    if (!operation)
+        return;
+    let subopcode, operands;
+    if (operation.kind === "unary") {
+        subopcode = unarySubopcode.get(operation.op);
+        operands = [info.value];
+    }
+    else if (operation.kind === "binary") {
+        subopcode = binarySubopcode.get(operation.op);
+        const { left, right } = info;
+        operands = [left, right];
+    }
+    else {
+        subopcode = ternarySubopcode.get(operation.op);
+        const { a, b, c } = info;
+        operands = [a, b, c];
+    }
+    if (subopcode === undefined || subopcode >= 256)
+        return;
+    const inputs = [];
+    for (const operand of operands) {
+        const input = streamValue(operand, depth + 1);
+        if (!input)
+            return;
+        inputs.push(input);
+    }
+    return { kind: operation.kind, subopcode, inputs };
+}
+function liveStreamBundles(value) {
+    if ("address" in value)
+        return 1;
+    return Math.max(value.inputs.length + 1, ...value.inputs.map((input, i) => i + liveStreamBundles(input)));
+}
+export function wideStreamStore(module, store, bytes) {
+    const tree = streamValue(store.value);
+    if (!tree || "address" in tree)
+        return;
+    const bits = bytes * 8;
+    const direct = tree.inputs.every(input => "address" in input);
+    if (!direct && liveStreamBundles(tree) > 4)
+        return;
+    const emitStore = (address) => {
+        const imports = wideImports(module);
+        const dst = address(store.ptr, 0);
+        if (direct) {
+            const inputs = tree.inputs
+                .map(input => address(input.address, input.offset));
+            return module.call(imports.operation(bits, tree.subopcode, tree.kind, true), [dst, ...inputs], binaryen.none);
+        }
+        const emit = (node) => {
+            if ("address" in node)
+                return module.call(imports.load(bits), [address(node.address, node.offset)], imports.carrier);
+            return module.call(imports.operation(bits, node.subopcode, node.kind), node.inputs.map(emit), imports.carrier);
+        };
+        return module.call(imports.store(bits), [emit(tree), dst], binaryen.none);
+    };
+    return { direct, emit: emitStore };
+}
+class KernelRewriter extends ExpressionRewriter {
+    rewrites = 0;
+    imports;
+    originalFunctions = [];
+    constructor(module) {
+        super(module);
+        this.imports = wideImports(module);
         for (let i = 0, n = module.getNumFunctions(); i < n; i++) {
             this.originalFunctions.push(binaryen.getFunctionInfo(module.getFunctionByIndex(i)).name);
         }
@@ -425,41 +545,11 @@ class KernelRewriter extends ExpressionRewriter {
         }
         return expr;
     }
-    helper(bits, subopcode, _op, kind = "binary") {
-        const key = `${bits}:${subopcode}`;
-        const existing = this.helpers.get(key);
-        if (existing)
-            return existing;
-        const name = `__as_simd_instruction_v${bits}_fd_${subopcode}`;
-        const arity = kind === "unary" ? 1 : kind === "binary" ? 2 : 3;
-        const params = binaryen.createType(Array.from({ length: arity }, () => this.carrier));
-        this.module.addFunctionImport(name, INSTRUCTION_MODULE, instructionName(bits, subopcode), params, this.carrier);
-        this.helpers.set(key, name);
-        return name;
-    }
-    load(bits) {
-        const existing = this.loads.get(bits);
-        if (existing)
-            return existing;
-        const name = `__as_simd_instruction_v${bits}_load`;
-        this.module.addFunctionImport(name, INSTRUCTION_MODULE, `v${bits}.load`, binaryen.i32, this.carrier);
-        this.loads.set(bits, name);
-        return name;
-    }
-    store(bits) {
-        const existing = this.stores.get(bits);
-        if (existing)
-            return existing;
-        const name = `__as_simd_instruction_v${bits}_store`;
-        this.module.addFunctionImport(name, INSTRUCTION_MODULE, `v${bits}.store`, binaryen.createType([this.carrier, binaryen.i32]), binaryen.none);
-        this.stores.set(bits, name);
-        return name;
-    }
-    kernel(bits, subopcode, op, kind, dst, inputs) {
-        const load = this.load(bits);
-        const values = inputs.map((input) => this.module.call(load, [this.module.i32.const(input)], this.carrier));
-        const result = this.module.call(this.helper(bits, subopcode, op, kind), values, this.carrier);
-        return this.module.call(this.store(bits), [result, this.module.i32.const(dst)], binaryen.none);
+    kernel(bits, subopcode, _op, kind, dst, inputs) {
+        const load = this.imports.load(bits);
+        const values = inputs.map((input) => this.module.call(load, [this.module.i32.const(input)], this.imports.carrier));
+        const result = this.module.call(this.imports.operation(bits, subopcode, kind), values, this.imports.carrier);
+        return this.module.call(this.imports.store(bits), [result, this.module.i32.const(dst)], binaryen.none);
     }
 }
 class JSONEscapeCopyRewriter extends ExpressionRewriter {

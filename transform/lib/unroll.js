@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
-import { exactMapSchedule, sampledEqualityEnabled, simdTarget } from "./target.js";
+import { exactMapSchedule, sampledEqualityEnabled, simdTarget, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -738,6 +738,13 @@ export class VectorLoopUnroller {
             return expr;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        const wideStream = process.env["AS_SIMD_WIDE_STREAM"];
+        if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
+            wideIntrinsicsEnabled() && (wideStream === "32" || wideStream === "64")) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-wide-stream", 8, wideStream === "32" ? "wide32" : "wide64", (expr, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(expr));
+            if (fast)
+                return this.module.block(null, [fast, expr]);
+        }
         if (this.speedBuild && header && grouped && !tail) {
             const scaleSetting = process.env["AS_SIMD_NATIVE_FLOAT_SCALE"];
             const tunedF64Steps = scaleSetting === undefined && engine === "jsc" && target === "arm64" ? 3 : 0;

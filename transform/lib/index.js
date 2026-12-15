@@ -28,7 +28,7 @@ import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { maskedRecordSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { maskedRecordSchedule, simdTarget, targetScheduleEnabled, wideIntrinsicsEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
@@ -66,12 +66,6 @@ const EXPOSE_PASSES = [
     "simplify-locals",
     "vacuum",
 ];
-function wideIntrinsicsEnabled() {
-    return (process.env["WAGO_PLUGINS"] ?? "")
-        .toLowerCase()
-        .split(/[\s,;]+/)
-        .includes("wide");
-}
 function indexedCopySchedule(speedBuild) {
     const setting = process.env["AS_SIMD_INDEXED_COPY_CHECKSUM"];
     if (setting === "1" || setting === "paired")

@@ -9,3 +9,4 @@ export declare function packedArithmeticSchedule(): {
     add32?: string;
     rotate32?: string;
 };
+export declare function wideIntrinsicsEnabled(): boolean;

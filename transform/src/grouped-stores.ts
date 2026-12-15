@@ -4,6 +4,7 @@ import { binary, constant, local } from "./byte-loop.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { wideStreamStore } from "./wide-intrinsics.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -128,7 +129,7 @@ export function groupVectorStores(
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" | "locals" | "locals-desc" | "locals-end-desc" |
     "end-index" | "end-pairs" | "end-pairs-desc" | "end-tiles-desc" | "end-pipeline" | "end-result-pipeline" |
-    "disjoint-tiles" | "reverse-tiles" |
+    "disjoint-tiles" | "reverse-tiles" | "wide32" | "wide64" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" | "fold-end-pipeline" | "fold-tiled" |
     "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm" | "neutral-update" | "fixed-point",
   copyAt: (
@@ -166,6 +167,9 @@ export function groupVectorStores(
   )
     return 0;
   const exactBlend = selection === "masked-exact-blend";
+  const wideBytes = kind === "wide32" ? 32 : kind === "wide64" ? 64 : undefined;
+  const wideStore = wideBytes && wideStreamStore(m, store, wideBytes);
+  if (wideBytes && !wideStore) return 0;
   const masked = exactBlend || selection === "masked-blend";
   const locals = body.slice(0, storeIndex);
   if (masked && !maskedBlend(store.value, exactBlend, locals)) return 0;
@@ -387,7 +391,9 @@ export function groupVectorStores(
   if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6)) return 0;
   // Larger expression trees need their intermediate vector registers.
   if (!singleInput && (factor === "auto" || tiled || paired || endIndexed && !localEndIndex) && operations >= loadCount) return 0;
-  const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
+  const width = wideStore && wideBytes && !wideStore.direct ? wideBytes / 16 :
+    factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
+  if (wideBytes && (width * 16) % wideBytes !== 0) return 0;
   const staticOffsets = stageLocals || ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
     process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
   const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
@@ -488,11 +494,36 @@ export function groupVectorStores(
     b.getExpressionId((b.getExpressionInfo(store.value) as b.BinaryInfo).left) === b.BinaryId;
   const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
   const serialWords = process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === "serial";
+  const wideInitializers: number[] = [];
+  const widePointers = new Map<string, number>();
+  if (wideStore && wideBytes) {
+    for (let displacement = 0; displacement < width * 16; displacement += wideBytes) {
+      bodySchedule.push(wideStore.emit((ptr, offset) => {
+        if (wideStore.direct) {
+          const delta = offset + displacement;
+          const base = m.copyExpression(ptr);
+          return delta ? m.i32.add(base, m.i32.const(delta)) : base;
+        }
+        if (!offset) return m.copyExpression(ptr);
+        // Use loop cursors as plugin operands. The native ABI expects a
+        // materialized pointer and cannot consume a deferred address tree.
+        const index = localIndex(ptr)!;
+        const key = index + ":" + offset;
+        let cursor = widePointers.get(key);
+        if (cursor === undefined) {
+          cursor = raw._BinaryenFunctionAddVar(func, b.i32);
+          widePointers.set(key, cursor);
+          wideInitializers.push(m.local.set(cursor, m.i32.add(get(index), m.i32.const(offset))));
+        }
+        return get(cursor);
+      }));
+    }
+  }
   // Keep local updates and stores in original iteration order. Only loads
   // from checked cursor addresses move across an iteration boundary.
   const original = locals.length ? m.v128.store(store.offset, store.align, m.copyExpression(store.ptr),
     m.block(null, [...locals.map(expr => m.copyExpression(expr)), m.copyExpression(store.value)], b.v128)) : body[storeIndex];
-  for (let i = 0; i < width; ++i) {
+  for (let i = 0; !wideStore && i < width; ++i) {
     if (interleave && i % interleave.period === 0) {
       const wordIteration = copyAt(interleave.body, strides, i);
       if (serialWords) {
@@ -693,14 +724,14 @@ export function groupVectorStores(
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleaveInputs;
+  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleaveInputs || !!wideStore;
   const groups = () => get(savedCount);
   const backedge = endIndexed
     ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]
     : counted
     ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
     : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(width))), m.br(label, canGroup())];
-  const advance = [...strides.keys()].map((i) =>
+  const advance = [...strides.keys(), ...widePointers.values()].map((i) =>
     m.local.set(i, m.i32.add(get(i), m.i32.const(width * 16))),
   );
   if (deltaPointer !== undefined)
@@ -784,6 +815,7 @@ export function groupVectorStores(
     ]
     : [m.local.set(savedCount, groupCount)];
   if (denseStreak !== undefined) setup.push(m.local.set(denseStreak, m.i32.const(0)));
+  setup.push(...wideInitializers);
   const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
     selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
   const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
