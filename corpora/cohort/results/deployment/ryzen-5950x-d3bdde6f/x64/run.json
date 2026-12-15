@@ -1,0 +1,18 @@
+{
+  "task": {
+    "id": 36,
+    "host": "remote",
+    "state": "failed",
+    "started_at": "2026-12-15T06:42:37.759603892Z",
+    "ended_at": "2026-12-15T06:45:08.383487902Z",
+    "exit_code": 137,
+    "status_note": "orphaned child exited"
+  },
+  "foregroundExit": 0,
+  "node": "v26.4.0",
+  "bun": "1.4.0",
+  "bunRevision": "34cbb9a40b4bd1bd767d134a7065e66c2432a676",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "wagoBinarySha256": "2a78ad4c40f222ab89763e2cd4787fe0963c001c1b81a6fb51632de8d85a96fb",
+  "receiptsSha256": "97f4e5d3824ff9502bde811544bc91656f59a673cdc88ce50b0e608d52bc39d4"
+}

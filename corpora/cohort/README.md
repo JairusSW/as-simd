@@ -1153,6 +1153,67 @@ measured 0.98–1.08× on V8 and 0.98–1.25× on JavaScriptCore.
 
 ## Ryzen default profile confirmation
 
+### Ryzen 9 5950X at `d3bdde6f`
+
+The 24-program AMD64 corpus ran on the online `remote` host. All nine
+Wasm modules matched the previous verified AMD64 build by SHA-256.
+The capture used Node 26.4.0, Bun 1.4.0 release, and Wago
+`227dfd64`, cross-built with Go 1.27.1 for Linux AMD64. Both input
+sizes ran with matching buffer placement in both process orders.
+
+These are geometric means at 1 MiB. Phase 0 aligns the buffers to
+64 bytes. Phase 1 starts each buffer one byte later.
+
+| Runtime | Phase | as-simd MiB/s | vs. plain SIMD | vs. handwritten SIMD | ≥1.5× plain | ≥ handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 36,754 | 2.10× | 1.79× | 16/24 | 21/24 |
+| V8 | 1 | 29,977 | 1.92× | 1.64× | 13/24 | 19/24 |
+| JavaScriptCore | 0 | 35,591 | 1.98× | 1.18× | 15/24 | 20/24 |
+| JavaScriptCore | 1 | 29,925 | 1.72× | 1.09× | 11/24 | 19/24 |
+| Wago | 0 | 28,360 | 2.09× | 1.16× | 21/24 | 21/24 |
+| Wago | 1 | 24,159 | 2.43× | 1.10× | 24/24 | 18/24 |
+
+At 64 KiB Wago cleared 1.5× plain SIMD on all 24 aligned programs
+and 23 unaligned programs. At aligned 1 MiB its three misses were
+PCM mix (1.27×), PCM residual (1.30×), and luma blend (1.37×).
+
+The separate aligned SWAR capture paired directly against the
+polyfill, plain SIMD, and handwritten SIMD. It used 1 MiB per timing
+round across both input sizes. At 1 MiB the optimized SWAR rates
+were 5,295 MiB/s on V8, 6,856 on JavaScriptCore, and 4,225 on Wago.
+That is 98.35×, 81.53×, and 87.83× the corresponding direct polyfill
+and 0.38×, 0.42×, and 0.53× the corresponding plain SIMD measured
+in those rounds. The native table above used 8 MiB per round.
+
+The host recorded background wasm.fyi processes. The atock foreground
+client returned success after writing the final snapshot. Its daemon
+recorded an orphaned-child exit. All receipts replayed with matching
+input hashes, module hashes, buffer phases, round sizes, and sample
+medians.
+[Raw timing receipts](results/deployment/ryzen-5950x-d3bdde6f/x64/x64.tar.gz) ·
+[Per-kernel rates](results/deployment/ryzen-5950x-d3bdde6f/x64/summary.jsonl) ·
+[Module hashes](results/deployment/ryzen-5950x-d3bdde6f/x64/manifest.json) ·
+[Runtime and capture details](results/deployment/ryzen-5950x-d3bdde6f/x64/run.json).
+
+Build with `AS_SIMD_COHORT_SWAR=1` and `corpora/cohort/build.mjs x64`.
+Place the resulting modules, pinned Twitter payload, and Linux Wago
+runner in the benchmark working directory on the AMD64 host. The
+measurement driver also needs `corpora/cohort/measure.sh`,
+`corpora/applications/run.mjs`, and `corpora/host-snapshot.mjs`.
+With Node and Bun in `PATH`, run:
+
+```sh
+atock --on remote -t bench -d 'as-simd: 5950X SIMD and SWAR cohort' -e 6m -- sh -eu -c '
+  cd "$1"
+  export PATH="$PWD/bin:$PATH" AS_SIMD_COHORT_DIR="$PWD/modules"
+  sh corpora/cohort/measure-deployment.sh x64 payload.json results ./wago
+' sh "$REMOTE_BENCH_DIR"
+```
+
+To replay the archived results locally, extract the receipts and run
+`AS_SIMD_COHORT_DIR="$MODULES" sh corpora/cohort/report-deployment.sh x64 build/twitter.min.json "$RESULTS"`.
+`$RESULTS` is the extracted `results` directory.
+
 The same revision and compiler produced the x64 builds. These are
 geometric mean rates in MiB/s across all 24 kernels at 1 MiB.
 
