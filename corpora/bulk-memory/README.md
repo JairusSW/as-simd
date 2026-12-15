@@ -394,6 +394,16 @@ operation entirely when the two update streams matched. Across the
 three maps and both buffer sizes, separate inputs measured 0.98–1.02×
 the packed SWAR control. [Three-stream raw timings and summaries](equal-swar-results/bitwise-arm64.tar.gz).
 
+The opt-in AMD64 builds also passed the same checks and ran on a Ryzen
+9 5950X with Node 26.4.0, Bun 1.4.0, and Wago `227dfd64`. At 1 MiB
+with equal inputs, Wago's SIMD-free PCM residual and bitmap difference
+reached **59,463 MiB/s (3.85× plain SIMD)** and **59,742 MiB/s (3.97×)**.
+Masked delta reached **61,167 MiB/s (3.90×)** on Wago, **19,132
+MiB/s (0.67×)** on V8, and **18,774 MiB/s (0.82×)** on JavaScriptCore.
+The JavaScript engines also skipped the memory operation for equal-input
+RAID parity. The captured AMD64 profiles remain opt-in.
+[Ryzen raw timings and summaries](equal-swar-results/ryzen-5950x-x64.tar.gz).
+
 ```sh
 atock -t build -- npm run build:transform
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-swar-bulk
