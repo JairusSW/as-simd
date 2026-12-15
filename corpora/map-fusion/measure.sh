@@ -7,7 +7,7 @@ wago=$4
 shift 4
 mkdir -p "$output"
 suite=${AS_SIMD_MAP_SUITE:-fusion}
-case "$suite" in fusion|masked|masked-locals|masked-fused-loads|masked-exact-inputs|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split|statistics-loads);; *) exit 2;; esac
+case "$suite" in fusion|masked|masked-locals|masked-fused-loads|masked-exact-inputs|masked-word-exact-inputs|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split|statistics-loads);; *) exit 2;; esac
 modules=${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}
 modes="plain hand control"
 if [ "$suite" = chain ]; then modes="$modes prior"; fi
@@ -15,10 +15,16 @@ if [ "$suite" = clamp ]; then modes="plain control"; fi
 wagoProfile="map-$suite"
 wagoLabel=wago
 case "$suite" in statistics-batch|statistics-sum|statistics-split|statistics-loads) wagoProfile=map-statistics-packed ;; esac
-case "$suite" in masked-locals|masked-fused-loads|masked-exact-inputs) wagoProfile=map-masked ;; esac
-if [ "$suite" = masked-exact-inputs ] && [ "${AS_SIMD_MAP_ALIAS_PLACEMENT:-first-input}" = first-input ]; then
-  export AS_SIMD_OUTPUT_ALIAS=first-input
-fi
+case "$suite" in masked-locals|masked-fused-loads|masked-exact-inputs|masked-word-exact-inputs) wagoProfile=map-masked ;; esac
+case "$suite" in
+  masked-exact-inputs|masked-word-exact-inputs)
+    case "${AS_SIMD_MAP_ALIAS_PLACEMENT:-first-input}" in
+      first-input) export AS_SIMD_OUTPUT_ALIAS=first-input ;;
+      disjoint) unset AS_SIMD_OUTPUT_ALIAS ;;
+      *) exit 2 ;;
+    esac
+    ;;
+esac
 if [ "$suite" = word-chain ]; then
   modes="plain hand control prior"
   wagoProfile=map-chain

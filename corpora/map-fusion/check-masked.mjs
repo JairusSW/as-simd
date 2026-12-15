@@ -6,6 +6,7 @@ import { groupVectorStores } from "../../transform/lib/grouped-stores.js";
 
 const [plain, automatic, text, schedule, width = "4", original] = process.argv.slice(2);
 const staged = schedule === "locals" || schedule === "fused-locals";
+const exact = schedule === "exact" || schedule === "word-exact";
 const compare = async (modules, names) => {
   const instances = await Promise.all(modules.map(async bytes =>
     (await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } })).instance.exports));
@@ -15,12 +16,12 @@ const compare = async (modules, names) => {
       [3, 3, 1001, 17], [1002, 3, 1001, 17], [8, 3, 1001, 17],
       [65521, 3, 1001, 17], [2003, 65491, 1001, 17], [2003, 3, 65527, 17],
     ];
-    if (staged || schedule === "exact") cases.push(
+    if (staged || exact) cases.push(
       [20003, 3, 10241, 255], [20003, 3, 10241, 256], [20003, 3, 10241, 257],
       [3, 3, 10241, 260], [3, 5, 10241, 260], [5, 3, 10241, 260], [10241, 3, 10241, 260],
       [20003, 0xfffffff0, 10241, 260], [62521, 3, 10241, 260], [20003, 3, 62521, 260],
     );
-    if (schedule === "exact") cases.push(
+    if (exact) cases.push(
       [3, 3, 3, 8], [3, 3, 3, 257], [3, 3, 5, 257], [5, 3, 5, 257],
       [62521, 62521, 10241, 260], [62521, 3, 62521, 260],
     );
@@ -52,10 +53,10 @@ for (const kernel of kernels) {
   const loop = schedule === "fused-locals" ? /\bloop \$[^\s]+-as-simd-fused-map-as-simd-grouped-locals/ :
     staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ :
     schedule === "exact" ? /\bloop \$[^\s]+-exact-[\d-]+-as-simd-fused-map/ : /\bloop \$[^\s]+-as-simd-fused-map/;
-  assert.match(body, loop, kernel);
+  if (schedule !== "word-exact") assert.match(body, loop, kernel);
 }
 await compare(binaries, kernels);
-if (schedule === "exact") {
+if (exact) {
   console.log("Exact-input fusion matches the two-pass source for either or both equal inputs, shifted overlaps, and traps.");
   process.exit(0);
 }

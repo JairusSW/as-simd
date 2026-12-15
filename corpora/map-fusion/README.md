@@ -149,6 +149,30 @@ node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 Set `AS_SIMD_MAP_ALIAS_PLACEMENT=disjoint` for the disjoint
 measurement and its report, using a separate receipts directory.
 
+#### Exact in-place inputs without SIMD
+
+`AS_SIMD_WORD_MAP_EXACT_INPUTS=1` enables exact in-place forwarding
+in packed-word map groups with a single output. The transform records
+pointer equality once. For a later read through an aliased input, it
+uses the two words just produced for the output. The original
+disjointness and bounds checks still send shifted overlaps and
+potentially trapping spans to the original passes.
+
+The `masked-word-exact-inputs` suite uses the same luma and PCM
+operations in expressions the packed-word transform can lower.
+It validates the candidate with Wasm SIMD disabled and compares
+both protected overlap cases and independent buffers against
+ordinary AssemblyScript SIMD. Build it with:
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh "arm64-$engine" masked-word-exact-inputs
+  done
+'
+```
+
 ### Scheduling reused SIMD inputs
 
 The fused luma and PCM maps read each input vector once and reference

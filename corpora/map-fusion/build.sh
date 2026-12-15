@@ -8,6 +8,7 @@ case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
   masked) source=masked; modes="plain hand control auto";;
   masked-locals|masked-fused-loads|masked-exact-inputs) source=masked; modes="plain hand control auto default";;
+  masked-word-exact-inputs) source=masked-words; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
   word-uniform) source=chains; modes="control extrema saturation auto";;
@@ -106,7 +107,18 @@ for mode in $modes; do
       default) unset AS_SIMD_MAP_EXACT_INPUTS ;;
     esac
   fi
-  if [ "$suite" = word-chain ]; then
+  if [ "$suite" = masked-word-exact-inputs ]; then
+    case "$mode" in
+      plain) set -- --enable simd ;;
+      hand) set -- --enable simd; hand=3 ;;
+      control|auto|default)
+        set -- --disable simd "$@"
+        export AS_SIMD_WORD_MAP_EXACT_INPUTS=0
+        if [ "$mode" = auto ]; then export AS_SIMD_WORD_MAP_EXACT_INPUTS=1; fi
+        if [ "$mode" = default ]; then unset AS_SIMD_WORD_MAP_EXACT_INPUTS; fi
+        ;;
+    esac
+  elif [ "$suite" = word-chain ]; then
     case "$mode" in
       control) set -- --transform ./transform --disable simd; export AS_SIMD_WORD_MAP_FUSION=0;;
       auto) set -- --transform ./transform --disable simd; export AS_SIMD_WORD_MAP_FUSION=1;;
@@ -141,6 +153,16 @@ case "$suite" in
     exit 0;;
   masked-exact-inputs)
     node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" exact 4r "$dir/hand.wasm"
+    exit 0;;
+  masked-word-exact-inputs)
+    for profile in control auto default; do
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+    done
+    if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
+      echo "The SIMD-free exact-input candidate did not change the module." >&2
+      exit 1
+    fi
+    node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" word-exact 4r "$dir/control.wasm"
     exit 0;;
 esac
 if [ "$source" = statistics ]; then

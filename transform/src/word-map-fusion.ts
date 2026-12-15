@@ -276,6 +276,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
   const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
   const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
   const engine = process.env["AS_SIMD_ENGINE"];
+  const exactMapInputs = process.env["AS_SIMD_WORD_MAP_EXACT_INPUTS"] === "1";
   const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
     (engine === "v8" || engine === "jsc");
   // Pointer and count parameters must resolve to the original definitions.
@@ -344,12 +345,6 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     });
     const cached = new Map([...inputs].map((src, n) => [src, `${tag}Input${n}`]));
     if (count) forwarded.add(count.pointer);
-    const externalLoads = new Map((packed ? [] : [...cached]).map(([src, loc]) => [src,
-      `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
-    const deferLoads = stages.length > 2 || forwarded.size > 0;
-    const loads = deferLoads ? [] : [...externalLoads.values()];
-    const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
-    const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
     const firstWrite = new Map<string, number>();
     const lastInputRead = new Map<string, number>();
     for (const [stage, map] of stages.entries()) {
@@ -357,16 +352,28 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         if (!firstWrite.has(src)) lastInputRead.set(src, stage);
       if (!firstWrite.has(map.dst)) firstWrite.set(map.dst, stage);
     }
+    const exact = new Map<string, string>();
+    if (exactMapInputs && !packed && destinations.length === 1) {
+      for (const [src, loc] of cached)
+        if (src !== first.dst && lastInputRead.get(src)! > 0) exact.set(src, `${loc}Aliases`);
+      if (exact.size) forwarded.add(first.dst);
+    }
+    const externalLoads = new Map((packed ? [] : [...cached]).map(([src, loc]) => [src,
+      `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
+    const deferLoads = stages.length > 2 || forwarded.size > 0;
+    const loads = deferLoads ? [] : [...externalLoads.values()];
+    const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
+    const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
     const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
     const calls: string[] = [];
     for (const dst of destinations) {
       for (const src of inputs) {
         if (dst === src) continue;
         const separate = disjoint(dst, src);
-        // At equal addresses each iteration touches the same block. An external
-        // input can alias this output only if no later stage would see its writes.
+        // At equal addresses a later read must see the preceding stage's
+        // result. The exact path forwards both words of that result.
         checks.push(count && stages.length === 1 ? `(${dst} <= ${src} || ${separate})` :
-          lastInputRead.get(src)! <= firstWrite.get(dst)!
+          exact.has(src) || lastInputRead.get(src)! <= firstWrite.get(dst)!
           ? `(${dst} == ${src} || ${separate})` : separate);
       }
     }
@@ -397,7 +404,10 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
           const write = firstWrite.get(src);
           const loc = write !== undefined && write < stage ? produced.get(src)! : cached.get(src)!;
           params.push(`${p}Lo: u64`, `${p}Hi: u64`);
-          args.push(`${loc}Lo`, `${loc}Hi`);
+          const alias = stage ? exact.get(src) : undefined;
+          const previous = produced.get(first.dst);
+          for (const half of ["Lo", "Hi"])
+            args.push(alias ? `(${alias} ? ${previous}${half} : ${loc}${half})` : `${loc}${half}`);
         }
       }
       const helper = `${tag}Stage${stage}`;
@@ -475,6 +485,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       const ${span} = u64(${first.blocks}) << 4;
       const ${limit} = u64(memory.size()) << 16;
       if (${checks.join(" && ")}) {
+        ${[...exact].map(([src, flag]) => `const ${flag} = ${src} == ${first.dst};`).join("\n")}
         ${countScratch}
         ${loop}
         ${publish}
