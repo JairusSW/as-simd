@@ -93,12 +93,14 @@ export default class AsSimdTransform extends Transform {
   private fallbackSources = 0;
   private flacCopyHelpers: string[] = [];
   private wordScratchPreset: "1" | "float" | "private" | undefined;
+  private sampledWordEquality = false;
 
   afterParse(parser: Parser): void {
     this.fieldAccessors = new FieldAccessors();
     this.fallbackSources = 0;
     this.flacCopyHelpers = [];
     this.wordScratchPreset = undefined;
+    this.sampledWordEquality = false;
     if (process.env["AS_SIMD_AUTO_INJECT"] === "0") return;
     const options = this.program.options;
     const engine = process.env["AS_SIMD_ENGINE"];
@@ -439,6 +441,7 @@ export default class AsSimdTransform extends Transform {
         ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined,
     );
     this.fallbackSources = fallback.rewritten;
+    this.sampledWordEquality = fallback.sampledEquality;
     if (simdTarget() === "arm64") {
       if (engine === "wago" && fallback.fusedWordMaps) this.wordScratchPreset = "float";
       if (engine === "v8" && fallback.automaticWordStores) this.wordScratchPreset = "1";
@@ -840,7 +843,7 @@ export default class AsSimdTransform extends Transform {
         module.hasMemory() && !module.getMemoryInfo().shared &&
         !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 |
           binaryen.Features.MultiMemory | binaryen.Features.CustomPageSizes))) {
-      if (process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] === "1")
+      if (this.sampledWordEquality)
         // A scalar selector can become constant only after its caller inlines.
         module.runPasses(["precompute-propagate", "remove-unused-brs", "merge-blocks", "simplify-locals", "vacuum"]);
       const maskedRecords = maskedRecordSchedule(speedBuild);

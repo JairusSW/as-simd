@@ -6,6 +6,7 @@ export default class AsSimdTransform extends Transform {
     private fallbackSources;
     private flacCopyHelpers;
     private wordScratchPreset;
+    private sampledWordEquality;
     afterParse(parser: Parser): void;
     afterInitialize(program: Program): void;
     afterCompile(module: binaryen.Module): void;

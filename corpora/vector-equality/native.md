@@ -86,11 +86,9 @@ checks for zero. The packed GP path ORs the two XOR halves before
 applying the same 64-bit mask. Both paths can batch independent records
 under one loop branch.
 
-The ARM64 native speed profiles select this rewrite on V8,
-JavaScriptCore, and Wago. Set `AS_SIMD_CROSS_WIDTH_EQUALITY=0` to
-restore the previous native lowering. The SWAR experiment uses
-`AS_SIMD_CROSS_WIDTH_EQUALITY=1` with the full-mask optimization.
-The corpus checks alpha, packed depth,
+The ARM64 speed profiles select this rewrite for native SIMD and SWAR on
+V8, JavaScriptCore, and Wago. Set `AS_SIMD_CROSS_WIDTH_EQUALITY=0` to
+restore the previous lowering. The corpus checks alpha, packed depth,
 timestamps, and the upper bytes of UTF-16 code units. The captures
 include plain SIMD, automatic SIMD, rule-off SWAR, automatic SWAR, and
 a handwritten GP implementation.
@@ -109,7 +107,8 @@ to the field-selection helper. Those captures reached 241–355 MiB/s
 at 1 MiB. The follow-up lowers the selector to a scalar mask at its
 call site and exposes the resulting loop to record batching.
 The `--sampled-helpers` build checks that all four SWAR loops batch
-records and contain no managed allocations.
+records and contain no managed allocations. It also compares the
+default module byte for byte with the benchmark candidate.
 [Initial Wasm, inputs, and timing receipts](sampled-arm64.tar.gz).
 
 At 1 MiB, the allocation-free SWAR build reached 34,264–37,332 MiB/s

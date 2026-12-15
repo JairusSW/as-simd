@@ -6,4 +6,5 @@ export declare function lowerWordExpressions(source: Source, prefix: string, inj
     fusedWordMaps: boolean;
     privateWordScratch: boolean;
     packedStoreScratch: boolean;
+    sampledEquality: boolean;
 };

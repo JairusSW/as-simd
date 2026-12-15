@@ -43,6 +43,11 @@ NODE
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
       --config none --enable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/native-selected.wasm"
     cmp "$out/native-auto.wasm" "$out/native-selected.wasm"
+    if [ "$suite" = sampled-helpers ]; then
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
+        --config none --disable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/selected.wasm"
+      cmp "$out/auto.wasm" "$out/selected.wasm"
+    fi
   fi
   exit
   ;;

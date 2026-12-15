@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { simdTarget } from "./target.js";
+import { sampledEqualityEnabled, simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -88,9 +88,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    const sampledEquality = process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"];
-    this.sampledEquality = sampledEquality === "1" || sampledEquality === undefined && speedBuild &&
-      target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.sampledEquality = sampledEqualityEnabled(speedBuild);
     const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
     const tunedBoxWindow = boxWindow === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "wago") && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;

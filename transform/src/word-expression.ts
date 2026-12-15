@@ -27,7 +27,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { maskedRecordSchedule, packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -304,7 +304,9 @@ function reduction(
   return undefined;
 }
 
-function fullIntegerComparison(test: BinaryExpression, injected: readonly string[], lane: LaneCall) {
+function fullIntegerComparison(test: BinaryExpression, injected: readonly string[], lane: LaneCall,
+  includeSampled: boolean, includeWhole = true,
+) {
   if (test.operator !== Token.Equals_Equals && test.operator !== Token.Exclamation_Equals) return;
   const constantOnLeft = test.left instanceof IntegerLiteralExpression;
   const literal = constantOnLeft ? test.left : test.right;
@@ -315,7 +317,7 @@ function fullIntegerComparison(test: BinaryExpression, injected: readonly string
   const predicate = gather.args[0];
   if (!(predicate instanceof CallExpression) || predicate.args.length !== 2) return;
   const lanes = Number(/^eq<[iu](8|16|32|64)>$/.exec(lane(predicate)?.[0] ?? "")?.[1]);
-  if (!lanes || (lanes < width && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1")) return;
+  if (!lanes || !(lanes < width ? includeSampled : includeWhole)) return;
   return { gather, operands: predicate.args, constantOnLeft, bits: equalityLaneBits(lanes, width) };
 }
 
@@ -759,7 +761,7 @@ export function lowerWordExpressions(
   globalAliases?: ReadonlyMap<string, string>,
   equalWordInputs = false,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
-  packedStoreScratch: boolean } {
+  packedStoreScratch: boolean; sampledEquality: boolean } {
   const reserved = new Set([
     ...injected,
     "usize",
@@ -781,6 +783,7 @@ export function lowerWordExpressions(
   const engine = process.env["AS_SIMD_ENGINE"];
   const fullMaskMode = process.env["AS_SIMD_FULL_MASKS"];
   const fullMasks = !observableScratch && fullMaskMode === "1";
+  const sampledMasks = !observableScratch && fullMaskMode !== "0" && sampledEqualityEnabled(speedBuild);
   const helperEqualityMode = process.env["AS_SIMD_WORD_EQUALITY_HELPERS"];
   const tuneEqualityHelpers = speedBuild && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -990,7 +993,7 @@ export function lowerWordExpressions(
         shadowed = true;
     });
   if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false,
-    privateWordScratch: false, packedStoreScratch: false };
+    privateWordScratch: false, packedStoreScratch: false, sampledEquality: false };
   const predicateCounters = counterAllowed && hasCounter;
   const profileScalarReads = scalarReadNames && (scalarSetting ?? (predicateCounters ? "1" : scalarDefault)) === "1";
   const wordOffset = (expr: Expression, forFloatMemory = false): number | undefined => {
@@ -1110,7 +1113,7 @@ export function lowerWordExpressions(
   const equalityHelpers = lowerEqualityHelpers
     ? wordEqualityHelpers(source, result => {
       if (result instanceof BinaryExpression && result.operator === Token.Equals_Equals) {
-        const comparison = fullIntegerComparison(result, injected, laneCall);
+        const comparison = fullIntegerComparison(result, injected, laneCall, sampledMasks);
         if (comparison) return { operands: comparison.operands, bits: comparison.bits };
       }
       if (!(result instanceof UnaryPrefixExpression) || result.operator !== Token.Exclamation ||
@@ -1121,6 +1124,7 @@ export function lowerWordExpressions(
       return undefined;
     }, globalAliases) : undefined;
   const equalitySelectors = new Map<string, string>();
+  let sampledEquality = false;
   const tunedWordNarrowing = tunedByteRouting && target === "arm64";
   const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
     (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
@@ -1635,8 +1639,8 @@ export function lowerWordExpressions(
       scalarFloats = tuneFloat || floatMode === "1",
       memoryMode = directFloatMemory,
     ): void => {
-      const comparison = fullMasks && node instanceof BinaryExpression ? node : undefined;
-      const fullComparison = comparison && fullIntegerComparison(comparison, injected, laneCall);
+      const comparison = (fullMasks || sampledMasks) && node instanceof BinaryExpression ? node : undefined;
+      const fullComparison = comparison && fullIntegerComparison(comparison, injected, laneCall, sampledMasks, fullMasks);
       if (fullComparison) node = fullComparison.gather;
       if (
         node instanceof ReturnStatement &&
@@ -2829,6 +2833,7 @@ export function lowerWordExpressions(
           args.push(...node.args.slice(2));
           argTypes.push(...selector.types);
         }
+        sampledEquality ||= mask !== undefined;
         const inspected = mask ? `(${differences} & ${mask})` : differences;
         const test = `${inspected} == 0`;
         scalarResult = helperEquality ? test : `i32(${test})`;
@@ -3033,5 +3038,6 @@ export function lowerWordExpressions(
     fusedWordMaps: mapDefinitions.length > 0,
     privateWordScratch: privateWordScratch || privateBytePopcount,
     packedStoreScratch,
+    sampledEquality,
   };
 }
