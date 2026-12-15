@@ -16,6 +16,8 @@ export type WordMapStore = {
     store: string;
     result: string;
     signedSaturation: boolean;
+    operator?: string;
+    maskedBlend?: "luma" | "pcm";
     packedLoads?: PackedMapLoad[];
 };
 export declare function wordMapOffset(expr: Expression | null | undefined, index?: string, shift?: number): boolean;

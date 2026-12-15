@@ -2885,6 +2885,17 @@ export function lowerWordExpressions(
           `${inline}function ${helper}(${params.join(", ")}): ${resultType} { ${body} }`,
         );
       }
+      const mapRoot = mapLoads?.length ? node.args[1] : undefined;
+      const mapOperator = mapRoot instanceof CallExpression ? laneMethod(mapRoot) ?? operation(mapRoot) : undefined;
+      let maskedBlend: WordMapStore["maskedBlend"];
+      if (mapRoot instanceof CallExpression && mapOperator === "bitselect") {
+        const [adjusted, , mask] = mapRoot.args;
+        if (adjusted instanceof CallExpression && mask instanceof CallExpression) {
+          const adjustment = laneMethod(adjusted), predicate = laneMethod(mask);
+          if (adjustment === "add_sat<u8>" && predicate === "gt<u8>") maskedBlend = "luma";
+          if (adjustment === "min<i16>" && predicate === "gt<i16>") maskedBlend = "pcm";
+        }
+      }
       node.expression = IdentifierExpression.createIdentifierExpression(
         helper,
         node.range,
@@ -2898,7 +2909,7 @@ export function lowerWordExpressions(
       }
       if (mapLoads?.length && !window && result)
         mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
-          result, signedSaturation: mapSignedSaturation });
+          result, signedSaturation: mapSignedSaturation, operator: mapOperator, maskedBlend });
       else if (packedLoads?.length && usedFloatNarrow && !window && result)
         mapStores?.set(node, { types: argTypes, steps, loads: [], packedLoads, store: storeInstruction,
           result, signedSaturation: false });

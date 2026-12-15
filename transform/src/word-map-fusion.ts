@@ -19,6 +19,8 @@ export type WordMapStore = {
   store: string;
   result: string;
   signedSaturation: boolean;
+  operator?: string;
+  maskedBlend?: "luma" | "pcm";
   packedLoads?: PackedMapLoad[];
 };
 
@@ -277,8 +279,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
   const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
   const engine = process.env["AS_SIMD_ENGINE"];
   const exactInputMode = process.env["AS_SIMD_WORD_MAP_EXACT_INPUTS"];
-  const staticExactInputs = exactInputMode === "static";
-  const exactMapInputs = staticExactInputs || exactInputMode === "1";
+  const tuneExactInputs = exactInputMode === undefined && simdTarget() === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
   const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
     (engine === "v8" || engine === "jsc");
   // Pointer and count parameters must resolve to the original definitions.
@@ -340,6 +342,12 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       `u64(${pointer}) + ${packed && inputs.has(pointer) ? `(${span} << ${first.inputShift - 4})` : span}`;
     const disjoint = (a: string, d: string) => `((${end(a)}) <= u64(${d}) || (${end(d)}) <= u64(${a}))`;
     const destinations = [...outputs];
+    const maskedBlend = stages.length === 2 ? stages[1].store.maskedBlend : undefined;
+    const tunedExact = tuneExactInputs && !count && destinations.length === 1 &&
+      (first.store.operator === "avgr<u8>" && maskedBlend === "luma" ||
+        first.store.operator === "add_sat<i16>" && maskedBlend === "pcm");
+    const staticExactInputs = exactInputMode === "static" || tunedExact;
+    const exactMapInputs = staticExactInputs || exactInputMode === "1";
     const checks = [...new Set([...inputs, ...destinations])].map(pointer => `(${end(pointer)}) <= ${limit}`);
     if (count) checks.unshift(`${first.blocks} >= 8`);
     destinations.forEach((dst, i) => {

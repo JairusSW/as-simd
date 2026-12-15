@@ -158,11 +158,33 @@ uses the two words just produced for the output. The original
 disjointness and bounds checks still send shifted overlaps and
 potentially trapping spans to the original passes.
 
-`AS_SIMD_WORD_MAP_EXACT_INPUTS=static` dispatches on pointer equality
-once per call and compiles each path with fixed input choices. The
-grouped loops then forward the packed words without a select on
-each vector. Set `AS_SIMD_MAP_WORD_EXACT_MODE=static` when building
-the fixture to measure this schedule.
+The ARM64 V8, JavaScriptCore, and Wago speed profiles dispatch on
+pointer equality once per call for the measured masked luma and PCM
+patterns. Each grouped loop then forwards the packed words using fixed
+input choices. Set `AS_SIMD_WORD_MAP_EXACT_INPUTS=0` to restore the
+previous schedule, or `static` to try other eligible word maps.
+
+With the destination equal to the first input, the M4 Max results
+at 1 MiB were:
+
+| Runtime | Luma MiB/s | Luma vs. prior SWAR | PCM MiB/s | PCM vs. prior SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 5,474 | 1.15× | 4,335 | 1.09× |
+| JavaScriptCore | 6,844 | 1.20× | 4,711 | 1.09× |
+| Wago | 4,266 | 1.24× | 3,395 | 1.16× |
+
+The MiB/s columns on the JavaScript engines come from the direct
+plain-SIMD pairs. Across 64 KiB and 1 MiB, disjoint calls stayed
+within 1.2% of the prior SIMD-free profile. The dynamic per-vector
+select version lost 4–14% on the disjoint pairs at 1 MiB. Static
+dispatch added about 3.8 KiB to the two-map Wasm modules.
+At 1 MiB the specialized builds reached 23–35% of hardware SIMD
+throughput. All three defaults match the timed static candidates
+byte for byte.
+[Wasm and raw timings](qualification-results/masked-word-exact-inputs-arm64/arm64.tar.gz),
+[hashes](qualification-results/masked-word-exact-inputs-arm64/sha256.txt),
+[in-place results](qualification-results/masked-word-exact-inputs-arm64/static-first-input.jsonl),
+[disjoint results](qualification-results/masked-word-exact-inputs-arm64/static-disjoint.jsonl).
 
 The `masked-word-exact-inputs` suite uses the same luma and PCM
 operations in expressions the packed-word transform can lower.
@@ -174,10 +196,20 @@ ordinary AssemblyScript SIMD. Build it with:
 atock -t test -- sh -eu -c '
   npm run build:transform
   for engine in v8 jsc wago; do
-    sh corpora/map-fusion/build.sh "arm64-$engine" masked-word-exact-inputs
+    AS_SIMD_MAP_WORD_EXACT_MODE=static sh corpora/map-fusion/build.sh "arm64-$engine" masked-word-exact-inputs
   done
 '
+root=build/map-masked-word-exact-inputs
+atock -t bench -d 'as-simd: exact in-place SWAR maps' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=masked-word-exact-inputs sh corpora/map-fusion/measure.sh \
+    arm64 build/twitter.min.json "$root/results" "$WAGO_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 ```
+
+Use a Wago runner built from the same source as the native exact-alias
+suite. Set `AS_SIMD_MAP_ALIAS_PLACEMENT=disjoint` for the disjoint sweep
+and its report. The dynamic version is selected with
+`AS_SIMD_MAP_WORD_EXACT_MODE=1`.
 
 ### Scheduling reused SIMD inputs
 
