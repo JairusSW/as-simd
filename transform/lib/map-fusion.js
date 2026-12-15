@@ -1111,13 +1111,21 @@ export class VectorMapFusion extends ExpressionRewriter {
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1], close);
             if (this.forwardWindow && first && !first.temporaries.size && i + 3 < children.length) {
-                const next = mapLoop(children[i + 2], children[i + 3], undefined, false, 15);
-                if (next && first.dst !== next.dst && first.blocks === next.blocks &&
-                    next.sources.every(src => src === first.dst) && next.loads.some(load => load.offset) &&
-                    invariantBases([first, next])) {
-                    merged.push(this.fuseWindow(first, next, children.slice(i, i + 4), this.forwardWindow));
+                const consumers = [];
+                const limit = process.env["AS_SIMD_MAP_WINDOW_FANOUT"] === "1" ? 3 : 1;
+                for (let j = i + 2; consumers.length < limit && j + 1 < children.length; j += 2) {
+                    const next = mapLoop(children[j], children[j + 1], undefined, false, 15);
+                    if (!next || next.dst === first.dst || next.blocks !== first.blocks ||
+                        !next.loads.length || next.sources.some(src => src !== first.dst) ||
+                        !invariantBases([first, ...consumers, next]))
+                        break;
+                    consumers.push(next);
+                }
+                if (consumers.some(stage => stage.loads.some(load => load.offset))) {
+                    const end = i + 2 * (consumers.length + 1);
+                    merged.push(this.fuseWindow(first, consumers, children.slice(i, end), this.forwardWindow));
                     this.rewrites++;
-                    i += 3;
+                    i = end - 1;
                     continue;
                 }
             }
@@ -1245,11 +1253,12 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
     }
-    fuseWindow(first, next, original, { width, registers, minBlocks }) {
+    fuseWindow(first, consumers, original, { width, registers, minBlocks }) {
         const m = this.module;
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
-        const bases = [...new Set([...first.sources, first.dst, next.dst])];
+        const outputs = consumers.map(stage => stage.dst);
+        const bases = [...new Set([...first.sources, first.dst, ...outputs])];
         const cursors = new Map(bases.map(base => [base, slot(b.i32)]));
         const remaining = slot(b.i32);
         const vectors = registers ? [slot(b.v128), slot(b.v128)] : [];
@@ -1259,18 +1268,23 @@ export class VectorMapFusion extends ExpressionRewriter {
         const wide = (n) => m.i64.extend_u(get(n));
         const addr = (n) => get(cursors.get(n));
         const vec = (n) => m.local.get(n, b.v128);
-        const halo = Math.max(...next.loads.map(load => load.offset));
+        const halo = Math.max(...consumers.flatMap(stage => stage.loads.map(load => load.offset)));
         const end = (n, extra = 0) => {
             const last = m.i64.add(wide(n), m.local.get(span, b.i64));
             return extra ? m.i64.add(last, m.i64.const(extra)) : last;
         };
         const disjoint = (a, d, extra = 0) => m.i32.or(m.i64.le_u(end(a, extra), wide(d)), m.i64.le_u(end(d), wide(a)));
         const checks = bases.map(base => m.i64.le_u(end(base, base === first.dst ? halo : 0), m.local.get(limit, b.i64)));
-        checks.push(disjoint(first.dst, next.dst, halo));
+        for (const [i, dst] of outputs.entries()) {
+            checks.push(disjoint(first.dst, dst, halo));
+            for (const prior of outputs.slice(0, i))
+                checks.push(disjoint(prior, dst));
+        }
         for (const src of new Set(first.sources)) {
             if (src !== first.dst) {
                 checks.push(m.i32.or(m.i32.eq(get(first.dst), get(src)), disjoint(first.dst, src)));
-                checks.push(disjoint(src, next.dst));
+                for (const dst of outputs)
+                    checks.push(disjoint(src, dst));
             }
         }
         const guard = m.if(m.i32.ge_u(get(first.blocks), c(minBlocks)), m.block(null, [
@@ -1283,15 +1297,30 @@ export class VectorMapFusion extends ExpressionRewriter {
             const x = substitute.replace(first.value, first.sources.map(src => m.v128.load(offset, 1, addr(src))));
             return m.v128.store(offset, 1, addr(first.dst), value === undefined ? x : m.local.tee(value, x, b.v128));
         };
-        const loadWindow = (position) => next.loads.map(load => m.v128.load(position + load.offset, 1, addr(first.dst)));
-        const consume = (position, input) => m.v128.store(position, 1, addr(next.dst), substitute.replace(next.value, input));
+        const consume = (stage, position, input) => m.v128.store(position, 1, addr(stage.dst), substitute.replace(stage.value, stage.loads.map(load => input(load.offset))));
+        const memory = (position) => (offset) => m.v128.load(position + offset, 1, addr(first.dst));
+        const uses = new Map();
+        if (registers && consumers.length > 1) {
+            for (const { loads } of consumers)
+                for (const { offset } of loads)
+                    if (offset)
+                        uses.set(offset, (uses.get(offset) ?? 0) + 1);
+        }
+        const shared = new Map([...uses].filter(([, count]) => count > 1).map(([offset]) => [offset, slot(b.v128)]));
         const step = (i) => {
             const offset = 16 * i;
             const [current, lookahead] = i & 1 ? [vectors[1], vectors[0]] : vectors;
-            return [produce(offset + 16, lookahead), consume(offset, registers ? next.loads.map(load => load.offset ? m.i8x16.shuffle(vec(current), vec(lookahead), Array.from({ length: 16 }, (_, j) => j + load.offset)) : vec(current)) : loadWindow(offset))];
+            const shift = (by) => by ? m.i8x16.shuffle(vec(current), vec(lookahead), Array.from({ length: 16 }, (_, j) => j + by)) : vec(current);
+            const input = registers ? (by) => shared.has(by) ? vec(shared.get(by)) : shift(by) : memory(offset);
+            return [
+                produce(offset + 16, lookahead),
+                ...[...shared].map(([by, saved]) => m.local.set(saved, shift(by))),
+                ...consumers.map(stage => consume(stage, offset, input)),
+            ];
         };
         const run = (group) => {
-            const label = first.label + "-as-simd-forward-window-" + group;
+            const label = first.label + "-as-simd-forward-window-" +
+                (consumers.length > 1 ? "outputs-" : "") + group;
             return m.loop(label, m.if(m.i32.ge_u(get(remaining), c(group)), m.block(null, [
                 ...Array.from({ length: group }, (_, i) => step(i)).flat(),
                 ...(registers && group === 1 ? [m.local.set(vectors[0], vec(vectors[1]))] : []),
@@ -1300,14 +1329,14 @@ export class VectorMapFusion extends ExpressionRewriter {
                 m.br(label),
             ])));
         };
-        const { indices, offsets } = loopLocals([first, next]);
+        const { indices, offsets } = loopLocals([first, ...consumers]);
         return m.if(guard, m.block(null, [
             ...[...cursors].map(([base, cursor]) => m.local.set(cursor, get(base))),
             m.local.set(remaining, m.i32.sub(get(first.blocks), c(1))),
             produce(0, vectors[0]),
             ...(width > 1 ? [run(width)] : []),
             run(1),
-            consume(0, loadWindow(0)),
+            ...consumers.map(stage => consume(stage, 0, memory(0))),
             ...[...indices].map(index => m.local.set(index, get(first.blocks))),
             ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(first.blocks), c(1)), c(4)))),
         ]), m.block(null, original));

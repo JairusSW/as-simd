@@ -209,7 +209,8 @@ func main() {
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
-	mapJoin := mapDiamond || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
+	windowFanout := len(os.Args) == 6 && os.Args[5] == "window-fanout"
+	mapJoin := mapDiamond || windowFanout || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
 	alignmentInPlace := len(os.Args) == 6 && os.Args[5] == "alignment-in-place"
@@ -266,6 +267,9 @@ func main() {
 		case "map-forward-windows-tuned":
 			profiles = []string{"plain", "control", "hand8", "memory8", "selected"}
 			kernels = []string{"lumaWindow", "pcmPeakWindow", "depthWindow"}
+		case "window-fanout":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"lumaEnvelope", "pcmEnvelope", "depthEnvelope"}
 		case "pixel-widen":
 			profiles = []string{"plain", "simd", "hand", "control", "auto"}
 			kernels = []string{"luma8To10"}
@@ -1308,7 +1312,7 @@ func main() {
 		}
 		calls = roundBytes / length
 	}
-	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts {
+	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts || windowFanout {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
@@ -1432,6 +1436,9 @@ func main() {
 	if mapJoin {
 		outSize = 3 * length
 		allocation = 6 * length
+	}
+	if windowFanout {
+		allocation += 16
 	}
 	if mapDiamond {
 		outSize = 4 * length
