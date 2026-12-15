@@ -65,11 +65,11 @@ export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAli
 export function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[],
   helper: string, statement: (text: string) => Statement, complete = false,
 ): WordStreamSetup {
-  const cursors = [dst, ...sources];
+  const cursors = [...new Set([dst, ...sources])];
   const done = helper + "Done";
   const advances = cursors.map(cursor => `${cursor} += usize(${done}) << 4;`);
   const advance = statement(`{
-    const ${done} = ${helper}(${[...cursors, blocks].join(", ")});
+    const ${done} = ${helper}(${[dst, ...sources, blocks].join(", ")});
     ${advances.join("\n")}
     ${blocks} ${complete ? "= u32.MAX_VALUE" : "-= " + done};
   }`);

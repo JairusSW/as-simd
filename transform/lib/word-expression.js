@@ -666,7 +666,7 @@ function windowStore(window, prefix, result, store, reuseLoads, borrow) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false, floatMemory, globalAliases) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false, floatMemory, globalAliases, equalWordInputs = false) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -1545,7 +1545,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (binaryMorphology && statement)
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
         if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
-            streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && indexedStreams, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
+            streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
                 ? chooseSaturation : undefined));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
         if (mapCounts)

@@ -10,6 +10,6 @@ export type Saturation = {
     bits: number;
 };
 export declare function matchWordSaturation(value: Expression, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression): Saturation | undefined;
-export declare function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule, stageWords?: boolean): string;
+export declare function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule, stageWords?: boolean, equal?: string): string;
 export declare function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule, match: (store: CallExpression) => Saturation | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
 export {};

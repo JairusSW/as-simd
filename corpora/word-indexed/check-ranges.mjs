@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const variants = process.argv.slice(2).map(path => {
-  const module = new WebAssembly.Module(readFileSync(path));
-  const { exports } = new WebAssembly.Instance(module, {
+const modules = process.argv.slice(2).map(path => new WebAssembly.Module(readFileSync(path)));
+function instantiate(module) {
+  return new WebAssembly.Instance(module, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
-  });
-  return exports;
-});
-assert.equal(variants.length, 2);
+  }).exports;
+}
+assert.equal(modules.length, 2);
 
 const unsigned = new Set(["rangePcmMagnitude", "rangeLumaBrightness", "rangeVectorGain", "rangeBitmapDifference"]);
 const arithmetic = new Set(["rangeByteResidual", "rangeDepthBlend", "rangePixelBlend", "rangeCounterAdd", "rangeTimestampDelta"]);
-for (const name of Object.keys(variants[0]).filter(name => name.startsWith("range"))) {
+for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) => name.startsWith("range"))) {
   const ranges = [[17, 17], [18, 17], [17, 18], [17, 80], [17, 81], [17, 82],
     [0x10000000, 0x10000041]];
   if (unsigned.has(name)) ranges.push([0xffffffc0, 0xffffffff], [0xffffffff, 0]);
@@ -21,9 +20,13 @@ for (const name of Object.keys(variants[0]).filter(name => name.startsWith("rang
   for (const [first, end] of ranges) {
     const cases = end - first > 128 ? [[1024, -43, 8193], [-41, 4097, 8193]] :
       [[1024, 4097, 8193], [4098, 4097, 8193], [4097, 4098, 8193],
-      [8193, 4097, 8193], [4097, 4097, 4097], [1024, -43, 8193], [-41, 4097, 8193]];
+      [8193, 4097, 8193], [4097, 4097, 4097], [1024, 4097, 4097], [4098, 4097, 4097],
+      [1024, -43, 8193], [-41, 4097, 8193], [1024, -43, -43], [-41, 4097, 4097]];
     for (const addresses of cases) {
-      const results = variants.map(api => {
+      const results = modules.map(module => {
+        // The stub allocator has no collector. Each case starts with a
+        // fresh heap so an allocating fallback cannot reach the test window.
+        const api = instantiate(module);
         const base = api.memory.buffer.byteLength - 131072;
         const bytes = new Uint8Array(api.memory.buffer, base);
         if (name.startsWith("rangeVector")) {
@@ -51,7 +54,12 @@ for (const name of Object.keys(variants[0]).filter(name => name.startsWith("rang
         }
         return [trapped, Buffer.from(bytes)];
       });
-      assert.deepEqual(results[1], results[0], [name, first, end, ...addresses].join("/"));
+      const context = [name, first, end, ...addresses].join("/");
+      assert.equal(results[1][0], results[0][0], `${context} trap`);
+      if (!results[1][1].equals(results[0][1])) {
+        const offset = results[1][1].findIndex((byte, i) => byte !== results[0][1][i]);
+        assert.equal(results[1][1][offset], results[0][1][offset], `${context} byte ${offset}`);
+      }
     }
   }
 }

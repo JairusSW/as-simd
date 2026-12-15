@@ -7,7 +7,7 @@ import {
   type WordStreamSetup,
 } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
-import { indexedMultiWordMap } from "./word-multi-stream.js";
+import { equalWordInputBody, indexedMultiWordMap } from "./word-multi-stream.js";
 import { matchWordSaturation, wordSaturationBody, type Saturation, type SaturationSchedule } from "./word-saturation-stream.js";
 import type { WordHelper } from "./word-helpers.js";
 
@@ -164,6 +164,7 @@ function emitScale(prefix: string, apply: (word: string) => string, { shift, sig
 export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
   pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined,
   scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago",
+  specializeEqual: boolean,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
   definitions: string[], statement: (text: string) => Statement,
@@ -171,11 +172,14 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const result: WordStreamSetup[] = [];
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
   const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
-  const cursorArithmetic = wordWidth && process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"] === "1";
+  const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"];
+  const cursorAll = cursorSetting === "all";
+  const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
   const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
   const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
   if (binaryWidth || cursorArithmetic) loops.push(...wordStreamLoops(fn, 3));
+  if (cursorArithmetic && (cursorAll || specializeEqual)) loops.push(...wordStreamLoops(fn, 4));
   for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true, true) : [])]) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
     const forLoop = "pointer" in stream ? stream : undefined;
@@ -187,11 +191,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const pointer = forLoop?.pointer ?? wordStreamName;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
     const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined : cursorArithmetic)
-      ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, !forLoop || !tryMulti) : undefined;
+      ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual) : undefined;
     // The cursor tail must advance every original input cursor exactly once.
-    const multi = multiCandidate && ("cursors" in stream
-      ? stream.cursors.length === 3 && multiCandidate.sources.length === 2 && !multiCandidate.sources.includes(stream.dst)
-      : true) ? multiCandidate : undefined;
+    const multi = multiCandidate && (!("cursors" in stream) ||
+      new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
     const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all" && !multi) {
       const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
@@ -223,6 +226,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const stride = type === "f32" ? 4 : 8;
     const name = `${prefix}${multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
     const params = ["src", "mix", "mask"].slice(0, sources.length);
+    const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params) : "";
     const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
     const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
     const scale = float && scaleSchedule && float.packed?.shift
@@ -317,14 +321,17 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     `;
     // Wago's indexed loop already has live range state. Clamp one word at a
     // time without carrying the sample statistics and alternate loop.
+    const outside = [...params.map(src => `${src}End > limit`), "u64(dst) + span > limit"].join(" || ");
+    const overlap = params.map(src => `(dst > ${src} && u64(dst) < ${src}End)`).join(" || ");
     definitions.push(sat && schedule
-      ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule, stageMulti) : `
+      ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule,
+        stageMulti, equal) : `
       function ${name}(${signature}): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
         const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
         ${params.map(src => `const ${src}End = u64(${src}) + span;`).join("\n")}
-        if (${params.map(src => `${src}End > limit`).join(" || ")} || u64(dst) + span > limit ||
-            ${params.map(src => `(dst > ${src} && u64(dst) < ${src}End)`).join(" || ")}) return 0;
+        ${equal ? `if (${outside}) return 0;${equal}\n        if (${overlap}) return 0;`
+          : `if (${outside} || ${overlap}) return 0;`}
         const done = blocks & ${~(width - 1)};
         const stop = dst + (usize(done) << 4);
         ${fastLoop}
@@ -366,8 +373,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
         ${setup}
         while (${stream.blocks}--) {
           ${emit(sources, stream.dst, 16, true)}
-          ${sources.map(src => `${src} += 16;`).join("\n")}
-          ${stream.dst} += 16;
+          ${[...new Set([...sources, stream.dst])].map(src => `${src} += 16;`).join("\n")}
         }
       }
     }`));

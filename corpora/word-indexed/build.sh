@@ -77,17 +77,25 @@ for engine in v8 jsc wago; do
     source=corpora/word-indexed/native-range-kernels.ts
     node_modules/.bin/asc "$source" --config none --enable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
       -O3 -o "$out/range-plain.wasm"
-    for tail in 0 1 default; do
-      if [ "$tail" = default ]; then
+    for tail in 0 1 default bulk no-bulk; do
+      feature=
+      if [ "$tail" != 0 ] && [ "$tail" != 1 ]; then
         if [ "$arch" != arm64 ]; then continue; fi
         set -- env -u AS_SIMD_WORD_INDEXED_STREAMS -u AS_SIMD_WORD_INDEXED_TAIL
+        case "$tail" in
+          default) set -- "$@" AS_SIMD_WORD_EQUAL_INPUTS=0 ;;
+          bulk) set -- "$@" AS_SIMD_WORD_EQUAL_INPUTS=1; feature=--enable ;;
+          no-bulk) set -- "$@" AS_SIMD_WORD_EQUAL_INPUTS=1; feature=--disable ;;
+        esac
       else
         set -- env AS_SIMD_WORD_INDEXED_STREAMS=1 AS_SIMD_WORD_INDEXED_TAIL="$tail"
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$@" \
         node_modules/.bin/asc "$source" --config none --disable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
-          -O3 --transform ./transform -o "$out/range-swar-$tail.wasm" -t "$out/range-swar-$tail.wat"
-      wasm-tools validate --features all,-simd,-relaxed-simd "$out/range-swar-$tail.wasm"
+          ${feature:+$feature bulk-memory} -O3 --transform ./transform -o "$out/range-swar-$tail.wasm" -t "$out/range-swar-$tail.wat"
+      validation=all,-simd,-relaxed-simd
+      if [ "$tail" = no-bulk ]; then validation="$validation,-bulk-memory"; fi
+      wasm-tools validate --features "$validation" "$out/range-swar-$tail.wasm"
       node corpora/word-indexed/check-ranges.mjs "$out/range-plain.wasm" "$out/range-swar-$tail.wasm"
       test "$(rg -c '^ *(block .*MultiWordStream[0-9]+\||\(func .*MultiWordStream[0-9]+ \(param)' "$out/range-swar-$tail.wat")" = 8
     done

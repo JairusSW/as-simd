@@ -414,7 +414,8 @@ export default class AsSimdTransform extends Transform {
         !options.isWasm64 && !options.sharedMemory && !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
       { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
-        forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum },
+        forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum,
+        equalInputs: scalarBulk && process.env["AS_SIMD_WORD_EQUAL_INPUTS"] === "1" },
       injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
       countWordMaps && (privateMapCountScratch ? "private" : true),

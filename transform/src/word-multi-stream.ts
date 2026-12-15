@@ -1,13 +1,42 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
 
-type PackedValue = (words: readonly string[]) => string;
+type PackedValue = {
+  emit(words: readonly string[]): string;
+  bits(columns: readonly number[]): number | undefined;
+};
+
+type EqualWordInputs = {
+  left: number;
+  right: number;
+  result: { source: number } | { byte: number };
+};
 
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
+
+function equalWordInputs(value: PackedValue, count: number): EqualWordInputs[] {
+  const alternatives: EqualWordInputs[] = [];
+  for (let left = 0; left < count; ++left) {
+    for (let right = left + 1; right < count; ++right) {
+      // Each column represents one source bit in all eight possible rows.
+      // Copy the left column to the right to model equal source pointers.
+      const columns = [0xaa, 0xcc, 0xf0].slice(0, count);
+      columns[right] = columns[left];
+      const bits = value.bits(columns);
+      if (bits === 0 || bits === 255) {
+        alternatives.push({ left, right, result: { byte: bits } });
+      } else {
+        const source = columns.indexOf(bits ?? -1);
+        if (source >= 0) alternatives.push({ left, right, result: { source } });
+      }
+    }
+  }
+  return alternatives;
+}
 
 /** Match a lane-local expression that can operate on each half of a vector. */
 export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
-  resolve: (expr: Expression) => Expression, arithmeticOnly: boolean) {
+  resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean) {
   const sources: string[] = [];
   let budget = 16;
   let packedArithmetic = false;
@@ -20,7 +49,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
       if (source === undefined) return;
       const prior = sources.indexOf(source);
       const index = prior < 0 ? sources.push(source) - 1 : prior;
-      return words => words[index];
+      return { emit: words => words[index], bits: columns => columns[index] };
     }
     const op = binary.get(method);
     const laneMethod = lane(value) ?? "";
@@ -32,18 +61,57 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
     if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length)) return;
     packedArithmetic ||= !!(wrapping || average);
     const args = value.args.map(match);
-    if (args.some(arg => arg === undefined)) return;
-    return words => {
-      const [a, b, mask] = args.map(arg => arg!(words));
-      if (op) return `(${a} ${op} ${b})`;
-      if (saturation)
-        return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
-      if (wrapping) return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
-      if (average) return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
-      return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+    if (!args.every(arg => arg !== undefined)) return;
+    return {
+      emit(words) {
+        const [a, b, mask] = args.map(arg => arg.emit(words));
+        if (op) return `(${a} ${op} ${b})`;
+        if (saturation)
+          return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
+        if (wrapping) return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
+        if (average) return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
+        return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+      },
+      bits(columns) {
+        const [a, b, mask] = args.map(arg => arg.bits(columns));
+        if (a === undefined) return;
+        if (method === "not") return a ^ 255;
+        if (b === undefined) return;
+        if (method === "and") return a & b;
+        if (method === "or") return a | b;
+        if (method === "xor") return a ^ b;
+        if (method === "andnot") return a & ~b;
+        if (method === "bitselect") return mask === undefined ? undefined : (a & mask) | (b & ~mask);
+        if (average) return a === b ? a : undefined;
+        const arithmeticOp = (wrapping ?? saturation)?.[1];
+        if (arithmeticOp === "sub" && a === b) return 0;
+        if (b === 0) return a;
+        if (arithmeticOp === "add" && a === 0) return b;
+        return undefined;
+      },
     };
   }
-  const emit = match(expr);
-  if (!emit || (arithmeticOnly && !packedArithmetic) || sources.length < 2 || sources.length > 3) return;
-  return { sources, emit };
+  const value = match(expr);
+  if (!value || sources.length < 2 || sources.length > 3) return;
+  const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
+  if (arithmeticOnly && !packedArithmetic && !alternatives.length) return;
+  return { sources, emit: value.emit, alternatives };
+}
+
+/** Emit whole-span replacements after all the original loads are proven in bounds. */
+export function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[]): string {
+  return alternatives.map(({ left, right, result }) => {
+    const same = `${params[left]} == ${params[right]}`;
+    if ("byte" in result) return `
+      if (${same}) {
+        memory.fill(dst, ${result.byte}, usize(span));
+        return blocks;
+      }`;
+    const src = params[result.source];
+    return `
+      if (${same} && (dst <= ${src} || u64(dst) >= ${src}End)) {
+        if (dst != ${src}) memory.copy(dst, ${src}, usize(span));
+        return blocks;
+      }`;
+  }).join("\n");
 }

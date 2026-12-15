@@ -756,6 +756,7 @@ export function lowerWordExpressions(
   observableScratch = false,
   floatMemory?: FloatMemoryMode,
   globalAliases?: ReadonlyMap<string, string>,
+  equalWordInputs = false,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   const reserved = new Set([
@@ -1606,7 +1607,7 @@ export function lowerWordExpressions(
     if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
         pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
-        !globalAliases?.has("usize") && indexedStreams, operation,
+        !globalAliases?.has("usize") && indexedStreams, equalWordInputs, operation,
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
         streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
           ? chooseSaturation : undefined));

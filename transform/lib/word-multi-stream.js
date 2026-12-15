@@ -1,6 +1,25 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
-export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly) {
+function equalWordInputs(value, count) {
+    const alternatives = [];
+    for (let left = 0; left < count; ++left) {
+        for (let right = left + 1; right < count; ++right) {
+            const columns = [0xaa, 0xcc, 0xf0].slice(0, count);
+            columns[right] = columns[left];
+            const bits = value.bits(columns);
+            if (bits === 0 || bits === 255) {
+                alternatives.push({ left, right, result: { byte: bits } });
+            }
+            else {
+                const source = columns.indexOf(bits ?? -1);
+                if (source >= 0)
+                    alternatives.push({ left, right, result: { source } });
+            }
+        }
+    }
+    return alternatives;
+}
+export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly, specializeEqual) {
     const sources = [];
     let budget = 16;
     let packedArithmetic = false;
@@ -15,7 +34,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                 return;
             const prior = sources.indexOf(source);
             const index = prior < 0 ? sources.push(source) - 1 : prior;
-            return words => words[index];
+            return { emit: words => words[index], bits: columns => columns[index] };
         }
         const op = binary.get(method);
         const laneMethod = lane(value) ?? "";
@@ -28,23 +47,74 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
             return;
         packedArithmetic ||= !!(wrapping || average);
         const args = value.args.map(match);
-        if (args.some(arg => arg === undefined))
+        if (!args.every(arg => arg !== undefined))
             return;
-        return words => {
-            const [a, b, mask] = args.map(arg => arg(words));
-            if (op)
-                return `(${a} ${op} ${b})`;
-            if (saturation)
-                return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
-            if (wrapping)
-                return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
-            if (average)
-                return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
-            return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+        return {
+            emit(words) {
+                const [a, b, mask] = args.map(arg => arg.emit(words));
+                if (op)
+                    return `(${a} ${op} ${b})`;
+                if (saturation)
+                    return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
+                if (wrapping)
+                    return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
+                if (average)
+                    return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
+                return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+            },
+            bits(columns) {
+                const [a, b, mask] = args.map(arg => arg.bits(columns));
+                if (a === undefined)
+                    return;
+                if (method === "not")
+                    return a ^ 255;
+                if (b === undefined)
+                    return;
+                if (method === "and")
+                    return a & b;
+                if (method === "or")
+                    return a | b;
+                if (method === "xor")
+                    return a ^ b;
+                if (method === "andnot")
+                    return a & ~b;
+                if (method === "bitselect")
+                    return mask === undefined ? undefined : (a & mask) | (b & ~mask);
+                if (average)
+                    return a === b ? a : undefined;
+                const arithmeticOp = (wrapping ?? saturation)?.[1];
+                if (arithmeticOp === "sub" && a === b)
+                    return 0;
+                if (b === 0)
+                    return a;
+                if (arithmeticOp === "add" && a === 0)
+                    return b;
+                return undefined;
+            },
         };
     }
-    const emit = match(expr);
-    if (!emit || (arithmeticOnly && !packedArithmetic) || sources.length < 2 || sources.length > 3)
+    const value = match(expr);
+    if (!value || sources.length < 2 || sources.length > 3)
         return;
-    return { sources, emit };
+    const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
+    if (arithmeticOnly && !packedArithmetic && !alternatives.length)
+        return;
+    return { sources, emit: value.emit, alternatives };
+}
+export function equalWordInputBody(alternatives, params) {
+    return alternatives.map(({ left, right, result }) => {
+        const same = `${params[left]} == ${params[right]}`;
+        if ("byte" in result)
+            return `
+      if (${same}) {
+        memory.fill(dst, ${result.byte}, usize(span));
+        return blocks;
+      }`;
+        const src = params[result.source];
+        return `
+      if (${same} && (dst <= ${src} || u64(dst) >= ${src}End)) {
+        if (dst != ${src}) memory.copy(dst, ${src}, usize(span));
+        return blocks;
+      }`;
+    }).join("\n");
 }

@@ -87,7 +87,7 @@ function saturationLoop(bits: number, subtract: boolean, prefix: string, width: 
 }
 
 export function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule,
-  stageWords = false) {
+  stageWords = false, equal = "") {
   const { bits, subtract } = saturation;
   const width = stageWords ? 1 : schedule === "quad" ? 4 : 2;
   const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
@@ -126,8 +126,10 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
       const span = u64(blocks) << 4;
       const limit = u64(memory.size()) << 16;
       const dstEnd = u64(dst) + span, srcEnd = u64(src) + span, mixEnd = u64(mix) + span;
-      if (dstEnd > limit || srcEnd > limit || mixEnd > limit ||
-          (dst > src && u64(dst) < srcEnd) || (dst > mix && u64(dst) < mixEnd)) return 0;
+      ${equal ? `if (dstEnd > limit || srcEnd > limit || mixEnd > limit) return 0;${equal}
+      if ((dst > src && u64(dst) < srcEnd) || (dst > mix && u64(dst) < mixEnd)) return 0;` :
+        `if (dstEnd > limit || srcEnd > limit || mixEnd > limit ||
+          (dst > src && u64(dst) < srcEnd) || (dst > mix && u64(dst) < mixEnd)) return 0;`}
       const done = blocks & ${~(width - 1)};
       const stop = dst + (usize(done) << 4);
       const top: u64 = ${top};

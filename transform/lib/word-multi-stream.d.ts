@@ -1,7 +1,17 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
-type PackedValue = (words: readonly string[]) => string;
-export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean): {
+type EqualWordInputs = {
+    left: number;
+    right: number;
+    result: {
+        source: number;
+    } | {
+        byte: number;
+    };
+};
+export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean): {
     sources: string[];
-    emit: PackedValue;
+    emit: (words: readonly string[]) => string;
+    alternatives: EqualWordInputs[];
 } | undefined;
+export declare function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[]): string;
 export {};

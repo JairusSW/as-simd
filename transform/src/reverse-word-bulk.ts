@@ -193,7 +193,7 @@ function capturedVector(declaration: VariableDeclaration, injected: readonly str
     value.args.length === Number(ns.split("x")[1]) && !value.typeArguments?.length;
 }
 
-export type WordBulkModes = { reverse: boolean; patterns: boolean; forward: boolean; checksum?: boolean };
+export type WordBulkModes = { reverse: boolean; patterns: boolean; forward: boolean; checksum?: boolean; equalInputs?: boolean };
 
 export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: string) => Statement,
   injected: readonly string[], modes: WordBulkModes,
