@@ -1326,6 +1326,65 @@ node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" binary-c
 Extract the archived samples and pass the extracted directory as
 `"$out"` to replay the report against the rebuilt modules.
 
+### Carrying completed results across binary stream backedges
+
+This experiment keeps two computed vectors live across each tile's
+lookahead loads. The matched four-vector control carries input vectors
+and evaluates the arithmetic at the stores. The completed-result variant
+reuses the input locals after computing the pair. Both schedules use
+the same span and overlap guards and drain the last tile without reading
+beyond it. The ordinary optimized loop handles short and unsafe spans.
+
+The ARM64 speed-build option `AS_SIMD_BINARY_RESULT_PIPELINE` accepts
+`loads4`, `4`, and `8`. It applies to PCM mix, PCM residual, luma blend,
+and bitmap difference at 64 KiB and above. The build verifies that only
+those four bodies change and that the first store in the completed-result
+loop precedes the first saturating add in PCM mix. The output checks
+include overlap, tails, and bytes written before a trap.
+
+M4 Max geometric means below cover the four changed kernels at 1 MiB.
+Phase 0 aligns each buffer to 64 bytes. Phase 1 starts each buffer one
+byte later. The default rates come from the plain-SIMD comparison, and
+each schedule ratio uses its paired default. Wago rotated all modules
+in the same rounds.
+
+| Runtime | Phase | Default MiB/s | Carry loads, four vectors | Carry results, four vectors | Carry results, eight vectors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 36,546 | 0.954× | 0.885× | 0.929× |
+| JavaScriptCore | 0 | 38,309 | 1.004× | 1.008× | 0.821× |
+| Wago | 0 | 35,932 | 0.982× | 0.982× | 0.930× |
+| V8 | 1 | 32,039 | 0.714× | 0.804× | 0.733× |
+| JavaScriptCore | 1 | 40,034 | 0.682× | 0.699× | 0.700× |
+| Wago | 1 | 31,695 | 0.797× | 0.790× | 0.791× |
+
+At 64 KiB, the variant ratios ranged from 0.31× to 0.99× across
+the six runtime and placement combinations. The experiment stays opt-in.
+All five native controls match the verified `65051bd2` cohort byte for
+byte. The M4 ran on AC power with an active VM and a wasm.fyi process.
+[Raw samples and per-kernel rates](results/binary-result-pipeline/arm64.tar.gz),
+[module hashes](results/binary-result-pipeline/manifest.json),
+[host snapshot](results/binary-result-pipeline/host.json).
+
+To replay the timings, rebuild revision `f9b4b519`, extract the archive,
+and run the reporter for each phase and engine:
+
+```sh
+npm run build:transform
+export AS_SIMD_COHORT_DIR=build/binary-result-pipeline/arm64
+export AS_SIMD_COHORT_ROUND_BYTES=8388608 AS_SIMD_COHORT_SWAR=0
+node corpora/cohort/build-unary-pipeline.mjs result-pipeline
+out=build/binary-result-pipeline/replay
+mkdir -p "$out"
+tar -xzf corpora/cohort/results/binary-result-pipeline/arm64.tar.gz -C "$out"
+for phase in 0 1; do
+  for engine in v8 jsc wago; do
+    AS_SIMD_BUFFER_PHASE="$phase" \
+      AS_SIMD_COHORT_ALTERNATIVES="result-loads4-$engine,result-4-$engine,result-8-$engine" \
+      node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out/phase-$phase" "$engine"
+  done
+done
+```
+
 ### ARM64 Wago single-input load pipeline
 
 The default schedules 64-byte groups for one-operation maps once the input

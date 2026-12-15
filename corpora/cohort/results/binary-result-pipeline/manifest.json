@@ -1,0 +1,21 @@
+{
+  "arch": "arm64",
+  "commit": "f9b4b519da0f28dc7b0d0f0bbe52bffa51f6f31a",
+  "asc": "Version 0.28.20",
+  "sha256": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "v8": "5e7c6eee44945e384d00dc54fd161b89e50ea51006491e6c2f66da269dd43b07",
+    "jsc": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+    "wago": "88a52808acc1987a93f865b0ddce8dfd45c6ecbdb410ba7fc97aca26302af8bf",
+    "result-loads4-v8": "41df33d7cb86eb4cd017655c37220e6b89f6855ac5f8f307bcb38aaf82e8fc2a",
+    "result-4-v8": "1a1b2559895fc0aa779ab4af4a2a7d4fb46809b7796c210a083c4aac946c3369",
+    "result-8-v8": "1657f1bbbedb276cbf7bc0eb369cbd08f6ed82e998e585265cc47fc013fc7ace",
+    "result-loads4-jsc": "08840c14588a402952cb21e1d2e9f24f726a05cc80eb3dc0e85f1d48ac94518c",
+    "result-4-jsc": "0b29ef48dbf9bb20ea289835ec15a79856f137298b3d43a11903d9ee96ffb784",
+    "result-8-jsc": "693a11f59912dc523c8c51b4797be22c580e48fe9e89ae7e92119128aa64600f",
+    "result-loads4-wago": "0b8bc19009f9563e2d65be9b906db4a50e769f1da16efcc0944e09e819700860",
+    "result-4-wago": "bcb3d851cb6fd6b216c807959b6ea9b67b8ee88e6c66870107cd40785f3c667e",
+    "result-8-wago": "cbbeb8b7a4624b260820db5ac04a11e3ac7c81f226c82af7adffb1ad06c24366"
+  }
+}
