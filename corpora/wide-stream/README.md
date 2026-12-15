@@ -113,3 +113,19 @@ guards. The default `span` profile uses the original 128-byte groups.
 The sweep runs both sizes (64 KiB and 1 MiB), aligned and one-byte-offset
 buffers, and both measurement orders. It includes the stock AssemblyScript
 loops, the handwritten loops, and the previous as-simd schedules.
+
+On the Ryzen 9 5950X, the 128-byte memory-operand profile gained 5–8% over
+the existing span loop on five of the seven maps at 64 KiB with one-byte
+offsets. PCM mix reached 34,192 MiB/s in that case. At aligned 1 MiB,
+PCM mix reached 1.34× stock SIMD with the 128-byte memory profile and
+1.42× with the 256-byte profile. The original span loop reached 1.44×
+at 21,039 MiB/s. The 256-byte profile's strongest gain over the original
+at aligned 1 MiB was RAID parity at 1.03×. Both memory schedules remain
+experimental selections.
+
+All eight profiles matched the Wago reference on output, overlaps, and
+trap prefixes. All three span profiles also passed malformed-call checks
+under explicit bounds checks and signal-based checks.
+[Per-map results](results/ryzen-5950x-memory.md) ·
+[Raw samples](results/ryzen-5950x-memory-samples.tar.gz) ·
+[Build hashes and verification record](results/ryzen-5950x-memory.json).

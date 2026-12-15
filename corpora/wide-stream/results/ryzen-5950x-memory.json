@@ -1,0 +1,40 @@
+{
+  "revision": "ac733ff06ce68397ae2a136adeaa416e6150d651",
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpuAffinity": 2,
+  "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "go": "go1.27.1",
+  "wide": "67b9950ad53f7e99fb807e5a64f485171ca73ece",
+  "sampleFiles": 8,
+  "sampleSha256": "d041358955209938a5e84368759682184ea382ec245f3f387817c913b191df27",
+  "inputSha256": "1be6c71737908738d6af61b355f84214506c0af6a250bdbb0577cd4d7605b99e",
+  "modules": {
+    "control": "9140ab0004bd87c6b243f293a544d1df7cce9574ab66165eda22fc337f0f9edb",
+    "hand": "2d617d6b3e420815402d993405f07f1f6d7fa50f39466fdfed441b2a4c881e9d",
+    "plain": "9bd4d97249257ccd93586eb0de1dc30a7ec60f5127561b9440b2b3d9a6bced9f",
+    "span-memory": "003fdf96212abdbd368e4a3e5557814e1ff2ecc3891dd999433e8e805eca94ed",
+    "span-memory256": "f32d215c0a5662ee13bb06d9f6e73cc0fb19ff5ebe7431741147d867e0c9f7e6",
+    "span": "cf74e6c2b6dd68ada5314f21add7c9c462d9713f8941bf4619bd9f6be61cd2ee",
+    "width32": "f6d71973f18cef80c67d6b7292d9ff48138c1a7b5a877e85f6fa191566740581",
+    "width64": "3f9f719980d1d3278a022a97949cdcb0e69f4b53490c8a73009ee5c89aae4e93"
+  },
+  "baselineMatches": [
+    "plain",
+    "hand",
+    "control",
+    "width32",
+    "width64",
+    "span"
+  ],
+  "runnerSha256": "9deeabceb3a014c4426bc3f95a83d3a4d70b0703fea3dba8bcf4d426e39c7db2",
+  "directContractSha256": "ce3b2e45c7701c5407f9ce650e0448243842f7317c12817cff939569c2ba68f1",
+  "atockTask": 913,
+  "verification": {
+    "differentialMemoryCasesPerKernel": 18,
+    "directAbiMalformedCasesPerSchedule": 9,
+    "directAbiBoundsStrategies": [
+      "signals",
+      "explicit"
+    ]
+  }
+}
