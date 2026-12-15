@@ -1046,6 +1046,29 @@ the previous SIMD-free path, and the generated packed loop. The build
 validates the SIMD-free modules and checks disjoint, overlapping, and
 trapping calls against the native build.
 
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select four
+vectors per group. At 1 MiB on M4 Max, rates below are MiB/s of input.
+Each row shows the automatic throughput and its ratios to plain SIMD,
+the handwritten packed loop, and the previous SIMD-free transform.
+
+| Runtime | Operation | MiB/s | vs. plain SIMD | vs. handwritten SWAR | vs. previous SWAR |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Camera to opaque ARGB | 16,418 | 1.35× | 1.27× | 13.12× |
+| V8 | Stereo to offset binary | 16,495 | 1.34× | 1.30× | 12.91× |
+| V8 | Inverse-alpha preview | 26,544 | 1.86× | 1.16× | 18.09× |
+| JavaScriptCore | Camera to opaque ARGB | 15,563 | 0.87× | 1.33× | 11.11× |
+| JavaScriptCore | Stereo to offset binary | 17,311 | 0.95× | 1.47× | 12.42× |
+| JavaScriptCore | Inverse-alpha preview | 28,812 | 1.57× | 1.26× | 3.13× |
+| Wago | Camera to opaque ARGB | 10,374 | 0.81× | 1.47× | 32.29× |
+| Wago | Stereo to offset binary | 10,556 | 0.86× | 1.54× | 33.37× |
+| Wago | Inverse-alpha preview | 17,906 | 1.45× | 1.85× | 29.02× |
+
+Eight vectors improved the 64 KiB V8 inverse-alpha rate by 8%.
+At 1 MiB, all three runtimes stayed within 4% of the four-vector
+throughput. The four-vector module is about 1.9 KiB smaller.
+Set `AS_SIMD_WORD_BYTE_MAP_CHAIN=0` to disable the pass.
+[Raw timings, Wasm binaries, and both summaries](qualification-results/word-channel-chains-arm64.tar.gz).
+
 ```sh
 export AS_SIMD_MAP_SUITE=word-channel-chain
 export AS_SIMD_MAP_WORD_CHANNEL_WIDTH=4
@@ -1061,3 +1084,8 @@ atock -t test -- sh -ec '
 atock -t bench -d 'as-simd: packed channel pipelines' -e 10m -- sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$out" "$runner/wago" 65536 1048576
 node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
 ```
+
+For the eight-vector capture, set `AS_SIMD_MAP_WORD_CHANNEL_WIDTH=8`
+and use a separate `AS_SIMD_MAP_BUILD_DIR`. To replay the archived
+four-vector results, extract the archive, point `AS_SIMD_MAP_BUILD_DIR`
+at its `4` directory, and pass `4/results` to the reporter.
