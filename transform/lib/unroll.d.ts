@@ -23,6 +23,7 @@ export declare class VectorLoopUnroller {
     rewrite(expr: number, func: number): number;
     private singleLoopBody;
     private outlineOrderedTail;
+    private peelBinaryLoop;
     private rewriteLoop;
 }
 export {};
