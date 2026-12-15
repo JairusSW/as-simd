@@ -1,0 +1,57 @@
+{
+  "wagoRevision": "24fb516f5ea708a2db61fe62fc0898e354b38b91",
+  "atockTask": 948,
+  "inputSha256": "e9af5b4a5349df1e29fe247a85a4a39ecf008a5bb14a911abf98415b1e9700fd",
+  "runnerSha256": "6aa7c0a93bd8964521278e375a48b9b48af1524abe26fc71cc91e68807a447a1",
+  "modules": {
+    "auto": "36e8e9cdeb20636cb5464cbd2d26894538973e3195720b64db32d038c883a03a",
+    "control": "493947a075f81d1a4749e9f5edccd28fed469e911d933d4a2327275779cd5f34",
+    "plain": "2ad676b29e8a0913688c221e2625b4320de0561538cb9acdb2fe2eead40d4d8a",
+    "polyfill": "6b24917b7a1d7245733f52d6df2e0005f6c1a2b556a856d63fd6479bcb96d8ca"
+  },
+  "sampleSha256": "40b24aa1d6e696617f5389f320bbcd39a6f7e04f7981b2a9e8f3ee1041428241",
+  "sampleFiles": 4,
+  "compatibilityProbe": {
+    "wasmSha256": "36e8e9cdeb20636cb5464cbd2d26894538973e3195720b64db32d038c883a03a",
+    "kernel": "shadowMask",
+    "inputSeed": "0xd91f287b",
+    "mismatch": {
+      "blocks": 4096,
+      "offset": 10433,
+      "inputHex": "d8e9fcbb3d",
+      "observed": 0,
+      "expected": 255
+    },
+    "revisions": [
+      "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+      "24fb516f5ea708a2db61fe62fc0898e354b38b91"
+    ],
+    "atockTask": 943,
+    "alternateExpansions": {
+      "mask-multiply": {
+        "wasmSha256": "7402ea2c9496915befa2959eda2d86c9adda18f337801cfe7c2b40d46c5a2a2b",
+        "oldRuntimeFirstMismatchOffset": 10433
+      },
+      "flag-invert": {
+        "wasmSha256": "74492f10767e4141a3d4289c27ea79d9182232d01197508112d9a6d7ad81885a",
+        "oldRuntimeFirstMismatchOffset": 10433
+      }
+    },
+    "alternateExpansionTask": 946,
+    "currentRuntimePassedBlockCounts": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      16,
+      32,
+      64,
+      4096
+    ]
+  }
+}

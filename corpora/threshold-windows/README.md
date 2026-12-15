@@ -52,3 +52,23 @@ At 1 MiB on M4 Max, the packed kernels reached 6,245–10,347 MiB/s on V8,
 direct comparisons with stock SIMD. On Wago that reached 0.79–0.86×
 stock SIMD and 156–167× the previous SIMD-free optimizer.
 [M4 report](results/arm64-report.md) · [M4 samples](results/arm64-samples.tar.gz).
+
+### Newer Wago on Ryzen
+
+Wago at `24fb516f5ea708a2db61fe62fc0898e354b38b91` passed all four packed
+kernels at both input sizes on the same Wasm used by the older build.
+The standalone shadow-mask check found the first wrong byte at offset
+10,433 in the older build. Replacing the final mask expansion with
+multiplication and inverting the flags before expansion both left that
+failure in place. The AMD64 Wago default still uses the previous
+lowering to preserve compatibility with older runtimes.
+
+At 1 MiB, the newer Wago run reached 3,748–5,528 MiB/s, or 205–234× the
+previous SIMD-free optimizer and 0.40–0.53× stock SIMD. To reproduce
+it, set `AS_SIMD_WAGO_REVISION=24fb516f5ea708a2db61fe62fc0898e354b38b91`
+when building the x64 runner and when running
+`run.sh measure-wago x64` on the Ryzen host. In a project targeting that
+revision, `AS_SIMD_WORD_BINARY_MORPHOLOGY=2` selects the measured
+schedule when compiling without Wasm SIMD.
+[Ryzen Wago report](results/x64-wago-main-report.md) ·
+[Ryzen Wago samples](results/x64-wago-main-samples.tar.gz).
