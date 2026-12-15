@@ -4,7 +4,8 @@ import b from "assemblyscript/binaryen";
 import { VectorMapFusion } from "../../transform/lib/map-fusion.js";
 import { groupVectorStores } from "../../transform/lib/grouped-stores.js";
 
-const [plain, automatic, text, schedule, width = "4"] = process.argv.slice(2);
+const [plain, automatic, text, schedule, width = "4", original] = process.argv.slice(2);
+const staged = schedule === "locals" || schedule === "fused-locals";
 const compare = async (modules, names) => {
   const instances = await Promise.all(modules.map(async bytes =>
     (await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } })).instance.exports));
@@ -14,7 +15,7 @@ const compare = async (modules, names) => {
       [3, 3, 1001, 17], [1002, 3, 1001, 17], [8, 3, 1001, 17],
       [65521, 3, 1001, 17], [2003, 65491, 1001, 17], [2003, 3, 65527, 17],
     ];
-    if (schedule === "locals") cases.push(
+    if (staged) cases.push(
       [20003, 3, 10241, 255], [20003, 3, 10241, 256], [20003, 3, 10241, 257],
       [3, 3, 10241, 260], [3, 5, 10241, 260], [5, 3, 10241, 260], [10241, 3, 10241, 260],
       [20003, 0xfffffff0, 10241, 260], [62521, 3, 10241, 260], [20003, 3, 62521, 260],
@@ -33,20 +34,23 @@ const compare = async (modules, names) => {
         }
         return [trapped, result, memory.slice()];
       });
-      assert.deepEqual(outcome[1], outcome[0], `${name}/${dst}/${a}/${mask}/${blocks}`);
+      for (const result of outcome.slice(1))
+        assert.deepEqual(result, outcome[0], `${name}/${dst}/${a}/${mask}/${blocks}`);
     }
   }
 };
 
-const binaries = [plain, automatic].map(path => readFileSync(path));
+const binaries = [plain, automatic, ...(original ? [original] : [])].map(path => readFileSync(path));
 const kernels = ["maskedLuma", "maskedPcm"];
 const wat = readFileSync(text, "utf8");
 for (const kernel of kernels) {
   const body = new RegExp(`^ \\(func \\$\\S*/${kernel} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
-  assert.match(body, schedule === "locals" ? /\bloop \$[^\s]+-as-simd-grouped-locals/ : /\bloop \$[^\s]+-as-simd-fused-map/, kernel);
+  const loop = schedule === "fused-locals" ? /\bloop \$[^\s]+-as-simd-fused-map-as-simd-grouped-locals/ :
+    staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ : /\bloop \$[^\s]+-as-simd-fused-map/;
+  assert.match(body, loop, kernel);
 }
 await compare(binaries, kernels);
-if (schedule === "locals") {
+if (staged) {
   // Leave the carry live across iterations and return its final lane.
   // Grouped loads may move early, but the updates must remain ordered.
   const m = new b.Module();
@@ -69,9 +73,9 @@ if (schedule === "locals") {
     [b.i32, b.v128], functionBody([original]));
   m.addFunctionExport("carry", "carry");
   const before = m.emitBinary();
-  const descending = width.endsWith("r");
+  const kind = width.endsWith("e") ? "locals-end-desc" : width.endsWith("r") ? "locals-desc" : "locals";
   const fast = groupVectorStores(m, fn, iteration, 3, 4, "grouped", Number.parseInt(width, 10),
-    descending ? "locals-desc" : "locals", expr => m.copyExpression(expr));
+    kind, expr => m.copyExpression(expr));
   assert.ok(fast);
   b._BinaryenFunctionSetBody(fn, functionBody([fast, original]));
   assert.ok(m.validate());

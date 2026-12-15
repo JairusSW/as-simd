@@ -146,6 +146,29 @@ AssemblyScript loop. The plain build measures the original two-pass
 source and the handwritten build measures the guarded one-pass source.
 [AssemblyScript source](masked.ts).
 
+#### Scheduling the automatically fused loop
+
+The `masked-fused-loads` suite gives the two-pass source to both
+transformed builds. Its control uses the runtime's existing profile.
+Its candidate uses `AS_SIMD_GROUPED_LOCALS=4e`, which addresses all
+three streams from their ends with one shared offset. The grouped loop
+checks the entire span and runs the remaining vectors in the original
+fused loop. The oracle checks all three modules, including the
+untransformed two-pass source.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh arm64-$engine masked-fused-loads
+  done
+'
+atock -t bench -d 'as-simd: loads in automatically fused masked maps' -e 4m -- \
+  env AS_SIMD_MAP_SUITE=masked-fused-loads sh corpora/map-fusion/measure.sh \
+    arm64 build/twitter.min.json build/map-masked-fused-loads/results "$WAGO_RUNNER" 4096 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json build/map-masked-fused-loads/results
+```
+
 ## Fusing in-place stages with SIMD disabled
 
 The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. Exact in-place inputs stay on the fused path when all reads of their original contents occur by the first write. Partial overlaps, aliases that expose a write to a subsequent external read, and potentially trapping spans use the original loops.

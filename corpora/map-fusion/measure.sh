@@ -7,7 +7,7 @@ wago=$4
 shift 4
 mkdir -p "$output"
 suite=${AS_SIMD_MAP_SUITE:-fusion}
-case "$suite" in fusion|masked|masked-locals|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split);; *) exit 2;; esac
+case "$suite" in fusion|masked|masked-locals|masked-fused-loads|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split);; *) exit 2;; esac
 modules=${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}
 modes="plain hand control"
 if [ "$suite" = chain ]; then modes="$modes prior"; fi
@@ -15,7 +15,7 @@ if [ "$suite" = clamp ]; then modes="plain control"; fi
 wagoProfile="map-$suite"
 wagoLabel=wago
 case "$suite" in statistics-batch|statistics-sum|statistics-split) wagoProfile=map-statistics-packed ;; esac
-if [ "$suite" = masked-locals ]; then wagoProfile=map-masked; fi
+case "$suite" in masked-locals|masked-fused-loads) wagoProfile=map-masked ;; esac
 if [ "$suite" = word-chain ]; then
   modes="plain hand control prior"
   wagoProfile=map-chain

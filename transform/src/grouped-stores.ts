@@ -115,7 +115,7 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "ordered" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" | "locals" | "locals-desc" |
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" | "locals" | "locals-desc" | "locals-end-desc" |
     "end-index" | "end-pairs" | "end-pairs-desc" | "end-tiles-desc" | "end-pipeline" | "end-result-pipeline" |
     "disjoint-tiles" | "reverse-tiles" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" | "fold-end-pipeline" | "fold-tiled" |
@@ -137,7 +137,8 @@ export function groupVectorStores(
     m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)
   )
     return 0;
-  const stageLocals = kind === "locals" || kind === "locals-desc";
+  const localEndIndex = kind === "locals-end-desc";
+  const stageLocals = localEndIndex || kind === "locals" || kind === "locals-desc";
   let storeIndex = 0;
   if (stageLocals) {
     while (storeIndex < body.length && vectorSet(body[storeIndex])) ++storeIndex;
@@ -326,11 +327,11 @@ export function groupVectorStores(
   const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
   const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
   const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
-  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "locals-desc" ||
+  const descending = localEndIndex || kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "locals-desc" ||
     kind === "tiles-desc" || endTiles || endPipeline || kind === "pipeline-desc" ||
     kind === "pairs-desc" || kind === "end-pairs-desc";
   const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
-  const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
+  const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
   const ordered = kind === "ordered";
   const locals = body.slice(0, storeIndex);
   if (locals.some(expr => !independent(vectorSet(expr)!.value))) return 0;
@@ -371,7 +372,7 @@ export function groupVectorStores(
   if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;
   if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6)) return 0;
   // Larger expression trees need their intermediate vector registers.
-  if (!singleInput && (factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
+  if (!singleInput && (factor === "auto" || tiled || paired || endIndexed && !localEndIndex) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const staticOffsets = stageLocals || ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
     process.env["AS_SIMD_GROUP_MEMARGS"] === "1";

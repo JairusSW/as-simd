@@ -99,7 +99,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return 0;
-    const stageLocals = kind === "locals" || kind === "locals-desc";
+    const localEndIndex = kind === "locals-end-desc";
+    const stageLocals = localEndIndex || kind === "locals" || kind === "locals-desc";
     let storeIndex = 0;
     if (stageLocals) {
         while (storeIndex < body.length && vectorSet(body[storeIndex]))
@@ -301,11 +302,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
     const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
-    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "locals-desc" ||
+    const descending = localEndIndex || kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "locals-desc" ||
         kind === "tiles-desc" || endTiles || endPipeline || kind === "pipeline-desc" ||
         kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
-    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
+    const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
     const ordered = kind === "ordered";
     const locals = body.slice(0, storeIndex);
     if (locals.some(expr => !independent(vectorSet(expr).value)))
@@ -360,7 +361,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6))
         return 0;
-    if (!singleInput && (factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
+    if (!singleInput && (factor === "auto" || tiled || paired || endIndexed && !localEndIndex) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
     const staticOffsets = stageLocals || ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
