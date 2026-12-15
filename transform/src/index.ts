@@ -271,7 +271,10 @@ export default class AsSimdTransform extends Transform {
     const bmpDefault = coldBmp ? engine === "v8" ? "quad" : "pair" :
       tunedBmp ? "1" : tunedEncodeMasks && encodeMaskOverride !== "0" && armWago ? "pair" : "0";
     const bmpSetting = bmpOverride ?? bmpDefault;
-    const bmpStores = bmpStoresOverride ?? (coldBmp ? engine === "v8" ? "cold-tile" : "cold-overlap" : undefined);
+    const publicWagoBmp = tunedEncodeMasks && armWago && encodeMaskOverride !== "0" &&
+      bmpOverride === undefined && bmpStoresOverride === undefined;
+    const bmpStores = bmpStoresOverride ?? (coldBmp ? engine === "v8" ? "cold-tile" : "cold-overlap" :
+      publicWagoBmp ? "public-tail-isolated" : undefined);
     const bmpEncode = bmpSetting === "pair" || bmpSetting === "quad" ? bmpSetting :
       bmpSetting === "1" ? "single" : undefined;
     const decodeDispatchSetting = process.env["AS_SIMD_UTF_DECODE_DISPATCH"];

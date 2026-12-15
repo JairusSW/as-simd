@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
+import { bmpIsolatedTail, bmpStoreCapture, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
@@ -95,7 +95,13 @@ if (stores) {
       readFileSync(`${root}/${bmpStoreFile(width, mode, engine)}.wasm`).toString("base64"));
     assert.equal(new Set(modules).size, entryProbe && !storesPublic ? 1 : modules.length, engine);
     build(root, `bmp-store-selected-${engine}`, flags, entry);
-    const selected = arch !== "arm64" || engine === "wago" ? `bmp-store-control-${engine}` :
+    const publicWago = arch === "arm64" && engine === "wago" && storesPublic;
+    const [, publicWidth, publicMode] = bmpIsolatedTail;
+    if (publicWago && !profiles.includes(bmpIsolatedTail)) build(root, bmpStoreFile(publicWidth, publicMode, engine), {
+      ...flags, AS_SIMD_UTF_ENCODE_BMP: publicWidth, AS_SIMD_UTF_BMP_STORES: publicMode,
+    }, entry);
+    const selected = publicWago ? bmpStoreFile(publicWidth, publicMode, engine) :
+      arch !== "arm64" || engine === "wago" ? `bmp-store-control-${engine}` :
       engine === "v8" ? bmpStoreFile("quad", "cold-tile", engine) : bmpStoreFile("pair", "cold-overlap", engine);
     if (storesProbe && !storesPublic && engine === "wago" && arch === "arm64") {
       for (const [, width, mode] of profiles.filter(([, , mode]) => mode.startsWith("public-")))
