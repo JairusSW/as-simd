@@ -9,6 +9,52 @@ fourth byte into contiguous words without allocating vector objects.
 The operations run on unaligned inputs and
 preserve live scratch and stores before a later memory trap.
 
+## RGB24 lane loads and stores
+
+The [RGB24 fixture](lane-memory.ts) packs and expands four pixels at a time.
+Packing writes 12 bytes with two lane stores. Expansion reads exactly
+12 bytes and writes a full RGBX vector. In the SIMD-free build the
+transform keeps each intermediate in two GP words and lowers constant lane
+loads and stores to scalar accesses of the original width. It preserves
+the immediate memory offsets and the order of the two output stores.
+
+Ordinary specialized and generic lane calls use the same lowering.
+The boundary fixtures check integer lanes, floating-point lane bits,
+unaligned access, overlapping buffers, effectful address evaluation,
+and earlier writes when a later access traps.
+
+```sh
+npm run build:transform
+root=build/lane-memory
+sh corpora/channel-shuffle/lane-memory.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: RGB lane memory' -- \
+  sh corpora/channel-shuffle/lane-memory.sh arm64 measure build/twitter.min.json "$root/runner/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```
+
+Set `AS_SIMD_WORD_LANE_MEMORY=0` to isolate the previous transform.
+The harness uses plain SIMD, the direct polyfill, and an independent
+[handwritten SWAR implementation](lane-memory-hand.ts) as controls.
+Throughput counts input bytes in each direction.
+
+On M4 Max, the 1 MiB RGBX spans gave these input rates. Each cell lists
+automatic SWAR MiB/s, its ratio to the direct polyfill, and its ratio
+to plain SIMD.
+
+| Conversion | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| RGBX → RGB24 | 20,933 · 88× · 0.88× | 21,395 · 81× · 0.58× | 12,926 · 88× · 0.87× |
+| RGB24 → RGBX | 16,309 · 130× · 0.89× | 15,650 · 105× · 0.56× | 11,233 · 136× · 0.97× |
+
+The JavaScript polyfill ratios use separate directly paired runs.
+Against handwritten SWAR, RGB24 expansion was within 3% on all three
+engines. Packing matched handwritten throughput on Wago and reached
+88–89% on the JavaScript engines. The host ran on battery with
+background virtualization and desktop activity.
+[Both sizes and all comparisons](lane-memory-results/arm64-summary.jsonl),
+[raw samples and host snapshot](lane-memory-results/arm64.tar.gz).
+
 ## Apple M4 Max
 
 Each cell gives plain SIMD, the direct scalar polyfill, handwritten

@@ -51,6 +51,28 @@ export function wordLaneInsert(call: CallExpression, injected: readonly string[]
   return { input, type, lane, value };
 }
 
+/** A lane memory instruction whose lane and Wasm memarg are compile-time constants. */
+export function wordLaneMemory(call: CallExpression) {
+  const member = call.expression;
+  if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+      member.expression.text !== "v128" || call.args.length < 3 || call.args.length > 5) return;
+  const name = /^(load|store)(8|16|32|64)?_lane$/.exec(member.property.text);
+  if (!name) return;
+  const type = name[2] ? !call.typeArguments?.length && "u" + name[2] : genericLaneType(call);
+  if (!type || !/^(?:[iu](?:8|16|32|64)|f(?:32|64))$/.test(type)) return;
+  const [ptr, input, index, offset, align] = call.args;
+  if (!(index instanceof IntegerLiteralExpression) || (offset && !(offset instanceof IntegerLiteralExpression)) ||
+      (align && !(align instanceof IntegerLiteralExpression))) return;
+  const width = Number(type.slice(1));
+  const bit = width * i64_to_f64(index.value);
+  const immediate = offset ? i64_to_f64(offset.value) : 0;
+  const alignment = align ? i64_to_f64(align.value) : 1;
+  if (bit < 0 || bit >= 128 || immediate < 0 || immediate > 0xffffffff ||
+      ![1, 2, 4, 8].includes(alignment) || alignment > width / 8) return;
+  return { store: name[1] === "store", ptr, input, type: "u" + width, width,
+    half: bit < 64 ? "lo" : "hi", shift: bit % 64, immediate, alignment };
+}
+
 /** A wrapping sum of every i32 lane, with no effects besides local reads. */
 export function horizontalWordSum(helper: WordHelper | undefined, injected: readonly string[]): boolean {
   if (!helper || helper.params.length !== 1 || helper.writes.length ||

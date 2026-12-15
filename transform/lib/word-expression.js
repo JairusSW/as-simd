@@ -16,7 +16,7 @@ import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordEqualityHelpers, wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
-import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
+import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamRowWordWindows, streamWordWindows } from "./word-window-stream.js";
@@ -715,6 +715,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
         : offsetSetting === "1";
     let directFloatMemory = floatMemory;
+    let laneMemory = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_LANE_MEMORY"] !== "0" &&
+        /\b(?:load|store)(?:8|16|32|64)?_lane\b/.test(source.text);
     const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
     const streamEngine = engine === "v8" || engine === "jsc" || engine === "wago" ? engine : undefined;
     const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" && streamEngine !== undefined;
@@ -854,6 +856,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 immediateOffsets = false;
                 windows = false;
             }
+            if (laneMemory && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && memoryNames.has(node.name.text)) ||
+                (node instanceof ImportStatement && (memoryNames.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => memoryNames.has(decl.name.text))))))
+                laneMemory = false;
             if (directFloatMemory && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && memoryNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (memoryNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => memoryNames.has(decl.name.text))))))
@@ -1074,7 +1080,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             return true;
         if (reduceLoads && laneCall(initializer)?.[0].startsWith("splat<"))
             return true;
-        return op === "load" || loadConstructor(initializer) !== undefined || ((standaloneValues || packedSum) && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
+        return op === "load" || loadConstructor(initializer) !== undefined ||
+            (laneMemory && wordLaneMemory(initializer)?.store === false) || ((standaloneValues || packedSum) && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
             laneInsert(initializer) ||
             wordShift(initializer, injected) || packedShuffle(initializer) ||
             (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
@@ -1142,6 +1149,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const foldExtremaThreshold = speedBuild && !observableScratch && process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0" &&
         /\b(?:v128|i8x16|i16x8|i32x4)\s*\.\s*(?:min|max)\b|\bi(?:8x16|16x8|32x4)\s*\.\s*(?:min|max)_[su]\b/.test(source.text);
     for (const fn of functions) {
+        let laneLocals = false;
+        if (laneMemory && localsMode !== "0")
+            walk(fn.body, node => {
+                if (node instanceof CallExpression && wordLaneMemory(node))
+                    laneLocals = true;
+            });
         let packedSumLocals = false;
         if (wideningHelpers && statement && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
             walk(fn.body, node => {
@@ -1157,7 +1170,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 packedSumLocals = widenedWordSumInput(arg, laneMethod, helper) !== undefined;
             });
         }
-        const scalarReads = profileScalarReads || packedSumLocals;
+        const scalarReads = profileScalarReads || packedSumLocals || laneLocals;
         if (splitConditionalStores)
             splitConditionalWordStores(fn, prefix, laneCall, vectorHelpers);
         if (foldExtremaThreshold)
@@ -1224,7 +1237,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (input instanceof IdentifierExpression)
                     popcountLocals.add(input.text);
             });
-        const declarations = splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
+        const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
         const productCaptures = pairedSquares || pairedProducts ? new Map() : undefined;
         const equalityCaptures = new Set();
@@ -1274,7 +1287,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
                     init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
                     counterLocals.add(name);
-                if (splitLocals || packedSumLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
+                if (laneLocals || splitLocals || packedSumLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
                     (n.flags & 8 && equalityCaptures.has(name)) ||
                     (n.flags & 8 && init instanceof CallExpression &&
                         (operation(init) === "load" || constructor)))
@@ -1302,7 +1315,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorAliases.set(name, n.initializer);
                 if (scope)
                     vectorScopes.set(name, scope);
-                if (vectorDeclaration(n, equalityCaptures.has(name), packedSumLocals) ||
+                if (vectorDeclaration(n, equalityCaptures.has(name), packedSumLocals || laneLocals) ||
                     (!n.type && counterLocals.has(name) && init instanceof CallExpression && laneMethod(init)))
                     vectors.add(name);
                 if (shiftBroadcast && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
@@ -1532,8 +1545,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const offsetStore = storeOffset !== undefined ||
                 (node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression &&
                     (packed || node.args[1] instanceof CallExpression && loadConstructor(node.args[1])));
-            const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
-            const wide = windows && store && (windowMode === "wide-tree" || windowMode === "wide-load") &&
+            const access = laneMemory ? wordLaneMemory(node) : undefined;
+            const laneStore = access?.store ? access : undefined;
+            const fullStore = operation(node) === "store" && (node.args.length === 2 || offsetStore);
+            const store = fullStore || !!laneStore;
+            const wide = windows && fullStore && (windowMode === "wide-tree" || windowMode === "wide-load") &&
                 widerWordWindow(node.args[1], injected);
             const countType = rangePopcount && node.expression instanceof IdentifierExpression &&
                 node.expression.text === "popcnt" && node.args.length === 1 && node.args[0] instanceof CallExpression
@@ -1565,7 +1581,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 node.args.some(arg => arg instanceof IdentifierExpression && packed.has(arg.text));
             const value = !equality && !store && !reduce && !bitwise && (pairInput || bitwiseOnWords || (standaloneValues || packedSumLocals) &&
                 (operations.has(operation(node) ?? "") ||
-                    laneCall(node) || laneInsert(node) || wordShift(node, injected) || unaryPermutation(node) ||
+                    laneCall(node) || laneInsert(node) || access || wordShift(node, injected) || unaryPermutation(node) ||
                     (packed && packedShuffle(node, vectors)) ||
                     (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
             if (previous && !value)
@@ -1597,12 +1613,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const args = store ? [node.args[0]] : [];
             const argTypes = store ? ["usize"] : [];
             const steps = [];
-            let mapLoads = mapStores && store && !offsetStore && !wide ? [] : undefined;
+            let mapLoads = mapStores && fullStore && !offsetStore && !wide ? [] : undefined;
             const packedLoads = packedMeter && mapLoads && memoryMode === "direct" ? [] : undefined;
             let mapSignedSaturation = false;
-            const directFloatStore = store && floatMemoryAllowed &&
+            const directFloatStore = fullStore && floatMemoryAllowed &&
                 (!offsetStore || storeOffset !== undefined && storeOffset <= maxFloatOffset);
-            const floats = store && scalarFloats ? new FloatWords(steps, prefix, directFloatStore) : undefined;
+            const floats = fullStore && scalarFloats ? new FloatWords(steps, prefix, directFloatStore) : undefined;
             const floatLoads = floats && !observableScratch && !offsetStore && memoryMode === "profile" ? new Set() : undefined;
             const products = affineFusion
                 ? new Map() : undefined;
@@ -1811,6 +1827,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 }
                 const op = operation(expr);
                 const load = !bindings && !wide ? loadConstructor(expr) : undefined;
+                const laneAccess = laneMemory && !bindings && !wide ? wordLaneMemory(expr) : undefined;
+                const laneLoad = laneAccess?.store === false ? laneAccess : undefined;
                 const lane = laneCall(expr);
                 const insert = !bindings && packed ? laneInsert(expr) : undefined;
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
@@ -1821,7 +1839,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     (shiftInput instanceof IdentifierExpression && packed?.has(shiftInput.text) &&
                         constructorLocals.has(shiftInput.text));
                 const shift = (lowerShift || shiftBroadcast) && wordShift(expr, injected);
-                if (!op && !load && !lane && !insert && !shuffle && !shift && !permutation)
+                if (!op && !load && !laneLoad && !lane && !insert && !shuffle && !shift && !permutation)
                     return;
                 if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
                     mapLoads = undefined;
@@ -1919,6 +1937,24 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     }
                     high = `${prefix}.lane.take_hi()`;
                 }
+                else if (laneLoad) {
+                    const { ptr, input, type, immediate, alignment, half, width, shift } = laneLoad;
+                    if (expr !== pairInput && !pureAddress(ptr, pointers))
+                        return;
+                    const base = `p${args.length}`;
+                    args.push(ptr);
+                    argTypes.push("usize");
+                    mapLoads = undefined;
+                    const word = match(input);
+                    if (!word)
+                        return;
+                    const loaded = `u64(load<${type}>(${base}, ${immediate}, ${alignment}))`;
+                    const mask = ((1n << BigInt(width)) - 1n) << BigInt(shift);
+                    const replaced = width === 64 ? loaded :
+                        `((${word}${half} & ~u64(0x${mask.toString(16)})) | (${loaded} << ${shift}))`;
+                    low = half === "lo" ? replaced : word + "lo";
+                    high = half === "hi" ? replaced : word + "hi";
+                }
                 else if (insert) {
                     mapLoads = undefined;
                     const { input, value } = insert;
@@ -1947,7 +1983,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     shuffleLaneScratch = permutation.laneScratch;
                 }
                 else if (shuffle) {
-                    if (pairInput && shuffle.laneScratch)
+                    if (pairInput && shuffle.laneScratch && !laneLocals)
                         return;
                     const a = match(expr.args[0], bindings);
                     const b = match(expr.args[1], bindings);
@@ -2640,7 +2676,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 mapLoads = undefined;
             floats?.publish();
             let storeInstruction = floatStore ?? saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
-            if (store && offsetStore && !floatStore) {
+            if (laneStore) {
+                const { type, half, shift, immediate, alignment } = laneStore;
+                storeInstruction = `store<${type}>(p0, ${type}(${result}${half} >> ${shift}), ${immediate}, ${alignment});`;
+            }
+            else if (fullStore && offsetStore && !floatStore) {
                 if (storeOffset !== undefined) {
                     storeInstruction = `if (ASC_FEATURE_THREADS) {
             ${prefix}.lane.store(p0, ${result}lo, ${result}hi, ${storeOffset});
@@ -2666,7 +2706,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 args.push(Node.createIdentifierExpression(slot, node.range));
                 argTypes.push(prefix + ".Vector | null");
             }
-            const window = !wide && windows && store && result && wordWindow(node.args[1], injected);
+            const window = !wide && windows && fullStore && result && wordWindow(node.args[1], injected);
             const rangeCall = range &&
                 `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
             const scalarType = bitwise ? bitwiseHelper?.returnType : wordSum?.returnType ?? laneRead?.type;
