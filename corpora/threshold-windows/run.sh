@@ -1,0 +1,61 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+action=${1:?build, verify or measure}
+arch=${2:?arm64 or x64}
+out=build/threshold-windows/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+if [ "$action" = build ] || [ "$action" = verify ]; then
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    mkdir -p "$dir"
+    for profile in plain polyfill control auto; do
+      width=0
+      simd=--disable
+      set -- --transform ./transform
+      case "$profile" in
+        plain) simd=--enable; set -- ;;
+        auto) width=4; if [ "$engine" = wago ]; then width=2; fi ;;
+      esac
+      optimize=1
+      if [ "$profile" = polyfill ]; then optimize=0; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BINARY_MORPHOLOGY="$width" \
+        AS_SIMD_OPTIMIZE="$optimize" WAGO_PLUGINS= node_modules/.bin/asc corpora/threshold-windows/kernels.ts \
+        --config none "$simd" simd --exportRuntime -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+      if [ "$simd" = --disable ]; then
+        wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+      fi
+    done
+    node corpora/threshold-windows/check.mjs "$dir"
+  done
+  if [ "$action" = verify ]; then exit; fi
+  node --input-type=module - "$out/input.bin" <<'NODE'
+import { writeFileSync } from "node:fs";
+let s = 0xd91f287b;
+writeFileSync(process.argv[2], Uint8Array.from({ length: 65536 }, () => {
+  s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+  return s;
+}));
+NODE
+  sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+  exit
+fi
+test "$action" = measure
+export AS_SIMD_BUFFER_PHASE=0
+mkdir -p "$out/results"
+"$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" threshold-windows
+for length in 65536 1048576; do
+  for order in forward reverse; do
+    for engine in v8 jsc; do
+      runtime=node
+      if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
+      for baseline in plain polyfill control; do
+        if [ "$order" = forward ]; then set -- "$baseline" auto; else set -- auto "$baseline"; fi
+        "$runtime" corpora/applications/run.mjs "$out/$engine/$1.wasm" "$out/$engine/$2.wasm" \
+          "$out/input.bin" "$length" 4194304 > "$out/results/$engine-$length-$baseline-auto-$order.jsonl"
+      done
+    done
+    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \
+      threshold-windows > "$out/results/wago-$length-$order.jsonl"
+  done
+done
