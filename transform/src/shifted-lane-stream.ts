@@ -3,7 +3,7 @@ import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 export type ShiftedLaneStream = {
-  mode: "loads" | "stores" | "both" | "first-input" | "second-input" | "both-inputs" | "late-inputs";
+  mode: "loads" | "stores" | "both" | "first-input" | "second-input" | "both-inputs" | "late-inputs" | "xor-delta";
   phase: number;
   measured?: boolean;
 };
@@ -28,7 +28,8 @@ class ReplaceStreamLoad extends ExpressionRewriter {
 export function shiftLaneStream(m: b.Module, func: number, value: number, sources: readonly number[], dst: number, count: number,
   label: string, { mode, phase, measured }: ShiftedLaneStream, minBlocks: number): number {
   const unary = sources.length === 1;
-  const late = mode === "late-inputs";
+  const xorDelta = mode === "xor-delta";
+  const late = mode === "late-inputs" || xorDelta;
   const alignedStores = mode === "stores" || mode === "both";
   const slot = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const c = (n: number) => m.i32.const(n);
@@ -69,6 +70,7 @@ export function shiftLaneStream(m: b.Module, func: number, value: number, source
   ];
   const map = (input: (source: number) => number) => new ReplaceStreamLoad(m, input).apply(value);
   const load = (source: number, offset: number) => m.v128.load(offset, 1, get(source));
+  const combine = (result: number, offset: number) => xorDelta ? m.v128.xor(result, load(dst, offset)) : result;
   const alignedLoad = (source: number, offset: number) => m.v128.load(offset, 16, aligned(source));
   const loads = (vectors: number) => staged.flatMap(source => inputs.get(source)!.slice(0, vectors)
     .map((index, i) => m.local.set(index, late || previous.has(source) ? alignedLoad(source, (i + 1) * 16) : load(source, i * 16)))
@@ -80,7 +82,7 @@ export function shiftLaneStream(m: b.Module, func: number, value: number, source
     // Retain one aligned result and shuffle it with the next result.
     if (previousResult !== undefined) return [
       m.local.set(output, map(source => vec(inputs.get(source)![i]))),
-      m.v128.store(offset, 1, get(dst), m.i8x16.shuffle(vec(previousResult), vec(output), inMask)),
+      m.v128.store(offset, 1, get(dst), combine(m.i8x16.shuffle(vec(previousResult), vec(output), inMask), offset)),
       m.local.set(previousResult, vec(output)),
     ];
     const result = map(source => {
@@ -105,7 +107,7 @@ export function shiftLaneStream(m: b.Module, func: number, value: number, source
   const tail = label + "-shifted-tail";
   const groupsRemain = () => m.i32.gt_u(get(count), c(4));
   const moreThanOne = () => m.i32.gt_u(get(count), c(1));
-  const last = () => map(source => load(source, 0));
+  const last = () => combine(map(source => load(source, 0)), 0);
   const finish = previousOutput === undefined ? [m.v128.store(0, 1, get(dst), last())] : [
     m.local.set(output, last()),
     m.v128.store(0, 16, aligned(dst), m.i8x16.shuffle(vec(previousOutput), vec(output), outMask)),

@@ -279,6 +279,15 @@ export function groupVectorStores(
   if (singleInput ? loadCount !== 1 || operations !== 1 :
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (shiftedStream) {
+    if (shiftedStream.mode === "xor-delta") {
+      if (reads.size !== 3 || !reads.has(dst) || [...reads.values()].some(offset => offset !== 0) ||
+          bitwiseLoads(store.value, true) !== 3) return 0;
+      const update = sparseUpdate(store.value, dst, false, false);
+      if (!update) return 0;
+      const { delta } = sparseOperands(m, m.copyExpression(store.value), update);
+      return shiftLaneStream(m, func, delta, [...reads.keys()].filter(source => source !== dst), dst,
+        count, label, shiftedStream, minBlocksOverride ?? 4096);
+    }
     const op = b.getExpressionInfo(store.value) as b.UnaryInfo | b.BinaryInfo;
     if (shiftedStream.mode === "late-inputs" && shiftedStream.phase % 2 &&
         (op.op === b.SubVecI16x8 || op.op === b.AddSatSVecI16x8)) return 0;

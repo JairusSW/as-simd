@@ -752,10 +752,33 @@ export class VectorLoopUnroller {
                 ? target === "arm64" ? "neutral-update" : "neutral-pcm"
                 : sparseOption === "2" ? "resumable-sparse" : "adaptive-sparse";
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + (mode === "adaptive-sparse" ? "-as-simd-sparse-adaptive" : "-as-simd-sparse-resume"), engine === "wago" ? 8 : 4, mode, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, neutralUpdateBlocks);
-            if (fast)
-                return this.module.block(null, [
+            if (fast) {
+                const fallback = () => this.module.block(null, [
                     fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
                 ]);
+                const stream = process.env["AS_SIMD_TERNARY_PARITY_STREAM"] ?? "";
+                if (this.speedBuild && align && target === "arm64" && engine === "wago" && mode === "neutral-update" && stream) {
+                    const label = loop.name + "-as-simd-parity";
+                    const copyAt = (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store);
+                    const shifted = /^shift([1-9]|1[0-5])$/.exec(stream);
+                    if (shifted) {
+                        const schedule = groupVectorStores(this.module, func, body, counterIndex, savedIndex, label, 4, "fold-end-pipeline", copyAt, undefined, undefined, 4096, { mode: "xor-delta", phase: Number(shifted[1]) });
+                        if (schedule)
+                            return this.module.block(null, [schedule, fallback()]);
+                    }
+                    const peeled = /^peel(4|8)$/.exec(stream);
+                    if (peeled) {
+                        const width = Number(peeled[1]);
+                        const schedule = alignLaneMap(this.module, func, body, counterIndex, savedIndex, label, {
+                            width, minBlocks: 4096, maxSources: 3, wideLanes: false, unaryOps: false,
+                            side: "shared", aliasMode: "require",
+                        }, fallback, () => groupVectorStores(this.module, func, body, counterIndex, savedIndex, label + "-interior", width, "fold-end-pipeline", copyAt, undefined, undefined, width * 2));
+                        if (schedule)
+                            return schedule;
+                    }
+                }
+                return fallback();
+            }
         }
         const bitwiseTiles = process.env["AS_SIMD_BITWISE_END_TILES"];
         if (this.speedBuild && header && grouped && endIndex && !tail && body.length && groupOption === undefined &&

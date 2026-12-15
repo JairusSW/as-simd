@@ -7,6 +7,8 @@ const longPipeline = files[0] === "--long-pipeline";
 if (longPipeline) files.shift();
 const shiftedBinary = files[0] === "--shifted-binary";
 if (shiftedBinary) files.shift();
+const parityStream = files[0] === "--parity-stream";
+if (parityStream) files.shift();
 const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const largeCursor = files[0] === "--large-cursor";
@@ -21,7 +23,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups || shiftedBinary ? 262144 : 16384;
+const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups || shiftedBinary || parityStream ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -43,7 +45,8 @@ for (const name of Object.keys(variants[0]).filter(
 )) {
   const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
   if ((largeCursor || shiftedBinary) && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
-  const cases = shiftedBinary ? [1, 2, 7, 8, 15].flatMap(phase => {
+  if (parityStream && name !== "raidParity") continue;
+  const cases = shiftedBinary || parityStream ? [1, 2, 7, 8, 15].flatMap(phase => {
     const count = 4097;
     const src = 70016 + phase, other = 140032 + phase;
     const end = windowSize - 16 * count;
@@ -52,6 +55,8 @@ for (const name of Object.keys(variants[0]).filter(
       ...[0, 15].map(dst => [[dst, src, other], count]),
       [[phase, src, other + 1], count],
       [[src, src, other], count],
+      [[other, src, other], count],
+      [[src, src, src], count],
       [[src + 16, src, other], count],
       [[src - 16, src, other], count],
       [[phase, src, src + 16], count],
