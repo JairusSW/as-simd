@@ -960,3 +960,71 @@ measurement batch. The corresponding results directories are
 
 Capture the Ryzen V8 instruction counts under the host lock with
 `node corpora/alu-mix/native-instructions.mjs build/map-statistics/x64-v8/auto.wasm`.
+
+## Channel conversion pipelines
+
+The [channel fixtures](channel-chains.ts) turn camera BGRA into opaque
+ARGB, convert stereo PCM to offset binary while changing byte and
+channel order, and generate an inverse-alpha preview. Each ordinary
+SIMD program writes the destination three times. The existing map
+fusion pass already removes the intermediate stores and reloads on
+checked spans.
+
+The optimizer tracks each output byte's original source, the bits
+to keep, and the bits to flip. `AS_SIMD_MAP_BYTE_PERMUTATIONS=1` uses
+a two-input shuffle that can supply constant bytes directly.
+`swizzle` uses a single-input swizzle with a constant bitwise
+operation where needed. The original passes still handle spans that
+could trap and overlap that could change a read.
+
+The tests compare the plain, handwritten, fused, and composed builds.
+A separate fixture checks partial masks, constant inputs to a shuffle,
+live loop indices, overlapping spans, and writes before a trap.
+Another check exercises both lowerings on 128 generated compositions,
+with 256 byte input patterns per composition.
+
+The single-input schedule is the ARM64 JavaScriptCore and Wago speed
+default. Rates below are MiB/s of input at 1 MiB on M4 Max. Parentheses
+give the ratio against the already-fused build.
+
+| Operation | JavaScriptCore | Wago |
+| --- | ---: | ---: |
+| Camera to opaque ARGB | 55,304 (1.00×) | 41,304 (1.01×) |
+| Stereo to offset binary | 57,558 (1.01×) | 41,682 (1.06×) |
+| Inverse-alpha preview | 57,276 (1.00×) | 41,626 (1.07×) |
+
+At 64 KiB, JavaScriptCore gained 34% on stereo and inverse alpha.
+The 1 MiB builds reached **3.16–3.24× plain SIMD** across the two
+engines. The two-input shuffle reduced the number of Wasm operations
+but ran at only 0.49–0.67× the fused control on V8's two color maps
+and 0.51–0.61× on Wago. V8 keeps its previous default. The
+single-input experiment improved stereo and inverse alpha by 8–10%
+at 64 KiB on V8 and was within 1.5% of the control at 1 MiB.
+Set `AS_SIMD_MAP_BYTE_PERMUTATIONS=0` to isolate the composition rule.
+[Both sets of timing receipts and summaries](qualification-results/channel-chains-arm64.tar.gz)
+
+```sh
+export AS_SIMD_MAP_SUITE=channel-chain
+runner=build/map-channel-chain/runner
+out=build/map-channel-chain/results
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+atock -t test -- sh -eu -c '
+  node corpora/map-fusion/check-byte-map-chains.mjs
+  for candidate in 1 swizzle; do
+    export AS_SIMD_MAP_BYTE_CANDIDATE="$candidate"
+    export AS_SIMD_MAP_BUILD_DIR=build/map-channel-chain
+    if [ "$candidate" = swizzle ]; then export AS_SIMD_MAP_BUILD_DIR=build/map-channel-swizzle; fi
+    for engine in v8 jsc wago; do
+      sh corpora/map-fusion/build.sh "arm64-$engine" channel-chain
+    done
+  done
+'
+atock -t bench -d 'as-simd: native channel conversion pipelines' -e 4m -- sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$out" "$runner/wago" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+```
+
+Set `AS_SIMD_MAP_BUILD_DIR=build/map-channel-swizzle` and
+`out="$AS_SIMD_MAP_BUILD_DIR/results"` for the single-input capture.
+To replay either archived capture, pass its extracted results
+directory to the same reporter.
