@@ -65,6 +65,8 @@ if [ "$events" = resume ]; then
   layouts="github_events.min gsoc-2018.min poet.min twitter.min"
   rebuild_native=1
 fi
+out=${AS_SIMD_FIRST_LANE_OUT:-"$out"}
+mkdir -p "$out"
 build() {
   model=$1
   variant=$2

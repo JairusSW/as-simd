@@ -29,6 +29,7 @@ const fixtures = eventMode === "long" || exact || closes ? JSON.parse(readFileSy
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
   exact ? "string-events-exact" : resume ? "string-events-resume" : closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
+const moduleDir = process.env.AS_SIMD_FIRST_LANE_OUT ?? join(root, modules);
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
@@ -44,7 +45,7 @@ for (const fixture of fixtures) {
   const payload = join(root, "upstream/assembly/__benches__/payloads", fixture + ".json");
   const inputSha256 = digest(payload);
   const size = readFileSync(payload).length;
-  const wasm = name => digest(join(root, modules, `${model}-${name}.wasm`));
+  const wasm = name => digest(join(moduleDir, `${model}-${name}.wasm`));
   for (const engine of ["v8", "jsc"]) {
     for (const [before, after] of pairs) {
       const names = [before === "native" ? before : `${engine}-${before}`, `${engine}-${after}`];
