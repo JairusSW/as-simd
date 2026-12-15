@@ -104,7 +104,7 @@ build() {
     return 1
   fi
   if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
-    rg -q "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding|reused the packed JSON escape classification|packed the short JSON number prefix" "$out/$model-$variant.build.log"
+    grep -Eq "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding|reused the packed JSON escape classification|packed the short JSON number prefix" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
     --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \

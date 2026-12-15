@@ -46,6 +46,11 @@ at 1.19× json-as main for minified input and 1.11× for pretty input.
 It covers four classic layouts, including a 0.93× result for Poet
 validation. [Page-probe full-model comparison](../digit-runs#classic-models-with-the-single-page-probe).
 
+The packed number-prefix experiment targets the first few integer digits
+before the long-run scanner. The Classic runner compares both schedules
+with the matched as-simd control and the stock SIMD build.
+[Number-prefix source and reproduction](../number-prefix).
+
 A packed short-key probe finished all 16 layouts across the three
 engines using Wago's alternate code generation. Against the matched
 as-simd control, Wago gained 5.7% on OTFCC parse and 7.2% on Poet
