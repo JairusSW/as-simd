@@ -11,6 +11,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const equalInputs = process.env.AS_SIMD_BULK_EQUAL_INPUTS;
 const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
+const shiftedUnary = process.env.AS_SIMD_UNARY_SHIFTED_STREAM;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...optimized];
@@ -26,6 +27,7 @@ for (const profile of profiles) {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile.replace(/^swar-/, ""),
     ...(equalInputs === undefined ? {} : { AS_SIMD_BULK_EQUAL_INPUTS: equalInputs }),
     ...(extremaBorrow === undefined ? {} : { AS_SIMD_WORD_EXTREMA_BORROW: extremaBorrow }),
+    ...(shiftedUnary === undefined ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: shiftedUnary }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {

@@ -6,12 +6,14 @@ import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
-assert.ok(["sweep", "selected", "peeled", "shifted"].includes(suite));
+assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected"].includes(suite));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
 });
-run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], { AS_SIMD_COHORT_DIR: out });
+run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
+  AS_SIMD_COHORT_DIR: out, ...(suite === "shifted-selected" ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
+});
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 const expected = new Set(["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate"]);
@@ -34,28 +36,54 @@ function bodies(bytes) {
 
 function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   const file = `${out}/${name}.wasm`;
+  const settings = Object.fromEntries(Object.entries({
+    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
+    AS_SIMD_UNARY_SHIFTED_STREAM: "0", ...extra,
+  }).filter(([, value]) => value !== undefined));
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
-    "-O3", "--exportRuntime", "--transform", "./transform", "-o", file], {
-    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule, ...extra,
-  });
+    "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
+    ...(suite === "shifted-selected" ? ["-t", `${out}/${name}.wat`] : [])], settings);
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
   return file;
 }
 
-function verify(control, candidates) {
+function verify(control, candidates, changed = expected) {
   const before = bodies(readFileSync(control));
   for (const file of candidates) {
     const after = bodies(readFileSync(file));
     assert.deepEqual(new Set(after.keys()), new Set(before.keys()));
     assert.deepEqual(new Set([...after].filter(([kernel, body]) => before.get(kernel) !== body)
-      .map(([kernel]) => kernel)), expected, file);
+      .map(([kernel]) => kernel)), changed, file);
   }
   run(process.execPath, ["corpora/check.mjs", `${out}/plain.wasm`, ...candidates]);
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", `${out}/plain.wasm`, ...candidates]);
 }
 
-const wagoControl = suite === "shifted" ? undefined : variant("wago", "0", "unary-control-wago");
-if (suite === "shifted") {
+function shiftedLoop(functions, name) {
+  const body = functions.find(text => text.split(" ", 1)[0].endsWith(`/buffers/${name}`));
+  assert.ok(body, name);
+  const loop = /^( +)loop \$[^\n]+-shifted-windows\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
+  assert.ok(loop, name);
+  const locals = new Map();
+  return loop.replace(/(\blocal\.(?:get|set|tee) )\$?\d+/g, (match, op) => {
+    const key = match.slice(op.length);
+    if (!locals.has(key)) locals.set(key, locals.size);
+    return op + locals.get(key);
+  });
+}
+
+const wagoControl = suite === "shifted" || suite === "shifted-selected" ? undefined : variant("wago", "0", "unary-control-wago");
+if (suite === "shifted-selected") {
+  const control = variant("wago", "pipe4", "shift-off-wago");
+  const candidate = variant("wago", "pipe4", "shift-loads-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: "loads" });
+  const compiledDefault = variant("wago", undefined, "shift-default-wago", { AS_SIMD_UNARY_SHIFTED_STREAM: undefined });
+  const selected = new Set(["pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"]);
+  verify(control, [`${out}/wago.wasm`], selected);
+  assert.deepEqual(readFileSync(compiledDefault), readFileSync(`${out}/wago.wasm`));
+  const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
+  const defaults = wat(compiledDefault), measured = wat(candidate);
+  for (const name of selected) assert.equal(shiftedLoop(defaults, name), shiftedLoop(measured, name), name);
+} else if (suite === "shifted") {
   verify(`${out}/wago.wasm`, ["loads", "stores", "both"].map(mode =>
     variant("wago", "pipe4", `shift-${mode}-wago`, { AS_SIMD_UNARY_SHIFTED_STREAM: mode })));
 } else if (suite === "peeled") {

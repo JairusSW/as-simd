@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
-export type ShiftedLaneStream = { mode: "loads" | "stores" | "both"; phase: number };
+export type ShiftedLaneStream = { mode: "loads" | "stores" | "both"; phase: number; measured?: boolean };
 
 class ReplaceStreamLoad extends ExpressionRewriter {
   constructor(module: b.Module, private readonly replacement: number) {
@@ -20,7 +20,7 @@ class ReplaceStreamLoad extends ExpressionRewriter {
 
 /** Assemble the original lane windows using aligned, adjacent vectors. */
 export function shiftLaneStream(m: b.Module, func: number, value: number, src: number, dst: number, count: number,
-  label: string, { mode, phase }: ShiftedLaneStream, minBlocks: number): number {
+  label: string, { mode, phase, measured }: ShiftedLaneStream, minBlocks: number): number {
   const alignedLoads = mode !== "stores", alignedStores = mode !== "loads";
   const slot = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const c = (n: number) => m.i32.const(n);
@@ -36,7 +36,8 @@ export function shiftLaneStream(m: b.Module, func: number, value: number, src: n
   const fits = (index: number) => m.i64.le_u(end(index), m.local.get(limit, b.i64));
   const phaseOf = (index: number) => m.i32.eq(m.i32.and(get(index), c(15)), c(phase));
   const enough = m.i32.ge_u(get(count), c(minBlocks));
-  const checkPhase = alignedLoads && alignedStores ? m.i32.and(phaseOf(src), phaseOf(dst)) : phaseOf(alignedLoads ? src : dst);
+  const checkPhase = measured || alignedLoads && alignedStores ? m.i32.and(phaseOf(src), phaseOf(dst)) :
+    phaseOf(alignedLoads ? src : dst);
   const disjoint = m.i32.or(m.i64.le_u(end(dst), wide(src)), m.i64.le_u(end(src), wide(dst)));
   const guard = m.if(m.i32.and(enough, checkPhase), m.block(null, [
     m.local.set(length, m.i64.shl(wide(count), m.i64.const(4))),

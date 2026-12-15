@@ -280,6 +280,10 @@ export function groupVectorStores(
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (shiftedStream) {
     const [source, offset] = reads.entries().next().value ?? [];
+    const op = b.getExpressionInfo(store.value) as b.UnaryInfo | b.BinaryInfo;
+    const measured = op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
+      (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128);
+    if (shiftedStream.measured && !measured) return 0;
     return singleInput && source !== undefined && source !== dst && offset === 0
       ? shiftLaneStream(m, func, store.value, source, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
   }

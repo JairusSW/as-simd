@@ -1404,6 +1404,26 @@ shifted aliases, short spans, and possible traps use the previous path.
 The build checks that only the six single-input maps changed and compares
 their writes at aliases, unaligned pointers, and memory boundaries.
 
+At one-byte misalignment on M4 Max/Wago, aligned loads helped the four
+wider-lane maps. Each row compares the same 1 MiB input within the
+rotating capture.
+
+| Map | Previous transform | Aligned loads | vs. previous | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| PCM magnitude | 35,935 MiB/s | 38,765 MiB/s | 1.08× | 1.55× |
+| Floating-point gain | 35,735 MiB/s | 39,850 MiB/s | 1.12× | 1.59× |
+| Floating-point bias | 35,816 MiB/s | 38,378 MiB/s | 1.07× | 1.56× |
+| Complex conjugate | 35,238 MiB/s | 37,852 MiB/s | 1.07× | 1.53× |
+
+The four-map geometric mean improved 3.8% at 64 KiB and 8.5% at 1 MiB.
+The byte maps slowed with aligned loads. Aligning both loads and stores
+reduced the six-map geometric mean by 2.4% at 1 MiB. The ARM64 Wago
+speed profile selects aligned loads for the four measured operations when
+both buffers have a one-byte phase. `AS_SIMD_UNARY_SHIFTED_STREAM=0`
+restores the previous profile. The selected-build check compares the
+generated inner loops with the measured option. The timing host was on
+AC power with an active VM. [Raw timings and build manifest](results/arm64-wago-unary-shifted.tar.gz).
+
 ```sh
 npm run build:transform
 root=build/unary-shifted
@@ -1423,3 +1443,5 @@ for phase in 0 1; do
     "$root/results/phase-$phase" wago 65536 1048576
 done
 ```
+
+Use `shifted-selected` instead of `shifted` to verify the default kernels.

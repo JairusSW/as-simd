@@ -14,7 +14,7 @@ class ReplaceStreamLoad extends ExpressionRewriter {
         return b.getExpressionId(expr) === b.LoadId ? this.replacement : expr;
     }
 }
-export function shiftLaneStream(m, func, value, src, dst, count, label, { mode, phase }, minBlocks) {
+export function shiftLaneStream(m, func, value, src, dst, count, label, { mode, phase, measured }, minBlocks) {
     const alignedLoads = mode !== "stores", alignedStores = mode !== "loads";
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
     const c = (n) => m.i32.const(n);
@@ -30,7 +30,8 @@ export function shiftLaneStream(m, func, value, src, dst, count, label, { mode, 
     const fits = (index) => m.i64.le_u(end(index), m.local.get(limit, b.i64));
     const phaseOf = (index) => m.i32.eq(m.i32.and(get(index), c(15)), c(phase));
     const enough = m.i32.ge_u(get(count), c(minBlocks));
-    const checkPhase = alignedLoads && alignedStores ? m.i32.and(phaseOf(src), phaseOf(dst)) : phaseOf(alignedLoads ? src : dst);
+    const checkPhase = measured || alignedLoads && alignedStores ? m.i32.and(phaseOf(src), phaseOf(dst)) :
+        phaseOf(alignedLoads ? src : dst);
     const disjoint = m.i32.or(m.i64.le_u(end(dst), wide(src)), m.i64.le_u(end(src), wide(dst)));
     const guard = m.if(m.i32.and(enough, checkPhase), m.block(null, [
         m.local.set(length, m.i64.shl(wide(count), m.i64.const(4))),

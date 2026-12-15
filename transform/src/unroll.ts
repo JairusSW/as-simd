@@ -737,13 +737,17 @@ export class VectorLoopUnroller {
       const fast = schedule(loop.name + "-as-simd-unary-stream", 4096);
       if (fast) {
         const fallback = () => this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align);
-        const shiftMode = process.env["AS_SIMD_UNARY_SHIFTED_STREAM"];
-        const phase = Number(process.env["AS_SIMD_UNARY_SHIFTED_PHASE"] ?? "1");
+        const shiftOption = process.env["AS_SIMD_UNARY_SHIFTED_STREAM"];
+        const shiftPhase = process.env["AS_SIMD_UNARY_SHIFTED_PHASE"];
+        const measuredShift = shiftOption === undefined && shiftPhase === undefined && unaryPreset &&
+          process.env["AS_SIMD_UNARY_STREAM_ALIGN"] !== "1";
+        const shiftMode = measuredShift ? "loads" : shiftOption;
+        const phase = Number(shiftPhase ?? "1");
         const shifted = align && (shiftMode === "loads" || shiftMode === "stores" || shiftMode === "both") &&
           Number.isInteger(phase) && phase >= 1 && phase <= 15 ? groupVectorStores(this.module, func, body,
             counterIndex, savedIndex, loop.name + "-as-simd-unary", 4, "end-pairs-desc",
             (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-            "single-input", undefined, 4096, { mode: shiftMode, phase }) : 0;
+            "single-input", undefined, 4096, { mode: shiftMode, phase, measured: measuredShift }) : 0;
         if (shifted) return this.module.block(null, [fast, shifted, fallback()]);
         const peeled = align && process.env["AS_SIMD_UNARY_STREAM_ALIGN"] === "1"
           ? alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name + "-pipeline", {
