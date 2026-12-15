@@ -4,6 +4,20 @@ import { join } from "node:path";
 
 const [dir, engine] = process.argv.slice(2);
 const wat = profile => readFileSync(join(dir, profile + ".wat"), "utf8");
+if (engine === "indexed") {
+  const bodies = profile => new Map(wat(profile).split(/^ \(func /m).slice(1)
+    .filter(text => text.startsWith("$corpora/saturating-mix/packed/indexed/"))
+    .map(text => [text.split(" ", 1)[0].split("/").at(-1), text]));
+  const control = bodies("control");
+  const tuned = bodies("adaptive");
+  for (const kernel of ["mix16", "difference16", "mix8", "difference8"]) {
+    assert.ok(control.has(kernel) && tuned.has(kernel), kernel);
+    assert.notEqual(tuned.get(kernel), control.get(kernel), kernel);
+    assert.doesNotMatch(tuned.get(kernel), /call \$[^\s]*\/__new\b/, kernel);
+  }
+  console.log("All four indexed saturation kernels use the new schedule without allocating.");
+  process.exit(0);
+}
 const shipping = wat("shipping");
 const profiles = { auto: wat("auto"), store: wat("store") };
 for (const [kernel, profile] of [

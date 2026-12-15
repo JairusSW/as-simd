@@ -1,9 +1,21 @@
+import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"];
+export function matchWordSaturation(value, vector, lane, pointer, resolve) {
+    if (!(value instanceof CallExpression) || value.args.length !== 2)
+        return;
+    const method = /^(add|sub)_sat<i(8|16)>$/.exec(lane(value) ?? "");
+    if (!method)
+        return;
+    const [a, b] = value.args.map(resolve).map(expr => expr instanceof CallExpression && vector(expr) === "load" &&
+        !expr.typeArguments?.length && expr.args.length === 1 ? pointer(expr.args[0]) : undefined);
+    return a !== undefined && b !== undefined && a !== b
+        ? { a, b, subtract: method[1] === "sub", bits: Number(method[2]) } : undefined;
+}
 function rawWord(a, b, subtract) {
     return subtract ? `(${a} | top) - (${b} & ~top)` : `(${a} & ~top) + (${b} & ~top)`;
 }
-function saturationLoop(bits, subtract, prefix, width, schedule) {
+function saturationLoop(bits, subtract, prefix, width, schedule, stageWords) {
     const prepare = [];
     const wrappedStores = [];
     const clampedStores = [];
@@ -44,7 +56,7 @@ function saturationLoop(bits, subtract, prefix, width, schedule) {
             ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
             : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
         clampedStores.push(`store<u64>(dst, ${clamp}, ${offset});`);
-        if (schedule === "vector" && word % 2 === 1)
+        if (stageWords || schedule === "vector" && word % 2 === 1)
             flush();
     }
     if (prepare.length)
@@ -56,9 +68,9 @@ function saturationLoop(bits, subtract, prefix, width, schedule) {
         mix += ${width * 16};
       }`;
 }
-function streamBody(saturation, helper, prefix, schedule) {
+export function wordSaturationBody(saturation, helper, prefix, schedule, stageWords = false) {
     const { bits, subtract } = saturation;
-    const width = schedule === "quad" ? 4 : 2;
+    const width = stageWords ? 1 : schedule === "quad" ? 4 : 2;
     const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
     const wago = schedule === "wago-adaptive";
     let loop;
@@ -76,14 +88,14 @@ function streamBody(saturation, helper, prefix, schedule) {
         clipped += u32(((${overflow("a0", "b0")}) | (${overflow("a1", "b1")})) != 0);
       }
       if (${wago && subtract ? "clipped != 0" : "clipped >= 3"}) {
-        ${saturationLoop(bits, subtract, prefix, width, wago && !subtract ? "bound" : "always")}
+        ${saturationLoop(bits, subtract, prefix, width, wago && !subtract ? "bound" : "always", stageWords)}
       } else {
-        ${saturationLoop(bits, subtract, prefix, width, wago && subtract ? "vector" : "pair")}
+        ${saturationLoop(bits, subtract, prefix, width, wago && subtract ? "vector" : "pair", stageWords)}
       }
       return done;`;
     }
     else {
-        loop = `${saturationLoop(bits, subtract, prefix, width, schedule === "adaptive" || wago ? "always" : schedule)}
+        loop = `${saturationLoop(bits, subtract, prefix, width, schedule === "adaptive" || wago ? "always" : schedule, stageWords)}
       return done;`;
     }
     return `
@@ -110,7 +122,7 @@ export function streamWordSaturation(fn, prefix, schedule, match, definitions, s
             !stream.cursors.includes(sat.a) || !stream.cursors.includes(sat.b))
             continue;
         const helper = `${prefix}SatStream${definitions.length}`;
-        definitions.push(streamBody(sat, helper, prefix, schedule(sat)));
+        definitions.push(wordSaturationBody(sat, helper, prefix, schedule(sat)));
         result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
     }
     return result;

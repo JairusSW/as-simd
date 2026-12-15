@@ -1,12 +1,15 @@
-import type { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, type Expression, type FunctionDeclaration, type Statement } from "assemblyscript/dist/assemblyscript.js";
 import { type WordStreamSetup } from "./word-stream-loop.js";
 export declare const saturationSchedules: readonly ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"];
-type Schedule = typeof saturationSchedules[number];
+export type SaturationSchedule = typeof saturationSchedules[number];
+type Schedule = SaturationSchedule;
 export type Saturation = {
     a: string;
     b: string;
     subtract: boolean;
     bits: number;
 };
+export declare function matchWordSaturation(value: Expression, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression): Saturation | undefined;
+export declare function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule, stageWords?: boolean): string;
 export declare function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule, match: (store: CallExpression) => Saturation | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
 export {};

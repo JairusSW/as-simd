@@ -8,6 +8,7 @@ import {
 } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
 import { indexedMultiWordMap } from "./word-multi-stream.js";
+import { matchWordSaturation, wordSaturationBody, type Saturation, type SaturationSchedule } from "./word-saturation-stream.js";
 import type { WordHelper } from "./word-helpers.js";
 
 function integer(expr: Expression): number | undefined {
@@ -165,7 +166,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago",
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
-  definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
+  definitions: string[], statement: (text: string) => Statement,
+  saturationSchedule?: (sat: Saturation) => SaturationSchedule): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
   const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
@@ -208,6 +210,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const sources = multi?.sources ?? binary?.sources ?? (unary ? [unary.src] : []);
     if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||
         "cursors" in stream && !stream.cursors.includes(src))) continue;
+    const sat = multi && saturationSchedule && matchWordSaturation(expr, vector, lane, pointer, resolve);
+    const schedule = sat && saturationSchedule ? saturationSchedule(sat) : undefined;
     const width = multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
     const type = binary?.type ?? float?.type ?? "u64";
     const stride = type === "f32" ? 4 : 8;
@@ -305,7 +309,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
         ${normalLoop}
       }
     `;
-    definitions.push(`
+    definitions.push(sat && schedule
+      ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule, stageMulti) : `
       function ${name}(${signature}): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
         const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;

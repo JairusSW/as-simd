@@ -15,6 +15,12 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = adaptive ]; then
   profiles="plain control adaptive"
   comparisons="plain adaptive plain-adaptive"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed ]; then
+  root="$root-indexed"
+  suite=packed-saturation-adaptive
+  profiles="plain control adaptive"
+  comparisons="plain adaptive plain-adaptive"
+fi
 if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = units ]; then
   root="$root-units"
   suite=packed-saturation-units
@@ -39,8 +45,16 @@ case "$action" in
           wago-adaptive) if [ "$engine" = wago ]; then schedule=default; else schedule=$profile; fi ;;
           *) schedule=$profile ;;
         esac
+        if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed ]; then
+          entry=indexed
+          schedule=0
+        fi
         (
-          if [ "$schedule" = current ] || [ "$schedule" = default ]; then
+          if [ "$entry" = indexed ]; then
+            unset AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_ADAPTIVE
+            export AS_SIMD_WORD_INDEXED_SATURATION=0
+            if [ "$profile" = adaptive ]; then export AS_SIMD_WORD_INDEXED_SATURATION=1; fi
+          elif [ "$schedule" = current ] || [ "$schedule" = default ]; then
             unset AS_SIMD_WORD_SAT_STREAM
             if [ "$suite" = packed-saturation-adaptive ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; fi
             if [ "$suite" = packed-saturation-units ] && [ "$engine" = wago ]; then
@@ -56,7 +70,11 @@ case "$action" in
         fi
         if [ "$schedule" != 0 ]; then rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"; fi
       done
-      if [ "$suite" = packed-saturation-adaptive ] && [ "$arch" = arm64 ]; then
+      if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed ]; then
+        if [ "$arch" = arm64 ]; then
+          node corpora/saturating-mix/packed/check-schedule.mjs "$out" indexed
+        fi
+      elif [ "$suite" = packed-saturation-adaptive ] && [ "$arch" = arm64 ]; then
         (
           unset AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_ADAPTIVE
           if [ "$engine" = wago ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; fi

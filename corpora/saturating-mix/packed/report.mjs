@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, input, results, prefix = "", runWago, streamSize, experiment] = process.argv.slice(2);
 const streaming = streamSize !== undefined;
-const adaptive = experiment === "adaptive";
+const adaptive = experiment === "adaptive" || experiment === "indexed";
 const units = experiment === "units";
 const size = streaming ? Number(streamSize) : 65536;
 const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : units ? ["plain", "vector", "bound", "hybrid"] :

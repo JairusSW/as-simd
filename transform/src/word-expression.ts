@@ -57,7 +57,7 @@ import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-c
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows,
   type RowWordWindow, type WordWindow } from "./word-window-stream.js";
-import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
+import { matchWordSaturation, saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
@@ -1595,13 +1595,8 @@ export function lowerWordExpressions(
         engine === "wago" && subtract ? "always" : "pair");
     if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {
       if (operation(call) !== "store" || call.typeArguments?.length) return;
-      const value = call.args[1];
-      if (!(value instanceof CallExpression) || value.args.length !== 2) return;
-      const method = /^(add|sub)_sat<i(8|16)>$/.exec(laneOperation(value, injected)?.[0] ?? "");
-      if (!method) return;
-      const [a, b] = value.args.map(expr => expr instanceof CallExpression && operation(expr) === "load" &&
-        !expr.typeArguments?.length && expr.args.length === 1 ? wordStreamName(expr.args[0]) : undefined);
-      return a && b ? { a, b, subtract: method[1] === "sub", bits: Number(method[2]) } : undefined;
+      return matchWordSaturation(call.args[1], operation,
+        value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
     }, definitions, statement));
     if (extremaMode && extremaHelpers && statement)
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
@@ -1611,7 +1606,8 @@ export function lowerWordExpressions(
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
         pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
         !globalAliases?.has("usize") && indexedStreams, operation,
-        call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
+        call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
+        streamSaturation && process.env["AS_SIMD_WORD_INDEXED_SATURATION"] === "1" ? chooseSaturation : undefined));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
       if (count.lanes && !seen.has("popcnt")) mapCounts.set(loop, count);

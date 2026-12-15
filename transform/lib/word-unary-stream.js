@@ -2,6 +2,7 @@ import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
 import { indexedMultiWordMap } from "./word-multi-stream.js";
+import { matchWordSaturation, wordSaturationBody } from "./word-saturation-stream.js";
 function integer(expr) {
     if (expr instanceof IntegerLiteralExpression)
         return i64_to_f64(expr.value);
@@ -146,7 +147,7 @@ function emitScale(prefix, apply, { shift, sign }, width) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, vector, lane, resolveHelper, definitions, statement) {
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, vector, lane, resolveHelper, definitions, statement, saturationSchedule) {
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
@@ -195,6 +196,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||
             "cursors" in stream && !stream.cursors.includes(src)))
             continue;
+        const sat = multi && saturationSchedule && matchWordSaturation(expr, vector, lane, pointer, resolve);
+        const schedule = sat && saturationSchedule ? saturationSchedule(sat) : undefined;
         const width = multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
         const type = binary?.type ?? float?.type ?? "u64";
         const stride = type === "f32" ? 4 : 8;
@@ -290,7 +293,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         ${normalLoop}
       }
     `;
-        definitions.push(`
+        definitions.push(sat && schedule
+            ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule, stageMulti) : `
       function ${name}(${signature}): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
         const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
