@@ -7,6 +7,7 @@ import { scheduleJsonEscapeResume, schedulePackedJsonStrings } from "./packed-js
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
+import { scheduleJsonNumberPrefix } from "./json-number-prefix.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleJsonSpaceExit } from "./json-space-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
@@ -157,6 +158,10 @@ export default class AsSimdTransform extends Transform {
             jsonDigits === "page-once" || jsonDigits === "page-pair-once") &&
             scheduleJsonDigitRuns(parser, jsonDigits) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
+        const jsonNumberPrefix = process.env["AS_SIMD_JSON_NUMBER_PREFIX"];
+        if (canSpecialize && (jsonNumberPrefix === "word" || jsonNumberPrefix === "peel") &&
+            scheduleJsonNumberPrefix(parser, jsonNumberPrefix) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] packed the short JSON number prefix");
         if (canSpecialize && process.env["AS_SIMD_JSON_SHORT_KEYS"] === "1" &&
             scheduleJsonShortKeys(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] packed common short JSON keys");

@@ -16,24 +16,28 @@ const closes = eventMode === "closes";
 const exact = eventMode === "exact";
 const resume = eventMode === "resume";
 const tiles = eventMode === "tiles";
+const numberPrefix = eventMode === "number-prefix";
 assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
-const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || tiles || closes || escapeMode || escapeResume;
+const fullClassic = eventMode === "long" || exact || closes || tiles || escapeResume || numberPrefix;
+const alternateCodegen = fullClassic || eventMode === "1" || resume || escapeMode;
 const control = ownedMode ? "1" : "control";
 const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
   exact ? ["exact"] : resume ? ["resume"] : tiles ? ["tiles", "tiles-gp"] :
-  closes ? ["run", "word"] : escapeResume ? ["both"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+  closes ? ["run", "word"] : escapeResume ? ["both"] : numberPrefix ? ["word", "peel"] :
+  eventMode === "1" ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = resume ? [[control, "resume"]] : selection === "--matched-only" ? [[control, "exact"]] :
   ownedMode ? [[control, "owned"], ["native", "owned"]] : escapeResume ? [[control, "both"], ["native", "both"]] :
   [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
-const fixtures = eventMode === "long" || exact || closes || tiles || escapeResume ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
+const fixtures = fullClassic ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
   escapeMode || resume ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
-  stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
+  eventMode === "1" ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
   exact ? "string-events-exact" : resume ? "string-events-resume" : tiles ? "string-events-tiles" :
-  closes ? "close-runs" : escapeResume ? "string-escape-resume" : stringEvents ? "string-events" : "first-lane";
+  closes ? "close-runs" : escapeResume ? "string-escape-resume" : numberPrefix ? "number-prefix" :
+  eventMode === "1" ? "string-events" : "first-lane";
 const moduleDir = process.env.AS_SIMD_FIRST_LANE_OUT ?? join(root, modules);
 const phases = escapeResume ? ["serialize"] : ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
@@ -95,7 +99,7 @@ for (const fixture of fixtures) {
         assert.equal(row.engine, "Wago");
         assert.equal(row.arch, "arm64");
         assert.equal(row.revision, revision);
-        if (stringEvents) assert.deepEqual(row.codegen, {
+        if (alternateCodegen) assert.deepEqual(row.codegen, {
           railIRDisabled: true, arm64X8PinDisabled: true,
         });
         assert.equal(row.inputSha256, inputSha256);
