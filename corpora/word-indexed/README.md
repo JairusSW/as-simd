@@ -179,6 +179,48 @@ Append `native-locals` to the native build and measurement commands
 above. For replay, set `AS_SIMD_UNARY_MODULES="$root/native-locals"`
 and pass `"$root/native-locals/results/arm64"` to the reporter.
 
+### Native SIMD over a buffer subrange
+
+The native pass also accepts a nonzero starting index and an exclusive
+end. Both bounds must be integer parameters of the same type as the
+index. It evaluates the original signed or unsigned comparison before
+taking the unsigned distance, then starts the stream cursors at the
+first vector. The unrolled and ordered paths keep the same memory
+accesses, including when the scaled starting index wraps. The direct
+range tests cover negative signed indices, empty and inverted ranges,
+crossing zero, overlap, and partial writes before a trap.
+[Range kernels](native-range-kernels.ts) · [Benchmark wrappers](native-ranges.ts).
+
+The benchmark wrappers start at block 19 and exercise eight maps over
+the specified input length. These are M4 Max geometric means with
+cursor lowering explicitly enabled. Wago's default module is
+byte-identical to the measured build. The V8 default selects five of
+the measured bodies, and JavaScriptCore selects seven. The manifest
+lists the matching bodies.
+
+| Runtime | Size | Output MiB/s | vs. plain SIMD | vs. previous transform | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 58,562 | 1.28× | 1.11× | 1.16× |
+| V8 | 1 MiB | 47,267 | 1.08× | 1.10× | 1.09× |
+| JavaScriptCore | 64 KiB | 80,753 | 1.80× | 1.69× | 0.96× |
+| JavaScriptCore | 1 MiB | 48,000 | 1.12× | 1.01× | 1.01× |
+| Wago | 64 KiB | 42,074 | 1.63× | 1.42× | 1.42× |
+| Wago | 1 MiB | 48,509 | 1.66× | 1.40× | 1.40× |
+
+At 1 MiB Wago cleared 1.5× plain SIMD on all five single-input maps
+and beat handwritten SIMD on all eight programs. Its PCM magnitude
+reached 61,161 MiB/s, 1.99× plain SIMD. The direct JavaScript ratios
+against the previous transform and handwritten SIMD come from
+separate pairs. The M4 ran on AC with background indexing and desktop
+activity. [Raw timings](results/native-ranges/arm64.tar.gz),
+[per-kernel summary](results/native-ranges/summary.jsonl),
+[module hashes and default identity](results/native-ranges/manifest.json).
+
+Use revision `3a72711b` and append `native-ranges` to the native build
+and measurement commands above. For replay,
+set `AS_SIMD_UNARY_MODULES="$root/native-ranges"` and pass the directory
+containing the extracted samples to the reporter.
+
 ### SIMD-free indexed loops with named values
 
 The SIMD-free transform also recognizes named immutable values in an

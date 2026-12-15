@@ -1,0 +1,64 @@
+{
+  "arch": "arm64",
+  "commit": "3a72711befe95fc35b723684877b40bac9e43ba4",
+  "asc": "Version 0.28.20",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "identicalBodies": {
+    "v8": [
+      "lumaBrightness",
+      "pcmMagnitude",
+      "thresholdImage",
+      "vectorBias",
+      "vectorGain"
+    ],
+    "jsc": [
+      "bitmapDifference",
+      "lumaBrightness",
+      "pcmMagnitude",
+      "pcmMix",
+      "raidParity",
+      "thresholdImage",
+      "vectorGain"
+    ],
+    "wago": [
+      "bitmapDifference",
+      "lumaBrightness",
+      "pcmMagnitude",
+      "pcmMix",
+      "raidParity",
+      "thresholdImage",
+      "vectorBias",
+      "vectorGain"
+    ]
+  },
+  "sha256": {
+    "v8": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "0090b3b29762f300edf3471a1c0164ff3b097e671584cc75a9bdd60e75d37b6b",
+      "auto": "70167077ac786ff65e285d326450eafaa66eb4c720fb1feb9052ea4053138463",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "427df271aba9fa84c08ee98ea5098d2b6f6141494f30f311091940271eda033e",
+      "range-plain": "a8400c8d8c2e1946112a926f7d0fc46e8deef86515fc59160e944d993656171b",
+      "range-auto": "007b39830a1f5110e3993f161e6df37e33c1d89ea8c39ca2f9ade0b495fc6ab8"
+    },
+    "jsc": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "0090b3b29762f300edf3471a1c0164ff3b097e671584cc75a9bdd60e75d37b6b",
+      "auto": "20d9a5fb053a19ae5d0b66a90a03f5f4fab07419acfe810b22ae91bfdc18ba26",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "7867c623a877c5735ac34d7ecf2bed14781c76b10ac6e8c22a2d579574717137",
+      "range-plain": "a8400c8d8c2e1946112a926f7d0fc46e8deef86515fc59160e944d993656171b",
+      "range-auto": "0f6fc304efc7c935fa43a8ea52ccbbcf0a0ca32798fa06144305cf01c32fc8d4"
+    },
+    "wago": {
+      "plain": "add1b7392a77a319cf5a44dafe4afb778c4566aa81ffddc71756b6edc6009224",
+      "control": "d5bfc5fd73dc5d0765cf997e36dd91ff165648e89d6150379d2300960c11a175",
+      "auto": "8aaa679be88f87edc07b6ba74822ef0ec33e582390ced7599d029abcc8334b3a",
+      "hand": "6f8e68fff68a6a43bde43ed726ea57045e9b833da59f76d594ea6585afcaaf42",
+      "default": "8aaa679be88f87edc07b6ba74822ef0ec33e582390ced7599d029abcc8334b3a",
+      "range-plain": "a8400c8d8c2e1946112a926f7d0fc46e8deef86515fc59160e944d993656171b",
+      "range-auto": "9fa95826410226e35afc6ee4fa6e34eda7bf78277fafc116063e54a79a5de07d"
+    }
+  }
+}
