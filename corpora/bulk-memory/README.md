@@ -246,12 +246,33 @@ forward overlap can propagate earlier stores. Tests cover all pointer
 pairings, overlaps in both directions, traps after earlier stores,
 wrapped lengths, and live cursor and count values.
 
+ARM64 V8, JavaScriptCore, and Wago enable the rule in speed builds with
+bulk memory. Set `AS_SIMD_BULK_EQUAL_BITWISE=0` to compare the previous
+profile. At 1 MiB with equal inputs, the masked delta's XOR cancels and
+the transform uses one zero fill. The rates below count MiB/s of output.
+
+| Runtime | Masked delta, MiB/s | vs. previous as-simd | vs. plain SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 231,884 | 6.58× | 6.65× | 6.60× |
+| JavaScriptCore | 221,420 | 6.27× | 6.32× | 6.34× |
+| Wago | 68,818 | 2.03× | 3.69× | 3.04× |
+
+The JavaScript columns use separate direct pairs. Across all three
+kernels, both sizes, and all three engines, the disjoint-buffer comparison
+stayed within 1.6% of its matched prior profile. At 1 MiB with disjoint
+buffers, Wago RAID parity reached 1.43× plain SIMD. The alias rewrite
+speeds up the equal-input case without reducing the traffic of the
+disjoint loop. RAID parity with equal inputs already had a no-op path
+in the previous transform. The M4 Max ran on AC with background VM and
+desktop activity. [Per-kernel rates and raw samples](equal-bitwise-results/arm64).
+
 ```sh
 npm run build:transform
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-bitwise-maps
 root=build/equal-bitwise-maps
 input=build/twitter.min.json
 sh corpora/bulk-memory/equal-inputs.sh arm64 build
+sh corpora/bulk-memory/equal-inputs.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: three-stream alias folding' -- \
   sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"

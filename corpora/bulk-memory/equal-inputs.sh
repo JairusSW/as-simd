@@ -43,14 +43,13 @@ case "$action" in
     done
     ;;
   verify-default)
-    test "$suite" = equal-input-maps
     test "$arch" = arm64
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
-      env -u AS_SIMD_BULK_EQUAL_INPUTS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-        node_modules/.bin/asc corpora/bulk-memory/equal-inputs.ts --config none --enable simd --enable bulk-memory \
+      env -u "$flag" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory \
         --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
-      case "$engine" in wago) profile=control ;; *) profile=auto ;; esac
+      case "$suite/$engine" in equal-input-maps/wago) profile=control ;; *) profile=auto ;; esac
       cmp "$dir/default.wasm" "$dir/$profile.wasm"
     done
     ;;
