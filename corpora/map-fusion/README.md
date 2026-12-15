@@ -516,6 +516,13 @@ alias and span checks already required for fusion make these early
 loads safe. Both schedules keep the stores, reductions, and batch
 flushes in their original order, including the strict float sum.
 
+The `carry` and `staged-carry` experiments compute the start and stop
+byte offsets once per reduction batch. Each four-vector group advances
+one offset by 64 bytes. At batch exit the transform restores the
+remaining vector count that the outer reduction and tail already use.
+Set `AS_SIMD_MAP_LOAD_CONTROL=staged-end` when building these
+experiments to compare against the previous staged schedule.
+
 ARM64 Wago selects staged loads for a saturated PCM mix with peak
 and rail counts, a byte luma blend with sum and counts, and a
 floating-point blend with sum and counts. Set

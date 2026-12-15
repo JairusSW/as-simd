@@ -68,7 +68,8 @@ for mode in $modes; do
     if [ "$mode" = auto ]; then export AS_SIMD_MAP_SPLIT_EXTREMA="$split"; fi
   fi
   if [ "$suite" = statistics-loads ]; then
-    export AS_SIMD_MAP_REDUCTION=4 AS_SIMD_MAP_EXTRA_REDUCTIONS=batch-sum AS_SIMD_MAP_REDUCTION_LOADS=0
+    export AS_SIMD_MAP_REDUCTION=4 AS_SIMD_MAP_EXTRA_REDUCTIONS=batch-sum
+    export AS_SIMD_MAP_REDUCTION_LOADS="${AS_SIMD_MAP_LOAD_CONTROL:-0}"
     if [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION_LOADS="${AS_SIMD_MAP_LOAD_SCHEDULE:-staged-end}"; fi
   fi
   if [ "$suite" != clamp ] || [ "$mode" = control ]; then export AS_SIMD_FLOAT_CLAMP=0; fi
@@ -133,6 +134,16 @@ case "$suite" in
 esac
 if [ "$source" = statistics ]; then
   test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/auto.wat")" -eq 3
+  if [ "$suite" = statistics-loads ]; then
+    case "${AS_SIMD_MAP_LOAD_SCHEDULE:-staged-end}" in
+      carry|staged-carry)
+        awk '/loop .*fused-reduction-group4$/ { group = 1; next }
+          /br_if .*fused-reduction-group4$/ { group = 0 }
+          group && $1 == "i32.shl" && four { exit 1 }
+          { four = $1 == "i32.const" && $2 == 4 }' "$dir/auto.wat"
+        ;;
+    esac
+  fi
   countsInGroups() {
     awk '/loop .*fused-reduction-group4$/ { group = 1; next }
       $1 == "loop" { group = 0 }
@@ -169,7 +180,9 @@ if [ "$source" = statistics ]; then
     if [ "$suite" = statistics-loads ]; then
       selected=control
       if [ "$engine" = wago ] && [ "${AS_SIMD_MAP_LOAD_SCHEDULE:-staged-end}" = staged-end ]; then selected=auto; fi
-      if [ "$engine" != wago ] || [ "$selected" = auto ]; then cmp "$dir/default.wasm" "$dir/$selected.wasm"; fi
+      if { [ "$engine" != wago ] && [ "${AS_SIMD_MAP_LOAD_CONTROL:-0}" = 0 ]; } || [ "$selected" = auto ]; then
+        cmp "$dir/default.wasm" "$dir/$selected.wasm"
+      fi
     else
       cmp "$dir/default.wasm" "$dir/auto.wasm"
     fi

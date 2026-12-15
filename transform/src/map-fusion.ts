@@ -897,11 +897,12 @@ function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: reado
 
 function runBatchedReductions(m: b.Module, batch: ReturnType<typeof batchReductions>,
   label: string, remaining: number, slot: (type: number) => number,
-  group: (more: () => number) => number, width = 4): number {
+  group: (more: () => number, boundary: () => number) => number, width = 4): number {
   const c = (value: number) => m.i32.const(value);
   const count = () => m.local.get(remaining, b.i32);
   const enough = () => m.i32.ge_u(count(), c(width));
-  if (!batch.pending.size) return m.if(enough(), group(enough));
+  const tail = () => m.i32.and(count(), c(width - 1));
+  if (!batch.pending.size) return m.if(enough(), group(enough, tail));
   const loop = label + (batch.hasSums ? "-batch-sums" : "-batch-counts");
   const stop = slot(b.i32);
   const updates = [...batch.pending.values()];
@@ -913,8 +914,8 @@ function runBatchedReductions(m: b.Module, batch: ReturnType<typeof batchReducti
     ...updates.flatMap(({ registers, zero }) => registers.map(register =>
       m.local.set(register, zero?.() ?? m.v128.const(Array(16).fill(0))))),
     m.local.set(stop, m.select(m.i32.gt_u(count(), c(blocks)),
-      m.i32.sub(count(), c(blocks)), m.i32.and(count(), c(width - 1)))),
-    group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
+      m.i32.sub(count(), c(blocks)), tail())),
+    group(() => m.i32.ne(count(), m.local.get(stop, b.i32)), () => m.local.get(stop, b.i32)),
     ...updates.map(update => update.flush()),
     m.br(loop, enough()),
   ])));
@@ -2027,10 +2028,12 @@ export class VectorMapFusion extends ExpressionRewriter {
     const canSchedule = groupedReductions.length !== 0 && !packedInput && sources.length <= 3;
     const tunedLoads = this.reductionLoads === undefined && this.tuneReductionLoads && stages.length === 1 &&
       sources.length === 2 && stagedStatistics(first.value, reductions);
-    const endIndexed = canSchedule && (tunedLoads || this.reductionLoads === "end" || this.reductionLoads === "staged-end");
-    const staged = canSchedule && (tunedLoads || this.reductionLoads === "staged" || this.reductionLoads === "staged-end");
+    const carryOffset = canSchedule && (this.reductionLoads === "carry" || this.reductionLoads === "staged-carry");
+    const endIndexed = canSchedule && (carryOffset || tunedLoads || this.reductionLoads === "end" || this.reductionLoads === "staged-end");
+    const staged = canSchedule && (tunedLoads || this.reductionLoads === "staged" ||
+      this.reductionLoads === "staged-end" || this.reductionLoads === "staged-carry");
     const position = endIndexed ? slot(b.i32) : undefined;
-    const displacement = () => m.i32.shl(m.i32.sub(c(0), get(remaining)), c(4));
+    const displacement = (count: number) => m.i32.shl(m.i32.sub(c(0), count), c(4));
     const emit = (offset: number, lane?: number, hoist?: HoistVectorLoads): number[] => {
       const address = (base: number) => position === undefined || lane === undefined ? get(base) :
         m.i32.add(get(base), get(position));
@@ -2086,7 +2089,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.local.set(output, m.i32.add(get(output), c(size))),
     ];
     const group = label + "-group4";
-    const makeGroup = (more: () => number) => {
+    const makeGroup = (more: () => number, boundary: () => number) => {
       const loads: number[][] = [];
       const steps = [0, 16, 32, 48].flatMap((offset, lane) => {
         const hoist = staged ? new HoistVectorLoads(m, this.currentFunction) : undefined;
@@ -2098,11 +2101,22 @@ export class VectorMapFusion extends ExpressionRewriter {
       // still update every accumulator and store in original order.
       loads.reverse();
       const fetch = loads[0]?.flatMap((_, input) => loads.map(iteration => iteration[input])) ?? [];
+      const operations = [...fetch, ...steps, ...flushPackedReductions(m, packed)];
+      if (carryOffset) {
+        const end = slot(b.i32);
+        // A batch runs at least one group. Equality also works when a
+        // full 4 GiB span starts and ends at displacement zero.
+        const next = m.local.tee(position!, m.i32.add(get(position!), c(64)), b.i32);
+        return m.block(null, [
+          m.local.set(position!, displacement(get(remaining))),
+          m.local.set(end, displacement(boundary())),
+          m.loop(group, m.block(null, [...operations, m.br(group, m.i32.ne(next, get(end)))])),
+          m.local.set(remaining, boundary()),
+        ]);
+      }
       return m.loop(group, m.block(null, [
-        ...(position === undefined ? [] : [m.local.set(position, displacement())]),
-        ...fetch,
-        ...steps,
-        ...flushPackedReductions(m, packed),
+        ...(position === undefined ? [] : [m.local.set(position, displacement(get(remaining)))]),
+        ...operations,
         ...(endIndexed ? [] : advance(64)),
         m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
         m.br(group, more()),
@@ -2121,7 +2135,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const spanEnd = (base: number) => endIndexed ?
       m.i32.add(get(base), m.i32.wrap(m.local.get(span, b.i64))) : get(base);
     const resume = endIndexed ? [...inputs.values(), output].map(base =>
-      m.local.set(base, m.i32.add(get(base), displacement()))) : [];
+      m.local.set(base, m.i32.add(get(base), displacement(get(remaining))))) : [];
     const fast = m.block(null, [
       ...reductions.map(reduction => m.copyExpression(reduction.seed)),
       ...extrema.seed(),
