@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2);
-const pipeline = suite === "quarter-pipeline";
+const x64Pipeline = suite === "quarter-x64-pipeline";
+const pipeline = suite === "quarter-pipeline" || x64Pipeline;
 const v8Tile = suite === "quarter-v8-tile";
 const quarter = suite === "quarter-swar" || pipeline || v8Tile;
-const phase = v8Tile ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
+const phase = v8Tile || x64Pipeline ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
+assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
 const box = suite === "box-average";
 assert.ok(quarter || box || suite === "word-widened-mix");
 const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || `build/${suite}`;
@@ -23,6 +25,7 @@ const profiles = v8Tile ? ["plain", "native", "selected"] :
   box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
   ["plain", "native", "polyfill", "control", "hand", "auto"];
 if (quarter && !pipeline && !v8Tile) profiles.push("multiply");
+if (x64Pipeline) profiles.push("previous");
 const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
   ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
 const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-selected", "native", "selected"]] :
@@ -34,13 +37,16 @@ const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-select
   ["hand", "hand", "auto"], ["native", "plain", "native"],
   ...(quarter ? [["multiply", "auto", "multiply"]] : []),
 ];
+if (x64Pipeline) pairs.push(["previous", "previous", "native"], ["plain-tile", "plain", "simd"],
+  ["previous-tile", "previous", "simd"]);
 const orders = ["forward", "reverse"];
+const sizes = x64Pipeline ? [1024, 65536, 1048576] : [65536, 1048576];
 const read = (name, order, size) =>
   readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
 for (const engine of v8Tile ? ["v8"] : ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(profile =>
     [profile, hash(`${root}/${arch}/${engine}/${profile}.wasm`)]));
-  for (const size of [65536, 1048576]) {
+  for (const size of sizes) {
     const roundMiB = box ? 32 : 4;
     const calls = roundMiB * 1048576 / size;
     const rate = (unit, [a, b]) => roundMiB * unit / Math.sqrt(a * b);
@@ -58,7 +64,7 @@ for (const engine of v8Tile ? ["v8"] : ["v8", "jsc", "wago"]) {
           assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
           assert.equal(row.size, size);
           assert.equal(row.calls, calls);
-          assert.equal(row.bufferPhase, 0);
+          assert.equal(row.bufferPhase, phase);
           assert.equal(row.medianNS, median(row.samplesNS));
           return row.medianNS;
         }))]));

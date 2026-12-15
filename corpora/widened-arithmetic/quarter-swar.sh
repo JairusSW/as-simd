@@ -6,6 +6,11 @@ action=${2:?build or measure}
 suite=quarter-swar
 pipeline=${AS_SIMD_QUARTER_PIPELINE:-0}
 if [ "$pipeline" = 1 ]; then suite=quarter-pipeline; fi
+x64pipeline=0
+if [ "$arch:$pipeline" = x64:1 ]; then
+  suite=quarter-x64-pipeline
+  x64pipeline=1
+fi
 root=${AS_SIMD_QUARTER_ROOT:-build/$suite}
 bias=${AS_SIMD_QUARTER_BIAS:-2}
 signed=${AS_SIMD_QUARTER_SIGNED:-0}
@@ -34,16 +39,19 @@ case "$action" in
       mkdir -p "$dir"
       profiles="plain native polyfill control hand auto multiply"
       if [ "$pipeline" = 1 ]; then profiles="plain native simd mixed2 mixed4"; fi
+      if [ "$x64pipeline" = 1 ]; then profiles="$profiles previous"; fi
       for profile in $profiles; do
         source="$src"
         simd=--disable
         optimize=1
         fold=0
+        weighted=1
         schedule=0
         set -- --transform ./transform
         case "$profile" in
           plain) simd=--enable; set -- ;;
           native) simd=--enable ;;
+          previous) simd=--enable; weighted=0 ;;
           simd|mixed2|mixed4) simd=--enable; schedule=$profile ;;
           polyfill) optimize=0 ;;
           hand) source=corpora/widened-arithmetic/quarter-swar-hand.ts
@@ -52,7 +60,7 @@ case "$action" in
           multiply) fold=multiply ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
-          AS_SIMD_WEIGHTED_AVERAGE=1 AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" AS_SIMD_AVERAGE_PIPELINE="$schedule" \
+          AS_SIMD_WEIGHTED_AVERAGE="$weighted" AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" AS_SIMD_AVERAGE_PIPELINE="$schedule" \
           node_modules/.bin/asc "$source" --config none "$simd" simd -O3 --exportRuntime "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$simd" = --disable ]; then
@@ -72,6 +80,7 @@ case "$action" in
             --transform ./transform -O3 --exportRuntime -o "$dir/selected.wasm"
           selected=native
           if [ "$arch:$engine:$signed:$bias" = arm64:v8:1:2 ]; then selected=simd; fi
+          if [ "$x64pipeline" = 1 ]; then selected=previous; fi
           cmp "$dir/selected.wasm" "$dir/$selected.wasm"
         )
         AS_SIMD_QUARTER_BIAS="$bias" AS_SIMD_QUARTER_SIGNED="$signed" \
@@ -142,6 +151,8 @@ JS
       test "$pipeline:$signed:$bias" = 1:1:2
       runtimes=node
       export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
+    elif [ "$x64pipeline" = 1 ]; then
+      export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
     else
       export AS_SIMD_BUFFER_PHASE=0
     fi
@@ -149,15 +160,18 @@ JS
     wago=${4:-}
     if [ "$qualify" != 1 ]; then : "${wago:?Wago stream runner}"; fi
     results="$root/results/$arch"
-    if [ "$qualify" = 1 ]; then results="$results/phase-$AS_SIMD_BUFFER_PHASE"; fi
+    if [ "$qualify" = 1 ] || [ "$x64pipeline" = 1 ]; then results="$results/phase-$AS_SIMD_BUFFER_PHASE"; fi
     mkdir -p "$results"
-    for size in 65536 1048576; do
+    sizes="65536 1048576"
+    if [ "$x64pipeline" = 1 ]; then sizes="1024 $sizes"; fi
+    for size in $sizes; do
       for order in forward reverse; do
         for runtime in $runtimes; do
           case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
           dir="$root/$arch/$engine"
           pairs="plain polyfill control hand native multiply"
           if [ "$pipeline" = 1 ]; then pairs="native simd mixed2 mixed4"; fi
+          if [ "$x64pipeline" = 1 ]; then pairs="$pairs previous plain-tile previous-tile"; fi
           if [ "$qualify" = 1 ]; then pairs="plain-selected native-selected"; fi
           for pair in $pairs; do
             case "$pair" in
@@ -165,6 +179,9 @@ JS
               multiply) set -- auto multiply ;;
               simd) set -- native simd ;;
               mixed2|mixed4) set -- simd "$pair" ;;
+              previous) set -- previous native ;;
+              plain-tile) set -- plain simd ;;
+              previous-tile) set -- previous simd ;;
               plain-selected) set -- plain selected ;;
               native-selected) set -- native selected ;;
               *) set -- "$pair" auto ;;
