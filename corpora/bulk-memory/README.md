@@ -268,6 +268,42 @@ the pointer-loop suite with `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-maps`
 exported and `root=build/equal-indexed-maps`. The captured build is
 `3d7cc164`.
 
+### Scheduling indexed maps with separate inputs
+
+ARM64 JavaScriptCore and Wago now also convert indexed wrapping i16
+subtraction and rounded u8 average into advancing cursors. This gives
+the existing pointer-loop optimizer access to the same operation
+grouping and load scheduling it uses for ordinary pointer loops.
+The bulk-memory alias policy still follows each runtime's profile.
+
+These are M4 Max output MiB/s with separate inputs, with ratios
+against plain AssemblyScript SIMD. JavaScriptCore's default matches
+the earlier cursor experiment byte for byte. Wago's rows are a separate
+measurement of the exact default with the binary alias shortcut off.
+
+| Runtime | Input | PCM residual | Luma blend |
+| --- | ---: | ---: | ---: |
+| JavaScriptCore | 64 KiB | 68,450 (1.51×) | 68,282 (1.50×) |
+| JavaScriptCore | 1 MiB | 37,519 (1.00×) | 36,582 (0.99×) |
+| Wago | 64 KiB | 36,044 (1.49×) | 35,094 (1.46×) |
+| Wago | 1 MiB | 37,263 (1.37×) | 37,411 (1.45×) |
+
+Wago exceeded the handwritten reference by 26–38% across both sizes.
+JavaScriptCore was within 0.4% of handwritten on these separate-input
+pairs. V8 keeps its previous defaults. Forcing cursors on V8 reached
+1.13× plain SIMD on both maps at 64 KiB, and 1.00× PCM residual and
+0.96× luma blend at 1 MiB. The M4 ran on AC with desktop activity and
+background indexing. [Three-engine experiment](indexed-cursor-results/experiment-arm64.tar.gz),
+[Wago default receipts](indexed-cursor-results/selected-arm64.tar.gz),
+[experiment hashes](indexed-cursor-results/experiment-sha256.txt),
+[Wago default hashes](indexed-cursor-results/selected-sha256.txt).
+
+Use the equal-input commands above with `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-cursors`
+and `root=build/equal-indexed-cursors` at revision `ec4beb32` to replay
+the experiment. For the Wago-only default capture, use
+`AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-selected` and
+`root=build/equal-indexed-selected` at revision `0719d2f7`.
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
