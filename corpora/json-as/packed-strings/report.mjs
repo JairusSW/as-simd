@@ -25,12 +25,17 @@ const models = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter")
 const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
 const wagoModels = (process.env.JSON_WAGO_MODELS ?? models).trim().split(/\s+/);
 const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? "plain control gp simd both").trim().split(/\s+/);
+const codegen = {
+  railIRDisabled: process.env.WAGO_RAILIR_DISABLE === "1",
+  arm64X8PinDisabled: process.env.WAGO_ARM64_NO_X8PIN === "1",
+};
 assert.ok(wagoProfiles.includes("control"));
 const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch, engine,
   model + "-" + profile + ".wasm")));
 
-function emit(engine, model, phase, profile, control, rate) {
-  console.log(JSON.stringify({ arch, engine, model, phase, profile, control, rate }));
+function emit(engine, model, phase, profile, control, rate, sameModule) {
+  console.log(JSON.stringify({ arch, engine, model, phase, profile, control, rate,
+    ...(modelOnly && { sameModule }) }));
 }
 for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
   const payload = readFileSync(join(payloads, (model === "raw" ? "twitter" : model) + ".min.json"));
@@ -47,6 +52,7 @@ for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
         assert.equal(row.order, directions[i]);
         assert.equal(row.phase, "serialize");
         assert.equal(row.revision, process.env.JSON_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+        if (codegen.railIRDisabled || codegen.arm64X8PinDisabled) assert.deepEqual(row.codegen, codegen);
         assert.equal(row.arch, arch === "x64" ? "amd64" : "arm64");
         assert.equal(row.model, model);
         assert.equal(row.inputSha256, inputSha256);
@@ -59,7 +65,8 @@ for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
       return [profile, modelCalls * payload.length * 1e9 / (1048576 * Math.sqrt(samples[0] * samples[1]))];
     }));
     for (const [profile, rate] of Object.entries(rates))
-      emit("wago", model, "serialize", profile, rates.control, rate);
+      emit("wago", model, "serialize", profile, rates.control, rate,
+        moduleHash("wago", model, "control") === moduleHash("wago", model, profile));
   }
   if (measure === "wago") continue;
   for (const engine of ["v8", "jsc"]) {
@@ -69,6 +76,7 @@ for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
         const modules = profile === "quoted-plain" ? [moduleHash(engine, model, "plain"), moduleHash(engine, model, "quoted")] :
           [moduleHash(engine, model, "control"), moduleHash(engine, model, profile)];
         const data = series.map((group, i) => {
+          if (modelOnly) assert.equal(group.length, 1);
           const row = group.find(item => item.phase === phase);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.arch, arch);
@@ -83,7 +91,7 @@ for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
         const rates = [0, 1].map(i => size * data[0].calls * 1000 /
           (1048576 * Math.sqrt(median(data[0].samples.map(row => row[i])) *
             median(data[1].samples.map(row => row[1 - i])))));
-        emit(engine, model, phase, profile, ...rates);
+        emit(engine, model, phase, profile, ...rates, modules[0] === modules[1]);
       }
     }
   }

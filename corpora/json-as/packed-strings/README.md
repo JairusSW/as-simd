@@ -363,6 +363,26 @@ with upstream json-as and with the matched as-simd control. Wago rotates
 all four builds. Every run checks that the serialized model bytes agree
 before collecting throughput samples. Only serialization is timed.
 
+Fused-quote serialization in MiB/s on Apple M4 Max. Parentheses give the
+ratio against the matched as-simd control, followed by the direct ratio
+against untransformed json-as. The Wago ratios use the same rotating run.
+
+| Model | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Lottie | 10,294 (1.01×, 1.06×) | 8,894 (0.94×, 1.06×) | 9,832 (1.02×, 0.99×) |
+| Poet | 7,804 (0.95×, 0.96×) | 6,794 (1.01×, 0.97×) | 6,431 (1.00×, 0.99×) |
+
+OTFCC's source contains 46,176 short string values, but its generated
+model stores the containing sections as `JSON.Raw`. The control,
+separate-store SIMD, and fused-store binaries matched byte-for-byte on
+all three runtimes. Their timing differences do not measure the quote
+rewrite. The relevant optimization target is the retained-source
+scanner. [Source scanner experiment](../source-ranges).
+
+All three models matched the reference output on Wago as well as the
+JavaScript engines. The results keep fused stores opt-in.
+[Raw paired samples and verified summaries](results/arm64-quoted-classic.tar.gz).
+
 ```sh
 npm run build:transform
 export JSON_PACKED_ROOT=build/json-packed-quotes-classic JSON_PACKED_MODELS='otfcc lottie poet'
