@@ -115,7 +115,8 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             else if (profile !== "all") {
                 const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
                     root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
-                const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s");
+                const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s" ||
+                    root === "i16x8.sub" || root === "i8x16.avgr_u");
                 const parity = loads.size === 3 && root === "v128.xor" && reads.some(({ base }) => base === dst);
                 if (!unary && !(profile !== "v8" && (binary || parity)))
                     continue;
