@@ -2,13 +2,15 @@ import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
 function equalWordInputs(value, count) {
     const alternatives = [];
+    const all = count === 4 ? 0xffff : 0xff;
+    const inputs = count === 4 ? [0xaaaa, 0xcccc, 0xf0f0, 0xff00] : [0xaa, 0xcc, 0xf0].slice(0, count);
     for (let left = 0; left < count; ++left) {
         for (let right = left + 1; right < count; ++right) {
-            const columns = [0xaa, 0xcc, 0xf0].slice(0, count);
+            const columns = inputs.slice();
             columns[right] = columns[left];
-            const bits = value.bits(columns);
-            if (bits === 0 || bits === 255) {
-                alternatives.push({ left, right, result: { byte: bits } });
+            const bits = value.bits(columns, all);
+            if (bits === 0 || bits === all) {
+                alternatives.push({ left, right, result: { byte: bits & 255 } });
             }
             else {
                 const source = columns.indexOf(bits ?? -1);
@@ -19,7 +21,7 @@ function equalWordInputs(value, count) {
     }
     return alternatives;
 }
-export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly, specializeEqual) {
+export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly, specializeEqual, wide) {
     const sources = [];
     let budget = 16;
     let packedArithmetic = false;
@@ -62,12 +64,12 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                     return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
                 return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
             },
-            bits(columns) {
-                const [a, b, mask] = args.map(arg => arg.bits(columns));
+            bits(columns, all) {
+                const [a, b, mask] = args.map(arg => arg.bits(columns, all));
                 if (a === undefined)
                     return;
                 if (method === "not")
-                    return a ^ 255;
+                    return a ^ all;
                 if (b === undefined)
                     return;
                 if (method === "and")
@@ -94,10 +96,10 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
         };
     }
     const value = match(expr);
-    if (!value || sources.length < 2 || sources.length > 3)
+    if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3))
         return;
     const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
-    if (arithmeticOnly && !packedArithmetic && !alternatives.length)
+    if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length)
         return;
     return { sources, emit: value.emit, alternatives };
 }

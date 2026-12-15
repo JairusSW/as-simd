@@ -12,6 +12,7 @@ case "$suite" in
     flag=AS_SIMD_BULK_EQUAL_INPUTS ;;
   equal-bitwise-maps|equal-bitwise-swar) source=corpora/stream-cursors/ternary.ts; hand=corpora/stream-cursors/ternary-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
   equal-mask-trees) source=corpora/bulk-memory/mask-alias.ts; hand=corpora/bulk-memory/mask-alias-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
+  equal-wide-words) source=corpora/bulk-memory/mask-alias-wide.ts; hand=corpora/bulk-memory/mask-alias-wide-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
   *) exit 2 ;;
 esac
 root=${AS_SIMD_EQUAL_INPUT_MODULES:-build/$suite}
@@ -19,7 +20,7 @@ word=0
 wordBulk=0
 case "$suite" in
   equal-indexed-swar|equal-cursor-swar) word=1 ;;
-  equal-indexed-swar-bulk|equal-bitwise-swar) word=1; wordBulk=1 ;;
+  equal-indexed-swar-bulk|equal-bitwise-swar|equal-wide-words) word=1; wordBulk=1 ;;
 esac
 engines="v8 jsc wago"
 case "$suite" in equal-indexed-selected|equal-indexed-native-layout) engines=wago ;; esac
@@ -57,6 +58,7 @@ case "$action" in
           case "$profile" in control) indexed=0 ;; auto) enabled=0 ;; esac
         fi
         equalWord=
+        wideWord=
         wordWidth=
         wordIndex=
         if [ "$word" = 1 ]; then
@@ -66,6 +68,10 @@ case "$action" in
           esac
           equalWord=0
           if [ "$wordBulk/$profile" = 1/auto ]; then equalWord=1; fi
+          if [ "$suite" = equal-wide-words ]; then
+            equalWord=1
+            wideWord=$enabled
+          fi
           case "$suite/$profile" in
             equal-cursor-swar/auto) cursor=1 ;;
             equal-bitwise-swar/auto|equal-bitwise-swar/control) cursor=all ;;
@@ -78,6 +84,7 @@ case "$action" in
         env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$flag=$enabled" ${indexed:+AS_SIMD_NATIVE_INDEXED_STREAMS=$indexed} \
           ${multi:+AS_SIMD_WORD_INDEXED_MULTI=$multi} ${cursor:+AS_SIMD_WORD_CURSOR_ARITHMETIC=$cursor} \
           ${equalWord:+AS_SIMD_WORD_EQUAL_INPUTS=$equalWord} \
+          ${wideWord:+AS_SIMD_WORD_WIDE_MAPS=$wideWord} \
           ${wordWidth:+AS_SIMD_WORD_UNARY_STREAM=$wordWidth} ${wordIndex:+AS_SIMD_WORD_INDEXED_STREAMS=$wordIndex} \
           ${aliasSchedule:+AS_SIMD_NATIVE_ALIAS_SCHEDULE=$aliasSchedule} \
           node_modules/.bin/asc "$entry" --config none "$feature" simd --enable bulk-memory --exportRuntime \
@@ -89,6 +96,13 @@ case "$action" in
       if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-mask-trees ]; then
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -gt "$fill_count"
         test "$(rg -c '^ +memory.copy$' "$dir/auto.wat")" -gt "$copy_count"
+        node corpora/bulk-memory/check-equal-bitwise.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      elif [ "$suite" = equal-wide-words ]; then
+        awk '/^ \(func / { kernel = $2 ~ /mask-alias-wide\// }
+          kernel && $1 == "memory.fill" { fills++ }
+          kernel && $1 == "memory.copy" { copies++ }
+          kernel && $1 == "call" && $2 ~ /\/__new$/ { allocations++ }
+          END { exit !(fills && copies && !allocations) }' "$dir/auto.wat"
         node corpora/bulk-memory/check-equal-bitwise.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       elif [ "$wordBulk" = 1 ]; then
         # The allocating control can retain more runtime bulk operations.
@@ -153,7 +167,8 @@ case "$action" in
     wago=${4:?Wago stream runner}
     export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
     resultRoot=${AS_SIMD_EQUAL_INPUT_RESULTS:-$root/results/$arch}
-    if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-bitwise-swar ] || [ "$suite" = equal-mask-trees ]; then
+    if [ "$suite" = equal-wide-words ]; then export AS_SIMD_INPUT_SPANS=4; fi
+    if [ "$suite" = equal-bitwise-maps ] || [ "$suite" = equal-bitwise-swar ] || [ "$suite" = equal-mask-trees ] || [ "$suite" = equal-wide-words ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
     elif [ "$suite" != equal-input-maps ]; then
       sizes="65536 1048576"; round=33554432; pairs="auto auto-plain auto-hand"

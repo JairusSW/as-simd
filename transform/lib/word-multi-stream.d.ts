@@ -8,7 +8,7 @@ type EqualWordInputs = {
         byte: number;
     };
 };
-export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean): {
+export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean): {
     sources: string[];
     emit: (words: readonly string[]) => string;
     alternatives: EqualWordInputs[];

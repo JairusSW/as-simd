@@ -176,11 +176,13 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const cursorAll = cursorSetting === "all";
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
+  const wide = wordWidth !== 0 && process.env["AS_SIMD_WORD_WIDE_MAPS"] === "1";
   const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
   const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
   const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
   if (binaryWidth || cursorArithmetic || cursorBulk) loops.push(...wordStreamLoops(fn, 3));
-  if (cursorBulk || cursorArithmetic && (cursorAll || specializeEqual)) loops.push(...wordStreamLoops(fn, 4));
+  if (wide || cursorBulk || cursorArithmetic && (cursorAll || specializeEqual)) loops.push(...wordStreamLoops(fn, 4));
+  if (wide) loops.push(...wordStreamLoops(fn, 5));
   for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true, true) : [])]) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
     const forLoop = "pointer" in stream ? stream : undefined;
@@ -191,11 +193,13 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     if (!(expr instanceof CallExpression)) continue;
     const pointer = forLoop?.pointer ?? wordStreamName;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
-    const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined : cursorArithmetic || cursorBulk)
-      ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual) : undefined;
+    const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined || wide : cursorArithmetic || cursorBulk || wide)
+      ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve,
+        forLoop ? !tryMulti : !cursorAll, specializeEqual, wide) : undefined;
     // The cursor tail must advance every original input cursor exactly once.
     const multi = multiCandidate && (!("cursors" in stream) ||
-      (cursorArithmetic || multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
+      (cursorArithmetic || wide && multiCandidate.sources.length === 4 ||
+        multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
       new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
     const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all" && !multi) {
@@ -227,7 +231,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const type = binary?.type ?? float?.type ?? "u64";
     const stride = type === "f32" ? 4 : 8;
     const name = `${prefix}${multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
-    const params = ["src", "mix", "mask"].slice(0, sources.length);
+    const params = ["src", "mix", "mask", "extra"].slice(0, sources.length);
     const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params) : "";
     const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
     const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";

@@ -42,7 +42,8 @@ const maskTree = compile("mask-tree", flags, maskFixture, true, true, false, fal
 for (const [name, instruction] of [
   ["composite", "memory.copy"], ["maskedChange", "memory.fill"], ["unmaskedChanges", "memory.fill"],
 ]) {
-  const body = wat => wat.split("\n (func ").find(func => func.startsWith(`$corpora/bulk-memory/${name === "unmaskedChanges" ? "equal-bitwise" : "mask-alias"}/${name} (`));
+  const body = wat => wat.split("\n (func ").find(func =>
+    func.startsWith(`$corpora/bulk-memory/${name === "unmaskedChanges" ? "mask-alias-wide" : "mask-alias"}/${name} (`));
   assert.ok(body(maskTree)?.includes(instruction), name);
   assert.ok(!body(maskControl)?.includes(instruction), name);
 }

@@ -577,3 +577,35 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
 For the misaligned batch, export `AS_SIMD_BUFFER_PHASE=1` and
 `AS_SIMD_EQUAL_INPUT_RESULTS="$root/results/arm64-phase-1"` before measuring.
 Use that results path and the same phase when reporting.
+
+## Four-source maps without SIMD
+
+`AS_SIMD_WORD_WIDE_MAPS=1` lowers pointwise maps with four sources to
+64-bit loads, lane-local operations, and stores. The checked loop
+processes several records per iteration.
+Its ordered tail reads the complete record before storing either half.
+With bulk memory enabled, the alias proof covers all sixteen rows of a
+four-input Boolean expression. Equal versions can zero a masked change
+stream. Equal sources or equal masks can turn compositing into a copy.
+The bulk shortcut checks all five original spans before dropping any load.
+
+The suite covers pointer-walking change detection and indexed compositing
+with a named complement mask. It compares the previous SIMD-free
+profile, the new SIMD-free map, plain SIMD, and handwritten SIMD with
+alias shortcuts. The checker compares complete memory and trap behavior
+and validates the two SIMD-free binaries with SIMD disabled.
+
+```sh
+export AS_SIMD_EQUAL_INPUT_SUITE=equal-wide-words
+root=build/$AS_SIMD_EQUAL_INPUT_SUITE
+input=build/twitter.min.json
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/bulk-memory/equal-inputs.sh arm64 build
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+atock -t bench -d 'as-simd: four-source SIMD-free maps' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/equal"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/separate"
+```
