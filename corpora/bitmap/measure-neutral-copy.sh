@@ -6,6 +6,7 @@ arch=${2:-arm64}
 export AS_SIMD_BITWISE_SUITE=neutral-copy
 export AS_SIMD_BITWISE_MODULES=${AS_SIMD_BITWISE_MODULES:-build/neutral-copy}
 export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
+unset AS_SIMD_INPUT_ALIAS AS_SIMD_OUTPUT_ALIAS AS_SIMD_INPUT_SPANS AS_SIMD_OUTPUT_SKEW
 root=$AS_SIMD_BITWISE_MODULES
 node corpora/saturating-mix/packed/pcm.mjs "$root/pcm"
 for bytes in 65536 1048576; do

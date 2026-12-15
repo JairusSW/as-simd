@@ -637,6 +637,27 @@ prefix, a dense suffix following silence, and fully dense updates.
 The correctness checks also compare live cursor results, shared input
 pointers, shifted overlap, and groups that end at a memory boundary.
 
+At 1 MiB on M4 Max, the geometric means below compare the four
+programs with their existing as-simd schedules. Each cell gives
+the all-SIMD scan followed by the mixed scan. V8 and JavaScriptCore
+compare each candidate with the control in a separate pair.
+
+| Update input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Silent | 1.179× / 1.073× | 1.173× / 1.110× | 0.886× / 0.853× |
+| Sparse islands | 0.939× / 0.890× | 0.950× / 0.896× | 0.834× / 0.800× |
+| Silent prefix and dense tail | 1.080× / 1.106× | 1.144× / 1.109× | 0.923× / 0.917× |
+| Dense | 0.998× / 1.000× | 1.000× / 1.006× | 0.995× / 0.997× |
+
+In the silent-input pair against plain SIMD, the all-SIMD scan
+ran PCM mix at 43,326 MiB/s on V8 (1.17×), 42,375 MiB/s on
+JavaScriptCore (1.17×), and 32,972 MiB/s on Wago (1.65×).
+The Wago scan was slower than its existing transform schedule.
+Both scans stay opt-in. The captured inputs and Wasm buffers
+were aligned to 64 bytes at the base pointer, with the runner's
+16-byte gap between the two input spans.
+[Aligned samples, inputs, and verified summaries](results/neutral-copy-arm64.tar.gz).
+
 ```sh
 export AS_SIMD_BITWISE_SUITE=neutral-copy
 atock -t build -- npm run build:transform
