@@ -342,6 +342,24 @@ Set `AS_SIMD_QUARTER_SIGNED=0` for unsigned samples. The build runs a
 scalar output check on every byte pair and 65,536 halfword pairs and
 checks oversized and overlapping spans against plain SIMD.
 
+At 1 MiB on M4 Max, automatic SIMD improved both signed blends in
+both process orders. Rates count one input span, in MiB/s. Parentheses
+compare against the same source compiled with plain SIMD or, for
+SWAR, the previous SIMD-free optimizer.
+
+| Runtime | 8-bit SIMD | 16-bit SIMD | 8-bit SWAR | 16-bit SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 22,047 (1.45×) | 22,276 (1.45×) | 11,248 (379×) | 11,154 (382×) |
+| JavaScriptCore | 33,674 (1.95×) | 34,086 (1.97×) | 12,360 (343×) | 12,579 (344×) |
+| Wago | 21,547 (1.75×) | 21,634 (1.74×) | 9,101 (370×) | 9,146 (366×) |
+
+At that size, automatic SWAR reached 0.962–1.024× the separate
+handwritten SWAR comparison across the three engines. The
+packed-multiply experiment reached 0.64–0.76× the automatic SWAR
+schedule. The ARM64 defaults rebuild to the measured SIMD and
+automatic SWAR modules byte for byte.
+[Raw receipts, manifest, and per-program rates](results/arm64-signed-crossfade.tar.gz).
+
 ```sh
 export AS_SIMD_QUARTER_SIGNED=1 AS_SIMD_QUARTER_BIAS=2
 export AS_SIMD_QUARTER_ROOT=build/quarter-signed
