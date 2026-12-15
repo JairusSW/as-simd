@@ -93,7 +93,8 @@ the channel group across blocks. The generated loop reads both words before
 storing and writes the high word first, preserving the original vector store's
 memory-boundary trap and the bytes already written by previous iterations.
 The rule requires private memory32 and a zero-initialized carry confined to
-the loop.
+the loop. It keeps the original condition and increment for `while`, `for`,
+and `do` loops.
 
 At `-O3` with SIMD disabled, `AS_SIMD_WORD_PREFIX_CARRY=shift` selects the
 packed shift-and-add or shift-and-XOR schedule. `multiply` builds grayscale
@@ -106,8 +107,9 @@ the local high-word total. Use `0` to force the scalar polyfill control.
 The shape check exercises all 23 lane-width and stride combinations with
 both carry placements, using mutable and separate-local source forms. It
 compares the three scalar schedules with native SIMD at exact memory ends,
-on shifted overlaps, and after traps, and requires call-free generated loops. The corpus build also
-checks grayscale, RGB, RGBA, stereo PCM, and XOR against a scalar oracle.
+on shifted overlaps, and after traps, and requires call-free generated loops.
+The corpus build also checks grayscale, RGB, RGBA, stereo PCM, and XOR
+against a scalar oracle.
 
 ```sh
 npm run build:transform

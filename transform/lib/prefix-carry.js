@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, PropertyAccessExpression, UnaryPostfixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, ForStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, PropertyAccessExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { packedPrefixLoop } from "./prefix-words.js";
 const widths = new Map([["i8x16", 1], ["i16x8", 2], ["i32x4", 4], ["i64x2", 8]]);
@@ -244,14 +244,13 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
     let prefix = "__as_simd_prefix";
     while (source.text.includes(prefix))
         prefix += "_";
+    let serial = 0;
     return visitPrefixes(source, aliases, names, ({ fn, block, begin, end, first, last, input, carry, stride, width, xor, carryLast, references, binding, zero }) => {
         if (!(fn.body instanceof BlockStatement) || block.statements.length !== end + 5)
             return false;
-        const loop = fn.body.statements.find(stmt => stmt instanceof WhileStatement && stmt.body === block);
-        if (!(loop instanceof WhileStatement) || !(loop.condition instanceof UnaryPostfixExpression) ||
-            loop.condition.operator !== 88 || !(loop.condition.operand instanceof IdentifierExpression))
+        const loop = fn.body.statements.find(stmt => (stmt instanceof WhileStatement || stmt instanceof ForStatement || stmt instanceof DoStatement) && stmt.body === block);
+        if (!(loop instanceof WhileStatement || loop instanceof ForStatement || loop instanceof DoStatement))
             return false;
-        const count = loop.condition.operand.text;
         const carried = binding(carry);
         if (references.get(carry.text) !== (carryLast ? 5 : 4) || !carried?.initializer || !(carried.flags & 16) ||
             !zero(carried.initializer))
@@ -286,17 +285,19 @@ export function schedulePackedPrefixCarries(source, aliases, mode, lanes, parse)
         const params = fn.signature.parameters;
         if (src === dst || !params.some(p => p.name.text === src && simpleType(p.type, "usize")) ||
             !params.some(p => p.name.text === dst && simpleType(p.type, "usize")) ||
-            !params.some(p => p.name.text === count && simpleType(p.type, "u32")) ||
-            [src, dst, count].some(name => !unshadowedParameter(fn, name)))
+            [src, dst].some(name => !unshadowedParameter(fn, name)))
             return false;
         const advance = (expr, name) => expr instanceof BinaryExpression &&
             expr.operator === 102 && reads(expr.left, name) && literal(expr.right) === 16;
         const one = bodyExpression(block, end + 3), two = bodyExpression(block, end + 4);
         if (!(advance(one, src) && advance(two, dst) || advance(one, dst) && advance(two, src)))
             return false;
-        const replacement = parse(packedPrefixLoop(src, dst, count, stride, width, xor, mode, lanes, prefix));
-        fn.body.statements = fn.body.statements.filter(stmt => stmt !== beforeLoop)
-            .map(stmt => stmt === loop ? replacement : stmt);
+        const replacement = parse(packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, `${prefix}${serial++}_`));
+        if (!(replacement instanceof BlockStatement))
+            return false;
+        const [state, iteration] = replacement.statements;
+        loop.body = iteration;
+        fn.body.statements = fn.body.statements.map(stmt => stmt === beforeLoop ? state : stmt);
         const zeroDecl = carried.initializer instanceof IdentifierExpression ? binding(carried.initializer) : undefined;
         if (zeroDecl?.initializer && zeroLiteral(zeroDecl.initializer)) {
             let used = false;

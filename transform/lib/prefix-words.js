@@ -1,4 +1,4 @@
-export function packedPrefixLoop(src, dst, count, stride, width, xor, mode, lanes, prefix) {
+export function packedPrefixLoop(src, dst, stride, width, xor, mode, lanes, prefix) {
     const carry = prefix + "Carry";
     const lo = prefix + "Lo", hi = prefix + "Hi";
     const combine = (a, b) => xor ? `(${a}) ^ (${b})` : width === 8 ? `(${a}) + (${b})` :
@@ -61,7 +61,7 @@ export function packedPrefixLoop(src, dst, count, stride, width, xor, mode, lane
     }
     return `{
     let ${carry}: u64 = 0;
-    while (${count}--) {
+    {
       let ${lo} = load<u64>(${src});
       let ${hi} = load<u64>(${src}, 8);
       ${local.join("\n")}

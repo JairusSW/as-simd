@@ -1,7 +1,7 @@
 export type WordPrefixMode = "shift" | "multiply" | "independent";
 
-/** Emit a private, ordered memory32 loop for a recognized 16-byte prefix. */
-export function packedPrefixLoop(src: string, dst: string, count: string, stride: number, width: number, xor: boolean,
+/** Emit a carry declaration and a private, ordered memory32 loop body. */
+export function packedPrefixLoop(src: string, dst: string, stride: number, width: number, xor: boolean,
   mode: WordPrefixMode, lanes: string, prefix: string): string {
   const carry = prefix + "Carry";
   const lo = prefix + "Lo", hi = prefix + "Hi";
@@ -62,7 +62,7 @@ export function packedPrefixLoop(src: string, dst: string, count: string, stride
   }
   return `{
     let ${carry}: u64 = 0;
-    while (${count}--) {
+    {
       let ${lo} = load<u64>(${src});
       let ${hi} = load<u64>(${src}, 8);
       ${local.join("\n")}

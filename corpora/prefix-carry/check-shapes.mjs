@@ -10,9 +10,15 @@ mkdirSync(out, { recursive: true });
 const source = join(out, "shapes.ts");
 const shapes = [["add", 1], ["add", 2], ["add", 4], ["add", 8], ["xor", 1]].flatMap(([op, width]) =>
   Array.from({ length: 8 / width }, (_, i) => ({ op, width, stride: (i + 1) * width })));
+const loops = [
+  ["while (blocks--)", ""],
+  ["for (let i: u32 = 0; i < blocks; ++i)", ""],
+  ["do", "while (blocks-- > 1);"],
+  ["while (((src - origin) >>> 4) < blocks)", ""],
+];
 
 function writeShapes(carryLast) {
-  const functions = shapes.map(({ op, width, stride }) => {
+  const functions = shapes.map(({ op, width, stride }, i) => {
     const combine = op === "xor" ? "v128.xor" : `i${width * 8}x${16 / width}.add`;
     const mutable = (stride / width) % 2 === 1;
     const carry = Array.from({ length: 16 }, (_, i) => i < stride ? 16 - stride + i : 16);
@@ -28,16 +34,19 @@ function writeShapes(carryLast) {
       value = next;
     }
     const save = carryLast ? `${combine}(i8x16.shuffle(previous, previous, ${repeat}), ${value})` : value;
-    return `export function ${op}${width}_${stride}(dst: usize, src: usize, blocks: u32): void {
+    const [start, finish] = loops[i % loops.length];
+    return `export function ${op}${width}_${stride}(dst: usize, src: usize, blocks: u32): u32 {
       const zero = i8x16.splat(0);
       let previous = zero;
-      while (blocks--) {
+      const origin = src;
+      ${start} {
         ${prefix.join("\n")}
         previous = ${save};
         v128.store(dst, previous);
         src += 16;
         dst += 16;
-      }
+      } ${finish}
+      return blocks;
     }`;
   });
   writeFileSync(source, functions.join("\n"));
