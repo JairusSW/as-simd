@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { stripAffineFloatClamp } from "./float-affine-clamp.js";
 const lane = new DataView(new ArrayBuffer(4));
 function floatSplatBits(m, expr) {
     const bits = integerSplat(m, expr, 32);
@@ -34,7 +35,28 @@ const unsigned8 = { upperBits: 0x437f0000, lowerBits: 0 };
 const unsigned16 = { upperBits: 0x477fff00, lowerBits: 0 };
 const signed8 = { upperBits: 0x42fe0000, lowerBits: 0xc3000000 };
 const signed16 = { upperBits: 0x46fffe00, lowerBits: 0xc7000000 };
-function clampedConversion(m, expr, { upperBits, lowerBits }) {
+const affineOps = new Map([
+    [b.MinVecF32x4, "min"], [b.MaxVecF32x4, "max"], [b.MulVecF32x4, "mul"],
+    [b.AddVecF32x4, "add"], [b.SubVecF32x4, "sub"],
+]);
+function floatFromBits(bits) {
+    lane.setUint32(0, bits, true);
+    return lane.getFloat32(0, true);
+}
+function literalOperation(m, expr) {
+    const node = b.getExpressionInfo(expr);
+    const op = node.id === b.BinaryId ? affineOps.get(node.op) : undefined;
+    if (!op)
+        return;
+    const operands = withBound(m, node, bits => Number.isFinite(floatFromBits(bits)));
+    if (!operands)
+        return;
+    const literal = floatFromBits(floatSplatBits(m, operands.bound));
+    const literalFirst = operands.bound === node.left;
+    return { op, literal, literalFirst, input: operands.input,
+        replaceInput: input => literalFirst ? m.f32x4[op](operands.bound, input) : m.f32x4[op](input, operands.bound) };
+}
+function clampedConversion(m, expr, { upperBits, lowerBits }, unsignedHalf = false) {
     const conversion = b.getExpressionInfo(expr);
     if (conversion.id !== b.UnaryId)
         return expr;
@@ -45,6 +67,14 @@ function clampedConversion(m, expr, { upperBits, lowerBits }) {
     const round = b.getExpressionInfo(conversion.value);
     const op = round.id === b.UnaryId ? rounding.get(round.op) : undefined;
     const input = op === undefined ? conversion.value : round.value;
+    if (process.env["AS_SIMD_FLOAT_AFFINE_CLAMP"] !== "0") {
+        const conversionLimit = unsignedHalf ? 32767 : conversion.op === b.TruncSatUVecF32x4ToVecI32x4 ? 2147483647 : Infinity;
+        const affine = stripAffineFloatClamp(input, floatFromBits(lowerBits), floatFromBits(upperBits), conversionLimit, value => literalOperation(m, value));
+        if (affine !== undefined) {
+            const rounded = op === undefined || op === "trunc" ? affine : m.f32x4[op](affine);
+            return m.i32x4.trunc_sat_f32x4_s(rounded);
+        }
+    }
     const belowMax = removeBound(m, input, b.MaxVecF32x4, lowerBits) ?? input;
     const upper = removeBound(m, belowMax, b.MinVecF32x4, upperBits);
     if (!signed && upper === undefined)
@@ -61,8 +91,9 @@ function packByteHalf(m, expr, signed) {
         narrow.op !== b.NarrowSVecI32x4ToVecI16x8 && (signed || narrow.op !== b.NarrowUVecI32x4ToVecI16x8))
         return expr;
     const range = signed ? signed8 : unsigned8;
-    const left = clampedConversion(m, narrow.left, range);
-    const right = clampedConversion(m, narrow.right, range);
+    const unsignedHalf = narrow.op === b.NarrowUVecI32x4ToVecI16x8;
+    const left = clampedConversion(m, narrow.left, range, unsignedHalf);
+    const right = clampedConversion(m, narrow.right, range, unsignedHalf);
     if (narrow.op === b.NarrowUVecI32x4ToVecI16x8 && (left === narrow.left || right === narrow.right) ||
         left === narrow.left && right === narrow.right)
         return expr;

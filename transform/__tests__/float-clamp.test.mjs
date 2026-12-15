@@ -157,6 +157,32 @@ const signedByteCodes = () => signedCodes(pack.f32x4.min(vector(), pack.f32x4.sp
 const unsignedHalves = () => half(signedByteCodes(), signedByteCodes());
 const mixedBytePack = pack.i8x16.narrow_i16x8_s(unsignedHalves(), unsignedHalves());
 assert.equal(fuseFloatNarrow(pack, mixedBytePack), mixedBytePack, "unsigned intermediate already erased negative inputs");
+
+const splat = x => pack.f32x4.splat(pack.f32.const(x));
+const affine = (scale, bias) => convert(pack.f32x4.nearest(
+  pack.f32x4.add(pack.f32x4.mul(clamp(1), splat(scale)), splat(bias))));
+for (const [scale, bias, folds] of [
+  [256, -0.25, true],
+  [-256, 255, true],
+  [255, 1, false],
+  [254, 0, false],
+  [0, 0, false],
+  [Infinity, 0, false],
+  [32768, 0, false],
+]) {
+  const two = () => half(affine(scale, bias), affine(scale, bias));
+  const original = bytes(two(), two());
+  const result = fuseFloatNarrow(pack, original);
+  assert.equal(result !== original, folds, `${scale} × clamp(x) + ${bias}`);
+  if (folds) {
+    assert.match(b.emitText(result), /f32x4\.nearest/);
+    assert.doesNotMatch(b.emitText(result), /f32x4\.(?:min|max)/);
+  }
+}
+const wideUnsigned = () => convert(pack.f32x4.mul(clamp(1), splat(2 ** 31)));
+const badDepth = half(wideUnsigned(), wideUnsigned());
+assert.equal(fuseFloatNarrow(pack, badDepth), badDepth, "unsigned i32 codes must stay in signed i32 range");
+
 assert.ok(pack.validate());
 pack.dispose();
 console.log("Float packing absorbs equivalent clamps and retains unproven unsigned narrowing.");

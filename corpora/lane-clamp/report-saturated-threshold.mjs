@@ -5,17 +5,19 @@ import { readFileSync } from "node:fs";
 const gates = process.argv.includes("--gates");
 const clips = process.argv.includes("--clips");
 const narrow = process.argv.includes("--narrow-masks");
+const affine = process.argv.includes("--affine-quantize");
 const conditional = process.argv.includes("--conditional");
 const maps = process.argv.includes("--maps");
 const bias = process.argv.includes("--bias") || maps;
 const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
   (conditional ? "build/conditional-gates" : gates ? "build/difference-gates" :
-    clips ? "build/clip-gates" : narrow ? "build/narrow-masks" :
+    clips ? "build/clip-gates" : narrow ? "build/narrow-masks" : affine ? "build/quantize-affine" :
     maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
 const kernels = conditional ? ["lumaGate", "pcmGate", "lumaLocal", "pcmLocal"] :
   gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] :
   clips ? ["highlightClip", "shadowClip", "negativeClip", "depthMarker", "exposureRail", "pcmUnclipped"] :
   narrow ? ["lumaHighlights", "pcmFloorMask", "pcmHigherMask", "colorKeyMask"] :
+  affine ? ["lumaAffine", "depthAffine", "audioAffine"] :
   bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = conditional ? ["plain", "swar-control", "swar"] : ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
@@ -24,7 +26,7 @@ if (!conditional) pairs.unshift(["plain-native", "plain", "native"]);
 if (maps) {
   profiles.push("swar-one");
   pairs.push(["swar-hand", "swar-hand", "swar"], ["swar-one", "swar-one", "swar"]);
-} else if (bias || clips || narrow) {
+} else if (bias || clips || narrow || affine) {
   profiles.push("control");
   pairs.push(["control-native", "control", "native"], ["hand-native", "hand", "native"]);
 }
@@ -109,7 +111,7 @@ for (const size of [65536, 1048576]) {
         extra.wordPairedSingle = rate("swar-one", "swar");
         extra.wordVsHand = extra.wordPairedHand / extra.wordHand;
         extra.wordVsSingle = extra.wordPairedSingle / extra.wordSingle;
-      } else if (bias || clips || narrow) {
+      } else if (bias || clips || narrow || affine) {
         extra.nativeControl = rate("control-native", "control");
         extra.nativePairedControl = rate("control-native", "native");
         extra.hand = rate("hand-native", "hand");

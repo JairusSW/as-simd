@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 suite=${2:-saturated-threshold}
 source=$suite
+corpus=corpora/lane-clamp
 out="build/$suite"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 bun=${AS_SIMD_BUN:-bun}
@@ -12,6 +13,7 @@ case "$suite" in
   saturated-threshold|difference-gates) ;;
   clip-gates) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   narrow-masks) profiles="$profiles control fold"; pairs="$pairs control-native hand-native fold-native" ;;
+  quantize-affine) corpus=corpora/pixels; profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   conditional-gates) profiles="plain swar-control swar"; pairs="swar-control:swar plain-swar" ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
@@ -57,6 +59,7 @@ case "${1:?build or measure}" in
         extrema_rule=1
         narrow_masks_rule=1
         narrow_mask_locals=1
+        affine_rule=1
         bias_rule=0
         map_width=0
         case "$suite" in
@@ -66,6 +69,7 @@ case "${1:?build or measure}" in
             narrow_masks_rule=$rule
             if [ "$profile" = fold ]; then narrow_mask_locals=0; fi
             ;;
+          quantize-affine) affine_rule=$rule ;;
           saturated-bias) bias_rule=$rule ;;
           saturated-bias-map)
             bias_rule=1
@@ -84,8 +88,9 @@ case "${1:?build or measure}" in
           AS_SIMD_EXTREMA_THRESHOLD="$extrema_rule" \
           AS_SIMD_NARROW_MASKS="$narrow_masks_rule" \
           AS_SIMD_NARROW_MASK_LOCALS="$narrow_mask_locals" \
+          AS_SIMD_FLOAT_AFFINE_CLAMP="$affine_rule" \
           AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
-          node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
+          node_modules/.bin/asc "$corpus/$source.ts" --config none -O3 --exportRuntime \
             "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         case "$profile" in
           swar*) wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm" ;;
@@ -106,9 +111,10 @@ case "${1:?build or measure}" in
         fi
         cmp "$dir/native.wasm" "$dir/hand.wasm"
         cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
-      elif [ "$suite" = clip-gates ] || [ "$suite" = narrow-masks ]; then
+      elif [ "$suite" = clip-gates ] || [ "$suite" = narrow-masks ] || [ "$suite" = quantize-affine ]; then
         removed='x(8|16|32)\.((min|max)_[su]|(add|sub)_sat)'
         if [ "$suite" = narrow-masks ]; then removed='x(8|16|32)\.(narrow|extend_)'; fi
+        if [ "$suite" = quantize-affine ]; then removed='f32x4\.(min|max)'; fi
         if rg -q "$removed" "$dir/native.wat"; then
           echo "Unexpected unfused lanes in $dir/native.wat" >&2
           exit 1
@@ -170,7 +176,7 @@ JS
         done
       fi
       if [ "$engine" = jsc ]; then runtime=$bun; else runtime=node; fi
-      "$runtime" "corpora/lane-clamp/check-$source.mjs" "$out/input.bin" "$dir"/*.wasm
+      "$runtime" "$corpus/check-$source.mjs" "$out/input.bin" "$dir"/*.wasm
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
     AS_SIMD_STREAM_SWEEP_BYTES=131072 "$out/wago-build/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
