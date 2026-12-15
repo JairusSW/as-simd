@@ -13,8 +13,15 @@ const equalityWidths = new Map([
   [b.EqVecI64x2, 64],
 ]);
 
-// If each comparison lane contributes at least one sign bit, an all-ones
-// mask tests equality of every bit. Preserve left-to-right operand evaluation.
+/** Bits in a 64-bit half observed by a full comparison mask. */
+export function equalityLaneBits(lanes: number, gather: number): bigint {
+  if (lanes >= gather) return -1n;
+  const lastLane = ((1n << BigInt(lanes)) - 1n) << BigInt(gather - lanes);
+  return lastLane * (0xffffffffffffffffn / ((1n << BigInt(gather)) - 1n));
+}
+
+// Read the comparison lane containing each gathered sign bit. Preserve
+// left-to-right evaluation of the two comparison operands.
 export function wholeVectorEquality(m: b.Module, expr: number): number {
   const test = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (test.op !== b.EqInt32 && test.op !== b.NeInt32) return expr;
@@ -29,8 +36,13 @@ export function wholeVectorEquality(m: b.Module, expr: number): number {
   const bits = maskWidths.get(mask.op);
   if (!bits || full.value !== (1 << (128 / bits)) - 1) return expr;
   const compare = b.getExpressionInfo(mask.value) as b.BinaryInfo;
-  if (compare.id !== b.BinaryId || (equalityWidths.get(compare.op) ?? 0) < bits)
-    return expr;
-  const different = m.v128.any_true(m.v128.xor(compare.left, compare.right));
+  const lanes = compare.id === b.BinaryId ? equalityWidths.get(compare.op) : undefined;
+  if (!lanes || (lanes < bits && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1")) return expr;
+  const xor = m.v128.xor(compare.left, compare.right);
+  const sampled = lanes < bits ? equalityLaneBits(lanes, bits) : -1n;
+  const inspected = sampled === -1n ? xor : m.v128.and(xor, m.v128.const(
+    Array.from({ length: 16 }, (_, byte) => Number((sampled >> BigInt((byte & 7) * 8)) & 255n)),
+  ));
+  const different = m.v128.any_true(inspected);
   return test.op === b.EqInt32 ? m.i32.eqz(different) : different;
 }

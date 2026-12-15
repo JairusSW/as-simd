@@ -386,7 +386,13 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
   const countExpr = index(sum.left) === update.index ? sum.right :
     index(sum.right) === update.index ? sum.left : 0;
   const zero = node<b.UnaryInfo>(countExpr, b.UnaryId);
-  const or = zero && node<b.BinaryInfo>(zero.value, b.BinaryId);
+  const combined = zero && node<b.BinaryInfo>(zero.value, b.BinaryId);
+  const maskedWords = combined?.op === b.AndInt64 && body.length === 3;
+  const rightMask = maskedWords ? integerConstantValue(combined.right, 64) : null;
+  const leftMask = maskedWords && rightMask === null ? integerConstantValue(combined.left, 64) : null;
+  const bits = rightMask ?? leftMask;
+  const or = bits === null ? combined :
+    node<b.BinaryInfo>(rightMask === null ? combined!.right : combined!.left, b.BinaryId);
   if (zero?.op !== b.EqZInt64 || or?.op !== b.OrInt64) return 0;
   const cursors: number[] = [];
   const advanceBases: number[] = [];
@@ -469,7 +475,8 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
       m.i64.load(a.offset + 16 * i, a.align, get(left)),
       m.i64.load(b.offset + 16 * i, b.align, get(right)),
     ));
-    return m.i64.eqz(m.i64.or(lo, hi));
+    const difference = m.i64.or(lo, hi);
+    return m.i64.eqz(bits === null ? difference : m.i64.and(difference, m.i64.const(BigInt.asIntN(64, bits))));
   });
   const enough = () => m.i32.ge_u(get(counter), m.i32.const(width));
   // Keep the original access order for potentially trapping or wrapping spans.

@@ -11,6 +11,12 @@ const equalityWidths = new Map([
     [b.EqVecI32x4, 32],
     [b.EqVecI64x2, 64],
 ]);
+export function equalityLaneBits(lanes, gather) {
+    if (lanes >= gather)
+        return -1n;
+    const lastLane = ((1n << BigInt(lanes)) - 1n) << BigInt(gather - lanes);
+    return lastLane * (0xffffffffffffffffn / ((1n << BigInt(gather)) - 1n));
+}
 export function wholeVectorEquality(m, expr) {
     const test = b.getExpressionInfo(expr);
     if (test.op !== b.EqInt32 && test.op !== b.NeInt32)
@@ -26,8 +32,12 @@ export function wholeVectorEquality(m, expr) {
     if (!bits || full.value !== (1 << (128 / bits)) - 1)
         return expr;
     const compare = b.getExpressionInfo(mask.value);
-    if (compare.id !== b.BinaryId || (equalityWidths.get(compare.op) ?? 0) < bits)
+    const lanes = compare.id === b.BinaryId ? equalityWidths.get(compare.op) : undefined;
+    if (!lanes || (lanes < bits && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1"))
         return expr;
-    const different = m.v128.any_true(m.v128.xor(compare.left, compare.right));
+    const xor = m.v128.xor(compare.left, compare.right);
+    const sampled = lanes < bits ? equalityLaneBits(lanes, bits) : -1n;
+    const inspected = sampled === -1n ? xor : m.v128.and(xor, m.v128.const(Array.from({ length: 16 }, (_, byte) => Number((sampled >> BigInt((byte & 7) * 8)) & 255n))));
+    const different = m.v128.any_true(inspected);
     return test.op === b.EqInt32 ? m.i32.eqz(different) : different;
 }

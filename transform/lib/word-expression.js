@@ -1,5 +1,6 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { maskedRecordSchedule, packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
@@ -262,9 +263,9 @@ function fullIntegerComparison(test, injected, lane) {
     if (!(predicate instanceof CallExpression) || predicate.args.length !== 2)
         return;
     const lanes = Number(/^eq<[iu](8|16|32|64)>$/.exec(lane(predicate)?.[0] ?? "")?.[1]);
-    if (lanes >= width)
-        return { gather, operands: predicate.args, constantOnLeft };
-    return undefined;
+    if (!lanes || (lanes < width && process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] !== "1"))
+        return;
+    return { gather, operands: predicate.args, constantOnLeft, bits: equalityLaneBits(lanes, width) };
 }
 const shuffleScratch = (width) => width === 8 ? "remember_i8x16_high" : width === 16 ? "remember_i16x8_high" : "remember";
 function shuffleWords(expr, injected, vectors, reverse, routing, share = false, liveBytes = 0xffff) {
@@ -997,8 +998,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
     const equalityHelpers = lowerEqualityHelpers
         ? wordEqualityHelpers(source, result => {
-            if (result instanceof BinaryExpression && result.operator === 76)
-                return fullIntegerComparison(result, injected, laneCall)?.operands;
+            if (result instanceof BinaryExpression && result.operator === 76) {
+                const comparison = fullIntegerComparison(result, injected, laneCall);
+                if (comparison?.bits === -1n)
+                    return comparison.operands;
+                return;
+            }
             if (!(result instanceof UnaryPrefixExpression) || result.operator !== 95 ||
                 !(result.operand instanceof CallExpression) || reduction(result.operand, injected) !== "any_true")
                 return;
@@ -2768,7 +2773,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     : `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
             if (secondWord) {
-                const test = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi)) == 0`;
+                const differences = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi))`;
+                const bits = fullComparison?.bits ?? -1n;
+                const inspected = bits === -1n ? differences : `(${differences} & u64(0x${bits.toString(16)}))`;
+                const test = `${inspected} == 0`;
                 scalarResult = helperEquality ? test : `i32(${test})`;
             }
             if (laneRead) {

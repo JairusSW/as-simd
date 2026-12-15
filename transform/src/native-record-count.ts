@@ -36,8 +36,17 @@ export function batchNativeRecordCount(
 ): number {
   if (body.length < 2 || body.length > 3) return 0;
   const count = recordCountUpdate(m, body[0]);
-  if (!count || count.pair?.op !== b.XorVec128) return 0;
-  const { update, equal, pair } = count;
+  if (!count) return 0;
+  const { update, equal } = count;
+  let pair = count.pair;
+  let sampled: number | undefined;
+  if (pair?.op === b.AndVec128) {
+    const rightMask = as<b.ConstInfo>(pair.right, b.ConstId);
+    sampled = rightMask ? pair.right : as<b.ConstInfo>(pair.left, b.ConstId) ? pair.left : undefined;
+    pair = sampled === undefined ? undefined :
+      as<b.BinaryInfo>(sampled === pair.right ? pair.left : pair.right, b.BinaryId);
+  }
+  if (pair?.op !== b.XorVec128) return 0;
 
   const cursors: number[] = [];
   for (const expr of body.slice(1)) {
@@ -84,7 +93,9 @@ export function batchNativeRecordCount(
   for (let i = 0; i < width; ++i) {
     const a = operand(pair.left, 16 * i), c = operand(pair.right, 16 * i);
     if (!a || !c) return 0;
-    masks.push(narrow ? m.i32x4.eq(a, c) : m.i64x2.eq(a, c));
+    const eq = narrow ? m.i32x4.eq : m.i64x2.eq;
+    masks.push(sampled === undefined ? eq(a, c) :
+      eq(m.v128.and(m.v128.xor(a, c), m.copyExpression(sampled)), m.v128.const(Array(16).fill(0))));
   }
   if (!maxOffsets.size) return 0;
   const tests = packRecordMasks(m, masks, narrow, equal);

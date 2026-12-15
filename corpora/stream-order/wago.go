@@ -156,7 +156,8 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
-	fullEquality := len(os.Args) == 6 && os.Args[5] == "full-equality"
+	sampledEquality := len(os.Args) == 6 && os.Args[5] == "sampled-equality"
+	fullEquality := sampledEquality || len(os.Args) == 6 && os.Args[5] == "full-equality"
 	deltaCount := len(os.Args) == 6 && (os.Args[5] == "delta-count" || os.Args[5] == "delta-count-mixed")
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
@@ -281,6 +282,9 @@ func main() {
 			profiles = []string{"plain", "direct", "control", "auto", "hand"}
 			kernels = []string{"bytes", "words", "pixels", "ids", "surrogateGroups"}
 			scalar = []string{"surrogateGroups"}
+		case "sampled-equality":
+			profiles = []string{"plain", "control", "auto", "native-auto", "hand"}
+			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}
@@ -1307,6 +1311,7 @@ func main() {
 		input[i] = payload[i%len(payload)]
 	}
 	var matchingRecords, surrogateRecords uint64
+	sampledRecords := make(map[string]uint64)
 	var difference []byte
 	if fullEquality || deltaCount {
 		if len(payload) != len(input) {
@@ -1321,6 +1326,21 @@ func main() {
 		}
 		for offset := 0; offset < length; offset += 16 {
 			record := input[offset : offset+16]
+			if sampledEquality {
+				other := second[offset : offset+16]
+				mismatches := uint16(0)
+				for lane, value := range record {
+					if value != other[lane] {
+						mismatches |= 1 << lane
+					}
+				}
+				for i, mask := range []uint16{0x8888, 0xcccc, 0xf0f0, 0xaaaa} {
+					if mismatches&mask == 0 {
+						sampledRecords[kernels[i]]++
+					}
+				}
+				continue
+			}
 			if bytes.Equal(record, second[offset:offset+16]) {
 				matchingRecords++
 			}
@@ -1477,6 +1497,9 @@ func main() {
 		}
 		if fullEquality || deltaCount {
 			count := matchingRecords
+			if sampledEquality {
+				count = sampledRecords[kernel]
+			}
 			if kernel == "deltaChanged" {
 				count = uint64(length/16) - count
 			}

@@ -75,3 +75,40 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD record counts' -- sh -
 ```
 
 Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass.
+
+## Sampled record fields
+
+When a complete bitmask gathers fewer sign bits than the comparison
+produces, each gathered bit represents just one field. For example,
+`i32x4.bitmask(i8x16.eq(a, b)) == 15` compares the four alpha bytes of
+an RGBA vector. The transform masks an XOR down to those fields and
+checks for zero. The packed GP path ORs the two XOR halves before
+applying the same 64-bit mask. Both paths can batch independent records
+under one loop branch.
+
+`AS_SIMD_CROSS_WIDTH_EQUALITY=1` enables this experiment with the
+full-mask optimization. The corpus checks alpha, packed depth,
+timestamps, and the upper bytes of UTF-16 code units. The captures
+include plain SIMD, automatic SIMD, rule-off SWAR, automatic SWAR, and
+a handwritten GP implementation.
+
+```sh
+root=build/corpora/vector-equality
+atock -t build -d 'as-simd: sampled record equality' -- sh -eu -c '
+  npm run build:transform
+  for engine in v8 jsc wago; do sh corpora/vector-equality/build.sh --sampled arm64 "$engine"; done
+  sh corpora/json-as/digit-runs/build-wago.sh "$1/full-wago-runner" corpora/stream-order/wago.go
+  mkdir -p "$1/sample-inputs"
+  for size in 65536 1048576; do
+    node corpora/vector-equality/full-input.mjs build/twitter.min.json "$1/sample-inputs/$size.bin" "$size"
+  done
+' sh "$root"
+atock -t bench -d 'as-simd: sampled record equality' -e 4m -- env AS_SIMD_BUN="$(command -v bun)" sh -eu -c '
+  for size in 65536 1048576; do
+    fixture="$1/sample-inputs/$size.bin"
+    out="$1/sampled-arm64-results/$size"
+    sh corpora/vector-equality/measure-full.sh arm64 "$fixture" "$out" "$size" sampled
+    node corpora/vector-equality/report-full.mjs arm64 "$fixture" "$out" sampled > "$out/summary.jsonl"
+  done
+' sh "$root"
+```

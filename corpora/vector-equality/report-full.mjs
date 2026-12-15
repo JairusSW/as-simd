@@ -7,9 +7,13 @@ const [target, fixture, directory, profileSet = "full"] = process.argv.slice(2);
 const input = readFileSync(fixture);
 const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
-const kernels = ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = ["plain", "direct", "control", "hand"];
+const sampled = profileSet === "sampled";
+const kernels = sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
+  ["bytes", "words", "pixels", "ids", "surrogateGroups"];
+const controls = sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
 const profiles = [...controls, "auto"];
+const comparisons = controls.map(baseline => ({ baseline, candidate: "auto", capture: baseline }));
+if (sampled) comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
 const orders = ["forward", "reverse"];
 const hash = data => createHash("sha256").update(data).digest("hex");
 const read = name => readFileSync(join(directory, `${name}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
@@ -40,13 +44,13 @@ for (const engine of ["v8", "jsc", "wago"]) {
       return row;
     });
   }) : undefined;
-  for (const baseline of controls) {
+  for (const { baseline, candidate, capture } of comparisons) {
     const js = wago ? undefined : orders.map((order, index) => {
-      const rows = read(`${engine}-${baseline}-${order}`);
+      const rows = read(`${engine}-${capture}-${order}`);
       assert.equal(rows.length, kernels.length);
       return rows.map(row => {
         provenance(engine, row, target, row.length, row.callsPerRound);
-        const order = index === 0 ? [baseline, "auto"] : ["auto", baseline];
+        const order = index === 0 ? [baseline, candidate] : [candidate, baseline];
         assert.deepEqual(row.moduleSha256, order.map(name => hashes[name]));
         for (const pair of row.samples) assert.equal(pair.length, 2);
         assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
@@ -54,7 +58,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
       });
     });
     for (const kernel of kernels) {
-      const times = [baseline, "auto"].map((name, profileIndex) => wago
+      const times = [baseline, candidate].map((name, profileIndex) => wago
         ? wago.map(rows => {
           const matches = rows.filter(row => row.kernel === kernel && row.name === name);
           assert.equal(matches.length, 1);
@@ -66,7 +70,8 @@ for (const engine of ["v8", "jsc", "wago"]) {
           return median(matches[0].samples.map(pair => pair[profileIndex ^ order]));
         }));
       const baselineMiBs = rate(times[0]), autoMiBs = rate(times[1]);
-      console.log(JSON.stringify({ engine, size, kernel, baseline, baselineMiBs, autoMiBs, speedup: autoMiBs / baselineMiBs }));
+      console.log(JSON.stringify({ engine, size, kernel, baseline, baselineMiBs, autoMiBs,
+        speedup: autoMiBs / baselineMiBs, ...sampled && { candidate } }));
     }
   }
 }

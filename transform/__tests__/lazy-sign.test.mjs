@@ -50,6 +50,20 @@ export function mixedWidths(a: usize, b: usize): bool {
   return i16x8.bitmask(i8x16.eq(v128.load(a), v128.load(b))) == 255;
 }
 
+export function sampledDifference(a: usize, b: usize): bool {
+  return 3 != i64x2.bitmask(i32x4.eq(v128.load(a), v128.load(b)));
+}
+
+export function countAlpha(a: usize, b: usize, blocks: u32): u32 {
+  let count: u32 = 0;
+  while (blocks--) {
+    count += u32(i32x4.bitmask(i8x16.eq(v128.load(a), v128.load(b))) == 15);
+    a += 16;
+    b += 16;
+  }
+  return count;
+}
+
 export function anyDifferent(a: usize, b: usize): bool {
   return 3 != i64x2.bitmask(i64x2.eq(v128.load(a), v128.load(b, 1)));
 }
@@ -132,8 +146,8 @@ async function build(profile, engine = "v8", simd = true) {
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_GROUP_SCANS: "0" };
   if (!simd) env.AS_SIMD_WORD_IMMEDIATE_OFFSETS = "1";
   if (profile === "default") delete env.AS_SIMD_WORD_EQUALITY_BATCH;
-  else env.AS_SIMD_WORD_EQUALITY_BATCH = profile === "batch" ? "4" : "0";
-  if (profile === "full" || profile === "helpers") env.AS_SIMD_FULL_MASKS = "1";
+  else env.AS_SIMD_WORD_EQUALITY_BATCH = profile === "batch" || profile === "sampled" ? "4" : "0";
+  if (profile === "full" || profile === "helpers" || profile === "sampled") env.AS_SIMD_FULL_MASKS = "1";
   else if (profile === "0") env.AS_SIMD_FULL_MASKS = "0";
   else delete env.AS_SIMD_FULL_MASKS;
   if (profile === "helpers") env.AS_SIMD_WORD_EQUALITY_HELPERS = "1";
@@ -141,6 +155,7 @@ async function build(profile, engine = "v8", simd = true) {
   else delete env.AS_SIMD_WORD_EQUALITY_HELPERS;
   if (profile === "default") delete env.AS_SIMD_FAST_SIGN_TESTS;
   else env.AS_SIMD_FAST_SIGN_TESTS = profile;
+  env.AS_SIMD_CROSS_WIDTH_EQUALITY = profile === "sampled" ? "1" : "0";
   execFileSync("node_modules/.bin/asc", [input, "--config", "none", simd ? "--enable" : "--disable", "simd", "-O3", "--transform", "./transform",
     "-o", `${file}.wasm`, "-t", `${file}.wat`], { env });
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${file}.wasm`), {
@@ -155,6 +170,7 @@ const [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalar
   build("0", "v8", false), build("full", "v8", false), build("helpers", "v8", false), build("default", "v8", false),
 ]);
 const scalarBatch = await build("batch", "v8", false);
+const [nativeSampled, scalarSampled] = await Promise.all([build("sampled"), build("sampled", "v8", false)]);
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 assert.doesNotMatch(body(control, "conditional"), /v128\.any_true/);
 assert.match(body(lazyIf, "conditional"), /v128\.any_true[\s\S]*i8x16\.bitmask/);
@@ -188,6 +204,9 @@ assert.match(body(scalarBatch, "countRecords"), /as-simd-record-batch/);
 assert.match(body(scalarDefault, "countRecords"), /as-simd-record-batch/);
 assert.doesNotMatch(body(scalarBatch, "countCrossedRecords"), /as-simd-record-batch/);
 assert.doesNotMatch(body(scalarDefault, "countCrossedRecords"), /as-simd-record-batch/);
+assert.match(body(nativeSampled, "mixedWidths"), /v128\.xor[\s\S]*v128\.and[\s\S]*v128\.any_true/);
+assert.match(body(scalarSampled, "mixedWidths"), /i64\.and[\s\S]*i64\.eqz/);
+assert.match(body(scalarSampled, "countAlpha"), /as-simd-record-batch/);
 
 for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull, scalarHelpers, scalarDefault]) {
   const bytes = new Uint8Array(api.memory.buffer);
@@ -262,5 +281,21 @@ for (const { api, base } of [control, scalar, scalarBatch, scalarDefault]) {
   assert.throws(() => api.countRecords(a, bytes.length - 63, 4), WebAssembly.RuntimeError);
   assert.throws(() => api.countRecords(a, bytes.length - 16, -1), WebAssembly.RuntimeError);
   assert.throws(() => api.countRecords(a, -8, 4), WebAssembly.RuntimeError);
+}
+
+for (const { api, base } of [control, nativeSampled, scalarSampled]) {
+  const bytes = new Uint8Array(api.memory.buffer);
+  const a = base + 1, b = base + 521;
+  bytes.fill(0, a, b + 17 * 16);
+  for (let byte = 0; byte < 16; ++byte) {
+    bytes[b + byte] = 255;
+    assert.equal(api.mixedWidths(a, b), Number(byte % 2 === 0));
+    assert.equal(api.sampledDifference(a, b), Number(byte % 8 >= 4));
+    bytes[b + byte] = 0;
+  }
+  for (let record = 0; record < 17; ++record) bytes[b + record * 16 + (record % 2 ? 3 : 2)] = 255;
+  for (let records = 0; records <= 17; ++records)
+    assert.equal(api.countAlpha(a, b, records), Math.ceil(records / 2));
+  assert.throws(() => api.countAlpha(a, bytes.length - 63, 4), WebAssembly.RuntimeError);
 }
 console.log("SIMD mask reductions preserve hit and miss values, lane widths, and trapping loads.");

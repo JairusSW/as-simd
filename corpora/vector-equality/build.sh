@@ -5,6 +5,29 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
+  --sampled)
+  target=${2:?pass target architecture}
+  engine=${3:?pass v8, jsc or wago}
+  out="$out/sampled-$target-$engine"
+  mkdir -p "$out"
+  for profile in plain control auto native-auto hand; do
+    simd=--disable; sampled=0; hand=0
+    set -- --transform ./transform
+    case "$profile" in
+      plain) simd=--enable; set -- ;;
+      auto) sampled=1 ;;
+      native-auto) simd=--enable; sampled=1 ;;
+      hand) hand=1; set -- ;;
+    esac
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_FULL_MASKS=1 AS_SIMD_WHOLE_EQUALITY=1 \
+      AS_SIMD_CROSS_WIDTH_EQUALITY="$sampled" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
+      --config none "$simd" simd -O3 --use HAND="$hand" --exportRuntime "$@" \
+      -o "$out/$profile.wasm" -t "$out/$profile.wat"
+    if [ "$simd" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"; fi
+  done
+  node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/native-auto.wasm" "$out/hand.wasm"
+  exit
+  ;;
   --swar-full|--swar-helpers|--swar-batch[248]|--swar-batch16)
   # Keep the original two-input comparison sweeps reproducible.
   export AS_SIMD_WORD_MASKED_RECORDS=0
