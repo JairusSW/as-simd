@@ -141,6 +141,7 @@ export function groupVectorStores(
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
+  alignedStore = false,
 ): number {
   if (
     !m.hasMemory() ||
@@ -375,7 +376,8 @@ export function groupVectorStores(
         (shiftedStream.mode === "late-inputs" && op.op === b.AvgrUVecI8x16));
     if (shiftedStream.measured && !measured) return 0;
     const sources = [...reads.keys()];
-    const matched = singleInput ? sources.length === 1 : selection === "paired-binary" && sources.length === 2;
+    const matched = singleInput ? sources.length === 1 :
+      (selection === "paired-binary" || selection === "i16-pair") && sources.length === 2;
     return matched && sources.every(source => source !== dst && reads.get(source) === 0)
       ? shiftLaneStream(m, func, store.value, sources, dst, count, label, shiftedStream, minBlocksOverride ?? 4096) : 0;
   }
@@ -787,6 +789,7 @@ export function groupVectorStores(
   const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
   let inRange = maxBlocks === undefined ? minimum :
     m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
+  if (alignedStore) inRange = m.i32.and(inRange, m.i32.eqz(m.i32.and(get(dst), m.i32.const(15))));
   if (fixed && fixed.source !== dst) inRange = m.i32.and(inRange, m.i32.eq(get(dst), get(fixed.source)));
   if (average && aliasMatches !== undefined) inRange = m.i32.and(inRange, aliasMatches);
   const copySafe = aliasCopy && m.i32.and(m.copyExpression(valid),

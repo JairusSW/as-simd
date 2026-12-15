@@ -1051,18 +1051,39 @@ export class VectorLoopUnroller {
                     this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
         }
         const shortPairs = target === "arm64" && engine === "v8";
+        const shiftedX64 = process.env["AS_SIMD_BINARY_SHIFTED_STREAM"];
+        if (this.speedBuild && align && header && grouped && !tail && body.length && target === "x64" &&
+            (engine === "v8" || engine === "jsc") && (shiftedX64 === "stores" || shiftedX64 === "both-inputs")) {
+            const phase = Number(process.env["AS_SIMD_BINARY_SHIFTED_PHASE"] ?? "1");
+            if (Number.isInteger(phase) && phase >= 1 && phase <= 15) {
+                const shifted = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-shifted-binary", 4, "pairs", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 1024, { mode: shiftedX64, phase });
+                if (shifted)
+                    return this.module.block(null, [shifted,
+                        this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false)]);
+            }
+        }
         const x64Preset = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+        const alignedX64Stores = x64Preset && engine !== "wago" && this.speedBuild &&
+            process.env["AS_SIMD_X64_ALIGNED_STORES"] !== "0";
         if (header && grouped && !tail && body.length && (shortPairs || x64Preset) &&
             groupOption === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
             process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-stream-preset", shortPairs ? 4 : 8, shortPairs ? "pairs" : engine === "jsc" ? "loads-desc" : "tiles-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), shortPairs ? "paired-binary" : engine === "wago" ? "bitwise-pair" : "i16-pair", shortPairs ? 2048 : undefined);
-            if (fast)
-                return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align)]);
+            const copyAt = (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store);
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-stream-preset", shortPairs ? 4 : 8, shortPairs ? "pairs" : engine === "jsc" ? "loads-desc" : "tiles-desc", copyAt, shortPairs ? "paired-binary" : engine === "wago" ? "bitwise-pair" : "i16-pair", shortPairs ? 2048 : undefined, undefined, undefined, alignedX64Stores);
+            if (fast) {
+                const shifted = alignedX64Stores && align && shiftedX64 === undefined
+                    ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-shifted-pcm-stores", 4, "pairs", copyAt, "i16-pair", undefined, 1024, { mode: "stores", phase: 1 })
+                    : 0;
+                return this.module.block(null, [
+                    ...(shifted ? [shifted] : []), fast,
+                    this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align),
+                ]);
+            }
             const foldWidth = shortPairs ? 4 : engine === "jsc" || engine === "wago" ? 8 : 0;
             if (foldWidth) {
-                const folded = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", foldWidth, "fold-bitwise", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+                const folded = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", foldWidth, "fold-bitwise", copyAt, undefined, undefined, undefined, undefined, alignedX64Stores);
                 if (folded)
                     return this.module.block(null, [folded, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align)]);
             }
