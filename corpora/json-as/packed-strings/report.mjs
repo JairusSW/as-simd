@@ -22,6 +22,7 @@ const profiles = process.env.JSON_PACKED_PROFILES
   ? ["control", ...process.env.JSON_PACKED_PROFILES.trim().split(/\s+/)] : ["plain", "control", "gp", "simd", "both"];
 const measure = process.env.JSON_MEASURE ?? "both";
 const models = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter").trim();
+const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
 const wagoModels = (process.env.JSON_WAGO_MODELS ?? models).trim().split(/\s+/);
 const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? profiles.join(" ")).trim().split(/\s+/);
 assert.ok(wagoProfiles.includes("control"));
@@ -31,7 +32,7 @@ const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch
 function emit(engine, model, phase, profile, control, rate) {
   console.log(JSON.stringify({ arch, engine, model, phase, profile, control, rate }));
 }
-for (const model of [...models.split(/\s+/), "raw"]) {
+for (const model of [...models.split(/\s+/), ...(modelOnly ? [] : ["raw"])]) {
   const payload = readFileSync(join(payloads, (model === "raw" ? "twitter" : model) + ".min.json"));
   const inputSha256 = hash(payload);
   const modelCalls = Math.max(2, Math.min(32, Math.ceil(4194304 / Buffer.byteLength(payload.toString("utf8"), "utf16le"))));
@@ -64,8 +65,9 @@ for (const model of [...models.split(/\s+/), "raw"]) {
   for (const engine of ["v8", "jsc"]) {
     for (const profile of profiles.filter(profile => profile !== "control")) {
       const series = directions.map(order => rows([engine, model, profile, order].join("-")));
-      for (const phase of model === "raw" ? ["short"] : ["parse", "serialize"]) {
-        const modules = [moduleHash(engine, model, "control"), moduleHash(engine, model, profile)];
+      for (const phase of model === "raw" ? ["short"] : modelOnly ? ["serialize"] : ["parse", "serialize"]) {
+        const modules = profile === "quoted-plain" ? [moduleHash(engine, model, "plain"), moduleHash(engine, model, "quoted")] :
+          [moduleHash(engine, model, "control"), moduleHash(engine, model, profile)];
         const data = series.map((group, i) => {
           const row = group.find(item => item.phase === phase);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");

@@ -83,7 +83,8 @@ if (options.includes("--verify")) {
 } else {
   const host = hostSnapshot();
   const calls = Math.max(2, Math.min(32, Math.ceil(4194304 / encoded.length)));
-  const phases = options.includes("--roundtrip") ? ["roundtrip"] : ["parse", "serialize"];
+  const phases = options.includes("--roundtrip") ? ["roundtrip"] :
+    options.includes("--serialize-only") ? ["serialize"] : ["parse", "serialize"];
   if (options.includes("--validate")) phases.push("validate");
   for (const phase of phases) {
     const samples = [];

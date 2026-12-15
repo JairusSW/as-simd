@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 const [arch, modeFlag] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
 assert.ok(modeFlag === undefined || modeFlag === "--quoted");
 const quoted = modeFlag === "--quoted";
+const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
+const classic = process.env.JSON_PACKED_CLASSIC === "1";
 const sibling = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const out = resolve(process.env.JSON_PACKED_ROOT ?? (quoted ? "build/json-packed-quotes" : "build/json-packed-strings"));
 const upstream = out + "/upstream";
@@ -22,15 +25,19 @@ const payloads = modelsToBuild.flatMap(name => [
   "assembly/__benches__/classic/" + name + ".bench.ts",
   "assembly/__benches__/payloads/" + name + ".min.json",
 ]);
-const data = execFileSync("git", [
+if (!modelOnly && !modelsToBuild.includes("twitter"))
+  payloads.push("assembly/__benches__/payloads/twitter.min.json");
+const archive = spawn("git", [
   "-C", sibling, "archive", revision, ...assembly, ...payloads, "bench/simdjson", "lib", "transform", "package.json",
-], { maxBuffer: 32 * 1024 * 1024 });
-execFileSync("tar", ["-x", "-C", upstream], { input: data });
+], { stdio: ["ignore", "pipe", "inherit"] });
+const unpack = spawn("tar", ["-x", "-C", upstream], { stdio: ["pipe", "inherit", "inherit"] });
+await Promise.all([pipeline(archive.stdout, unpack.stdin), completed(archive, "git archive"), completed(unpack, "tar")]);
 if (!existsSync(upstream + "/node_modules")) symlinkSync(sibling + "/node_modules", upstream + "/node_modules");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const profile = { ...env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0" };
 execFileSync(process.execPath, ["corpora/json-as/build-models.mjs", ...modelsToBuild], {
-  env: { ...profile, JSON_AS_DIR: upstream, AS_SIMD_MODEL_OUT: models, AS_SIMD_MODEL_PREPARE_ONLY: "1" },
+  env: { ...profile, JSON_AS_DIR: upstream, AS_SIMD_MODEL_OUT: models, AS_SIMD_MODEL_PREPARE_ONLY: "1",
+    AS_SIMD_CLASSIC: classic ? "1" : "0" },
   stdio: "inherit",
 });
 const fixture = models + "/raw.ts";
@@ -51,37 +58,47 @@ export function emitMany(src: usize, sizes: usize, dst: usize, count: u32): usiz
 `);
 if (process.env.AS_SIMD_MODEL_PREPARE_ONLY === "1") process.exit(0);
 
-function compile(args, env) {
+function completed(child, command) {
   return new Promise((succeeded, failed) => {
-    const child = spawn(resolve("node_modules/.bin/asc"), args, { stdio: "inherit", env });
     child.once("error", failed);
     child.once("exit", (code, signal) => {
       if (code === 0) succeeded();
-      else failed(new Error("ASC exited with " + (signal || code) + " for " + args.at(-1)));
+      else failed(new Error(`${command} exited with ${signal ?? code}`));
     });
   });
+}
+function compile(args, env) {
+  return completed(spawn(resolve("node_modules/.bin/asc"), args, { stdio: "inherit", env }), `ASC for ${args.at(-1)}`);
 }
 const engines = ["v8", "jsc", "wago"];
 for (const engine of engines) mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
 for (const mode of quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "control", "gp", "simd", "both"]) {
   const handMode = quoted ? undefined : { gp: 1, simd: 2, both: 3 }[mode];
-  for (const name of ["raw", ...modelsToBuild]) {
+  for (const name of modelOnly ? modelsToBuild : ["raw", ...modelsToBuild]) {
     const output = engine => out + "/" + arch + "/" + engine + "/" + name + "-" + mode + ".wasm";
     await Promise.all((mode === "plain" ? ["v8"] : engines).map(async engine => {
       const args = [models + "/" + name + ".ts", "--config", "none", "--enable", "simd", "-O3",
-        "--exportRuntime", "--transform", upstream + "/transform",
+        "--exportRuntime", ...(classic ? ["--enable", "bulk-memory", "--noAssert", "--uncheckedBehavior", "always"] : []),
+        "--transform", upstream + "/transform",
         ...(handMode ? ["--transform", resolve("corpora/json-as/packed-strings/patch.mjs")] : []),
         ...(mode === "plain" ? [] : ["--transform", "./transform"]),
         ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
         "-o", output(engine)];
       await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
         ...(quoted && { AS_SIMD_PACKED_JSON_STRINGS: mode }) });
+      if (classic) {
+        const optimized = `${output(engine)}.optimized`;
+        execFileSync("wasm-opt", [output(engine), "-o", optimized, "-O4", "-tnh", "-iit", "-ifwl", "-s", "0",
+          "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-tail-call",
+          "--enable-sign-ext", "--enable-mutable-globals"], { stdio: "inherit" });
+        renameSync(optimized, output(engine));
+      }
     }));
     if (mode === "plain")
       for (const engine of ["jsc", "wago"]) copyFileSync(output("v8"), output(engine));
   }
 }
-if (quoted) for (const engine of engines) {
+if (quoted && !modelOnly) for (const engine of engines) {
   const dir = out + "/" + arch + "/" + engine;
   for (const mode of ["simd", "quoted"])
     assert.ok(!readFileSync(`${dir}/raw-${mode}.wasm`).equals(readFileSync(`${dir}/raw-control.wasm`)),

@@ -347,3 +347,35 @@ node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
 
 Set `JSON_PACKED_MODELS` to a space-separated list of models before
 building, measuring, and reporting to compare another subset of Classic.
+
+### Classic comparison on short-string-heavy models
+
+The minified OTFCC, Lottie, and Poet payloads contain 46,176, 1,922, and
+9,957 string values of two through seven UTF-16 units, respectively.
+These counts cover input values before model projection and exclude
+field names. OTFCC has the most such values, but its 63 MiB payload
+also contains substantial numerical data. The build streams the pinned
+payloads into the staging directory.
+
+This batch uses Classic's `-O3` AssemblyScript settings and `wasm-opt`
+postprocessing. Each JavaScript engine compares the fused writer directly
+with upstream json-as and with the matched as-simd control. Wago rotates
+all four builds. Every run checks that the serialized model bytes agree
+before collecting throughput samples. Only serialization is timed.
+
+```sh
+npm run build:transform
+export JSON_PACKED_ROOT=build/json-packed-quotes-classic JSON_PACKED_MODELS='otfcc lottie poet'
+export JSON_PACKED_CLASSIC=1 JSON_PACKED_SERIALIZE_ONLY=1
+export JSON_PACKED_PROFILES='plain simd quoted quoted-plain' JSON_WAGO_PROFILES='plain control simd quoted'
+export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+root=$JSON_PACKED_ROOT
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
+python3 ~/benchmark-lock.py --wait --planned-minutes 12 --owner 'as-simd: packed quotes in short-string-heavy Classic models' -- \
+  sh -ec '
+    node corpora/json-as/packed-strings/build.mjs arm64 --quoted
+    sh corpora/json-as/packed-strings/measure.sh arm64 "$JSON_PACKED_ROOT/results" "$1"
+  ' sh "$root/runner/wago"
+node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
+```
