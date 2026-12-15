@@ -24,7 +24,7 @@ const measure = process.env.JSON_MEASURE ?? "both";
 const models = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter").trim();
 const modelOnly = process.env.JSON_PACKED_SERIALIZE_ONLY === "1";
 const wagoModels = (process.env.JSON_WAGO_MODELS ?? models).trim().split(/\s+/);
-const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? profiles.join(" ")).trim().split(/\s+/);
+const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? "plain control gp simd both").trim().split(/\s+/);
 assert.ok(wagoProfiles.includes("control"));
 const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch, engine,
   model + "-" + profile + ".wasm")));

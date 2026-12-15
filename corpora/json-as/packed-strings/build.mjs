@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync,
+  renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pipeline } from "node:stream/promises";
 
 const [arch, modeFlag] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
@@ -27,11 +27,20 @@ const payloads = modelsToBuild.flatMap(name => [
 ]);
 if (!modelOnly && !modelsToBuild.includes("twitter"))
   payloads.push("assembly/__benches__/payloads/twitter.min.json");
-const archive = spawn("git", [
-  "-C", sibling, "archive", revision, ...assembly, ...payloads, "bench/simdjson", "lib", "transform", "package.json",
-], { stdio: ["ignore", "pipe", "inherit"] });
-const unpack = spawn("tar", ["-x", "-C", upstream], { stdio: ["pipe", "inherit", "inherit"] });
-await Promise.all([pipeline(archive.stdout, unpack.stdin), completed(archive, "git archive"), completed(unpack, "tar")]);
+const temporary = mkdtempSync(out + "/archive-");
+try {
+  const archive = temporary + "/source.tar";
+  const fd = openSync(archive, "w");
+  try {
+    execFileSync("git", ["-C", sibling, "archive", revision, ...assembly, ...payloads,
+      "bench/simdjson", "lib", "transform", "package.json"], { stdio: ["ignore", fd, "inherit"] });
+  } finally {
+    closeSync(fd);
+  }
+  execFileSync("tar", ["-xf", archive, "-C", upstream], { stdio: "inherit" });
+} finally {
+  rmSync(temporary, { recursive: true, force: true });
+}
 if (!existsSync(upstream + "/node_modules")) symlinkSync(sibling + "/node_modules", upstream + "/node_modules");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const profile = { ...env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0" };
