@@ -595,6 +595,24 @@ profile, the new SIMD-free map, plain SIMD, and handwritten SIMD with
 alias shortcuts. The checker compares complete memory and trap behavior
 and validates the two SIMD-free binaries with SIMD disabled.
 
+At 1 MiB on M4 Max, the compositor reached the following input MiB/s.
+Ratios use each runtime's matched comparison.
+
+| Runtime | Separate-input compositor | vs prior SIMD-free | vs plain SIMD | Equal-input compositor | vs handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 11,186 | 129.26× | 0.545× | 77,202 | 0.992× |
+| JavaScriptCore | 11,081 | 110.28× | 0.527× | 74,993 | 0.985× |
+| Wago | 9,035 | 129.17× | 0.567× | 43,856 | 0.971× |
+
+The equal-input change detector compiled to a fill and reached
+232,508 MiB/s on V8, 237,774 on JavaScriptCore, and 73,988 on Wago.
+These are 10.22×, 9.73×, and 4.60× plain SIMD and within 0.2% of
+handwritten at 1 MiB. The four-source setting remains opt-in.
+With separate inputs, this change detector was already allocation-free
+in the old profile. Its 1 MiB rate moved by +0.6% on V8, −7.6% on
+JavaScriptCore, and −13.8% on Wago.
+[Paired samples and hash-checked summaries](equal-swar-results/arm64-wide-maps.tar.gz).
+
 ```sh
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-wide-words
 root=build/$AS_SIMD_EQUAL_INPUT_SUITE
