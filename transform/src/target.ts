@@ -31,6 +31,15 @@ export function sampledEqualityEnabled(speedBuild: boolean, native = false): boo
   return setting === "1" || setting === undefined && speedBuild && (arm || x64Wago);
 }
 
+export function laneEqualityMode(speedBuild: boolean): "halfwords" | "all" | undefined {
+  const setting = process.env["AS_SIMD_LANE_EQUALITY"];
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const target = simdTarget();
+  const tuned = speedBuild && (target === "arm64" || target === "x64") &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  return setting === "1" ? "all" : setting === undefined && tuned ? "halfwords" : undefined;
+}
+
 export function maskedRecordSchedule(speedBuild: boolean): "scratch" | "unfactored" | "factor" | undefined {
   const engine = process.env["AS_SIMD_ENGINE"];
   const tuned = speedBuild && simdTarget() === "arm64" &&

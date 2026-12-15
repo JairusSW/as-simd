@@ -9,9 +9,10 @@ export function wordLaneEquality(
   operation: (call: CallExpression) => string | undefined,
   laneCall: (call: CallExpression) => readonly [string, number, string?] | undefined,
   helper: WordHelper | undefined,
+  halfwordsOnly: boolean,
 ) {
   const width = /^bitmask<i(16|32)>$/.exec(reduction)?.[1];
-  if (!width || (helper && (helper.writes.length || helper.params.length !== 1)) ||
+  if (!width || halfwordsOnly && width !== "16" || (helper && (helper.writes.length || helper.params.length !== 1)) ||
       !(input instanceof CallExpression)) return;
   const combine = operation(input);
   if (combine !== "or" && combine !== "and") return;

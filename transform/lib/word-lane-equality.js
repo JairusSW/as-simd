@@ -1,8 +1,8 @@
 import { CallExpression, IdentifierExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { planLaneSet } from "./lane-set.js";
-export function wordLaneEquality(input, reduction, operation, laneCall, helper) {
+export function wordLaneEquality(input, reduction, operation, laneCall, helper, halfwordsOnly) {
     const width = /^bitmask<i(16|32)>$/.exec(reduction)?.[1];
-    if (!width || (helper && (helper.writes.length || helper.params.length !== 1)) ||
+    if (!width || halfwordsOnly && width !== "16" || (helper && (helper.writes.length || helper.params.length !== 1)) ||
         !(input instanceof CallExpression))
         return;
     const combine = operation(input);

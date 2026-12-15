@@ -8,7 +8,7 @@ const comparisons = [
 ] as const;
 
 /** Merge a complete set of lane equalities, or the intersection of their complements. */
-export function fuseLaneEquality(m: b.Module, expr: number, halfwordsOnly = false): number {
+export function fuseLaneEquality(m: b.Module, expr: number, halfwordsOnly = false, skipSmallUnion = false): number {
   const root = b.getExpressionInfo(expr) as b.BinaryInfo;
   const positive = root.op === b.OrVec128;
   if (!positive && root.op !== b.AndVec128) return expr;
@@ -58,6 +58,9 @@ export function fuseLaneEquality(m: b.Module, expr: number, halfwordsOnly = fals
     members.add(expected);
   }
 
+  // ARM64 Wago regressed when the two-member mask plus a literal replaced
+  // the three independent comparisons in json-as's terminator scanner.
+  if (skipSmallUnion && members.size === 3) return expr;
   const plan = planLaneSet(bits, mask, [...members], tests.length);
   if (!plan) return expr;
   const lanes = bits === 16 ? m.i16x8 : m.i32x4;

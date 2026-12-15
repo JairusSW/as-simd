@@ -7,6 +7,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
     private readonly vectorRanges;
     private readonly laneEquality;
+    private readonly skipSmallLaneUnion;
     private readonly vectorHighMask?;
     private readonly halfwordHighMask;
     private readonly unsignedRangeWidth;

@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { sampledEqualityEnabled, simdTarget } from "./target.js";
+import { laneEqualityMode, sampledEqualityEnabled, simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -60,6 +60,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
   private readonly laneEquality: "halfwords" | "all" | undefined;
+  private readonly skipSmallLaneUnion: boolean;
   private readonly vectorHighMask?: "compare" | "shift";
   private readonly halfwordHighMask: boolean;
   private readonly unsignedRangeWidth: number;
@@ -90,10 +91,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    const equality = process.env["AS_SIMD_LANE_EQUALITY"];
-    this.laneEquality = equality === "1" ? "all" :
-      equality === undefined && speedBuild && target === "arm64" &&
-      (engine === "v8" || engine === "jsc" || engine === "wago") ? "halfwords" : undefined;
+    this.laneEquality = laneEqualityMode(speedBuild);
+    this.skipSmallLaneUnion = this.laneEquality === "halfwords" && target === "arm64" && engine === "wago";
     this.sampledEquality = sampledEqualityEnabled(speedBuild, true);
     const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
     const tunedBoxWindow = boxWindow === undefined && (target === "arm64" || target === "x64") &&
@@ -394,7 +393,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       }
     }
     if (expr && this.laneEquality && b.getExpressionId(expr) === b.BinaryId) {
-      const folded = fuseLaneEquality(this.module, expr, this.laneEquality === "halfwords");
+      const folded = fuseLaneEquality(this.module, expr, this.laneEquality === "halfwords", this.skipSmallLaneUnion);
       if (folded !== expr) {
         this.rewrites++;
         return super.visit(folded);

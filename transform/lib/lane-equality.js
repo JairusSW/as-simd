@@ -5,7 +5,7 @@ const comparisons = [
     { bits: 16, eq: b.EqVecI16x8, ne: b.NeVecI16x8 },
     { bits: 32, eq: b.EqVecI32x4, ne: b.NeVecI32x4 },
 ];
-export function fuseLaneEquality(m, expr, halfwordsOnly = false) {
+export function fuseLaneEquality(m, expr, halfwordsOnly = false, skipSmallUnion = false) {
     const root = b.getExpressionInfo(expr);
     const positive = root.op === b.OrVec128;
     if (!positive && root.op !== b.AndVec128)
@@ -66,6 +66,8 @@ export function fuseLaneEquality(m, expr, halfwordsOnly = false) {
             return expr;
         members.add(expected);
     }
+    if (skipSmallUnion && members.size === 3)
+        return expr;
     const plan = planLaneSet(bits, mask, [...members], tests.length);
     if (!plan)
         return expr;

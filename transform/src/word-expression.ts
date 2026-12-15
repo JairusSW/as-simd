@@ -27,7 +27,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -1090,7 +1090,7 @@ export function lowerWordExpressions(
   const wideningHelpers = widenedSums && scalarReadNames && maskHelpers
     ? vectorHelpers ?? wordHelpers(source, ["v128"]) : undefined;
   const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
-  const laneSets = process.env["AS_SIMD_LANE_EQUALITY"] === "1";
+  const laneSets = laneEqualityMode(speedBuild);
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues &&
     (wordStateProfile("AS_SIMD_WORD_LOCALS") || unsignedLocals && localsMode === undefined);
@@ -2761,7 +2761,8 @@ export function lowerWordExpressions(
         ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges,
           generalWordRanges || !!countType) : undefined;
       const laneSet = laneSets && reduce && rangeInput
-        ? wordLaneEquality(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined)
+        ? wordLaneEquality(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined,
+          laneSets === "halfwords")
         : undefined;
       if (countType && !range && !laneSet) return;
       let result: string | undefined;
