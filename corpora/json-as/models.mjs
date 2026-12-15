@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { hostSnapshot } from "../host-snapshot.mjs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -49,8 +49,14 @@ for (const file of [baseline, candidate]) {
     const schema =
       options.find((arg) => arg.startsWith("--schema="))?.slice(9) ??
       baseline.replace(/-native\.wasm$/, ".schema.json");
-    execFileSync("python3", ["-c", checkModel, path.join(path.dirname(schema), "check-model.py"), payload, schema],
-      { input: actual });
+    // Pump the projection through the asynchronous pipe so the parent keeps
+    // writing while Python drains stdin, including for the largest models.
+    await new Promise((resolve, reject) => {
+      const oracle = execFile("python3", ["-c", checkModel, path.join(path.dirname(schema), "check-model.py"), payload, schema],
+        error => error ? reject(error) : resolve());
+      oracle.stdin.on("error", reject);
+      oracle.stdin.end(actual);
+    });
     reference = actual;
   } else assert.equal(actual, reference);
   const retained = new Uint32Array(8);

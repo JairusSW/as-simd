@@ -126,7 +126,12 @@ case "${1:-}" in
     snapshot() {
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))'
     }
-    snapshot > "$results/host-start.json"
+    resume=${AS_SIMD_FIRST_LANE_RESUME:-0}
+    if [ "$resume" = 1 ] && [ -s "$results/host-start.json" ]; then
+      snapshot > "$results/host-resume.json"
+    else
+      snapshot > "$results/host-start.json"
+    fi
     pairs="native:control"
     wago_profiles="native wago-$control"
     if [ "$events" = escape-owned ]; then pairs=""; fi
@@ -136,6 +141,8 @@ case "${1:-}" in
       if [ "$events" = 1 ] || [ "$events" = escape-owned ]; then pairs="$pairs native:$mode"; fi
       wago_profiles="$wago_profiles wago-$mode"
     done
+    set -- $wago_profiles
+    wago_rows=$(($# * 3))
     for fixture in $layouts; do
       model=${fixture%.*}
       layout=${fixture##*.}
@@ -151,6 +158,7 @@ case "${1:-}" in
             set -- "$left" "$out/$model-$engine-$after.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             receipt="$results/$fixture-$engine-$before-$after-$order.jsonl"
+            if [ "$resume" = 1 ] && [ -f "$receipt" ] && [ "$(wc -l < "$receipt")" -eq 3 ]; then continue; fi
             "$runtime" corpora/json-as/models.mjs "$@" "$input" \
               "--schema=$models/$model.schema.json" --validate \
               > "$receipt"
@@ -161,6 +169,8 @@ case "${1:-}" in
           done
         done
         file="$results/$fixture-wago-$order"
+        if [ "$resume" = 1 ] && [ -f "$file.jsonl" ] &&
+            [ "$(wc -l < "$file.jsonl")" -eq "$wago_rows" ]; then continue; fi
         if AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
           "$wago" "$out" "$inputs" "$order" "$revision" "$model" \
             $wago_profiles > "$file.jsonl" 2> "$file.error"; then
