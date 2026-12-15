@@ -131,7 +131,7 @@ func main() {
 	widthSweep := false
 	rangeShifts := len(os.Args) == 6 && os.Args[5] == "range-shifts"
 	widenedMix := len(os.Args) == 6 && os.Args[5] == "word-widened-mix"
-	quarterSwar := len(os.Args) == 6 && os.Args[5] == "quarter-swar"
+	quarterSwar := len(os.Args) == 6 && (os.Args[5] == "quarter-swar" || os.Args[5] == "quarter-pipeline")
 	boxAverage := len(os.Args) == 6 && os.Args[5] == "box-average"
 	orderedStreams := len(os.Args) == 6 && os.Args[5] == "ordered-streams"
 	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
@@ -740,6 +740,9 @@ func main() {
 			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
 		case "quarter-swar":
 			profiles = []string{"plain", "native", "polyfill", "control", "hand", "auto", "multiply"}
+			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
+		case "quarter-pipeline":
+			profiles = []string{"plain", "native", "simd", "mixed2", "mixed4"}
 			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
 		case "box-average":
 			profiles = []string{"plain", "simd", "word", "mixed", "control", "auto"}

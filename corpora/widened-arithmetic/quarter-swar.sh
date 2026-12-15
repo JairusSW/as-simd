@@ -4,6 +4,8 @@ cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
 action=${2:?build or measure}
 suite=quarter-swar
+pipeline=${AS_SIMD_QUARTER_PIPELINE:-0}
+if [ "$pipeline" = 1 ]; then suite=quarter-pipeline; fi
 root=${AS_SIMD_QUARTER_ROOT:-build/$suite}
 bias=${AS_SIMD_QUARTER_BIAS:-2}
 signed=${AS_SIMD_QUARTER_SIGNED:-0}
@@ -30,15 +32,19 @@ case "$action" in
     for engine in ${AS_SIMD_QUARTER_ENGINES:-v8 jsc wago}; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
-      for profile in plain native polyfill control hand auto multiply; do
+      profiles="plain native polyfill control hand auto multiply"
+      if [ "$pipeline" = 1 ]; then profiles="plain native simd mixed2 mixed4"; fi
+      for profile in $profiles; do
         source="$src"
         simd=--disable
         optimize=1
         fold=0
+        schedule=0
         set -- --transform ./transform
         case "$profile" in
           plain) simd=--enable; set -- ;;
           native) simd=--enable ;;
+          simd|mixed2|mixed4) simd=--enable; schedule=$profile ;;
           polyfill) optimize=0 ;;
           hand) source=corpora/widened-arithmetic/quarter-swar-hand.ts
             set -- --use "BLEND_BIAS=$bias" --use "BLEND_SIGNED=$signed" ;;
@@ -46,7 +52,7 @@ case "$action" in
           multiply) fold=multiply ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
-          AS_SIMD_WEIGHTED_AVERAGE=1 AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" \
+          AS_SIMD_WEIGHTED_AVERAGE=1 AS_SIMD_WORD_WEIGHTED_AVERAGE="$fold" AS_SIMD_AVERAGE_PIPELINE="$schedule" \
           node_modules/.bin/asc "$source" --config none "$simd" simd -O3 --exportRuntime "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$simd" = --disable ]; then
@@ -55,6 +61,17 @@ case "$action" in
       done
       grep -q -F 'i8x16.avgr_u' "$dir/native.wat"
       grep -q -F 'i16x8.avgr_u' "$dir/native.wat"
+      if [ "$pipeline" = 1 ]; then
+        for profile in simd mixed2 mixed4; do
+          test "$(grep -c 'loop .*as-simd-mixed-pipeline' "$dir/$profile.wat")" -eq 2
+          if [ "$profile" != simd ]; then grep -q -F 'i64.store' "$dir/$profile.wat"; fi
+        done
+        AS_SIMD_QUARTER_BIAS="$bias" AS_SIMD_QUARTER_SIGNED="$signed" \
+          node corpora/widened-arithmetic/check-weighted-average.mjs "$dir"/*.wasm
+        node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" \
+          "$dir/simd.wasm" "$dir/mixed2.wasm" "$dir/mixed4.wasm"
+        continue
+      fi
       (
         unset AS_SIMD_WORD_WEIGHTED_AVERAGE AS_SIMD_WEIGHTED_AVERAGE
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
@@ -90,7 +107,7 @@ for (const mode of ["auto", "multiply"]) {
 }
 JS
     done
-    if [ "$bias:$signed" != 2:0 ]; then exit 0; fi
+    if [ "$pipeline" = 1 ] || [ "$bias:$signed" != 2:0 ]; then exit 0; fi
     # The two halves must weight the same input and use the same rounding.
     sed 's/extend_high_i8x16_u(a)/extend_high_i8x16_u(b)/;s/extend_high_i16x8_u(a)/extend_high_i16x8_u(b)/;
          s/extend_high_i8x16_u(b));/extend_high_i8x16_u(a));/;s/extend_high_i16x8_u(b),/extend_high_i16x8_u(a),/' \
@@ -120,10 +137,14 @@ JS
         for runtime in node bun; do
           case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
           dir="$root/$arch/$engine"
-          for pair in plain polyfill control hand native multiply; do
+          pairs="plain polyfill control hand native multiply"
+          if [ "$pipeline" = 1 ]; then pairs="native simd mixed2 mixed4"; fi
+          for pair in $pairs; do
             case "$pair" in
               native) set -- plain native ;;
               multiply) set -- auto multiply ;;
+              simd) set -- native simd ;;
+              mixed2|mixed4) set -- simd "$pair" ;;
               *) set -- "$pair" auto ;;
             esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi

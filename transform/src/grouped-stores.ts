@@ -111,7 +111,8 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer",
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
+    "average-control" | "average2" | "average4",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -177,11 +178,13 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
-  const interleave = kind === "interleaved-words"
-    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer") : undefined;
-  const interleaveInput = interleave?.interleaveInput;
-  if (kind === "interleaved-words" && (!interleave || interleaveInput === undefined || !strides.has(interleaveInput) ||
-      factor === "auto" || factor % interleave.period !== 0)) return 0;
+  const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
+  const words = kind === "interleaved-words"
+    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer", averagePeriod) : undefined;
+  const interleaveInputs = words?.interleaveInputs;
+  if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||
+      factor === "auto" || factor % words.period !== 0)) return 0;
+  const interleave = selection === "average-control" ? undefined : words;
   const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
   const averageMode = process.env["AS_SIMD_STABLE_AVERAGE"];
   const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
@@ -281,7 +284,7 @@ export function groupVectorStores(
   const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
   const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
   const ordered = kind === "ordered";
-  if (interleaveInput !== undefined) reads.set(interleaveInput, 0);
+  if (interleaveInputs !== undefined) for (const input of interleaveInputs) reads.set(input, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
   if (singleInput ? loadCount !== 1 || operations !== 1 :
       !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
@@ -435,7 +438,7 @@ export function groupVectorStores(
       ++i;
       continue;
     }
-    if (interleave) {
+    if (interleaveInputs) {
       bodySchedule.push(copyAt(body[0], strides, i));
       continue;
     }
@@ -609,7 +612,7 @@ export function groupVectorStores(
       lastPair = order.map(index => stores[width - pair + index]);
       if (!pipelined) bodySchedule.push(...lastPair);
     }
-  } else if (!ordered && !interleave) {
+  } else if (!ordered && !interleaveInputs) {
     if (groupLoads) {
       for (let input = 0; input < loadCount; ++input)
         for (const iteration of iterationLoads) compute.push(iteration[input]);
@@ -618,7 +621,7 @@ export function groupVectorStores(
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleave;
+  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleaveInputs;
   const groups = () => get(savedCount);
   const backedge = endIndexed
     ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]

@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2);
-const quarter = suite === "quarter-swar";
+const pipeline = suite === "quarter-pipeline";
+const quarter = suite === "quarter-swar" || pipeline;
 const box = suite === "box-average";
 assert.ok(quarter || box || suite === "word-widened-mix");
 const root = (quarter && process.env.AS_SIMD_QUARTER_ROOT) || `build/${suite}`;
@@ -15,12 +16,15 @@ const median = samples => {
   assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
   return samples.toSorted((a, b) => a - b)[4];
 };
-const profiles = box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
+const profiles = pipeline ? ["plain", "native", "simd", "mixed2", "mixed4"] :
+  box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
   ["plain", "native", "polyfill", "control", "hand", "auto"];
-if (quarter) profiles.push("multiply");
+if (quarter && !pipeline) profiles.push("multiply");
 const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
   ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
-const pairs = box ? ["simd", "word", "mixed", "control", "auto"].map(profile =>
+const pairs = pipeline ? [["native", "plain", "native"], ["simd", "native", "simd"],
+  ["mixed2", "simd", "mixed2"], ["mixed4", "simd", "mixed4"]] :
+  box ? ["simd", "word", "mixed", "control", "auto"].map(profile =>
   [profile, profile === "auto" ? "control" : "plain", profile]) : [
   ["plain", "plain", "auto"], ["polyfill", "polyfill", "auto"], ["control", "control", "auto"],
   ["hand", "hand", "auto"], ["native", "plain", "native"],

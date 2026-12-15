@@ -155,7 +155,8 @@ export function mixedLaneStore(
   allowDefaultRotates = true,
   tuneTwoInputs = false,
   tuneRotateMixer = false,
-): { body: number; period: number; interleaveInput?: number } | undefined {
+  averagePeriod?: 2 | 4,
+): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
     store.id !== b.StoreId ||
@@ -202,7 +203,8 @@ export function mixedLaneStore(
     masks = 0,
     loads = 0;
   let inputXor = false;
-  let directInput: number | undefined;
+  const directInputs = new Set<number>();
+  let directLoads = 0, averages = 0;
   const defined = new Set<number>();
   function supported(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
@@ -215,7 +217,10 @@ export function mixedLaneStore(
       case b.LoadId: {
         const v = n as b.LoadInfo;
         const pointer = b.getExpressionInfo(v.ptr);
-        if (!v.offset && pointer.id === b.LocalGetId) directInput = (pointer as b.LocalGetInfo).index;
+        if (!v.offset && pointer.id === b.LocalGetId) {
+          directLoads++;
+          directInputs.add((pointer as b.LocalGetInfo).index);
+        }
         loads++;
         return (
           v.type === b.v128 &&
@@ -234,6 +239,7 @@ export function mixedLaneStore(
         return n.type === b.v128;
       case b.UnaryId: {
         const u = n as b.UnaryInfo;
+        if (averagePeriod && u.op === b.NotVec128) return supported(u.value);
         return (
           [
             b.SplatVecI64x2,
@@ -253,6 +259,10 @@ export function mixedLaneStore(
       }
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
+        if (averagePeriod && (v.op === b.AvgrUVecI8x16 || v.op === b.AvgrUVecI16x8)) {
+          averages++;
+          return supported(v.left) && supported(v.right);
+        }
         if (lowerRotates) {
           const rotate = matchI64LaneRotate(v, temporary) ?? (variableRotates ? matchVariableRotate(v) : undefined);
           if (rotate) {
@@ -292,18 +302,20 @@ export function mixedLaneStore(
   if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
     return;
   const rotations = rotates.size + byteRotates.size;
+  if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))
+    return;
   if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
     return;
   if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
       byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
-  if (multiplies < 2 && shifts < 8 && rotations < 2)
+  if (!averagePeriod && multiplies < 2 && shifts < 8 && rotations < 2)
     return;
   // V8 and Wago both favored the previous schedule for shift-only streams.
   if (defaultSchedule && rotations && multiplies < 2 && engine !== "jsc")
     return mixedLaneStore(m, func, expr, false);
   if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
     return mixedLaneStore(m, func, expr, false);
-  const twoLoads = tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
+  const twoLoads = averagePeriod || tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
   // Only single-stream, unmasked word chains qualified on both architectures.
   if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads)))) return;
   const jsc = target === "x64" && engine === "jsc";
@@ -328,6 +340,7 @@ export function mixedLaneStore(
   const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3 || armByteStore);
   if (armVectorStore) period = 1;
   if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp") period = 1;
+  if (averagePeriod) period = averagePeriod;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
@@ -371,6 +384,20 @@ export function mixedLaneStore(
   };
   const loadVector = (load: b.LoadInfo): number =>
     m.v128.load(load.offset, load.align, scalar(load.ptr, false));
+  const isAverage = (op: number) => op === b.AvgrUVecI8x16 || op === b.AvgrUVecI16x8;
+  function packedAverage(v: b.BinaryInfo, high: boolean, floor: boolean): number {
+    const left = newLocal(), right = newLocal();
+    const a = () => m.local.get(left, b.i64), c = () => m.local.get(right, b.i64);
+    // Clear each lane's low bit before shifting across the packed word.
+    const laneMask = v.op === b.AvgrUVecI8x16 ? -0x0101010101010102n : -0x0001000100010002n;
+    const half = m.i64.shr_u(m.i64.and(m.i64.xor(a(), c()), m.i64.const(laneMask)), m.i64.const(1));
+    const input = (expr: number) => floor ? m.i64.xor(lane(expr, high), m.i64.const(-1)) : lane(expr, high);
+    return m.block(null, [
+      m.local.set(left, input(v.left)),
+      m.local.set(right, input(v.right)),
+      floor ? m.i64.add(m.i64.and(a(), c()), half) : m.i64.sub(m.i64.or(a(), c()), half),
+    ], b.i64);
+  }
   function lane(expr: number, high: boolean): number {
     const byteRotate = byteRotates.get(expr);
     if (byteRotate) {
@@ -416,6 +443,11 @@ export function mixedLaneStore(
       }
       case b.UnaryId: {
         const u = n as b.UnaryInfo;
+        if (u.op === b.NotVec128) {
+          const value = b.getExpressionInfo(u.value) as b.BinaryInfo;
+          if (value.id === b.BinaryId && isAverage(value.op)) return packedAverage(value, high, true);
+          return m.i64.xor(lane(u.value, high), m.i64.const(-1));
+        }
         if (u.op === b.SplatVecI64x2) return m.copyExpression(u.value);
         const width =
           u.op === b.SplatVecI8x16 ? 8 : u.op === b.SplatVecI16x8 ? 16 : 32;
@@ -428,6 +460,7 @@ export function mixedLaneStore(
       }
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
+        if (averagePeriod && isAverage(v.op)) return packedAverage(v, high, false);
         const rotate = rotates.get(expr);
         if (prepareInputs && [b.XorVec128, b.AndVec128, b.OrVec128, b.AddVecI64x2, b.SubVecI64x2].includes(v.op) &&
             b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId) {
@@ -466,7 +499,8 @@ export function mixedLaneStore(
     period,
     // The first statement is the low word calculation. An independent
     // SIMD iteration may run after it when the loop proves both spans.
-    interleaveInput: period > 1 && loads === 1 && !hasVariableRotate && !foldedCountAssignment ? directInput : undefined,
+    interleaveInputs: period > 1 && (loads === 1 && directLoads === 1 || averagePeriod) &&
+      !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
     body: m.block(null, [
       // Each half starts from the original scalar state. Publish the
       // equivalent count updates after both halves have finished.

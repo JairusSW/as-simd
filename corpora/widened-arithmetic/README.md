@@ -373,6 +373,38 @@ node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.
   "$AS_SIMD_QUARTER_ROOT/results/arm64" quarter-swar
 ```
 
+### Mixed SIMD and GP tiles
+
+`AS_SIMD_AVERAGE_PIPELINE=mixed2` lowers every second vector in a
+four-vector tile to two packed words. `mixed4` lowers one vector per
+tile. Both issue work for the next SIMD iteration before completing
+the word stores. A word average masks the inter-lane boundaries before
+shifting, and a complemented ceiling average becomes a floor average.
+The guarded path requires a full in-bounds span and a forward-safe
+destination. The regular path preserves the original iteration and
+trap order for other spans.
+
+The `simd` control uses the same span checks, tile width, and tail
+with four SIMD iterations. The harness also builds the ordinary
+runtime profile and the untransformed source. The rates from each
+mixed schedule pair directly with the tile control on V8 and
+JavaScriptCore. Wago rotates all five builds.
+
+```sh
+export AS_SIMD_QUARTER_PIPELINE=1 AS_SIMD_QUARTER_SIGNED=1
+export AS_SIMD_QUARTER_ROOT=build/quarter-pipeline-signed
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/widened-arithmetic/quarter-swar.sh arm64 build
+  sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_QUARTER_ROOT/runner"
+'
+atock -t bench -d 'as-simd: mixed interpolation tiles' -e 30m -- \
+  sh corpora/widened-arithmetic/quarter-swar.sh arm64 measure build/twitter.min.json \
+  "$AS_SIMD_QUARTER_ROOT/runner/wago"
+node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
+  "$AS_SIMD_QUARTER_ROOT/results/arm64" quarter-pipeline
+```
+
 ## Rounded four-tap box filters
 
 The two-row box filters use `(a + b + c + d + 2) >> 2` for each unsigned
