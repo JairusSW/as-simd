@@ -1280,3 +1280,38 @@ atock -t bench -d 'as-simd: interleaved windows' -e 4m -- \
 node corpora/byte-windows/report-three-tap-lanes.mjs x64 build/twitter.min.json \
   build/strided-windows/x64 --strided
 ```
+
+### Ryzen 9 5950X results
+
+Rates are input MiB/s at 1 MiB with the speedup against stock SIMD in
+parentheses. The pinned payload is repeated as bytes and interpreted
+according to each kernel's channel layout. Measurements used both module
+orders on guest CPU 2. The JavaScript runners used 64-byte-aligned buffers.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| RGB8 three-tap maximum | 34,288 (1.25×) | 25,317 (0.99×) | 19,286 (1.61×) |
+| RGBA8 three-tap minimum | 34,681 (1.21×) | 32,927 (1.37×) | 19,464 (1.55×) |
+| Stereo PCM16 three-tap minimum | 33,935 (1.20×) | 33,470 (1.37×) | 20,320 (1.66×) |
+| Stereo PCM32 three-tap maximum | 32,833 (1.10×) | 30,610 (1.49×) | 20,491 (1.61×) |
+| RGBA8 five-tap maximum | 33,757 (1.62×) | 23,142 (1.18×) | 14,932 (1.65×) |
+
+At 64 KiB all five chosen V8 schedules reached 1.54–1.67× stock SIMD.
+Wago reached 1.55–1.66× stock SIMD and 1.18–1.33× the handwritten loop
+across the five kernels at 1 MiB. The packed-word schedules improved
+over the previous fallback by 1.11–1.43× on V8 and 1.26–1.52× on Wago at
+1 MiB. On JavaScriptCore the byte and 32-bit kernels gained 1.08–1.80×
+while PCM16 ran at 0.87× the previous fallback.
+
+The AMD64 speed profiles select the rolling vector schedule for three
+taps and the adjacent-pair tree for five taps. JavaScriptCore selects
+paired loads at four-byte tap strides for the three-tap kernels.
+Its SIMD-free profile keeps the previous schedule for 16-bit lanes.
+Set `AS_SIMD_NATIVE_STRIDED_WINDOWS=0` or `AS_SIMD_WORD_STRIDED_WINDOWS=0`
+to disable the respective defaults. The `verify-default` build action
+checks the selected exported functions against the timed Wasm.
+
+[Per-kernel rates for every schedule](streamed-results/x64-strided-summary.jsonl) ·
+[Raw samples and module hashes](streamed-results/x64-strided.tar.gz).
+To replay, rebuild the modules, extract the archive into the build
+directory, and run the reporter above.

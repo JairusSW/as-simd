@@ -516,7 +516,7 @@ function windowExtrema(expr, injected, maxLoads, maxDepth, resolve = (value) => 
         return;
     return { lane, laneBytes: Number(bits) / 8, max: op === "max", loads };
 }
-function widerWordWindow(expr, injected, minTaps = 5, resolve, pointer) {
+function widerWordWindow(expr, injected, minTaps = 5, resolve, pointer, strided = process.env["AS_SIMD_WORD_STRIDED_WINDOWS"] === "1") {
     const extrema = windowExtrema(expr, injected, 9, 8, resolve);
     if (!extrema || extrema.loads.length < minTaps)
         return;
@@ -528,8 +528,8 @@ function widerWordWindow(expr, injected, minTaps = 5, resolve, pointer) {
     offsets.sort((a, b) => a - b);
     const start = offsets[0];
     const tapStride = offsets[1] - start;
-    if (tapStride !== laneBytes && (process.env["AS_SIMD_WORD_STRIDED_WINDOWS"] !== "1" ||
-        tapStride <= 0 || tapStride % laneBytes || (offsets.length - 1) * tapStride > 16))
+    if (tapStride !== laneBytes && (!strided || tapStride <= 0 || tapStride % laneBytes ||
+        (offsets.length - 1) * tapStride > 16))
         return;
     if (offsets.some((offset, i) => offset !== start + i * tapStride))
         return;
@@ -800,8 +800,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const floatMemoryPreset = streamArm && engine === "wago" ? "words" : "direct";
     const pairFloatMemory = (process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset) === "words";
     const pairFloatBinaryMemory = (process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset) === "words";
-    let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
-        allowStream;
+    const ordinaryWindows = windowMode === "stream" || pairedWindows || streamDefault;
+    const stridedWindowSetting = process.env["AS_SIMD_WORD_STRIDED_WINDOWS"];
+    const defaultStridedWindows = stridedWindowSetting === undefined && windowMode === undefined &&
+        target === "x64" && !!streamEngine;
+    let streamWindows = (ordinaryWindows || defaultStridedWindows) && allowStream;
     const rowWindow = process.env["AS_SIMD_WORD_ROW_WINDOWS"];
     const defaultRows = rowWindow === undefined && streamArm;
     const balancedRows = rowWindow === "balanced" || (defaultRows && engine !== "wago");
@@ -1552,7 +1555,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const matchWindow = (call, resolve, pointer) => {
                 if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
                     return;
-                const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer);
+                const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer, stridedWindowSetting === "1" || defaultStridedWindows);
+                if (defaultStridedWindows && window && window.tapStride !== window.laneBytes)
+                    return (window.taps === 3 || window.taps === 5) && (engine !== "jsc" || window.laneBytes !== 2) ? window : undefined;
+                if (!ordinaryWindows)
+                    return;
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
             };

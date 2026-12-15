@@ -49,6 +49,47 @@ if [ "$action" = build ]; then
   exit
 fi
 
+if [ "$action" = verify-default ]; then
+  test "$arch" = x64
+  unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS AS_SIMD_NATIVE_STRIDED_WINDOWS
+  unset AS_SIMD_WORD_WINDOWS AS_SIMD_WORD_STRIDED_WINDOWS
+  for engine in v8 jsc wago; do
+    for feature in native word; do
+      if [ "$feature" = native ]; then simd=--enable; else simd=--disable; fi
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/byte-windows/strided.ts \
+        --config none "$simd" simd --exportRuntime -O3 --transform ./transform -o "$out/$engine/default-$feature.wasm"
+    done
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/$engine/default-word.wasm"
+    node corpora/byte-windows/check-native.mjs --wide --large "$out/plain.wasm" \
+      "$out/$engine/default-native.wasm" "$out/$engine/default-word.wasm"
+    node --input-type=module - "$out/$engine" "$engine" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const [dir, engine] = process.argv.slice(2);
+const modules = new Map();
+function body(profile, name) {
+  if (!modules.has(profile)) modules.set(profile, b.readBinary(readFileSync(`${dir}/${profile}.wasm`)));
+  const m = modules.get(profile);
+  const exp = b.getExportInfo(m.getExport(name));
+  return b.emitText(b.getFunctionInfo(m.getFunction(exp.value)).body)
+    .replace(/__as_simd_wordsWindow\d+(?:\$\d+)?/g, "__as_simd_wordsWindow");
+}
+for (const name of ["rgbDilate", "rgbaErode", "stereoMin", "stereoPeak", "rgbaDilate5"]) {
+  const native = name === "rgbaDilate5" ? "tree-load4" : engine === "jsc" && ["rgbaErode", "stereoMin"].includes(name)
+    ? "pairs4" : "roll-lanes-stream4-index";
+  const word = engine === "jsc" && name === "stereoMin" ? "word-control" : "word-stream";
+  assert.equal(body("default-native", name), body(native, name), `${engine}/${name} native schedule`);
+  assert.equal(body("default-word", name), body(word, name), `${engine}/${name} packed-word schedule`);
+}
+modules.forEach(module => module.dispose());
+console.log(`${engine}: default interleaved windows match the measured function bodies.`);
+NODE
+  done
+  exit
+fi
+
 test "$action" = measure
 input=${3:?input file}
 mkdir -p "$out/results"

@@ -18,6 +18,7 @@ export declare function nativeWindowSchedule(speedBuild: boolean): {
         minimum: number;
         maximum: number;
     } | undefined;
+    stridedEngine: string | undefined;
     rowLayouts: string[];
     rowMinimum: number;
 } | undefined;

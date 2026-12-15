@@ -71,7 +71,7 @@ export function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<type
   if (!speedBuild || !/^(?:roll|stream|mask)(?:2|4|8)$/.test(setting)) return;
   const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
   return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide: undefined,
-    laneWindows: undefined, rowLayouts: [], rowMinimum: 8 };
+    laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 8 };
 }
 
 function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
@@ -144,7 +144,10 @@ export function nativeWindowSchedule(speedBuild: boolean) {
       taps: target === "arm64" || (target === "x64" && (engine === "v8" || engine === "wago")) ? 5 : 7,
       minimum: minimumOverride ?? 64,
     } : undefined;
-  if (!layout && !wide) return;
+  const stridedEngine = speedBuild && setting === undefined && target === "x64" &&
+    process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] === undefined &&
+    (engine === "v8" || engine === "jsc" || engine === "wago") ? engine : undefined;
+  if (!layout && !wide && !stridedEngine) return;
   const cutoff = setting === undefined || setting === "adaptive"
     ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
   const rowLayouts: string[] = [];
@@ -159,7 +162,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   }
   return {
     layout, minimum: minimumOverride ?? cutoff,
-    adaptive, wide, laneWindows,
+    adaptive, wide, laneWindows, stridedEngine,
     rowLayouts, rowMinimum: minimumOverride ?? 64,
   };
 }
@@ -217,7 +220,7 @@ export function reuseNativeWindows(
   for (const layout of schedule.rowLayouts) {
     const fast = reuseNativeWindows(m, func, body, count, saved, loopName,
       { ...schedule, layout, minimum: schedule.rowMinimum, rowLayouts: [], adaptive: false, wide: undefined,
-        laneWindows: undefined });
+        laneWindows: undefined, stridedEngine: undefined });
     if (fast) return fast;
   }
   const rows = schedule.layout.startsWith("rows-");
@@ -278,11 +281,31 @@ export function reuseNativeWindows(
     const lowerKeys = new Set(lower.map(key));
     if (lowerKeys.size !== inputs.length || inputs.some(input => !lowerKeys.has(key(input)))) return 0;
   }
-  if (schedule.wide && inputs.length >= schedule.wide.taps) {
+  const offsets = new Map<number, number[]>();
+  for (const { source, offset } of inputs) {
+    if (!offsets.has(source)) offsets.set(source, []);
+    offsets.get(source)!.push(offset);
+  }
+  const sources = [...offsets.keys()];
+  const firstRow = offsets.get(sources[0])!;
+  for (const row of offsets.values()) row.sort((a, d) => a - d);
+  const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
+  const tapStride = firstRow[1] - firstRow[0];
+  const tapBytes = tapStride * (taps - 1);
+  const widthOfLane = extremaWidth.get(operation);
+  const tunedStrided = schedule.stridedEngine && !rows && !binary && !gradient && sources.length === 1 &&
+    widthOfLane && tapStride > widthOfLane && (taps === 3 || taps === 5);
+  if (tunedStrided) {
+    // The five-tap tree shares partial extrema. JSC prefers adjacent pairs
+    // for the middle strides, where both taps can use ordinary vector loads.
+    layout = taps === 5 ? "tree-load4" : schedule.stridedEngine === "jsc" && tapStride === 4
+      ? "pairs4" : "roll-lanes-stream4-index";
+    minimum = 64;
+  } else if (schedule.wide && inputs.length >= schedule.wide.taps) {
     layout = schedule.wide.layout;
     minimum = schedule.wide.minimum;
   }
-  const laneWindow = !rows && !binary && !gradient && inputs.length === 3 && (extremaWidth.get(operation) ?? 0) > 1
+  const laneWindow = !tunedStrided && !rows && !binary && !gradient && inputs.length === 3 && (widthOfLane ?? 0) > 1
     ? schedule.laneWindows : undefined;
   if (laneWindow) {
     layout = laneWindow.layout;
@@ -295,25 +318,14 @@ export function reuseNativeWindows(
   const paired = layout.startsWith("pairs");
   const tree = layout.startsWith("tree");
   const rollLanes = layout === "roll-lanes-stream4";
-  const laneBytes = paired || tree || rows || horizontalGradient || rollLanes ? extremaWidth.get(operation) : 1;
+  const laneBytes = paired || tree || rows || horizontalGradient || rollLanes ? widthOfLane : 1;
   if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
       (!rows && !paired && !tree && !horizontalGradient && !binary && !rollLanes &&
         ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op))) return 0;
-  const offsets = new Map<number, number[]>();
-  for (const { source, offset } of inputs) {
-    if (!offsets.has(source)) offsets.set(source, []);
-    offsets.get(source)!.push(offset);
-  }
-  const sources = [...offsets.keys()];
-  const firstRow = offsets.get(sources[0])!;
-  for (const row of offsets.values()) row.sort((a, d) => a - d);
-  const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
-  const tapStride = firstRow[1] - firstRow[0];
-  const tapBytes = tapStride * (taps - 1);
   // Interleaved channels widen the distance between taps without changing
   // the vector lane width. Keep shifts within the current and next vectors.
   const strided = tapStride !== laneBytes;
-  if (strided && (process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1" ||
+  if (strided && ((!tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
       !extremaWidth.has(operation) || mask || layout.includes("overlap") || layout === "zero" ||
       tapStride <= 0 || tapStride % laneBytes || tapBytes > 16)) return 0;
   if ((rectangular && (taps < 4 || taps > 9)) ||
