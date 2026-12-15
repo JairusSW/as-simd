@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-out=build/text-statistics
+out=${AS_SIMD_TEXT_MODULES:-build/text-statistics}
 src=corpora/text-statistics/index.ts
 asc=node_modules/.bin/asc
 mkdir -p "$out"
@@ -87,6 +87,14 @@ for target in "$@"; do
       cmp "$dir/short.wasm" "$dir/selected.wasm"
     fi
   fi
+  if [ "${AS_SIMD_TEXT_GROUP_SUMS:-0}" = 1 ]; then
+    for width in 2 4; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_GROUP_SUM="$width" \
+        "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
+          --transform ./transform -o "$dir/sum$width.wasm" -t "$dir/sum$width.wat"
+      test "$(rg -c "loop .*-fused-scan-batch-sum$width" "$dir/sum$width.wat")" -eq 2
+    done
+  fi
   node corpora/text-statistics/check.mjs "$dir"/*.wasm
 done
 for mode in 1 mixed batch; do
@@ -97,5 +105,10 @@ if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ]; then
   AS_SIMD_SCAN_FUSION=batch AS_SIMD_SCAN_BANKS=2 AS_SIMD_SCAN_SHORT_BATCH=1 \
     "$asc" corpora/text-statistics/live.ts --config none --enable simd -O3 --transform ./transform \
     -o "$out/live-short-banks2.wasm"
+fi
+if [ "${AS_SIMD_TEXT_GROUP_SUMS:-0}" = 1 ]; then
+  AS_SIMD_SCAN_FUSION=batch-shared AS_SIMD_SCAN_SHORT_BATCH=1 AS_SIMD_SCAN_GROUP_SUM=4 \
+    "$asc" corpora/text-statistics/live.ts --config none --enable simd -O3 \
+    --transform ./transform -o "$out/live-sum4.wasm"
 fi
 node corpora/text-statistics/check.mjs "$out"/live-*.wasm

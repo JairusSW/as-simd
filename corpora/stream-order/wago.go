@@ -215,7 +215,7 @@ func main() {
 		panic("alignment-in-place requires AS_SIMD_OUTPUT_ALIAS=first-input")
 	}
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
-		os.Args[5] == "text-statistics-table" || os.Args[5] == "text-statistics-banks" ||
+		os.Args[5] == "text-statistics-table" || os.Args[5] == "text-statistics-banks" || os.Args[5] == "text-statistics-groups" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared" ||
 		os.Args[5] == "word-text-reduction")
 	if len(os.Args) == 6 {
@@ -534,7 +534,7 @@ func main() {
 				profiles = []string{"plain", "hand4", "default"}
 			}
 			kernels = []string{"exposureAndHighlights", "mixAndResidual", "gainAndConjugate"}
-		case "text-statistics", "text-statistics-hand", "text-statistics-table", "text-statistics-banks", "word-text-statistics", "word-text-hand", "word-text-shared", "word-text-reduction":
+		case "text-statistics", "text-statistics-hand", "text-statistics-table", "text-statistics-banks", "text-statistics-groups", "word-text-statistics", "word-text-hand", "word-text-shared", "word-text-reduction":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
 			kernels = []string{"summarizeJson", "summarizeCsv"}
 			if suite == "text-statistics-hand" {
@@ -545,6 +545,9 @@ func main() {
 			}
 			if suite == "text-statistics-banks" {
 				profiles = []string{"plain", "hand-batch", "default", "banks2", "banks4", "short", "short-banks2"}
+			}
+			if suite == "text-statistics-groups" {
+				profiles = []string{"plain", "hand-batch", "default", "sum2", "sum4"}
 			}
 			if suite == "word-text-statistics" {
 				profiles = []string{"plain", "direct", "fused", "batch", "packed", "fused-packed"}

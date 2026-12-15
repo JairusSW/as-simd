@@ -4,7 +4,7 @@ arch=$1
 input=$2
 out=$3
 wago=${4:-}
-modules=build/text-statistics
+modules=${AS_SIMD_TEXT_MODULES:-build/text-statistics}
 base=plain
 candidates="control hand hand-mixed fused mixed batch"
 suite=text-statistics
@@ -37,6 +37,10 @@ elif [ "${5:-}" = banks ]; then
   base=default
   candidates="banks2 banks4 short short-banks2"
   suite=text-statistics-banks
+elif [ "${5:-}" = groups ]; then
+  base=default
+  candidates="sum2 sum4"
+  suite=text-statistics-groups
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then

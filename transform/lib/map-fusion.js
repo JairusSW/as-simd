@@ -897,6 +897,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     scanSchedule;
     scanTable;
     scanBanks;
+    scanGroupSum;
     scanShortBatch;
     outputSchedule;
     runtimeOutputEngine;
@@ -1018,6 +1019,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         this.scanTable = this.scanSchedule === "batch-table" || this.scanSchedule === "batch-table-mixed";
         const scanBanks = Number(process.env["AS_SIMD_SCAN_BANKS"]);
         this.scanBanks = scanBanks === 2 || scanBanks === 4 ? scanBanks : 1;
+        const groupSum = Number(process.env["AS_SIMD_SCAN_GROUP_SUM"]);
+        this.scanGroupSum = groupSum === 2 || groupSum === 4 ? groupSum : 1;
         const shortBatch = speedBuild && requestedScan === undefined && target === "arm64" &&
             (engine === "v8" || engine === "jsc");
         this.scanShortBatch = (process.env["AS_SIMD_SCAN_SHORT_BATCH"] ?? (shortBatch ? "1" : "0")) === "1";
@@ -1789,13 +1792,16 @@ export class VectorMapFusion extends ExpressionRewriter {
         const tmp = slot(b.v128);
         const outer = label + "-batch";
         const table = this.scanTable ? scanByteTable(m, scans.map(scan => scan.mask.value)) : undefined;
-        const inner = outer + (table ? "-table" : "-group");
+        const groupSum = !table && this.scanBanks === 1 ? this.scanGroupSum : 1;
+        const inner = outer + (table ? "-table" : groupSum > 1 ? `-sum${groupSum}` : "-group");
         const classified = table ? slot(b.v128) : undefined;
         const differences = this.scanSchedule === "batch-shared" ||
             (this.scanTable && !table && process.env["AS_SIMD_ENGINE"] === "jsc")
             ? sharedScanBytes(scans) : undefined;
         const gpScan = table && this.scanSchedule === "batch-table-mixed" ? scans.find(isContinuationMask) : undefined;
         const banks = Array.from({ length: this.scanBanks }, () => scans.map(scan => scan === gpScan ? 0 : slot(b.v128)));
+        const pending = groupSum > 1 ? scans.map(() => slot(b.v128)) : [];
+        const firstPair = groupSum === 4 ? scans.map(() => slot(b.v128)) : [];
         const zero = () => m.v128.const(Array(16).fill(0));
         const steps = [0, 16, 32, 48].flatMap((offset, block) => {
             const sums = banks[block % banks.length];
@@ -1809,12 +1815,21 @@ export class VectorMapFusion extends ExpressionRewriter {
                         return [m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), m.i32.wrap(m.i64.add(count(0), count(1)))))];
                     }
                     const residual = differences?.get(i);
-                    if (!table && !residual)
-                        return [m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), substitute.replace(scan.mask.value, [vector(shared)])))];
-                    const predicate = table ? m.i8x16.ne(m.v128.and(vector(classified), m.i8x16.splat(m.i32.const(table.masks[i]))), zero()) : residual.bytes.map(byte => m.i8x16.eq(vector(shared), m.i8x16.splat(m.i32.const(byte))))
-                        .reduce((a, b) => m.v128.or(a, b));
-                    const step = m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), predicate));
-                    return scan.scratch === undefined ? [step] : [m.local.set(scan.scratch, vector(shared)), step];
+                    const predicate = table ? m.i8x16.ne(m.v128.and(vector(classified), m.i8x16.splat(m.i32.const(table.masks[i]))), zero()) : residual ? residual.bytes.map(byte => m.i8x16.eq(vector(shared), m.i8x16.splat(m.i32.const(byte))))
+                        .reduce((a, b) => m.v128.or(a, b)) : substitute.replace(scan.mask.value, [vector(shared)]);
+                    const sum = (delta) => m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), delta));
+                    let step;
+                    if (groupSum === 1)
+                        step = sum(predicate);
+                    else if (!(block & 1))
+                        step = m.local.set(pending[i], predicate);
+                    else {
+                        const pair = m.i8x16.add(vector(pending[i]), predicate);
+                        step = groupSum === 2 ? sum(pair) : block === 1
+                            ? m.local.set(firstPair[i], pair) : sum(m.i8x16.add(vector(firstPair[i]), pair));
+                    }
+                    return scan.scratch !== undefined && (table || residual)
+                        ? [m.local.set(scan.scratch, vector(shared)), step] : [step];
                 }),
             ];
         });
