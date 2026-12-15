@@ -5,9 +5,9 @@ arch=$1
 action=$2
 suite=${AS_SIMD_EQUAL_INPUT_SUITE:-equal-input-maps}
 case "$suite" in
-  equal-input-maps|equal-indexed-maps)
+  equal-input-maps|equal-indexed-maps|equal-indexed-cursors)
     source=corpora/bulk-memory/equal-inputs.ts
-    if [ "$suite" = equal-indexed-maps ]; then source=corpora/bulk-memory/equal-indexed.ts; fi
+    if [ "$suite" != equal-input-maps ]; then source=corpora/bulk-memory/equal-indexed.ts; fi
     hand=corpora/bulk-memory/equal-inputs-hand.ts
     flag=AS_SIMD_BULK_EQUAL_INPUTS ;;
   equal-bitwise-maps) source=corpora/stream-cursors/ternary.ts; hand=corpora/stream-cursors/ternary-hand.ts; flag=AS_SIMD_BULK_EQUAL_BITWISE ;;
@@ -22,13 +22,15 @@ case "$action" in
       for profile in plain control hand auto; do
         entry=$source
         enabled=0
+        indexed=
         case "$profile" in
           hand) entry=$hand; set -- ;;
           plain) set -- ;;
           control) set -- --transform ./transform ;;
           auto) set -- --transform ./transform; enabled=1 ;;
         esac
-        env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$flag=$enabled" \
+        if [ "$suite/$profile" = equal-indexed-cursors/auto ]; then indexed=1; fi
+        env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$flag=$enabled" ${indexed:+AS_SIMD_NATIVE_INDEXED_STREAMS=$indexed} \
           node_modules/.bin/asc "$entry" --config none --enable simd --enable bulk-memory --exportRuntime \
           -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
@@ -47,6 +49,7 @@ case "$action" in
     done
     ;;
   verify-default)
+    test "$suite" != equal-indexed-cursors
     test "$arch" = arm64
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
@@ -63,7 +66,7 @@ case "$action" in
     export AS_SIMD_BUFFER_PHASE=0
     if [ "$suite" = equal-bitwise-maps ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
-    elif [ "$suite" = equal-indexed-maps ]; then
+    elif [ "$suite" = equal-indexed-maps ] || [ "$suite" = equal-indexed-cursors ]; then
       sizes="65536 1048576"; round=33554432; pairs="auto auto-plain auto-hand"
     else
       sizes="1024 65536 1048576"; round=33554432; pairs="plain hand auto auto-hand"
@@ -91,7 +94,7 @@ case "$action" in
             done
           done
           wagoSuite=$suite
-          if [ "$suite" = equal-indexed-maps ]; then wagoSuite=equal-input-maps; fi
+          if [ "$suite" = equal-indexed-maps ] || [ "$suite" = equal-indexed-cursors ]; then wagoSuite=equal-input-maps; fi
           AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
             227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$wagoSuite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
         done
