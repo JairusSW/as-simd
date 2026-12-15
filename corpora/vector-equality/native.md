@@ -213,7 +213,7 @@ eight-record GP-only loop by 7–25% at 1 MiB across the three engines.
 [Wasm and timing receipts](sampled-auto-mixed-arm64.tar.gz).
 Replay uses the original archive's inputs and the `sampled-auto-mixed` profile.
 
-The `--sampled-adaptive` build compares three further opt-in schedules:
+The `--sampled-adaptive` build compares three further schedules:
 
 - `AS_SIMD_NATIVE_RECORD_COUNT=field-adaptive` selects the mixed loop
   from 64 KiB on Wago and from 64 through 128 KiB on V8 and
@@ -225,6 +225,28 @@ The `--sampled-adaptive` build compares three further opt-in schedules:
 - `AS_SIMD_NATIVE_RECORD_COUNT=narrow8` keeps all eight records in
   SIMD and applies the four-record lane-packing reduction twice per
   group. Its direct pair against `mixed8` controls for the group size.
+
+The ARM64 speed profiles select `shuffle4` for sampled fields on V8
+and JavaScriptCore. Wago selects the guarded mixed schedule at 64 KiB
+and above. Set `AS_SIMD_NATIVE_RECORD_COUNT=narrow4` to reproduce the
+preceding native profile.
+
+| Input size | V8 packed vs prior | JavaScriptCore packed vs prior | Wago guarded mixed vs prior | Wago mixed8 vs SIMD narrow8 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 1.361× | 1.344× | 1.040× | 1.026× |
+| 32 KiB | 1.340× | 1.359× | 1.123× | 1.072× |
+| 64 KiB | 1.303× | 1.359× | 1.113× | 1.065× |
+| 128 KiB | 1.158× | 1.154× | 1.134× | 1.068× |
+| 256 KiB | 1.176× | 1.167× | 1.154× | 1.085× |
+| 1 MiB | 1.188× | 1.167× | 1.144× | 1.088× |
+
+Figures are geometric means over the four sampled-field kernels. At
+1 MiB, the packed SIMD paths reached 51,364–56,421 MiB/s on V8 and
+55,477–57,537 MiB/s on JavaScriptCore. Wago's guarded mixed path
+reached 36,053–38,247 MiB/s on the four kernels in its direct pairs.
+The Wago mixed path only runs at 64 KiB and above. Wago's smaller
+comparisons time the preceding SIMD schedule inside the new dispatch.
+[Wasm, inputs, and raw timing receipts](sampled-adaptive-arm64.tar.gz).
 
 The build checks both cutoffs, either input at the end of memory, and
 aliased inputs against plain SIMD.
