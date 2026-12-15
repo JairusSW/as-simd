@@ -231,6 +231,43 @@ Use the [pinned Twitter payload](../cohort#reproduce). Set
 another runtime. Replay the archive using the corresponding layout
 directory and the same reporting environment.
 
+### Indexed equal-input maps
+
+The same shortcut recognizes signed and unsigned counted loops that
+address each vector as an invariant base plus the index scaled by 16.
+A shared offset local can be computed in the store address and reused
+by the loads. The bulk branch restores both the index and that offset
+on exit. The three-input bitwise shortcut also recognizes this loop
+form. The tests compare live indices, wrapping address arithmetic,
+overlap in both directions, and writes before a trap.
+
+On M4 Max with aligned 1 MiB buffers and equal inputs, each cell gives
+output MiB/s and the rate relative to plain SIMD. Wago rotated all
+four profiles. The JavaScript engines paired directly with plain SIMD.
+
+| Indexed kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM residual | 242,577 (5.07×) | 242,004 (5.11×) | 73,843 (2.71×) |
+| Bitmap difference | 242,769 (5.07×) | 244,625 (5.13×) | 73,815 (2.69×) |
+| Luma blend | 80,664 (1.68×) | 81,013 (1.70×) | 56,278 (2.04×) |
+
+With separate inputs, the three-kernel geometric means against the
+matched transform control were 1.00–1.02× on the two JavaScript engines
+across both tested sizes. Wago's separate-input PCM residual measured
+0.77× at 64 KiB and 0.76× at 1 MiB, so the binary shortcut stays
+opt-in on Wago. ARM64 V8 and JavaScriptCore default builds matched
+the enabled binaries byte for byte. The M4 ran on AC power with
+background media analysis and indexing activity.
+[Raw samples](equal-indexed-results/arm64.tar.gz),
+[module hashes](equal-indexed-results/manifest.json),
+[equal inputs](equal-indexed-results/equal-summary.jsonl),
+[separate inputs](equal-indexed-results/separate-summary.jsonl).
+
+Use the same build, verification, measurement, and replay commands as
+the pointer-loop suite with `AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-maps`
+exported and `root=build/equal-indexed-maps`. The captured build is
+`3d7cc164`.
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
