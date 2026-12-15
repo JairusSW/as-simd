@@ -5,10 +5,12 @@ export default class AsSimdTransform extends Transform {
     private fieldAccessors;
     private fallbackSources;
     private flacCopyHelpers;
+    private isolatedJsonSource;
     private wordScratchPreset;
     private sampledWordEquality;
     afterParse(parser: Parser): void;
     afterInitialize(program: Program): void;
     afterCompile(module: binaryen.Module): void;
+    private optimizeModule;
     private optimizeExpressions;
 }

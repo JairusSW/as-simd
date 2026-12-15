@@ -15,6 +15,7 @@ import { scheduleJsonStringEvents } from "./json-string-events.js";
 import { scheduleJsonCloseRuns } from "./json-close-runs.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
+import { isolateSourceFunctions } from "./function-isolation.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { specializeFloatDecodePairs } from "./float-decode-pairs.js";
@@ -94,10 +95,12 @@ export default class AsSimdTransform extends Transform {
   private fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
   private flacCopyHelpers: string[] = [];
+  private isolatedJsonSource: string | undefined;
   private wordScratchPreset: "1" | "float" | "private" | undefined;
   private sampledWordEquality = false;
 
   afterParse(parser: Parser): void {
+    this.isolatedJsonSource = undefined;
     this.fieldAccessors = new FieldAccessors();
     this.fallbackSources = 0;
     this.flacCopyHelpers = [];
@@ -203,16 +206,22 @@ export default class AsSimdTransform extends Transform {
     const utfPrefixSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY"];
     const utfPrefix = utfPrefixSetting ??
       (armJs ? "hybrid-dot" : wagoSupplementary ? "dot" : "0");
-    const jsonStructural = jsonStructuralSetting ??
+    const x64Wago = simdTarget() === "x64" && engine === "wago";
+    const isolateJson = x64Wago && (jsonStructuralSetting === "late-isolated" ||
+      jsonStructuralSetting === undefined && speedProfile);
+    const jsonStructural = isolateJson ? "late" : jsonStructuralSetting ??
       (speedProfile ? armJs ? engine === "v8" ? "half-tail" : "late" : armWago ? "sparse" : undefined : undefined);
     if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
         jsonStructural === "classify" || jsonStructural === "sparse" || jsonStructural === "depth" ||
         jsonStructural === "late" || jsonStructural === "lut" || jsonStructural === "half" ||
         jsonStructural === "half-tail" || jsonStructural === "half-prefix" ||
-        jsonStructural === "half-prefix-first" || jsonStructural === "half-prefix-select") &&
-        scheduleJsonStructural(parser, jsonStructural, armWago) &&
-        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
-      console.error("[as-simd] carried SIMD JSON escape masks across windows");
+        jsonStructural === "half-prefix-first" || jsonStructural === "half-prefix-select")) {
+      const source = scheduleJsonStructural(parser, jsonStructural, armWago);
+      if (source) {
+        if (isolateJson) this.isolatedJsonSource = source.internalPath;
+        if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+          console.error("[as-simd] carried SIMD JSON escape masks across windows");
+      }
     }
     const jsonStrings = process.env["AS_SIMD_PACKED_JSON_STRINGS"];
     const jsonEscapeResume = process.env["AS_SIMD_JSON_ESCAPE_RESUME"];
@@ -533,6 +542,12 @@ export default class AsSimdTransform extends Transform {
 
   afterCompile(module: binaryen.Module): void {
     if (process.env["AS_SIMD_OPTIMIZE"] === "0") return;
+    if (this.isolatedJsonSource) {
+      isolateSourceFunctions(module, this.isolatedJsonSource, () => this.optimizeModule(module));
+    } else this.optimizeModule(module);
+  }
+
+  private optimizeModule(module: binaryen.Module): void {
     preserveUtfLeadingHelper(module);
     preserveFunctions(module, this.flacCopyHelpers);
 

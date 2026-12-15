@@ -9,7 +9,9 @@ for (const file of process.argv.slice(2).filter((x) => x !== "--verify")) {
   const wasm = readFileSync(file);
   const {
     instance: { exports: api },
-  } = await WebAssembly.instantiate(wasm);
+  } = await WebAssembly.instantiate(wasm, {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
   const base = api.memory.grow(2) * 65536 + 1;
   variants.push({
     api,

@@ -335,7 +335,7 @@ function loops(source: Source, name: string): BlockStatement[] {
     node instanceof WhileStatement && node.body instanceof BlockStatement ? [node.body] : []);
 }
 
-export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule, armWago = false): boolean {
+export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule, armWago = false): Source | false {
   for (const owner of parser.sources) {
     if (!owner.normalizedPath.endsWith("/assembly/util/scanValueEndSimd.ts")) continue;
     if (createHash("sha256").update(ASTBuilder.build(owner)).digest("hex") !== signature) continue;
@@ -392,7 +392,7 @@ export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule,
       // ordering of loads (and traps) before any early return.
       body.splice(wide, half ? 0 : 1, ...dispatch.body.statements);
       owner.statements.push(...helpers);
-      return true;
+      return owner;
     } finally {
       parser.currentSource = previous;
     }

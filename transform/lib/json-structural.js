@@ -360,7 +360,7 @@ export function scheduleJsonStructural(parser, mode, armWago = false) {
             }
             body.splice(wide, half ? 0 : 1, ...dispatch.body.statements);
             owner.statements.push(...helpers);
-            return true;
+            return owner;
         }
         finally {
             parser.currentSource = previous;
