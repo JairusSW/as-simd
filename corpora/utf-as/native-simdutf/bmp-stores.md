@@ -26,7 +26,9 @@ dense-input scalar fallback in non-terminated WTF-8 mode.
 
 The public `UTF8.encodeUnsafe` rates below are MiB/s of UTF-16 input.
 V8 selects cold dispatch with exact tiles and JavaScriptCore selects
-cold dispatch with overlapping pairs. Wago retains its previous default.
+cold dispatch with overlapping pairs. The Wago rows use its previous
+grouped default. See the [separate public fallback helper](bmp-wago-fallback.md)
+for the later Wago profile.
 
 | Runtime | Input | Stock utf-as | Previous as-simd | Selected as-simd | Native simdutf valid input |
 | --- | --- | ---: | ---: | ---: | ---: |

@@ -276,6 +276,12 @@ up **4.14× and 5.10×** from the previous as-simd builds. A short ASCII
 heading followed by dense text reaches **10,390 and 16,085 MiB/s**.
 [Store layouts, comparisons, and replay](corpora/utf-as/native-simdutf/bmp-stores.md).
 
+ARM64 Wago now uses a separate BMP helper at the public encoder's scalar
+fallback. Dense text reaches **5,574 MiB/s** against **1,526 MiB/s** with
+the previous as-simd build. Twitter JSON and Chinese HTML matched the
+previous throughput in the same batch.
+[Wago results and replay](corpora/utf-as/native-simdutf/bmp-wago-fallback.md).
+
 ### Combining SIMD bit-field extraction
 
 The UTF-16 encoder extracts the middle and lead bytes from the same
