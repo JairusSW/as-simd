@@ -1268,3 +1268,30 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 d
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-padding
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-padding
 ```
+
+### Wider tiles for two-byte UTF-8
+
+`AS_SIMD_UTF_TWO_BYTE_WIDTH=32` doubles the tile size of either wrapped
+prefix when `AS_SIMD_UTF_DEFER_PADDING=1` is set. In the mixed variant,
+two SIMD vectors check and encode 16 UTF-16 units and four GP words
+check and encode the other 16. Each tile uses one combined rejection
+branch. When any lane fails, the existing 16-unit loop finds the exit
+and preserves the final padding bytes before calling the ordinary encoder.
+
+The build verifies exact output and untouched destination bytes around the
+tile cutoff, every two-byte code unit, malformed units at every tile position,
+overlapping buffers, and live packing-table edits. The complete encoder
+matches simdutf or Go across ten fixtures before timing.
+
+```sh
+npm run build:transform
+export UTF_WASM_DIR=build/utf-two-wide/arm64
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-wide
+node corpora/utf-as/native-simdutf/check-two.mjs --wide
+sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago-build" corpora/utf-as/threshold/wago.go
+out=build/utf-two-wide/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 wider UTF-8 prefix tiles' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago-build/wago" --encode-two-wide
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-wide
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-wide
+```

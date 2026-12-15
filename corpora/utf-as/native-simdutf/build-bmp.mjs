@@ -18,9 +18,10 @@ const two = options.includes("--two");
 const compact = options.includes("--two-compact");
 const prefix = options.includes("--two-prefix");
 const padding = options.includes("--two-padding");
-const short = two || compact || prefix || padding;
+const wide = options.includes("--two-wide");
+const short = two || compact || prefix || padding || wide;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -92,14 +93,16 @@ export function packingRow(): usize { return PACK_123_PTR + (0xaa << 5); }
 `);
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
-    const modes = padding ? ["control", "prefix", "prefix-deferred", "prefix-mixed", "prefix-mixed-deferred"] :
+    const modes = wide ? ["control", "prefix-deferred", "prefix-wide", "prefix-mixed-deferred", "prefix-mixed-wide"] :
+      padding ? ["control", "prefix", "prefix-deferred", "prefix-mixed", "prefix-mixed-deferred"] :
       two ? ["control", "fields", "entry", "resume", "compact", "prefix", "prefix-mixed"] :
       prefix ? ["control", "entry", "prefix", "prefix-mixed"] : ["compact"];
     for (const mode of modes) {
       const flags = {
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-        AS_SIMD_UTF_ENCODE_TWO_BYTES: mode === "control" ? "0" : mode.replace(/-deferred$/, ""),
-        ...(mode.endsWith("-deferred") && { AS_SIMD_UTF_DEFER_PADDING: "1" }),
+        AS_SIMD_UTF_ENCODE_TWO_BYTES: mode === "control" ? "0" : mode.replace(/-(deferred|wide)$/, ""),
+        ...(/-(deferred|wide)$/.test(mode) && { AS_SIMD_UTF_DEFER_PADDING: "1" }),
+        ...(mode.endsWith("-wide") && { AS_SIMD_UTF_TWO_BYTE_WIDTH: "32" }),
       };
       build(root, `encode-two-${mode}-${engine}`, flags);
       build(root, `encode-two-check-${mode}-${engine}`, flags, "two-check.ts");

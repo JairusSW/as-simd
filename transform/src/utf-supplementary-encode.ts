@@ -505,6 +505,7 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   const mixed = schedule === "prefix-mixed";
   const prefix = schedule === "prefix" || mixed;
   const deferPadding = prefix && process.env["AS_SIMD_UTF_DEFER_PADDING"] === "1";
+  const wide = deferPadding && process.env["AS_SIMD_UTF_TWO_BYTE_WIDTH"] === "32";
   const exported = prefix ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
   if (prefix && !exported) return false;
@@ -517,6 +518,48 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   if (index < 0) return false;
   if (schedule === "compact") return scheduleUtfTwoBytePack(parser, owner, encoder.body, loop, loop.body, index);
   const runName = exported ? prefixRun : "__asSimdRunTwoBytes";
+  const wideLoop = wide ? `
+  // Keep the 16-unit loop below to find the exact exit after a failed tile.
+  while (len - i >= remaining + 16) {
+    const offset = <usize>i << 1;
+    const inBase = src + offset;
+    const a = v128.load(inBase);
+    const c = v128.load(inBase, 32);
+    const minimum = i16x8.splat(0x80);
+    const width = i16x8.splat(0x780);
+    const first = i16x8.ge_u(i16x8.sub(a, minimum), width);
+    const third = i16x8.ge_u(i16x8.sub(c, minimum), width);
+    ${mixed ? `
+    const lo = load<u64>(inBase, 16);
+    const hi = load<u64>(inBase, 24);
+    const lo2 = load<u64>(inBase, 48);
+    const hi2 = load<u64>(inBase, 56);
+    const upper = (lo | hi | lo2 | hi2) & 0xf800f800f800f800;
+    const bias: u64 = 0x7f807f807f807f80;
+    const below = ~((lo + bias) & (hi + bias) & (lo2 + bias) & (hi2 + bias)) & 0x8000800080008000;
+    if (<u32>v128.any_true(v128.or(first, third)) | <u32>((upper | below) != 0)) break;
+    const out = dst + offset;
+    v128.store(out, __asSimdEncodeTwoBytes(a));
+    store<u64>(out, __asSimdEncodeTwoByteWord(lo), 16);
+    store<u64>(out, __asSimdEncodeTwoByteWord(hi), 24);
+    v128.store(out, __asSimdEncodeTwoBytes(c), 32);
+    store<u64>(out, __asSimdEncodeTwoByteWord(lo2), 48);
+    store<u64>(out, __asSimdEncodeTwoByteWord(hi2), 56);
+    ` : `
+    const b = v128.load(inBase, 16);
+    const d = v128.load(inBase, 48);
+    const second = i16x8.ge_u(i16x8.sub(b, minimum), width);
+    const fourth = i16x8.ge_u(i16x8.sub(d, minimum), width);
+    if (v128.any_true(v128.or(v128.or(first, second), v128.or(third, fourth)))) break;
+    const out = dst + offset;
+    v128.store(out, __asSimdEncodeTwoBytes(a));
+    v128.store(out, __asSimdEncodeTwoBytes(b), 16);
+    v128.store(out, __asSimdEncodeTwoBytes(c), 32);
+    v128.store(out, __asSimdEncodeTwoBytes(d), 48);
+    `}
+    i += 32;
+  }
+  ` : "";
   const dispatchText = exported ? `
 export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
   // Two eight-lane groups, one lookahead vector, and the stock 12-unit margin.
@@ -581,6 +624,7 @@ function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
       i8x16(3, 1, 7, 5, 11, 9, 15, 13, -128, -128, -128, -128, -128, -128, -128, -128)))) return 0;
 
   let i: i32 = 0;
+  ${wideLoop}
   while (len - i >= remaining) {
     const offset = <usize>i << 1;
     const a = v128.load(src + offset);

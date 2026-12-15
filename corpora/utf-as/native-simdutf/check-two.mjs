@@ -5,10 +5,12 @@ import { join } from "node:path";
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const options = process.argv.slice(2);
 const prefixes = ["prefix", "prefix-mixed"];
-const modes = options.includes("--padding") ? ["control", ...prefixes, ...prefixes.map(mode => mode + "-deferred")] :
+const wide = options.includes("--wide");
+const modes = wide ? ["control", ...prefixes.flatMap(mode => [mode + "-deferred", mode + "-wide"])] :
+  options.includes("--padding") ? ["control", ...prefixes, ...prefixes.map(mode => mode + "-deferred")] :
   options.includes("--prefix") ? ["control", ...prefixes] :
   ["control", "fields", "entry", "resume", "compact", ...prefixes];
-const requested = options.filter(option => option !== "--prefix" && option !== "--padding");
+const requested = options.filter(option => option !== "--prefix" && option !== "--padding" && option !== "--wide");
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {
@@ -66,9 +68,14 @@ for (const engine of engines) {
     compare(text);
   }
   const run = alphabet.slice(0, 128);
-  // Place each boundary and malformed code unit in every lane of the
-  // second group. A rejected group must leave the suffix to the ordinary loop.
-  for (let lane = 8; lane < 16; ++lane) {
+  if (wide) for (const units of [35, 36, 37, 51, 52, 53, 67, 68, 69]) {
+    compare(run.slice(0, units));
+    compare(run.slice(0, units), 65536 - 2 * units, 1);
+    compare(run.slice(0, units), 1, 65536 - 2 * units);
+  }
+  // A rejected tile must leave the suffix to the ordinary loop after any
+  // valid 16-unit group. Exercise every lane in both pack implementations.
+  for (let lane = wide ? 0 : 8; lane < (wide ? 32 : 16); ++lane) {
     for (const unit of [0, 0x7f, 0x80, 0x7ff, 0x800, 0x807f, 0xd800, 0xdfff, 0xffff]) {
       const at = 16 + lane;
       compare(run.slice(0, at) + String.fromCharCode(unit) + run.slice(at + 1),
