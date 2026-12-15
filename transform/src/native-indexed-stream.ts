@@ -95,7 +95,10 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
       if (reads.some(({ offset }) => offset !== 0)) {
         const window = process.env["AS_SIMD_NATIVE_INDEXED_WINDOWS"];
-        if (!(window === "1" || (window === undefined && profile === "all")) || !contiguousTaps(root ?? "", reads)) continue;
+        const taps = contiguousTaps(root ?? "", reads);
+        const tuned = reads.length === taps && (taps === 5 || taps === 7) &&
+          /^i(?:8|16)x/.test(root ?? "") && process.env["AS_SIMD_NATIVE_WINDOWS"] !== "0";
+        if (!taps || !(window === "1" || (window === undefined && (profile === "all" || tuned)))) continue;
       } else if (loads.size > 3 || budget < 32) continue;
       else if (profile !== "all") {
         const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||

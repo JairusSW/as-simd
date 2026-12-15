@@ -20,6 +20,12 @@ for engine in v8 jsc wago; do
   done
   test "$(rg -c 'loop \$[^ ]+-as-simd-native-windows$' "$dir/auto.wat")" -eq 3
   if rg -q 'loop \$[^ ]+-as-simd-native-windows$' "$dir/current.wat"; then exit 1; fi
+  (
+    unset AS_SIMD_NATIVE_INDEXED_WINDOWS AS_SIMD_NATIVE_INDEXED_STREAMS AS_SIMD_NATIVE_WINDOWS
+    AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+      "$asc" "$fixture" --config none --enable simd -O3 --exportRuntime --transform ./transform -o "$dir/default.wasm"
+  )
+  cmp "$dir/auto.wasm" "$dir/default.wasm"
   node corpora/byte-windows/check-native.mjs --wide --large \
     "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm" "$dir/auto.wasm"
 done

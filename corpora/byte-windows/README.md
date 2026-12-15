@@ -434,6 +434,48 @@ AS_SIMD_WINDOW_SUITE=wide "$WAGO_WINDOW_RUNNER" "$dir" build/twitter.min.json ch
   227dfd64ddb3760ae8547eb69a27da38c6cd8676 plain swar swar-words
 ```
 
+## Load reuse in indexed loops
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles now recognize
+single-row five- and seven-tap byte and halfword min/max loops written
+with a vector index and immediate load offsets. The transform reuses
+overlapping loads through the existing native window scheduler. The
+ordered loop handles unsafe overlap and out-of-bounds spans.
+Set `AS_SIMD_NATIVE_INDEXED_WINDOWS=0` for the prior transform or `1`
+to try other supported contiguous layouts.
+
+At 1 MiB on M4 Max, these are MiB/s per output span and speedups over
+plain SIMD built from the same [indexed source](wide-indexed.ts).
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Five-tap unsigned byte minimum | 42,721 (1.52×) | 44,997 (1.67×) | 24,604 (1.97×) |
+| Seven-tap unsigned byte maximum | 43,878 (2.10×) | 44,973 (2.03×) | 24,790 (2.64×) |
+| Seven-tap signed halfword maximum | 43,338 (2.06×) | 44,525 (2.07×) | 24,354 (2.59×) |
+
+The transformed loops reached 1.22–1.57× the handwritten rolling
+filters at 1 MiB. At 64 KiB, the V8 five-tap minimum reached 1.44×
+plain SIMD. The host ran on AC with an active VM and a concurrent
+Wago build. The archive contains both execution orders, the host
+snapshot, the timed source revision, and a summary.
+[Archived samples](wide-indexed-results/arm64.tar.gz).
+
+The build checks exact spans, overlap, and writes before traps. It
+also compares the default Wasm byte for byte with the measured
+opt-in variant. Use the pinned input and Wago runner from the previous
+section. Extract the archive under `$root` to replay the existing
+capture, or collect a fresh batch with the lock command.
+
+```sh
+npm run build:transform
+root=build/wide-indexed-windows
+sh corpora/byte-windows/build-wide-indexed.sh
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed wide windows' -- \
+  env AS_SIMD_WIDE_DIR="$root" sh corpora/byte-windows/measure-wide.sh arm64 build/twitter.min.json \
+  "$root/results" "$WAGO_WINDOW_RUNNER" --indexed 65536 1048576
+node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" wide-indexed
+```
+
 ## Packed-word schedules for wider windows
 
 With SIMD disabled, `AS_SIMD_WORD_WINDOWS=wide-tree` evaluates each
