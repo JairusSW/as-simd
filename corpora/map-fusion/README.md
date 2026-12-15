@@ -506,6 +506,34 @@ Set `AS_SIMD_MAP_SPLIT_EXTREMA` to `2` or `4` and
 building, timing, and reporting this suite.
 [Two- and four-chain samples](extrema-results/arm64).
 
+### Scheduling fused map and reduction loops
+
+`AS_SIMD_MAP_REDUCTION_LOADS=end` uses one end-relative offset for the
+inputs and output of a four-vector statistics group.
+`AS_SIMD_MAP_REDUCTION_LOADS=staged-end` also issues each input stream's
+loads in descending address order before the four maps. The forward
+alias and span checks already required for fusion make these early
+loads safe. Both schedules keep the stores, reductions, and batch
+flushes in their original order, including the strict float sum.
+
+The `statistics-loads` fixture builds the existing and experimental
+schedules with the same reductions. It compares the output bytes and
+statistics with the original separate-loop source, including overlap,
+tails, traps, and live accumulators.
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  for schedule in end staged-end; do
+    export AS_SIMD_MAP_LOAD_SCHEDULE="$schedule"
+    export AS_SIMD_MAP_BUILD_DIR="build/map-statistics-loads-$schedule"
+    for engine in v8 jsc wago; do
+      sh corpora/map-fusion/build.sh "arm64-$engine" statistics-loads
+    done
+  done
+'
+```
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The

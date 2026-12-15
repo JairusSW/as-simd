@@ -11,7 +11,7 @@ const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
 };
 
-class HoistVectorLoads extends ExpressionRewriter {
+export class HoistVectorLoads extends ExpressionRewriter {
   readonly loads: number[] = [];
   readonly roots: number[] = [];
 
@@ -26,7 +26,7 @@ class HoistVectorLoads extends ExpressionRewriter {
 
   protected rewrite(expr: number): number {
     const node = b.getExpressionInfo(expr);
-    const schedule = node.id === b.LoadId ? this.loads :
+    const schedule = node.id === b.LoadId && node.type === b.v128 ? this.loads :
       node.id === b.UnaryId && this.stage?.((node as b.UnaryInfo).op) ? this.roots : undefined;
     if (!schedule) return expr;
     const local = (node.id === b.LoadId ? this.inputSlots?.[this.loads.length] : undefined) ??

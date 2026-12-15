@@ -6,6 +6,7 @@ import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
 import { saturatedThreshold } from "./saturated-threshold.js";
+import { HoistVectorLoads } from "./grouped-stores.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -903,6 +904,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     runtimeOutputEngine;
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
+    reductionLoads = process.env["AS_SIMD_MAP_REDUCTION_LOADS"];
     thresholdSchedule;
     batchByteCounts;
     batchByteSums;
@@ -1937,8 +1939,15 @@ export class VectorMapFusion extends ExpressionRewriter {
         const packed = packedReductionSlots(this.packCounts
             ? groupedReductions.filter(reduction => !batch.pending.has(reduction)) : [], slot);
         const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);
-        const emit = (offset, lane) => {
-            const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
+        const canSchedule = groupedReductions.length !== 0 && !packedInput && sources.length <= 3;
+        const endIndexed = canSchedule && (this.reductionLoads === "end" || this.reductionLoads === "staged-end");
+        const staged = canSchedule && (this.reductionLoads === "staged" || this.reductionLoads === "staged-end");
+        const position = endIndexed ? slot(b.i32) : undefined;
+        const displacement = () => m.i32.shl(m.i32.sub(c(0), get(remaining)), c(4));
+        const emit = (offset, lane, hoist) => {
+            const address = (base) => position === undefined || lane === undefined ? get(base) :
+                m.i32.add(get(base), get(position));
+            const load = (source) => m.v128.load(offset, 1, address(inputs.get(source)));
             const prepare = [];
             const values = packedInput
                 ? first.loads.map(input => m.v128.load((offset << (packedInput.shift - 4)) + input.offset, 1, get(inputs.get(packedInput.source))))
@@ -1960,13 +1969,18 @@ export class VectorMapFusion extends ExpressionRewriter {
                     prepare[i] = share.share(prepare[i]);
                 value = share.share(value);
             }
+            if (hoist) {
+                for (let i = 0; i < prepare.length; i++)
+                    prepare[i] = hoist.schedule(prepare[i]);
+                value = hoist.schedule(value);
+            }
             if (!reductions.length)
-                return [...prepare, m.v128.store(offset, 1, get(output), value)];
+                return [...prepare, m.v128.store(offset, 1, address(output), value)];
             const getMapped = () => m.local.get(mapped, b.v128);
             return [
                 ...prepare,
                 m.local.set(mapped, value),
-                m.v128.store(offset, 1, get(output), getMapped()),
+                m.v128.store(offset, 1, address(output), getMapped()),
                 ...reductions.map(reduction => {
                     const batched = lane === undefined ? undefined : batch.pending.get(reduction);
                     const threshold = thresholds.get(reduction);
@@ -1986,12 +2000,27 @@ export class VectorMapFusion extends ExpressionRewriter {
             m.local.set(output, m.i32.add(get(output), c(size))),
         ];
         const group = label + "-group4";
-        const makeGroup = (more) => m.loop(group, m.block(null, [
-            ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
-            ...flushPackedReductions(m, packed),
-            ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
-            m.br(group, more()),
-        ]));
+        const makeGroup = (more) => {
+            const loads = [];
+            const steps = [0, 16, 32, 48].flatMap((offset, lane) => {
+                const hoist = staged ? new HoistVectorLoads(m, this.currentFunction) : undefined;
+                const step = emit(offset, lane, hoist);
+                if (hoist)
+                    loads.push(hoist.loads);
+                return step;
+            });
+            loads.reverse();
+            const fetch = loads[0]?.flatMap((_, input) => loads.map(iteration => iteration[input])) ?? [];
+            return m.loop(group, m.block(null, [
+                ...(position === undefined ? [] : [m.local.set(position, displacement())]),
+                ...fetch,
+                ...steps,
+                ...flushPackedReductions(m, packed),
+                ...(endIndexed ? [] : advance(64)),
+                m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
+                m.br(group, more()),
+            ]));
+        };
         const grouped = groupedReductions.length
             ? [runBatchedReductions(m, batch, label, remaining, slot, makeGroup)] : [];
         const loop = m.loop(label, m.block(null, [
@@ -2002,11 +2031,14 @@ export class VectorMapFusion extends ExpressionRewriter {
                 m.br(label),
             ])),
         ]));
+        const spanEnd = (base) => endIndexed ?
+            m.i32.add(get(base), m.i32.wrap(m.local.get(span, b.i64))) : get(base);
+        const resume = endIndexed ? [...inputs.values(), output].map(base => m.local.set(base, m.i32.add(get(base), displacement()))) : [];
         const fast = m.block(null, [
             ...reductions.map(reduction => m.copyExpression(reduction.seed)),
             ...extrema.seed(),
-            ...[...inputs].map(([source, input]) => m.local.set(input, get(source))),
-            m.local.set(output, get(dst)), m.local.set(remaining, get(blocks)), ...grouped, ...extrema.finish(), loop,
+            ...[...inputs].map(([source, input]) => m.local.set(input, spanEnd(source))),
+            m.local.set(output, spanEnd(dst)), m.local.set(remaining, get(blocks)), ...grouped, ...extrema.finish(), ...resume, loop,
             ...[...indices].map(n => m.local.set(n, get(blocks))),
             ...[...offsets].map(n => m.local.set(n, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
             ...(packedInput?.baseLocal === undefined ? [] : [

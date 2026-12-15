@@ -5,7 +5,7 @@ import { mixedLaneStore } from "./mixed-lanes.js";
 import { shiftLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
-class HoistVectorLoads extends ExpressionRewriter {
+export class HoistVectorLoads extends ExpressionRewriter {
     func;
     stage;
     inputSlots;
@@ -22,7 +22,7 @@ class HoistVectorLoads extends ExpressionRewriter {
     }
     rewrite(expr) {
         const node = b.getExpressionInfo(expr);
-        const schedule = node.id === b.LoadId ? this.loads :
+        const schedule = node.id === b.LoadId && node.type === b.v128 ? this.loads :
             node.id === b.UnaryId && this.stage?.(node.op) ? this.roots : undefined;
         if (!schedule)
             return expr;
