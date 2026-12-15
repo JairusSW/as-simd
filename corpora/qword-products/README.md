@@ -32,3 +32,21 @@ On the build host, set `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` for the
 JavaScriptCore and the pinned Wago revision in the script. Every build checks
 the generated SIMD fallback and exact bytes against a BigInt oracle, including
 unaligned addresses, overlap and writes before a trap.
+
+## Recorded runs
+
+The [M4 Max report](results/arm64-report.md) and the
+[Ryzen 9 5950X report](results/x64-report.md) give paired speedups and MiB/s
+at 64 KiB and 1 MiB. The Apple run shared the machine with other system
+activity recorded in its raw samples. The portable schedules remain opt-in.
+
+The sample archives contain 52 captures per architecture. The build hash
+files identify the exact input, runner, and Wasm modules. To reproduce a table
+from the archive without rebuilding:
+
+```sh
+arch=arm64 # or x64
+scratch=$(mktemp -d)
+tar -xzf "corpora/qword-products/results/$arch-samples.tar.gz" -C "$scratch"
+node corpora/qword-products/report.mjs "$scratch/results"
+```
