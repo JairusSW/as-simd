@@ -88,4 +88,23 @@ for (const [kernel, { width, lanes, settings }] of Object.entries(programs)) {
   for (let power = 1 - max; power <= max; power++)
     check((power & 1 ? 1 : -1) * 2 ** power, 1029, 9, 35);
 }
+const changing = readFileSync(`${dir}/changing.wasm`);
+const module = b.readBinary(changing);
+const { value } = b.getExportInfo(module.getExport("scaleRamp"));
+const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
+assert.match(body, /f32x4\.div/);
+assert.doesNotMatch(body, /f32x4\.mul/);
+module.dispose();
+const { instance: { exports } } = await WebAssembly.instantiate(changing, {
+  env: { abort() { throw Error("unexpected abort"); } },
+});
+const base = exports.memory.grow(1) * 65536;
+const memory = new Float32Array(exports.memory.buffer, base, 4096);
+memory.fill(12, 0, 160);
+memory[1024] = 2;
+exports.scaleRamp(base + 2048, base, base + 4096, 40);
+for (let block = 0; block < 40; block++)
+  for (let lane = 0; lane < 4; lane++)
+    assert.equal(memory[512 + 4 * block + lane], Math.fround(12 / (2 + block)));
+
 console.log("Runtime reciprocals matched stock SIMD across exponent ranges, aliases, and traps.");

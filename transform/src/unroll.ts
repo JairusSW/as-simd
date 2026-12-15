@@ -598,10 +598,13 @@ export class VectorLoopUnroller {
     const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
     const scaleSetting = process.env["AS_SIMD_NATIVE_FLOAT_SCALE"];
     const engine = process.env["AS_SIMD_ENGINE"];
-    const tunedScale = scaleSetting === undefined && simdTarget() === "x64" &&
-      (engine === "v8" || engine === "jsc" || engine === "wago");
+    const target = simdTarget();
+    const tunedEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+    const tunedScale = scaleSetting === undefined && target === "x64" && tunedEngine;
     const scale = /^(probe|adaptive)(4|8)$/.exec(scaleSetting ?? (tunedScale ? "adaptive8" : ""));
-    const dynamicReciprocal = process.env["AS_SIMD_RUNTIME_RECIPROCAL"] === "1";
+    const configuredReciprocal = process.env["AS_SIMD_RUNTIME_RECIPROCAL"];
+    const dynamicReciprocal = configuredReciprocal === undefined
+      ? tunedEngine && (target === "arm64" || target === "x64") : configuredReciprocal === "1";
     const loop = (tile || scale || dynamicReciprocal) && this.speedBuild ? node<b.LoopInfo>(expr, b.LoopId) : undefined;
     const header = loop?.type === b.none ? node<b.BlockInfo>(loop.body, b.BlockId) : undefined;
     const guard = header && node<b.IfInfo>(header.children[1], b.IfId);

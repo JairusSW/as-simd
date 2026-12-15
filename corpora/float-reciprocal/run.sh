@@ -33,7 +33,17 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
     if [ "$kernels" = runtime ]; then
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_RUNTIME_RECIPROCAL=1 WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/float-reciprocal/runtime-changing.ts --config none --enable simd \
+        -O3 --transform ./transform -o "$dir/changing.wasm"
       node corpora/float-reciprocal/check-runtime.mjs "$dir"
+      (
+        unset AS_SIMD_RUNTIME_RECIPROCAL
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+          node_modules/.bin/asc corpora/float-reciprocal/runtime.ts --config none --enable simd \
+          --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/auto.wasm" "$dir/default.wasm"
+      )
       continue
     fi
     node_modules/.bin/asc corpora/float-reciprocal/edges.ts --config none --enable simd --exportRuntime -O3 -o "$dir/edge-plain.wasm"
