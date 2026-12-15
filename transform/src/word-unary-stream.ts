@@ -309,6 +309,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
         ${normalLoop}
       }
     `;
+    // Wago's indexed loop already has live range state. Clamp one word at a
+    // time without carrying the sample statistics and alternate loop.
     definitions.push(sat && schedule
       ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule, stageMulti) : `
       function ${name}(${signature}): u32 {

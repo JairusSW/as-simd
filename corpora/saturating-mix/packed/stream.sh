@@ -73,6 +73,13 @@ case "$action" in
       if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed ]; then
         if [ "$arch" = arm64 ]; then
           node corpora/saturating-mix/packed/check-schedule.mjs "$out" indexed
+          (
+            unset AS_SIMD_WORD_INDEXED_SATURATION AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_ADAPTIVE
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              "$asc" corpora/saturating-mix/packed/indexed.ts --config none --disable simd --transform ./transform \
+                -O3 --exportRuntime --use PACKED_MODE=0 -o "$out/default.wasm"
+          )
+          cmp "$out/adaptive.wasm" "$out/default.wasm"
         fi
       elif [ "$suite" = packed-saturation-adaptive ] && [ "$arch" = arm64 ]; then
         (

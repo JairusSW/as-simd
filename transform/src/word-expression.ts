@@ -822,6 +822,7 @@ export function lowerWordExpressions(
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
   const saturationDefault = saturationMode === undefined && streamArm &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
+  const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
   const biasMapWidth = Number(process.env["AS_SIMD_WORD_BIAS_MAP"] ?? "4");
   let streamBias = allowStream && fuseStores && [1, 4].includes(biasMapWidth) &&
@@ -1607,7 +1608,8 @@ export function lowerWordExpressions(
         pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
         !globalAliases?.has("usize") && indexedStreams, operation,
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
-        streamSaturation && process.env["AS_SIMD_WORD_INDEXED_SATURATION"] === "1" ? chooseSaturation : undefined));
+        streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
+          ? chooseSaturation : undefined));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
       if (count.lanes && !seen.has("popcnt")) mapCounts.set(loop, count);
