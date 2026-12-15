@@ -138,3 +138,30 @@ raw samples, and module and input hashes for both hosts. Extract
 each architecture's `results` directory into its build directory
 and replay the reporting command. Add `arm64` after `--chains` when
 replaying the M4 capture.
+
+### Admission probes and adaptive handoff
+
+The native loop can sample five vectors across an in-bounds span using
+packed integer loads. Four eligible samples admit the exponent schedule.
+The probe runs on spans of at least 1 KiB and every admitted tile still
+checks all its lanes. The existing SIMD scheduler processes spans that
+fail admission. The adaptive variant also hands off at the second
+consecutive ineligible tile. It leaves that tile's destination, input
+cursor, and count untouched, so the regular schedule resumes at the
+first unwritten vector.
+
+The segmented input places normal values at the probe positions and
+bursts of wide exponents between them. It exercises the handoff even
+when the entry probe accepts the span. The ordered kernel remains the
+reference for exceptional lanes, overlaps, and trap prefixes.
+
+```sh
+atock -t build -d 'as-simd: adaptive gain chains' -- sh -eu -c '
+  npm run build:transform
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 sh corpora/float-mix/scale-chains.sh build-adaptive x64
+'
+# Stage build/scale-chains-adaptive/x64 and the measurement scripts on AMD64.
+atock -t bench -d 'as-simd: adaptive gain chains' -e 5m -- \
+  sh corpora/float-mix/scale-chains.sh measure-adaptive x64
+node corpora/float-mix/scale-report.mjs build/scale-chains-adaptive/x64 --adaptive
+```

@@ -890,6 +890,9 @@ func main() {
 		case "float-formats-scale-chains":
 			profiles = []string{"plain", "native-control", "hand", "tile2", "tile4", "tile8", "control", "word"}
 			kernels = []string{"audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"}
+		case "float-formats-adaptive-scale-chains":
+			profiles = []string{"plain", "native-control", "tile8", "probe8", "adaptive8"}
+			kernels = []string{"audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"}
 		case "float-formats-fp32-scale":
 			profiles = []string{"plain", "control", "hand", "bucket", "probe", "sample"}
 			kernels = []string{"audioGain", "hdrAttenuation", "normalizePower"}
@@ -1293,7 +1296,7 @@ func main() {
 	if hashFallback || horizontalExtrema || fullEquality || deltaCount {
 		calls = 4194304 / length
 	}
-	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-scale-chains" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
+	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}
 	if fourMaskInputs || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {

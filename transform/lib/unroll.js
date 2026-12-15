@@ -534,16 +534,21 @@ export class VectorLoopUnroller {
             : undefined;
         const dense = this.rewriteLoop(expr, func);
         const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
-        const loop = tile && this.speedBuild ? node(expr, b.LoopId) : undefined;
+        const scale = /^(probe|adaptive)(4|8)$/.exec(process.env["AS_SIMD_NATIVE_FLOAT_SCALE"] ?? "");
+        const loop = (tile || scale) && this.speedBuild ? node(expr, b.LoopId) : undefined;
         const header = loop?.type === b.none ? node(loop.body, b.BlockId) : undefined;
         const guard = header && node(header.children[1], b.IfId);
         const control = header && guard && !guard.ifFalse ? decrementingCounter(header, guard) : undefined;
         const work = guard && control && node(guard.ifTrue, b.BlockId);
         const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
-        const tiled = loop && control && work && work.children.length > 1 &&
-            jump?.name === loop.name && !jump.condition && !jump.value
-            ? groupVectorStores(this.module, func, work.children.slice(0, -1), control.counter, control.saved, loop.name + "-as-simd-disjoint-tiles", Number(tile[2]), tile[1] === "reverse" ? "reverse-tiles" : "disjoint-tiles", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096) : 0;
-        const fallback = tiled ? this.module.block(null, [tiled, dense]) : dense;
+        const body = loop && control && work && work.children.length > 1 &&
+            jump?.name === loop.name && !jump.condition && !jump.value ? work.children.slice(0, -1) : undefined;
+        const tiled = tile && loop && control && body
+            ? groupVectorStores(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-disjoint-tiles", Number(tile[2]), tile[1] === "reverse" ? "reverse-tiles" : "disjoint-tiles", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096) : 0;
+        const sampled = scale && loop && control && body
+            ? scheduleNativeFloatScale(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-native-float-scale", Number(scale[2]), 0, scale[1] === "probe" ? "probe" : "adaptive") : 0;
+        const fallback = tiled || sampled
+            ? this.module.block(null, [...(tiled ? [tiled] : []), ...(sampled ? [sampled] : []), dense]) : dense;
         let result = fallback;
         if (alias) {
             if (alias.usesHelper && returnAfterAlias && terminalLoop) {

@@ -35,6 +35,11 @@ for (const [name, bits, operations] of kernels) {
     raw.forEach((value, i) => data[set](size * i, bits === 32 ? Number(value) : value, true));
     return input;
   });
+  for (const length of [16, 1024]) {
+    const segmented = patterns[1].slice(0, 4096);
+    segmented.set(patterns[0].subarray(0, length), 128);
+    patterns.push(segmented);
+  }
   for (const input of patterns) {
     const expected = new DataView(new ArrayBuffer(input.length));
     const read = `getFloat${bits}`, write = `setFloat${bits}`;
@@ -57,7 +62,8 @@ for (const [name, bits, operations] of kernels) {
     }
   }
   const end = variants[0].memory.length;
-  for (const [src, dst, blocks] of [[3, 5, 69], [7, 0, 67], [end - 1039, 17, 65], [1, end - 1027, 65], [1, end - 15, 64]]) {
+  for (const [src, dst, blocks] of [[3, 5, 69], [7, 0, 67], [1, 10000, 63], [end - 1039, 17, 65],
+    [1, end - 1027, 65], [1, end - 15, 64], [end - 71, 1075, 0xffffffff]]) {
     const snapshots = variants.map(v => {
       v.memory.fill(0xa5);
       const data = view(v.memory, 0, end);

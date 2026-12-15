@@ -84,7 +84,7 @@ function advancedPointer(expr: number): number | undefined {
 /** Use integer exponent adjustments on tiles where every intermediate is normal. */
 export function scheduleNativeFloatScale(
   m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string, width: number,
-  tunedF64Steps = 0,
+  tunedF64Steps = 0, admission?: "probe" | "adaptive",
 ): number {
   if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
@@ -130,13 +130,41 @@ export function scheduleNativeFloatScale(
     m.i32.or(m.i32.le_u(at(dst), at(src)), m.i64.le_u(last(src), m.i64.extend_u(at(dst)))));
   const advance = (index: number) => m.local.set(index, m.i32.add(at(index), c32(width * 16)));
   const enough = () => m.i32.ge_u(at(counter), c32(width));
-  return m.if(enough(), m.block(null, [
+  const slow = output(match.original);
+  const done = label + "-done";
+  const lastMiss = admission === "adaptive" ? slot(b.i32) : undefined;
+  // A failed tile has not written anything when we hand it to the original
+  // schedule. Remember its counter value only on the cold path.
+  const exceptional = lastMiss === undefined ? slow : m.block(null, [
+    m.br(done, m.i32.eq(at(lastMiss), m.i32.add(at(counter), c32(width)))),
+    m.local.set(lastMiss, at(counter)), slow,
+  ]);
+  const loop = m.loop(label, m.block(null, [
+    ...gather, m.if(all, output(scaled), exceptional),
+    advance(src), advance(dst), m.local.set(counter, m.i32.sub(at(counter), c32(width))),
+    m.br(label, enough()),
+  ]));
+  let selected = lastMiss === undefined ? loop : m.block(done, [m.local.set(lastMiss, c32(0)), loop]);
+  if (admission) {
+    // Use GP words for the once-per-span probe. The SIMD loop still checks
+    // every tile. Probe loads are behind the full-span memory guard.
+    const sample = slot(b.i32), lo = slot(b.i64), hi = slot(b.i64);
+    const mask = () => m.i64.const(f32 ? 0x4000000040000000n : 0x4000000000000000n);
+    const flags = (word: number) => m.i64.xor(m.local.get(word, b.i64), m.i64.shl(m.local.get(word, b.i64), m.i64.const(1)));
+    const probe = (offset: number) => m.block(null, [
+      m.local.set(sample, m.i32.add(at(src), offset)),
+      m.local.set(lo, m.i64.load(0, 1, at(sample))),
+      m.local.set(hi, m.i64.load(8, 1, at(sample))),
+      m.i64.eq(m.i64.and(m.i64.and(flags(lo), flags(hi)), mask()), mask()),
+    ], b.i32);
+    const quarter = () => m.i32.shl(m.i32.shr_u(at(counter), c32(2)), c32(4));
+    const samples = [probe(c32(0)), ...[1, 2, 3].map(i => probe(m.i32.mul(m.i32.add(quarter(), c32(16)), c32(i)))),
+      probe(m.i32.shl(m.i32.sub(at(counter), c32(1)), c32(4)))];
+    selected = m.if(m.i32.ge_u(samples.reduce(m.i32.add), c32(4)), selected);
+  }
+  return m.if(admission ? m.i32.ge_u(at(counter), c32(64)) : enough(), m.block(null, [
     m.local.set(span, m.i64.shl(m.i64.extend_u(at(counter)), m.i64.const(4))),
     m.local.set(end, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-    m.if(safe, m.loop(label, m.block(null, [
-      ...gather, m.if(all, output(scaled), output(match.original)),
-      advance(src), advance(dst), m.local.set(counter, m.i32.sub(at(counter), c32(width))),
-      m.br(label, enough()),
-    ]))),
+    m.if(safe, selected),
   ]));
 }
