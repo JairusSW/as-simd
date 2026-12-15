@@ -1215,3 +1215,40 @@ Use the packed channel build commands above with
 `AS_SIMD_MAP_WORD_REPLICATION=1` and `AS_SIMD_MAP_SUITE=word-channel-chain`
 to pair the coefficient fold with its four-vector SWAR control.
 Set `AS_SIMD_WORD_REPLICATE_MASK=0` to disable the fold.
+
+#### Portable and AMD64 defaults
+
+The portable speed build now enables the four-vector packed map and
+coefficient fold with both `AS_SIMD_TARGET` and `AS_SIMD_ENGINE` unset.
+The same portable Wasm binaries ran on both hosts and all three engines.
+At 1 MiB, the inverse-alpha preview produced these results:
+
+| Host | Runtime | MiB/s | vs. plain SIMD | vs. handwritten SWAR | vs. previous portable SWAR |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 29,419 | 2.06× | 1.29× | 462× |
+| M4 Max | JavaScriptCore | 32,252 | 1.81× | 1.49× | 425× |
+| M4 Max | Wago | 18,129 | 1.45× | 2.03× | 370× |
+| Ryzen 9 5950X | V8 | 14,439 | 1.56× | 1.12× | 344× |
+| Ryzen 9 5950X | JavaScriptCore | 14,559 | 1.34× | 1.78× | 451× |
+| Ryzen 9 5950X | Wago | 8,814 | 1.17× | 1.26× | 272× |
+
+The old portable path allocated temporary vectors in these maps.
+Across the three workloads, both sizes, and both hosts, the portable
+build beat handwritten SWAR in the paired comparisons. Plain SIMD
+still leads on camera and stereo in JavaScriptCore and Wago.
+
+The targeted AMD64 speed profiles also enable the coefficient fold.
+Compared with the archived AMD64 four-vector default, inverse-alpha
+throughput at 1 MiB rose to **12,919 MiB/s on V8 (1.04×)**,
+**15,925 MiB/s on JavaScriptCore (1.10×)**, and **8,686 MiB/s on
+Wago (1.33×)**. The Wago gain ranged from 16% to 54% between the two
+process orders, and the 64 KiB Wago comparison was within 1% of parity.
+The camera and stereo comparisons ranged from 0.95× to 1.01× on Ryzen.
+
+Use `AS_SIMD_MAP_PORTABLE_WORD_CHANNEL=1` with the
+`word-channel-chain` suite to reproduce the portable pair. For the
+targeted AMD64 coefficient comparison use `x64-$engine` build profiles
+and set `AS_SIMD_MAP_WORD_REPLICATION=1`. The archives include Wasm,
+raw timings, and validated summaries.
+[Portable Apple Silicon](qualification-results/channel-portable-arm64.tar.gz) ·
+[Portable and tuned AMD64](qualification-results/channel-portable-ryzen.tar.gz)
