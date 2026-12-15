@@ -122,6 +122,51 @@ checks that the ARM64 JavaScript defaults emit the measured short-batch
 modules. For a direct transform comparison, `AS_SIMD_SCAN_SHORT_BATCH`
 accepts `0` or `1`, and `AS_SIMD_SCAN_BANKS` accepts `1`, `2`, or `4`.
 
+## Grouping independent mask sums
+
+`AS_SIMD_SCAN_GROUP_SUM=2` or `4` adds the byte masks for two or four
+successive vectors before updating each accumulator. The batch still
+loads four vectors per iteration. With three statistics, the four-way
+schedule replaces twelve loop-carried subtracts with nine independent
+adds and three loop-carried subtracts. The bound on bytes per
+accumulator and the per-vector tail are unchanged. The experiment
+uses one accumulator bank and the existing direct classifiers,
+including JavaScriptCore's shared CSV counts.
+
+On M4 Max, the shorter dependency chain made little difference.
+Across both workloads and all three engines, the 1 KiB, 64 KiB, and
+1 MiB ratios rounded to 0.99–1.03× the current profile. The four-way
+variant had the following input MiB/s at 1 MiB.
+
+| Engine | Twitter JSON | CSV projection |
+| --- | ---: | ---: |
+| V8 | 15,773 (1.00×) | 21,934 (1.00×) |
+| JavaScriptCore | 17,168 (0.99×) | 27,212 (1.00×) |
+| Wago | 16,731 (1.00×) | 21,572 (0.99×) |
+
+The two grouped schedules remain opt-in. The build verifies the
+number of loads and accumulator updates, then checks the statistics,
+live cursors, and memory-boundary behavior. The host ran on AC with
+background VM activity. [Raw samples, summaries and host snapshot](results/groups/arm64.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_TEXT_MODULES=build/text-statistics-groups
+AS_SIMD_TEXT_GROUP_SUMS=1 sh corpora/text-statistics/build.sh arm64-v8 arm64-jsc arm64-wago
+node corpora/text-statistics/csv.mjs build/twitter.min.json "$AS_SIMD_TEXT_MODULES/tweets.csv"
+sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_TEXT_MODULES/runner-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: grouped text mask counts' -- sh -eu -c '
+  root=$AS_SIMD_TEXT_MODULES
+  runner="$root/runner-build/wago"
+  sh corpora/text-statistics/measure.sh arm64 build/twitter.min.json "$root/results/json" "$runner" groups
+  sh corpora/text-statistics/measure.sh arm64 "$root/tweets.csv" "$root/results/csv" "$runner" groups
+'
+node corpora/text-statistics/report.mjs "$AS_SIMD_TEXT_MODULES" build/twitter.min.json \
+  "$AS_SIMD_TEXT_MODULES/results/json" groups
+node corpora/text-statistics/report.mjs "$AS_SIMD_TEXT_MODULES" "$AS_SIMD_TEXT_MODULES/tweets.csv" \
+  "$AS_SIMD_TEXT_MODULES/results/csv" groups
+```
+
 ## Sharing a lookup across the JSON byte classes
 
 `AS_SIMD_SCAN_FUSION=batch-table` builds two nibble tables for the JSON

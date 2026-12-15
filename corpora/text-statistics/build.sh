@@ -92,7 +92,16 @@ for target in "$@"; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_GROUP_SUM="$width" \
         "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
           --transform ./transform -o "$dir/sum$width.wasm" -t "$dir/sum$width.wat"
-      test "$(rg -c "loop .*-fused-scan-batch-sum$width" "$dir/sum$width.wat")" -eq 2
+      awk -v suffix="-fused-scan-batch-sum$width" -v expected="$((12 / width))" '
+        $1 == "loop" && $2 ~ (suffix "$") { label = $2; loads = 0; updates = 0 }
+        label && $1 == "v128.load" { loads++ }
+        label && $1 == "i8x16.sub" { updates++ }
+        label && $1 == "br_if" && $2 == label {
+          if (loads != 4 || updates != expected) bad = 1
+          groups++
+          label = ""
+        }
+        END { exit !(groups == 2 && !bad) }' "$dir/sum$width.wat"
     done
   fi
   node corpora/text-statistics/check.mjs "$dir"/*.wasm
