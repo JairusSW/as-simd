@@ -6,13 +6,15 @@ const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const options = process.argv.slice(2);
 const prefixes = ["prefix", "prefix-mixed"];
 const inline = options.includes("--inline");
-const wide = inline || options.includes("--wide");
-const modes = inline ? ["control", "prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] :
+const publicEntry = options.includes("--public");
+const wide = inline || publicEntry || options.includes("--wide");
+const modes = publicEntry ? ["control", "prefix-wide", "prefix-mixed-wide", "public", "default"] :
+  inline ? ["control", "prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] :
   wide ? ["control", ...prefixes.flatMap(mode => [mode + "-deferred", mode + "-wide"])] :
   options.includes("--padding") ? ["control", ...prefixes, ...prefixes.map(mode => mode + "-deferred")] :
   options.includes("--prefix") ? ["control", ...prefixes] :
   ["control", "fields", "entry", "resume", "compact", ...prefixes];
-const requested = options.filter(option => !["--prefix", "--padding", "--wide", "--inline"].includes(option));
+const requested = options.filter(option => !["--prefix", "--padding", "--wide", "--inline", "--public"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {
@@ -24,9 +26,9 @@ for (const engine of engines) {
     return api;
   }));
 
-  function compare(text, src = 1, dst = 8195, mutate = undefined, valid = true) {
+  function compare(text, src = 1, dst = 8195, mutate = undefined, valid = true, mode = undefined, terminated = false) {
     const input = Buffer.from(text, "utf16le");
-    const expected = valid ? Buffer.from(text) : undefined;
+    const expected = valid ? Buffer.from(terminated ? text + "\0" : text) : undefined;
     let reference;
     for (const api of apis) {
       const memory = new Uint8Array(api.memory.buffer);
@@ -40,9 +42,11 @@ for (const engine of engines) {
       if (mutate) mutate(memory, row);
       let result;
       try {
-        result = api.encodeBatch(base + src, text.length, base + dst, 1);
+        result = mode === undefined ? api.encodeBatch(base + src, text.length, base + dst, 1) :
+          api.encodeMode(base + src, text.length, base + dst, terminated, mode);
       } catch (error) {
-        assert.ok(error instanceof WebAssembly.RuntimeError, String(error));
+        if (mode === 2) assert.match(String(error), /AssemblyScript abort/);
+        else assert.ok(error instanceof WebAssembly.RuntimeError, String(error));
         result = "trap";
       }
       if (expected) {
@@ -70,6 +74,11 @@ for (const engine of engines) {
     compare(text);
   }
   const run = alphabet.slice(0, 128);
+  if (publicEntry) for (const terminated of [false, true]) {
+    for (const mode of [0, 1, 2]) compare(run, 1, 8195, undefined, true, mode, terminated);
+    compare(run + "\ud800", 1, 8195, undefined, true, 1, terminated);
+    compare(run + "\ud800", 1, 8195, undefined, false, 2, terminated);
+  }
   if (wide) for (const units of [35, 36, 37, 51, 52, 53, 67, 68, 69]) {
     compare(run.slice(0, units));
     compare(run.slice(0, units), 65536 - 2 * units, 1);

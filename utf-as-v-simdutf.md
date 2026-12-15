@@ -1339,3 +1339,37 @@ transcoder. [Raw samples and verified summaries](corpora/utf-as/native-simdutf/r
 For this comparison, use `--two-inline` with the build script, `--inline`
 with the correctness check, and `--encode-two-inline` with the timing
 script and both reporters in the preceding commands.
+
+### Public UTF-8 encoder dispatch
+
+The ARM64 V8 and Wago speed profiles now select the 32-unit prefix on the
+SIMD branch of `UTF8.encodeUnsafe`. V8 uses mixed SIMD and GP tiles. Wago
+uses all-SIMD tiles. The existing public dispatch still decides when to
+use SIMD, SWAR, or scalar encoding. Direct calls to `utf16le_to_utf8`
+continue through the existing raw encoder. `AS_SIMD_UTF_ENCODE_TWO_BYTES=0`
+restores the previous public dispatch.
+
+These rates measure the public entry point on M4 Max. They count input
+MiB/s. Parentheses give the speedup against the previous as-simd public
+encoder. JavaScriptCore is shown for comparison and keeps its previous
+default because the candidate lost 9% on supplementary text and 5% on
+mixed BMP widths.
+
+| Fixture | V8 | JavaScriptCore candidate | Wago |
+| --- | ---: | ---: | ---: |
+| Dense two-byte | 23,201 (4.23×) | 30,414 (5.55×) | 23,573 (7.30×) |
+| Twitter JSON | 23,391 (0.99×) | 26,298 (1.12×) | 16,754 (1.25×) |
+| Chinese HTML | 20,103 (1.04×) | 21,480 (1.03×) | 13,496 (1.17×) |
+| Russian HTML | 10,623 (1.08×) | 11,400 (1.02×) | 8,594 (1.21×) |
+
+The dense fixture reached 5.07× stock utf-as and 1.50× native simdutf on
+V8, and 8.85× stock utf-as on Wago. Both Wago process orders showed gains
+on dense two-byte text, Twitter JSON, and Chinese HTML. The host ran on AC
+power with VM and desktop activity.
+[Raw samples and verified summaries](corpora/utf-as/native-simdutf/results/encode-two-public-arm64.tar.gz).
+
+Use `--two-public` with the build script, `--public` with the correctness
+check, and `--encode-two-public` with the timing script and both reporters
+in the preceding commands. Use a fresh module directory for the public
+entry build. The build compares the default modules byte-for-byte with
+the measured profile.

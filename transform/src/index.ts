@@ -275,10 +275,14 @@ export default class AsSimdTransform extends Transform {
     const probeSetting = process.env["AS_SIMD_UTF_ENCODE_PROBES"] ?? probePreset;
     const encodeProbes = probeSetting === "lazy" || probeSetting === "reuse" ? probeSetting : undefined;
     const shortEncodeSetting = process.env["AS_SIMD_UTF_ENCODE_TWO_BYTES"];
+    const tunePublicTwoByte = speedProfile && arm64 && (engine === "v8" || engine === "wago") &&
+      process.env["AS_SIMD_UTF_TWO_BYTE_DISPATCH"] === undefined &&
+      process.env["AS_SIMD_UTF_TWO_BYTE_WIDTH"] === undefined && process.env["AS_SIMD_UTF_DEFER_PADDING"] === undefined;
     const shortEncode = shortEncodeSetting === "entry" || shortEncodeSetting === "resume" ||
       shortEncodeSetting === "fields" || shortEncodeSetting === "compact" || shortEncodeSetting === "prefix" ||
       shortEncodeSetting === "prefix-mixed"
-      ? shortEncodeSetting : undefined;
+      ? shortEncodeSetting : shortEncodeSetting === undefined && tunePublicTwoByte
+        ? engine === "wago" ? "public" : "public-mixed" : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
           encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp, decodeDispatch, encodeProbes, shortEncode) &&

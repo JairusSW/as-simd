@@ -20,9 +20,10 @@ const prefix = options.includes("--two-prefix");
 const padding = options.includes("--two-padding");
 const wide = options.includes("--two-wide");
 const inline = options.includes("--two-inline");
-const short = two || compact || prefix || padding || wide || inline;
+const publicEntry = options.includes("--two-public");
+const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -34,6 +35,8 @@ if (!existsSync(root + "/node_modules/utf-as")) symlinkSync(utf, root + "/node_m
 assert.equal(realpathSync(root + "/node_modules/utf-as"), realpathSync(utf));
 const fixture = "corpora/utf-as/native-simdutf";
 copyFileSync(fixture + "/batch.ts", root + "/batch.ts");
+const entry = publicEntry ? "full-mask-entry.ts" : "batch.ts";
+if (publicEntry) copyFileSync(fixture + "/" + entry, root + "/" + entry);
 
 const asc = resolve("node_modules/.bin/asc");
 const transform = resolve("transform/lib/index.js");
@@ -71,7 +74,7 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   ...(!highMasks && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
   ...flags,
 }, stdio: "inherit" });
-build(root, "stock");
+build(root, "stock", {}, entry);
 if (highMasks) {
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
@@ -88,33 +91,48 @@ if (highMasks) {
   process.exit(0);
 }
 if (short) {
-  writeFileSync(root + "/two-check.ts", `export { encodeBatch } from "./batch";
+  writeFileSync(root + "/two-check.ts", `export { encodeBatch } from "./${entry.slice(0, -3)}";
 import { PACK_123_PTR } from "utf-as/assembly/utf/tables";
 export function packingRow(): usize { return PACK_123_PTR + (0xaa << 5); }
+${publicEntry ? `
+import { UTF8 } from "utf-as/assembly/utf/utf8";
+export function encodeMode(src: usize, units: i32, dst: usize, terminated: bool, mode: i32): usize {
+  return UTF8.encodeUnsafe(src, units, dst, terminated, <UTF8.ErrorMode>mode);
+}
+` : ""}
 `);
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
-    const modes = inline ? ["control", "prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] :
+    const modes = publicEntry ? ["control", "prefix-wide", "prefix-mixed-wide", "public"] :
+      inline ? ["control", "prefix-wide", "prefix-mixed-wide", "inline", "inline-word"] :
       wide ? ["control", "prefix-deferred", "prefix-wide", "prefix-mixed-deferred", "prefix-mixed-wide"] :
       padding ? ["control", "prefix", "prefix-deferred", "prefix-mixed", "prefix-mixed-deferred"] :
       two ? ["control", "fields", "entry", "resume", "compact", "prefix", "prefix-mixed"] :
       prefix ? ["control", "entry", "prefix", "prefix-mixed"] : ["compact"];
     for (const mode of modes) {
-      const inlineMode = mode.startsWith("inline");
+      const dispatchMode = mode.startsWith("inline") || mode === "public";
       const flags = {
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-        AS_SIMD_UTF_ENCODE_TWO_BYTES: mode === "control" ? "0" : inlineMode ? engine === "wago" ? "prefix" : "prefix-mixed" :
+        AS_SIMD_UTF_ENCODE_TWO_BYTES: mode === "control" ? "0" : dispatchMode ? engine === "wago" ? "prefix" : "prefix-mixed" :
           mode.replace(/-(deferred|wide)$/, ""),
-        ...((inlineMode || /-(deferred|wide)$/.test(mode)) && { AS_SIMD_UTF_DEFER_PADDING: "1" }),
-        ...((inlineMode || mode.endsWith("-wide")) && { AS_SIMD_UTF_TWO_BYTE_WIDTH: "32" }),
-        ...(inlineMode && { AS_SIMD_UTF_TWO_BYTE_DISPATCH: mode }),
+        ...((dispatchMode || /-(deferred|wide)$/.test(mode)) && { AS_SIMD_UTF_DEFER_PADDING: "1" }),
+        ...((dispatchMode || mode.endsWith("-wide")) && { AS_SIMD_UTF_TWO_BYTE_WIDTH: "32" }),
+        ...(dispatchMode && { AS_SIMD_UTF_TWO_BYTE_DISPATCH: mode }),
       };
-      build(root, `encode-two-${mode}-${engine}`, flags);
+      build(root, `encode-two-${mode}-${engine}`, flags, entry);
       build(root, `encode-two-check-${mode}-${engine}`, flags, "two-check.ts");
     }
     const wasms = modes.map(mode =>
       readFileSync(`${root}/encode-two-${mode}-${engine}.wasm`).toString("base64"));
     assert.equal(new Set(wasms).size, wasms.length, engine);
+    if (publicEntry) {
+      const flags = { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
+      build(root, `encode-two-default-${engine}`, flags, entry);
+      build(root, `encode-two-check-default-${engine}`, flags, "two-check.ts");
+      const selected = arch === "arm64" && engine !== "jsc" ? "public" : "control";
+      assert.deepEqual(readFileSync(`${root}/encode-two-default-${engine}.wasm`),
+        readFileSync(`${root}/encode-two-${selected}-${engine}.wasm`), `${arch}/${engine} measured default`);
+    }
   }
   process.exit(0);
 }

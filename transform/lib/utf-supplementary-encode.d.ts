@@ -3,7 +3,7 @@ import b from "assemblyscript/binaryen";
 export declare function preserveUtfLeadingHelper(module: b.Module): void;
 export type UtfEncodeSchedule = "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" | "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
-export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed";
+export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed" | "public" | "public-mixed";
 export declare function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean;
 export declare function scheduleUtfSampledEncoder(parser: Parser, owner: Source): boolean;
 export type UtfBmpSchedule = "single" | "pair" | "quad";

@@ -527,7 +527,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
-    const wrappedPrefix = twoByteEncode === "prefix" || twoByteEncode === "prefix-mixed";
+    const wrappedPrefix = twoByteEncode === "prefix" || twoByteEncode === "prefix-mixed" ||
+        twoByteEncode === "public" || twoByteEncode === "public-mixed";
     const shortEncode = twoByteEncode !== undefined && !wrappedPrefix &&
         scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
     if (sampled && encoded)

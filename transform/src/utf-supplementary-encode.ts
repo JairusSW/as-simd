@@ -1,10 +1,11 @@
 import {
-  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Node, Parser, Source, SourceKind, Tokenizer,
-  VariableStatement, WhileStatement,
+  ASTBuilder, BlockStatement, CallExpression, CommonFlags, FunctionDeclaration, IdentifierExpression, IfStatement,
+  NamespaceDeclaration, Node, Parser, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
 import { preserveFunctions } from "./no-inline.js";
+import { walk } from "./source-tree.js";
 
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
@@ -12,6 +13,7 @@ const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
 const denseEncoder = "__asSimdEncodeDenseUtf16";
 const prefixFallback = "__asSimdEncodeAfterTwoBytePrefix";
 const prefixRun = "__asSimdRunTwoBytePrefix";
+const publicPrefix = "__asSimdEncodePublicTwoBytePrefix";
 const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
@@ -79,7 +81,7 @@ export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
   "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
-export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed";
+export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed" | "public" | "public-mixed";
 
 function run(atEntry: boolean, mixed: boolean): string {
   const group = mixed ? `
@@ -502,15 +504,30 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
 export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule: UtfTwoByteEncode): boolean {
   const encoder = utfEncoder(owner);
   if (!(encoder?.body instanceof BlockStatement)) return false;
-  const mixed = schedule === "prefix-mixed";
-  const prefix = schedule === "prefix" || mixed;
-  const deferPadding = prefix && process.env["AS_SIMD_UTF_DEFER_PADDING"] === "1";
-  const wide = deferPadding && process.env["AS_SIMD_UTF_TWO_BYTE_WIDTH"] === "32";
-  const dispatchMode = process.env["AS_SIMD_UTF_TWO_BYTE_DISPATCH"];
+  const publicPreset = schedule === "public" || schedule === "public-mixed";
+  const mixed = schedule === "prefix-mixed" || schedule === "public-mixed";
+  const prefix = schedule === "prefix" || mixed || publicPreset;
+  const deferPadding = publicPreset || prefix && process.env["AS_SIMD_UTF_DEFER_PADDING"] === "1";
+  const wide = publicPreset || deferPadding && process.env["AS_SIMD_UTF_TWO_BYTE_WIDTH"] === "32";
+  const dispatchMode = publicPreset ? "public" : process.env["AS_SIMD_UTF_TWO_BYTE_DISPATCH"];
   const inline = prefix && (dispatchMode === "inline" || dispatchMode === "inline-word");
-  const exported = prefix && !inline ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
+  const publicOnly = prefix && dispatchMode === "public";
+  const publicCalls: CallExpression[] = [];
+  if (publicOnly) {
+    const namespace = owner.statements.find((stmt): stmt is NamespaceDeclaration =>
+      stmt instanceof NamespaceDeclaration && stmt.name.text === "UTF8");
+    const unsafeEncoder = namespace?.members.find((stmt): stmt is FunctionDeclaration =>
+      stmt instanceof FunctionDeclaration && stmt.name.text === "encodeUnsafe");
+    if (!unsafeEncoder?.body) return false;
+    walk(unsafeEncoder.body, node => {
+      if (node instanceof CallExpression && node.expression instanceof IdentifierExpression &&
+          node.expression.text === encoderName && node.args.length === 3) publicCalls.push(node);
+    });
+    if (publicCalls.length !== 1) return false;
+  }
+  const exported = prefix && !inline && !publicOnly ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
-  if (prefix && !inline && !exported) return false;
+  if (prefix && !inline && !publicOnly && !exported) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
   const statements = loop.body.statements;
@@ -562,8 +579,9 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
     i += 32;
   }
   ` : "";
-  const dispatchText = exported ? `
-export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+  const fallback = publicOnly ? encoderName : prefixFallback;
+  const dispatchText = exported || publicOnly ? `
+${publicOnly ? "" : "export "}function ${publicOnly ? publicPrefix : encoderName}(src: usize, len: i32, dst: usize): i32 {
   // Two eight-lane groups, one lookahead vector, and the stock 12-unit margin.
   const remaining = 36;
   if (len >= remaining && len <= 0x2aaaaaaa &&
@@ -571,11 +589,11 @@ export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
     const units = ${runName}(src, len, dst, remaining);
     if (units != 0) {
       const bytes = units << 1;
-      const suffix = ${prefixFallback}(src + <usize>bytes, len - units, dst + <usize>bytes);
+      const suffix = ${fallback}(src + <usize>bytes, len - units, dst + <usize>bytes);
       return suffix < 0 ? -1 : bytes + suffix;
     }
   }
-  return ${prefixFallback}(src, len, dst);
+  return ${fallback}(src, len, dst);
 }
 ` : inline ? `
 function __asSimdTwoByteDispatch(): void {
@@ -705,6 +723,10 @@ ${dispatchText}
     if (exported) {
       exported.name = Node.createIdentifierExpression(prefixFallback, exported.name.range);
       exported.flags &= ~CommonFlags.Export;
+      owner.statements.push(dispatch);
+    } else if (publicOnly) {
+      const call = publicCalls[0];
+      call.expression = Node.createIdentifierExpression(publicPrefix, call.expression.range);
       owner.statements.push(dispatch);
     } else if (schedule === "entry" || inline)
       encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...dispatch.body.statements);
