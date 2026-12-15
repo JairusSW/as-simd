@@ -1091,7 +1091,10 @@ node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
 ```
 
 For the eight-vector capture, set `AS_SIMD_MAP_WORD_CHANNEL_WIDTH=8`
-and use a separate `AS_SIMD_MAP_BUILD_DIR`. To replay the archived
+and use a separate `AS_SIMD_MAP_BUILD_DIR`. Set
+`AS_SIMD_WORD_REPLICATE_MASK=0` when rebuilding either archived
+ARM64 capture from a checkout that includes the [coefficient fold](#folding-the-mask-into-the-swar-multiplier).
+To replay the archived
 four-vector results, extract the archive, point `AS_SIMD_MAP_BUILD_DIR`
 at its `4` directory, and pass `4/results` to the reporter.
 
@@ -1134,3 +1137,78 @@ suite and set `AS_SIMD_MAP_WORD_CHANNEL_WIDTH` to `2`, `4`, or `8`.
 Replay any candidate by setting `AS_SIMD_MAP_BUILD_DIR` to its extracted
 directory and passing that directory's `results` subdirectory to
 `report.mjs`.
+
+### SIMD and GP byte replication
+
+The inverse-alpha preview selects one input byte per 32-bit pixel.
+The packed implementation can populate the three color bytes with
+one multiplication per 64-bit word. Both pixels fit in independent
+32-bit fields of the product. A final XOR inverts the copied bits
+and supplies opaque alpha.
+
+The four-vector control uses only SIMD in the group. The mixed build
+alternates SIMD and packed integer blocks. The GP build lowers each
+block in the group to two word operations. All three use the same
+span and overlap checks and the same SIMD remainder. The build
+checks the number of vector and word stores in each emitted group.
+
+At 1 MiB on M4 Max the mixed and all-GP groups lost to their matched
+SIMD controls. Each cell gives MiB/s of input followed by the ratio to
+that control. The same ordering held at 64 KiB.
+
+| Engine | Mixed | All-GP group |
+| --- | ---: | ---: |
+| V8 | 42,331 (0.89×) | 33,398 (0.70×) |
+| JavaScriptCore | 44,064 (0.86×) | 37,219 (0.60×) |
+| Wago | 25,488 (0.72×) | 18,919 (0.52×) |
+
+In the mixed group's Wasm, two vector stores and four word stores
+replace the control's four vector stores. These throughput measurements
+do not resolve whether individual SIMD and GP instructions issued in
+the same cycle. The native profiles retain their existing schedules.
+[Wasm, timing samples, and summaries](qualification-results/channel-replication-alu-arm64.tar.gz).
+
+```sh
+atock -t build -- npm run build:transform
+atock -t test -- node corpora/map-fusion/check-byte-map-chains.mjs
+schedule=mixed4
+export AS_SIMD_MAP_SUITE=channel-chain
+export AS_SIMD_MAP_BUILD_DIR="build/map-channel-alu-$schedule"
+atock -t test -- sh -eu -c '
+  for engine in v8 jsc wago; do
+    AS_SIMD_MAP_CHANNEL_BATCH="$1" sh corpora/map-fusion/build.sh "arm64-$engine" channel-chain
+  done
+' sh "$schedule"
+out="$AS_SIMD_MAP_BUILD_DIR/results"
+atock -t bench -d 'as-simd: packed byte replication' -e 5m -- \
+  sh corpora/map-fusion/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+```
+
+Set `schedule=gp4` for the all-GP group.
+
+#### Folding the mask into the SWAR multiplier
+
+When both 32-bit pixels keep the same whole-byte lanes, the multiplier
+can populate just those lanes. For inverse alpha the coefficient changes
+from `0x01010101` to `0x010101`, which lets the compiler drop the AND
+that previously cleared the alpha byte after replication.
+
+The measured ARM64 speed profiles enable this fold in SIMD-free builds.
+At 1 MiB on M4 Max, paired throughput in MiB/s of input was:
+
+| Engine | Prior SWAR | Packed coefficient | vs. prior SWAR | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 25,872 | 29,027 | 1.13× | 1.94× |
+| JavaScriptCore | 27,979 | 32,318 | 1.15× | 1.80× |
+| Wago | 17,639 | 19,119 | 1.08× | 1.53× |
+
+The 64 KiB gains were 14%, 16%, and 8%, respectively. Camera and
+stereo stayed within 3% across both sizes. The timed control matches
+the previous four-vector default byte for byte.
+[Wasm, timing samples, and summary](qualification-results/channel-replication-swar-arm64.tar.gz).
+
+Use the packed channel build commands above with
+`AS_SIMD_MAP_WORD_REPLICATION=1` and `AS_SIMD_MAP_SUITE=word-channel-chain`
+to pair the coefficient fold with its four-vector SWAR control.
+Set `AS_SIMD_WORD_REPLICATE_MASK=0` to disable the fold.
