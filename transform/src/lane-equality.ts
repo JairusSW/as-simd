@@ -8,7 +8,7 @@ const comparisons = [
 ] as const;
 
 /** Merge a complete set of lane equalities, or the intersection of their complements. */
-export function fuseLaneEquality(m: b.Module, expr: number): number {
+export function fuseLaneEquality(m: b.Module, expr: number, halfwordsOnly = false): number {
   const root = b.getExpressionInfo(expr) as b.BinaryInfo;
   const positive = root.op === b.OrVec128;
   if (!positive && root.op !== b.AndVec128) return expr;
@@ -25,7 +25,7 @@ export function fuseLaneEquality(m: b.Module, expr: number): number {
   }
   if (!collect(expr)) return expr;
   const width = comparisons.find(w => tests[0].op === (positive ? w.eq : w.ne));
-  if (!width) return expr;
+  if (!width || halfwordsOnly && width.bits !== 16) return expr;
   const { bits } = width;
   const full = 2 ** bits - 1;
   let first = 0;

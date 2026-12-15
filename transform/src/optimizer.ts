@@ -59,6 +59,7 @@ import { fuseLaneEquality } from "./lane-equality.js";
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
+  private readonly laneEquality: "halfwords" | "all" | undefined;
   private readonly vectorHighMask?: "compare" | "shift";
   private readonly halfwordHighMask: boolean;
   private readonly unsignedRangeWidth: number;
@@ -89,6 +90,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const equality = process.env["AS_SIMD_LANE_EQUALITY"];
+    this.laneEquality = equality === "1" ? "all" :
+      equality === undefined && speedBuild && target === "arm64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago") ? "halfwords" : undefined;
     this.sampledEquality = sampledEqualityEnabled(speedBuild, true);
     const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
     const tunedBoxWindow = boxWindow === undefined && (target === "arm64" || target === "x64") &&
@@ -174,7 +179,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "v8");
   private readonly splitByteDots = this.byteDots && process.env["AS_SIMD_SPLIT_BYTE_DOTS"] === "1";
   private readonly halfwordFields = process.env["AS_SIMD_HALFWORD_FIELDS"] === "1";
-  private readonly laneEquality = process.env["AS_SIMD_LANE_EQUALITY"] === "1";
   readonly asciiFunctions = new Set<string>();
   private readonly asciiRuns = asciiGroupingEnabled();
   private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
@@ -390,7 +394,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       }
     }
     if (expr && this.laneEquality && b.getExpressionId(expr) === b.BinaryId) {
-      const folded = fuseLaneEquality(this.module, expr);
+      const folded = fuseLaneEquality(this.module, expr, this.laneEquality === "halfwords");
       if (folded !== expr) {
         this.rewrites++;
         return super.visit(folded);

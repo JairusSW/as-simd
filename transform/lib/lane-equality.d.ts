@@ -1,2 +1,2 @@
 import b from "assemblyscript/binaryen";
-export declare function fuseLaneEquality(m: b.Module, expr: number): number;
+export declare function fuseLaneEquality(m: b.Module, expr: number, halfwordsOnly?: boolean): number;

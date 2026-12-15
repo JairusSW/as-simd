@@ -6,6 +6,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly interleaved?;
     rewrites: number;
     private readonly vectorRanges;
+    private readonly laneEquality;
     private readonly vectorHighMask?;
     private readonly halfwordHighMask;
     private readonly unsignedRangeWidth;
@@ -42,7 +43,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly lookupByteDots;
     private readonly splitByteDots;
     private readonly halfwordFields;
-    private readonly laneEquality;
     readonly asciiFunctions: Set<string>;
     private readonly asciiRuns;
     private readonly lateLoops;

@@ -5,7 +5,7 @@ const comparisons = [
     { bits: 16, eq: b.EqVecI16x8, ne: b.NeVecI16x8 },
     { bits: 32, eq: b.EqVecI32x4, ne: b.NeVecI32x4 },
 ];
-export function fuseLaneEquality(m, expr) {
+export function fuseLaneEquality(m, expr, halfwordsOnly = false) {
     const root = b.getExpressionInfo(expr);
     const positive = root.op === b.OrVec128;
     if (!positive && root.op !== b.AndVec128)
@@ -26,7 +26,7 @@ export function fuseLaneEquality(m, expr) {
     if (!collect(expr))
         return expr;
     const width = comparisons.find(w => tests[0].op === (positive ? w.eq : w.ne));
-    if (!width)
+    if (!width || halfwordsOnly && width.bits !== 16)
         return expr;
     const { bits } = width;
     const full = 2 ** bits - 1;

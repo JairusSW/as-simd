@@ -19,8 +19,10 @@ The AssemblyScript corpus exercises the original predicates, the
 transform, and equivalent handwritten masked checks. Its correctness
 check walks every UTF-16 unit through all eight vector lanes at an
 unaligned address. The transform test also covers i32 lanes, wrapping
-comparisons, and trapping loads. Enable the experiment with
-`AS_SIMD_LANE_EQUALITY=1`.
+comparisons, and trapping loads. The native ARM64 V8, JavaScriptCore,
+and Wago speed profiles enable halfword folding by default.
+`AS_SIMD_LANE_EQUALITY=1` also enables the 32-bit lane and SIMD-free
+rules. Set `AS_SIMD_LANE_EQUALITY=0` to disable folding.
 
 The SIMD-free transform uses the same set analysis on builtin
 bitmask expressions. It keeps the lane matches in two GP words and
@@ -50,6 +52,10 @@ The closing count reached 14,922 MiB/s (2.86×), 15,811 MiB/s (2.48×),
 and 14,620 MiB/s (4.08×), respectively. All three SIMD-free modules
 and the stock SIMD control rebuilt byte for byte after restoring the observable inequality
 scratch state. [Raw 64 KiB and 1 MiB receipts](structural-arm64.tar.gz).
+
+The three native ARM64 defaults rebuild the measured structural
+modules byte for byte. The base 24-program ARM64 cohort is byte-identical
+with folding on or off and passed the output checks in both builds.
 
 ```sh
 out=build/utf16-structural
