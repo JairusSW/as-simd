@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4";
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "words8" | "mixed8";
 export declare function recordCountUpdate(m: b.Module, expr: number): {
     update: b.LocalSetInfo;
     equal: boolean;

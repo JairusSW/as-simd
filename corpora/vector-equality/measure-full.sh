@@ -19,6 +19,11 @@ if [ "$profile_set" = sampled-mixed ]; then
   candidate=mixed4
   suite=sampled-equality-mixed
 fi
+if [ "$profile_set" = sampled-auto-mixed ]; then
+  controls="plain native-auto swar-auto mixed4 words8"
+  candidate=mixed8
+  suite=sampled-equality-auto-mixed
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runner=node
@@ -36,9 +41,15 @@ for order in forward reverse; do
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
         > "$out/$engine-native-plain-$order.jsonl"
     fi
+    if [ "$suite" = sampled-equality-auto-mixed ]; then
+      set -- "$modules/native-auto.wasm" "$modules/words8.wasm"
+      if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+      "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
+        > "$out/$engine-native-words-$order.jsonl"
+    fi
   done
   node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
     > "$out/wago-$order-host.json"
-  AS_SIMD_STREAM_SWEEP_BYTES="$length" "$root/full-wago-runner/wago" "$root/$profile_set-$target-wago" "$fixture" \
+  AS_SIMD_STREAM_SWEEP_BYTES="$length" "${AS_SIMD_EQUALITY_WAGO:-$root/full-wago-runner/wago}" "$root/$profile_set-$target-wago" "$fixture" \
     "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$out/wago-$order.jsonl"
 done

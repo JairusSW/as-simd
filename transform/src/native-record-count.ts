@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { wholeVectorEquality } from "./vector-equality.js";
 
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4";
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "words8" | "mixed8";
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -60,9 +60,18 @@ export function batchNativeRecordCount(
   if (changing.size !== 3 + cursors.length || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
 
-  const width = schedule === "pairs8" ? 8 : 4;
+  const width = schedule.endsWith("8") ? 8 : 4;
   const get = (i: number) => m.local.get(i, b.i32);
   const maxOffsets = new Map<number, number>();
+  function streamLoad(expr: number) {
+    const load = as<b.LoadInfo>(expr, b.LoadId);
+    if (!load || load.type !== b.v128 || load.isAtomic || load.bytes !== 16) return;
+    const base = local(load.ptr);
+    const at = load.offset >>> 0;
+    if (base === undefined || !cursors.includes(base) || at > 0xffffffff - width * 16) return;
+    maxOffsets.set(base, Math.max(maxOffsets.get(base) ?? 0, at));
+    return { base, at, align: load.align };
+  }
   function operand(expr: number, offset: number): number {
     const info = b.getExpressionInfo(expr);
     if (info.type !== b.v128) return 0;
@@ -71,13 +80,8 @@ export function batchNativeRecordCount(
       return m.copyExpression(expr);
     }
     if (info.id === b.LoadId) {
-      const load = info as b.LoadInfo;
-      const base = local(load.ptr);
-      const at = load.offset >>> 0;
-      if (load.isAtomic || load.bytes !== 16 || base === undefined || !cursors.includes(base) ||
-          at > 0xffffffff - width * 16) return 0;
-      maxOffsets.set(base, Math.max(maxOffsets.get(base) ?? 0, at));
-      return m.v128.load(at + offset, load.align, get(base));
+      const load = streamLoad(expr);
+      return load ? m.v128.load(load.at + offset, load.align, get(load.base)) : 0;
     }
     if (info.id !== b.BinaryId) return 0;
     const bitwise = info as b.BinaryInfo;
@@ -88,41 +92,91 @@ export function batchNativeRecordCount(
     return a && c ? combine(a, c) : 0;
   }
 
-  const narrow = schedule === "narrow4";
+  const mixed = schedule === "mixed8";
+  const wordsOnly = schedule === "words8";
+  const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
+  const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
+  if ((mixed || wordsOnly) && (!wordA || !wordB)) return 0;
+  const maskBytes = sampled === undefined ? undefined : as<b.ConstInfo>(sampled, b.ConstId)?.value;
+  let wordMask = -1n;
+  if ((mixed || wordsOnly) && sampled !== undefined) {
+    if (!Array.isArray(maskBytes) && !(maskBytes instanceof Uint8Array)) return 0;
+    if (maskBytes.length !== 16) return 0;
+    let bits = 0n;
+    for (let byte = 0; byte < 8; ++byte) {
+      if (maskBytes[byte] !== maskBytes[byte + 8]) return 0;
+      bits |= BigInt(maskBytes[byte] & 255) << BigInt(byte * 8);
+    }
+    wordMask = BigInt.asIntN(64, bits);
+  }
+  const addVar = (type: number) => (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
+    ._BinaryenFunctionAddVar(func, type);
+  const narrow = schedule === "narrow4" || mixed;
+  const stages: number[] = [];
   const masks: number[] = [];
+  const wordTests: number[] = [];
   for (let i = 0; i < width; ++i) {
+    if (wordA && wordB && (wordsOnly || (i & 1))) {
+      const load = (source: NonNullable<typeof wordA>, half: number) =>
+        m.i64.load(source.at + 16 * i + half, Math.min(source.align, 8), get(source.base));
+      const lo = m.i64.xor(load(wordA, 0), load(wordB, 0));
+      const hi = m.i64.xor(load(wordA, 8), load(wordB, 8));
+      const difference = m.i64.or(lo, hi);
+      const inspected = wordMask === -1n ? difference : m.i64.and(difference, m.i64.const(wordMask));
+      const test = equal ? m.i64.eqz(inspected) : m.i64.ne(inspected, m.i64.const(0));
+      if (mixed) {
+        const slot = addVar(b.i32);
+        stages.push(m.local.set(slot, test));
+        wordTests.push(get(slot));
+      } else wordTests.push(test);
+      continue;
+    }
     const a = operand(pair.left, 16 * i), c = operand(pair.right, 16 * i);
     if (!a || !c) return 0;
     const eq = narrow ? m.i32x4.eq : m.i64x2.eq;
-    masks.push(sampled === undefined ? eq(a, c) :
-      eq(m.v128.and(m.v128.xor(a, c), m.copyExpression(sampled)), m.v128.const(Array(16).fill(0))));
+    const mask = sampled === undefined ? eq(a, c) :
+      eq(m.v128.and(m.v128.xor(a, c), m.copyExpression(sampled)), m.v128.const(Array(16).fill(0)));
+    if (mixed) {
+      const slot = addVar(b.v128);
+      stages.push(m.local.set(slot, mask));
+      masks.push(m.local.get(slot, b.v128));
+    } else masks.push(mask);
   }
   if (!maxOffsets.size) return 0;
-  const tests = packRecordMasks(m, masks, narrow, equal);
-  const total = (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
-    ._BinaryenFunctionAddVar(func, b.v128);
+  const tests = wordsOnly ? [] : packRecordMasks(m, masks, narrow, equal);
+  const total = wordsOnly ? 0 : addVar(b.v128);
   const vec = () => m.local.get(total, b.v128);
   const lane = narrow ? m.i32x4 : m.i64x2;
   const inside = tests.map(mask => m.local.set(total, lane.sub(vec(), mask)));
+  if (wordTests.length) {
+    let partial = wordTests;
+    while (partial.length > 1) {
+      const summed: number[] = [];
+      for (let i = 0; i < partial.length; i += 2) summed.push(m.i32.add(partial[i], partial[i + 1]));
+      partial = summed;
+    }
+    inside.push(m.local.set(update.index, m.i32.add(get(update.index), partial[0])));
+  }
   const enough = () => m.i32.ge_u(get(counter), m.i32.const(width));
   const size = () => m.i64.shl(m.i64.extend_u(get(counter)), m.i64.const(4));
   const fits = [...maxOffsets].map(([base, offset]) => m.i64.le_u(
     m.i64.add(m.i64.add(m.i64.extend_u(get(base)), size()), m.i64.const(offset)),
     m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))));
-  const extract = narrow
+  const extract = wordsOnly ? 0 : narrow
     ? m.i32.add(
       m.i32.add(m.i32x4.extract_lane(vec(), 0), m.i32x4.extract_lane(vec(), 1)),
       m.i32.add(m.i32x4.extract_lane(vec(), 2), m.i32x4.extract_lane(vec(), 3)))
     : m.i32.wrap(m.i64.add(m.i64x2.extract_lane(vec(), 0), m.i64x2.extract_lane(vec(), 1)));
   return m.if(m.if(enough(), fits.reduce((a, c) => m.i32.and(a, c)), m.i32.const(0)), m.block(null, [
-    m.local.set(total, m.v128.const(new Uint8Array(16))),
+    ...(wordsOnly ? [] : [m.local.set(total, m.v128.const(new Uint8Array(16)))]),
     m.loop(label, m.block(null, [
+      ...stages,
       ...inside,
       ...cursors.map(index => m.local.set(index, m.i32.add(get(index), m.i32.const(width * 16)))),
       m.local.set(counter, m.i32.sub(get(counter), m.i32.const(width))),
       m.br(label, enough()),
     ])),
-    m.local.set(update.index, m.i32.add(get(update.index), extract)),
+    ...(wordsOnly ? [] : [m.local.set(update.index, m.i32.add(get(update.index), extract))]),
   ]));
 }
 

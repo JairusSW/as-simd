@@ -8,15 +8,19 @@ const input = readFileSync(fixture);
 const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
 const mixed = profileSet === "sampled-mixed";
-const sampled = mixed || profileSet === "sampled" || profileSet === "sampled-helpers";
+const autoMixed = profileSet === "sampled-auto-mixed";
+const sampled = mixed || autoMixed || profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
+const controls = autoMixed ? ["plain", "native-auto", "swar-auto", "mixed4", "words8"] :
+  mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
   sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
-const selected = mixed ? "mixed4" : "auto";
+const selected = autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
 const profiles = [...controls, selected];
 const comparisons = controls.map(baseline => ({ baseline, candidate: selected, capture: baseline }));
-if (sampled && !mixed) comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
+if (sampled && !mixed && !autoMixed)
+  comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
+if (autoMixed) comparisons.push({ baseline: "native-auto", candidate: "words8", capture: "native-words" });
 const orders = ["forward", "reverse"];
 const hash = data => createHash("sha256").update(data).digest("hex");
 const read = name => readFileSync(join(directory, `${name}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);

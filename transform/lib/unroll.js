@@ -475,7 +475,8 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const arm64 = simdTarget() === "arm64";
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
-        if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4")
+        if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4" ||
+            recordCount === "words8" || recordCount === "mixed8")
             this.recordCount = recordCount;
         const armDeltaCount = engine === "v8" ? "extract" : "staged";
         const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
