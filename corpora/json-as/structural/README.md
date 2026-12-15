@@ -45,6 +45,30 @@ atock -t bench -d 'as-simd: complete documents with lane folding' -e 3m -- \
 node corpora/json-as/structural/report-lane-equality.mjs "$arch" "$modules" "$inputs" "$modules/results" "$revision"
 ```
 
+### AMD64 Wago pass isolation
+
+The Wago comparison separates generic Binaryen preparation, individual
+as-simd pass switches, and parser-level structural schedules. Several
+switches emit the same module. The manifest records exact Wasm hashes
+and aliases so that identical variants share a timing sample.
+
+```sh
+out=build/json-structural/wago-x64-schedules
+inputs=build/json-structural/input
+runner=build/json-structural/lane-runner/wago
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+atock -t build -- node corpora/json-as/structural/build-wago-x64.mjs "$out"
+atock -t test -- node corpora/json-as/structural/check.mjs build/json-structural/oracle.wasm "$out"/*.wasm
+profiles=$(jq -r '[.modules[] | select(.sameAs == null) | .name] | join(" ")' "$out/modules.json")
+mkdir -p "$out/results"
+atock -t bench -d 'as-simd: Wago structural pass isolation' -e 3m -- sh -eu -c '
+  for order in forward reverse; do
+    "$1" "$2" "$3" "$order" "$4" $5 > "$2/results/$order.jsonl"
+  done
+' sh "$runner" "$out" "$inputs" "$revision" "$profiles"
+node corpora/json-as/structural/report-wago-x64.mjs "$out" "$inputs" "$out/results" "$revision"
+```
+
 The installed scanner normally takes a scalar event path when a SIMD
 window contains backslashes. The `escapes` variant computes the positions
 after odd backslash runs with two independent word additions, then applies
