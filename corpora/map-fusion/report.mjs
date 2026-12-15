@@ -22,6 +22,7 @@ for (const path of readdirSync(receipts)) {
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
+  const phase = suite === "channel-chain" ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : undefined;
   const placement = process.env.AS_SIMD_MAP_ALIAS_PLACEMENT ?? "first-input";
   const alias = (suite.endsWith("-exact-inputs") || suite === "masked-exact-loads") &&
     placement === "first-input" ? placement : undefined;
@@ -56,6 +57,7 @@ for (const path of readdirSync(receipts)) {
           assert.equal(r.calls, calls);
           assert.equal(r.inputSha256, inputDigest);
           assert.equal(r.outputAlias, alias);
+          if (phase !== undefined) assert.equal(r.bufferPhase, phase);
           assert.equal(r.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
           assert.equal(r.sha256, digest(profile));
           assert.equal(r.medianNS, median(r.samplesNS));
@@ -73,6 +75,7 @@ for (const path of readdirSync(receipts)) {
         assert.equal(r.callsPerRound, calls);
         assert.equal(r.inputSha256, inputDigest);
         assert.equal(r.outputAlias, alias);
+        if (phase !== undefined) assert.deepEqual(r.bufferPhases, [phase, phase]);
         assert.equal(r.median, median(r.samples.map(([first, second]) => first / second)));
       }
       const hashes = [digest(control), digest("auto")];

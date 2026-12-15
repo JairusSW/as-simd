@@ -967,7 +967,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly exactMapInputs: boolean;
   private readonly exactMapProfile?: ReturnType<typeof exactMapSchedule>;
   private readonly exactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"];
-  private readonly composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] === "1";
+  private readonly composeByteMaps?: string;
   private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
@@ -1021,6 +1021,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+    this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ??
+      (speedBuild && target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined);
     const selectedWindow = target === "arm64" && knownEngine ? "register8-large" : "";
     const window = /^(register|memory)([1248])(-large)?$/.exec(process.env["AS_SIMD_MAP_FORWARD_WINDOW"] ?? selectedWindow);
     if (speedBuild && window) {
@@ -2005,10 +2007,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     const api = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
     const readsPrevious = (source: number) => source === dst || exact.includes(source);
-    const composed = this.composeByteMaps && later.length && !packedInput &&
+    const composed = (this.composeByteMaps === "1" || this.composeByteMaps === "swizzle") && later.length && !packedInput &&
       first.sources.every(source => source === first.sources[0]) &&
       later.every(stage => stage.sources.every(readsPrevious))
-      ? byteMapChain(m, stages.map(stage => stage.value)) : undefined;
+      ? byteMapChain(m, stages.map(stage => stage.value), this.composeByteMaps === "swizzle") : undefined;
     const laterReads = later.flatMap(stage => stage.sources.filter(src => !readsPrevious(src)));
     const auxiliary = new Set(laterReads);
     const readCounts = new Map<number, number>();

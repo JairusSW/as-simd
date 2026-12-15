@@ -8,7 +8,7 @@ const identity = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255,
 const bitwise = new Set([b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128]);
 
 /** Compose pointwise byte maps after the caller has checked every access. */
-export function byteMapChain(m: b.Module, values: readonly number[]) {
+export function byteMapChain(m: b.Module, values: readonly number[], swizzle: boolean) {
   let previous = identity;
   let operations = 0;
   let budget = 64;
@@ -64,17 +64,22 @@ export function byteMapChain(m: b.Module, values: readonly number[]) {
   }
   const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
   if (previous.every(byte => byte.keep === 0)) return (_input: number) => m.v128.const(constant);
-  const order = previous.map((byte, i) => byte.keep === 0 ? i + 16 : byte.source);
+  const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
+  // A following OR with 255 supplies this byte regardless of the table
+  // result. Keep the original in-range index when selecting from one input.
+  const order = previous.map((byte, i) => byte.keep || swizzle && onlyOr && byte.flip === 255
+    ? byte.source : swizzle ? 255 : i + 16);
   const keep = previous.map(byte => byte.keep || 255);
-  const flip = previous.map(byte => byte.keep ? byte.flip : 0);
+  const flip = previous.map(byte => swizzle || byte.keep ? byte.flip : 0);
   const shuffle = order.some((source, i) => source !== i);
   const mask = keep.some(bits => bits !== 255);
-  const xor = flip.some(Boolean);
-  if (Number(shuffle) + Number(mask) + Number(xor) >= operations) return;
+  const mix = flip.some(Boolean);
+  if (Number(shuffle) + Number(mask) + Number(mix) >= operations) return;
   return (input: number) => {
-    let result = shuffle ? m.i8x16.shuffle(input, m.v128.const(constant), order) : input;
+    let result = !shuffle ? input : swizzle ? m.i8x16.swizzle(input, m.v128.const(order))
+      : m.i8x16.shuffle(input, m.v128.const(constant), order);
     if (mask) result = m.v128.and(result, m.v128.const(keep));
-    if (xor) result = m.v128.xor(result, m.v128.const(flip));
+    if (mix) result = onlyOr ? m.v128.or(result, m.v128.const(flip)) : m.v128.xor(result, m.v128.const(flip));
     return result;
   };
 }

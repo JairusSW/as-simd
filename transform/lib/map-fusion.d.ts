@@ -17,7 +17,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly exactMapInputs;
     private readonly exactMapProfile?;
     private readonly exactMapCursors;
-    private readonly composeByteMaps;
+    private readonly composeByteMaps?;
     private readonly thresholdSchedule?;
     private readonly batchByteCounts;
     private readonly batchByteSums;

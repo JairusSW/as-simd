@@ -41,7 +41,7 @@ for mode in $modes; do
   export AS_SIMD_MAP_REDUCTION=0
   if [ "$suite" = channel-chain ]; then
     export AS_SIMD_MAP_BYTE_PERMUTATIONS=0
-    if [ "$mode" = auto ]; then export AS_SIMD_MAP_BYTE_PERMUTATIONS=1; fi
+    if [ "$mode" = auto ]; then export AS_SIMD_MAP_BYTE_PERMUTATIONS="${AS_SIMD_MAP_BYTE_CANDIDATE:-1}"; fi
   fi
   export AS_SIMD_MAP_EXTRA_REDUCTIONS=0
   if [ "$suite" = reduction ] && [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=1; fi
@@ -320,12 +320,23 @@ if [ "$suite" = channel-chain ]; then
   node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
   node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
   "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
-  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_BYTE_PERMUTATIONS=1 \
+  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_BYTE_PERMUTATIONS="${AS_SIMD_MAP_BYTE_CANDIDATE:-1}" \
     "$asc" corpora/map-fusion/channel-chain-live.ts --config none --enable simd -O3 --transform ./transform \
       -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
   rg -q 'loop \$[^ ]+-as-simd-fused-map$' "$dir/live-auto.wat"
   node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
   node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  if [ "${AS_SIMD_MAP_BYTE_CANDIDATE:-1}" = swizzle ]; then
+    (
+      unset AS_SIMD_MAP_BYTE_PERMUTATIONS
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/channel-chains.ts \
+        --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
+        -o "$dir/default.wasm"
+    )
+    expected=control
+    if [ "$target" = arm64 ] && { [ "$engine" = jsc ] || [ "$engine" = wago ]; }; then expected=auto; fi
+    cmp "$dir/$expected.wasm" "$dir/default.wasm"
+  fi
   exit 0
 fi
 if [ "$suite" = clamp ]; then
