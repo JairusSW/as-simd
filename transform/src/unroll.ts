@@ -17,6 +17,7 @@ import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } 
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
+import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
@@ -600,7 +601,8 @@ export class VectorLoopUnroller {
     const tunedScale = scaleSetting === undefined && simdTarget() === "x64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const scale = /^(probe|adaptive)(4|8)$/.exec(scaleSetting ?? (tunedScale ? "adaptive8" : ""));
-    const loop = (tile || scale) && this.speedBuild ? node<b.LoopInfo>(expr, b.LoopId) : undefined;
+    const dynamicReciprocal = process.env["AS_SIMD_RUNTIME_RECIPROCAL"] === "1";
+    const loop = (tile || scale || dynamicReciprocal) && this.speedBuild ? node<b.LoopInfo>(expr, b.LoopId) : undefined;
     const header = loop?.type === b.none ? node<b.BlockInfo>(loop.body, b.BlockId) : undefined;
     const guard = header && node<b.IfInfo>(header.children[1], b.IfId);
     const control = header && guard && !guard.ifFalse ? decrementingCounter(header, guard) : undefined;
@@ -658,6 +660,15 @@ export class VectorLoopUnroller {
           control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
         if (prefix) result = this.module.block(null, [prefix, result]);
       }
+    }
+    if (dynamicReciprocal && loop && header && guard && control && body) {
+      const budget = {
+        nodes: 80, packed: false, vectorOps: 0, loads: 0, indexed: false,
+        windowed: false, stores: 0, saturatingDifference: false, writes: new Map<number, number>(),
+      };
+      if (body.every(part => canCopy(part, control.counter, control.saved, budget)) && budget.vectorOps)
+        result = specializeRuntimeReciprocal(this.module, func, loop, header, guard, body, control.counter,
+          budget.writes, result, fast => this.rewriteLoop(fast, func));
     }
     if (!this.outlineTail || !original || result === expr || original.results !== b.none ||
         (original.body !== expr && !this.singleLoopBody(original.body, expr))) return result;

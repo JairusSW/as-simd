@@ -209,7 +209,7 @@ func main() {
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
-	floatReciprocal := len(os.Args) == 6 && os.Args[5] == "float-reciprocal"
+	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
 	thresholdWindows := len(os.Args) == 6 && os.Args[5] == "threshold-windows"
 	windowFanout := len(os.Args) == 6 && os.Args[5] == "window-fanout"
 	mapJoin := mapDiamond || windowFanout || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
@@ -269,7 +269,7 @@ func main() {
 		case "map-forward-windows-tuned":
 			profiles = []string{"plain", "control", "hand8", "memory8", "selected"}
 			kernels = []string{"lumaWindow", "pcmPeakWindow", "depthWindow"}
-		case "float-reciprocal":
+		case "float-reciprocal", "float-reciprocal-runtime":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoPcm", "imageChannels", "unitConversion", "distanceBinning"}
 		case "threshold-windows":
