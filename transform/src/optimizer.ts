@@ -13,6 +13,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./packed-arithmetic.js";
+import { fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
@@ -85,6 +86,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly armEventScans: "group" | "probe" | undefined;
   private readonly bitmaskAlgebra: boolean;
   private readonly sampledEquality: boolean;
+  private readonly integerAffine = process.env["AS_SIMD_INTEGER_AFFINE"] === "1";
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
@@ -663,6 +665,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         b.getExpressionId(expr) === b.BinaryId)
     )
       rewritten = scalarizeSignTest(this.module, expr);
+    if (rewritten === expr && this.integerAffine && this.speedBuild && b.getExpressionType(expr) === b.v128)
+      rewritten = fuseIntegerAffine(this.module, expr);
     if (rewritten !== expr) this.rewrites++;
     return rewritten;
   }

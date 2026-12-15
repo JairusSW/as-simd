@@ -136,6 +136,7 @@ func main() {
 	quarterSwar := len(os.Args) == 6 && (os.Args[5] == "quarter-swar" || os.Args[5] == "quarter-pipeline" || os.Args[5] == "quarter-x64-pipeline")
 	boxAverage := len(os.Args) == 6 && (os.Args[5] == "box-average" || os.Args[5] == "box-rolling" || os.Args[5] == "box-rolling-x64")
 	orderedStreams := len(os.Args) == 6 && os.Args[5] == "ordered-streams"
+	integerAffine := len(os.Args) == 6 && os.Args[5] == "integer-affine-scale-chains"
 	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
@@ -890,6 +891,9 @@ func main() {
 		case "float-formats-scale-chains":
 			profiles = []string{"plain", "native-control", "hand", "tile2", "tile4", "tile8", "control", "word"}
 			kernels = []string{"audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"}
+		case "integer-affine-scale-chains":
+			profiles = []string{"plain", "native-control", "native", "hand", "polyfill", "word-control", "word", "word-hand"}
+			kernels = []string{"pcgAdvance", "lcgAdvance", "encoderPhase", "channelPhase"}
 		case "float-formats-adaptive-scale-chains":
 			profiles = []string{"plain", "native-control", "tile8", "probe8", "adaptive8"}
 			kernels = []string{"audioCalibration", "temporaryAttenuation", "invertedEnvelope", "scientificGain"}
@@ -1239,7 +1243,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || integerAffine || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
 			raster || genericLanes || suite == "image-moments" || suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "end-tiles-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "word-permutation-stream" || suite == "word-indexed-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapChannel || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1491,7 +1495,7 @@ func main() {
 			if mapJoin {
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length), v.args[1], v.args[2], v.args[3]}
 			}
-			if mapFusion || textStatistics || rangeShifts || horizontalExtrema || laneMemory || prefixCarry {
+			if integerAffine || mapFusion || textStatistics || rangeShifts || horizontalExtrema || laneMemory || prefixCarry {
 				return []uint64{v.args[0], v.args[1], v.args[3]}
 			}
 			if kernel == "countLineBreaks" || kernel == "decrementClippedSamples" {

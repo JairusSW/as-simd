@@ -1,0 +1,117 @@
+import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { integerAffine, } from "./integer-affine.js";
+function literal(node, width, signed) {
+    const negative = node instanceof UnaryPrefixExpression && node.operator === 82;
+    const integer = negative ? node.operand : node;
+    if (!(integer instanceof IntegerLiteralExpression))
+        return;
+    const { source, start, end } = integer.range;
+    const value = source.text.slice(start, end).replaceAll("_", "");
+    if (!/^-?(?:0|[1-9][0-9]*|0x[0-9a-f]+|0b[01]+|0o[0-7]+)$/i.test(value))
+        return;
+    const magnitude = BigInt(value.replace(/^-/, ""));
+    const constant = negative || value.startsWith("-") ? -magnitude : magnitude;
+    const limit = 1n << BigInt(signed ? width - 1 : width);
+    if (constant < (signed ? -limit : 0n) || constant >= limit)
+        return;
+    return constant;
+}
+export function wordIntegerAffine(expression, lane, shift) {
+    const stage = (value) => {
+        if (!(value instanceof CallExpression))
+            return;
+        const operation = lane(value) ?? shift(value);
+        const form = /^(add|sub|mul|neg|shl)<[iu](8|16|32|64)>$/.exec(operation ?? "");
+        if (!form)
+            return;
+        const { args } = value;
+        const width = Number(form[2]);
+        if (form[1] === "neg") {
+            if (args.length === 1)
+                return { input: args[0], width, op: "rsub", constants: [0n] };
+            return;
+        }
+        if (args.length !== 2)
+            return;
+        if (form[1] === "shl") {
+            const distance = literal(args[1], 32, true);
+            if (distance === undefined)
+                return;
+            return {
+                input: args[0],
+                width,
+                op: "shift",
+                constants: [1n << (distance & BigInt(width - 1))],
+            };
+        }
+        for (const position of [1, 0]) {
+            const splat = args[position];
+            if (!(splat instanceof CallExpression) || splat.args.length !== 1)
+                continue;
+            const name = lane(splat);
+            if (name !== `splat<i${width}>` && name !== `splat<u${width}>`)
+                continue;
+            const constant = literal(splat.args[0], width, name === `splat<i${width}>`);
+            if (constant === undefined)
+                continue;
+            const op = form[1];
+            return {
+                input: args[1 - position],
+                width,
+                op: op === "sub" && position === 0 ? "rsub" : op,
+                constants: [constant],
+            };
+        }
+        return undefined;
+    };
+    const outer = stage(expression);
+    const plan = outer && integerAffine(outer, stage);
+    if (!plan ||
+        plan.cost >= plan.stages ||
+        plan.scale === "zero" ||
+        (plan.scale === "mul" && (!plan.multiplies || plan.width === 8)))
+        return;
+    return plan;
+}
+export function emitWordIntegerAffine(plan, prefix, input, output) {
+    const { width, biased, scale } = plan;
+    const type = "i" + width;
+    const repeat = 0xffffffffffffffffn / ((1n << BigInt(width)) - 1n);
+    const pack = (constant) => `u64(0x${(constant * repeat).toString(16)})`;
+    const bias = pack(plan.biases[0]);
+    const words = `${input}lo, ${input}hi`;
+    const lane = prefix + ".lane";
+    const pair = (name, code) => `const ${name}lo = ${code}; const ${name}hi = ${lane}.take_hi();`;
+    if (scale === "negate")
+        return pair(output, `${lane}.sub<${type}>(${bias}, ${bias}, ${words})`);
+    if (scale === "mul" && width === 16)
+        return pair(output, `${prefix}.multiplyBroadcast(${words}, ${pack(plan.multipliers[0])}, ${bias})`);
+    const code = (part) => {
+        let word = input + part;
+        if (scale === "mul" && width === 32) {
+            const factor = `u32(0x${plan.multipliers[0].toString(16)})`;
+            const offset = biased ? ` + u32(0x${plan.biases[0].toString(16)})` : "";
+            const low = `u64(u32(${word}) * ${factor}${offset})`;
+            const high = `u64(u32(${word} >> 32) * ${factor}${offset})`;
+            return `${low} | (${high} << 32)`;
+        }
+        if (scale === "mul")
+            word = `${word} * ${pack(plan.multipliers[0])}`;
+        if (scale === "shift") {
+            const bits = plan.multipliers[0].toString(2).length - 1;
+            word = `(${word} << ${bits})`;
+            if (width !== 64) {
+                const mask = BigInt.asUintN(width, -1n << BigInt(bits));
+                word = `(${word} & ${pack(mask)})`;
+            }
+        }
+        if (biased)
+            word =
+                width === 64
+                    ? `${word} + ${bias}`
+                    : `${prefix}.wrappingBiasWord<${type}>(${word}, ${bias})`;
+        return word;
+    };
+    return (`const ${output}lo = ${code("lo")}; const ${output}hi = ${code("hi")}; ` +
+        `${prefix}.remember(${output}hi);`);
+}

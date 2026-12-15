@@ -6,6 +6,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
+import { emitWordIntegerAffine, wordIntegerAffine } from "./word-integer-affine.js";
 import { foldWordNarrowing, packedQuarter } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
@@ -1032,6 +1033,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const uniformSaturation = uniformSaturationSetting === "1";
     const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
+    const integerAffine = speedBuild && !observableScratch && process.env["AS_SIMD_INTEGER_AFFINE"] === "1";
+    const affineLane = (call) => laneCall(call)?.[0];
+    const affineShift = (call) => wordShift(call, injected);
     const equalityHelpers = lowerEqualityHelpers
         ? wordEqualityHelpers(source, result => {
             if (result instanceof BinaryExpression && result.operator === 76) {
@@ -1394,6 +1398,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         });
         if (nested)
             continue;
+        const affineSafe = integerAffine && !injected.some(name => seen.has(name));
         if (declarations && vectorHelpers) {
             for (const [name, decl] of declarations) {
                 const call = decl.initializer;
@@ -1876,6 +1881,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 }
                 if (!(expr instanceof CallExpression))
                     return;
+                if (affineSafe && !bindings) {
+                    const plan = wordIntegerAffine(expr, affineLane, affineShift);
+                    if (plan) {
+                        const input = match(plan.input, bindings);
+                        if (!input)
+                            return;
+                        floats?.publish();
+                        const output = "w" + steps.length;
+                        steps.push(emitWordIntegerAffine(plan, prefix, input, output));
+                        vectorOps += plan.stages;
+                        return output;
+                    }
+                }
                 const permutation = unaryPermutation(expr, bindings);
                 if (!permutation && (packed || store || reduce)) {
                     const helper = findHelper(expr, vectorHelpers ?? (packedSumLocals ? wideningHelpers : undefined), bindings);
