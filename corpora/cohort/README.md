@@ -977,6 +977,49 @@ node corpora/cohort/build.mjs "$arch"
 
 ## M4 Max default profile confirmation
 
+### ARM64 qualification at `ba17993d`
+
+The paired sweep used both operation orders, matched buffer placement,
+and 8 MiB per timing round. Each rate is the geometric mean of the
+automatic build across all 24 unchanged programs. Phase 0 is aligned to
+64 bytes, and phase 1 starts one byte later. The host ran on AC power
+with a background VM and indexing activity.
+
+| Runtime | Phase | Input | Automatic MiB/s | vs. plain SIMD | vs. handwritten SIMD | ≥1.5× plain | ≥ handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 64 KiB | 52,253 | 2.71× | 1.95× | 11/24 | 22/24 |
+| V8 | 0 | 1 MiB | 45,404 | 2.50× | 1.90× | 11/24 | 24/24 |
+| JavaScriptCore | 0 | 64 KiB | 60,107 | 3.28× | 1.78× | 20/24 | 19/24 |
+| JavaScriptCore | 0 | 1 MiB | 48,870 | 2.75× | 1.77× | 11/24 | 17/24 |
+| Wago | 0 | 64 KiB | 35,333 | 2.94× | 1.52× | 24/24 | 24/24 |
+| Wago | 0 | 1 MiB | 40,958 | 3.17× | 1.56× | 23/24 | 24/24 |
+| V8 | 1 | 64 KiB | 45,543 | 2.48× | 1.97× | 11/24 | 20/24 |
+| V8 | 1 | 1 MiB | 43,718 | 2.48× | 2.04× | 11/24 | 24/24 |
+| JavaScriptCore | 1 | 64 KiB | 52,739 | 3.06× | 1.85× | 15/24 | 20/24 |
+| JavaScriptCore | 1 | 1 MiB | 45,495 | 2.70× | 1.76× | 11/24 | 18/24 |
+| Wago | 1 | 64 KiB | 28,852 | 2.41× | 1.25× | 15/24 | 20/24 |
+| Wago | 1 | 1 MiB | 35,882 | 2.80× | 1.39× | 15/24 | 22/24 |
+
+Wago's aligned 1 MiB exception was disjoint RAID parity at **1.43×**.
+On the JavaScript engines the eleven byte scanners passed at 1 MiB.
+The thirteen streaming output kernels ranged from 0.91–1.09× plain
+SIMD on aligned V8 and 0.94–1.30× on aligned JavaScriptCore. The
+SIMD-free modules also passed the cohort's byte-level correctness and
+strict Wasm feature checks. The table measures native SIMD throughput.
+[Raw timings, Wasm hashes, and per-kernel results](results/deployment/ba17993d/arm64).
+
+Use the reproduction commands above with `AS_SIMD_COHORT_ROUND_BYTES=8388608`
+and one output directory per `AS_SIMD_BUFFER_PHASE`. For the native timing
+comparison, set `AS_SIMD_COHORT_SWAR=0`. The archived build manifest includes
+the separate SIMD-free correctness modules. To rebuild this revision and
+verify its recorded results without running new timings:
+
+```sh
+node corpora/cohort/verify-current.mjs --revision=ba17993d build/twitter.min.json
+```
+
+### Earlier M4 Max confirmation
+
 A fresh build at `ffc95315` used each runtime's default as-simd profile.
 The table gives geometric mean MiB/s across the 24 kernels at 1 MiB.
 The paired runs used AC power with background VM activity.

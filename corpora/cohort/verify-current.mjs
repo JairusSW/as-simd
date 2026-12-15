@@ -5,10 +5,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
-const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg => arg !== "--direct");
+const revisionOption = args.find(arg => arg.startsWith("--revision="));
+const revision = revisionOption?.slice("--revision=".length);
+assert.ok(revision === undefined || /^[0-9a-f]{7,40}$/.test(revision));
+const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg => arg !== "--direct" && arg !== revisionOption);
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
+const latest = join(archive, "deployment", "ba17993d", "arm64");
+const latestManifest = JSON.parse(readFileSync(join(latest, "manifest.json"), "utf8"));
 const cases = [
+  ...[0, 1].flatMap(phase => engines.map(engine => ({
+    arch: "arm64", phase, engine, receipts: join(latest, `phase-${phase}`), manifest: latestManifest,
+  }))),
   ...[0, 1].flatMap(phase => engines.map(engine => ({
     arch: "arm64", phase, engine, receipts: join(archive, "shipping", "arm64", `phase-${phase}`),
   }))),
@@ -120,7 +128,7 @@ function verify([key, runs]) {
       if (name !== "as-simd") symlinkSync(join(dependencies, name), join(packages, name));
     }
     symlinkSync("..", join(packages, "as-simd"));
-    const swar = runs.some(run => run.swar);
+    const swar = runs.some(run => run.swar || run.manifest?.sha256.polyfill !== undefined);
     const portable = runs[0].portable;
     assert.ok(runs.every(run => run.portable === portable));
     execFileSync(process.execPath, ["corpora/cohort/build.mjs", arch], {
@@ -135,6 +143,13 @@ function verify([key, runs]) {
     if (checkedOut) git("worktree", "remove", "--force", source);
     rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+function verifyCaptures(cases) {
+  const captures = [...groupCaptures(cases)].filter(([, runs]) =>
+    revision === undefined || runs[0].commit.startsWith(revision));
+  assert.ok(captures.length, `No saved cohort captures for ${revision}`);
+  for (const capture of captures) verify(capture);
 }
 
 if (args.includes("--direct")) {
@@ -154,10 +169,10 @@ if (args.includes("--direct")) {
         return { arch: "arm64", phase: 0, engine, expected, manifest, receipts: join(temporary, profile) };
       });
     });
-    for (const capture of groupCaptures(direct)) verify(capture);
+    verifyCaptures(direct);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
 } else {
-  for (const capture of groupCaptures(cases)) verify(capture);
+  verifyCaptures(cases);
 }
