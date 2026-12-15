@@ -386,6 +386,14 @@ where the new guarded loop removes vector allocations. Its separate-input
 throughput reached 0.61–0.68× plain SIMD. The host ran on AC power with
 background VM activity. [Indexed raw timings and summaries](equal-swar-results/indexed-arm64.tar.gz).
 
+On the same host with equal inputs at 1 MiB, the three-stream masked
+delta compiled to a zero fill. It reached **238,522 MiB/s on V8**,
+**231,325 on JavaScriptCore**, and **72,522 on Wago**, or **6.88×,
+6.27×, and 3.64×** plain SIMD. RAID parity eliminated the memory
+operation entirely when the two update streams matched. Across the
+three maps and both buffer sizes, separate inputs measured 0.98–1.02×
+the packed SWAR control. [Three-stream raw timings and summaries](equal-swar-results/bitwise-arm64.tar.gz).
+
 ```sh
 atock -t build -- npm run build:transform
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-swar-bulk
