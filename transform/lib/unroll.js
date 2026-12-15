@@ -750,7 +750,8 @@ export class VectorLoopUnroller {
             const measuredShift = shiftOption === undefined && phaseOption === undefined;
             const shiftMode = measuredShift ? "both-inputs" : shiftOption;
             const shiftPhase = Number(phaseOption ?? "1");
-            const shifted = this.speedBuild && (shiftMode === "first-input" || shiftMode === "second-input" || shiftMode === "both-inputs") &&
+            const shifted = this.speedBuild &&
+                (shiftMode === "first-input" || shiftMode === "second-input" || shiftMode === "both-inputs" || shiftMode === "late-inputs") &&
                 Number.isInteger(shiftPhase) && shiftPhase >= 1 && shiftPhase <= 15
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-binary", 4, "end-pairs-desc", copyAt, "paired-binary", undefined, 4096, { mode: shiftMode, phase: shiftPhase, measured: measuredShift }) : 0;
             const pipelineOption = process.env["AS_SIMD_END_PIPELINE"];

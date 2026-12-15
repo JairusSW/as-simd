@@ -5,6 +5,8 @@ const variants = [];
 const files = process.argv.slice(2);
 const longPipeline = files[0] === "--long-pipeline";
 if (longPipeline) files.shift();
+const shiftedBinary = files[0] === "--shifted-binary";
+if (shiftedBinary) files.shift();
 const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const largeCursor = files[0] === "--large-cursor";
@@ -19,7 +21,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
+const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups || shiftedBinary ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -40,8 +42,24 @@ for (const name of Object.keys(variants[0]).filter(
     !n.startsWith("__"),
 )) {
   const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
-  if (largeCursor && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
-  const cases = longPipeline ? [
+  if ((largeCursor || shiftedBinary) && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
+  const cases = shiftedBinary ? [1, 2].flatMap(phase => {
+    const count = 4097;
+    const src = 70016 + phase, other = 140032 + phase;
+    const end = windowSize - 16 * count;
+    return [
+      ...[4095, 4096, count, 4098, 4099, 4100].map(blocks => [[phase, src, other], blocks]),
+      ...[0, 15].map(dst => [[dst, src, other], count]),
+      [[phase, src, other + 1], count],
+      [[src, src, other], count],
+      [[src + 16, src, other], count],
+      [[src - 16, src, other], count],
+      [[phase, src, src + 16], count],
+      [[phase, end - 16 + phase, src], count],
+      [[phase, src, end + phase], count],
+      [[end + phase, src, other], count],
+    ];
+  }) : longPipeline ? [
     ...[32767, 32768, 32769, 32771, 32775, 32776].map(count => [[1, 524321, 1048643], count]),
     [[1, 17, 1048643], 32769],
     [[17, 1, 1048643], 32769],

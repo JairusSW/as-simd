@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 export type ShiftedLaneStream = {
-    mode: "loads" | "stores" | "both" | "first-input" | "second-input" | "both-inputs";
+    mode: "loads" | "stores" | "both" | "first-input" | "second-input" | "both-inputs" | "late-inputs";
     phase: number;
     measured?: boolean;
 };

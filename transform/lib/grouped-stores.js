@@ -250,6 +250,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     if (shiftedStream) {
         const op = b.getExpressionInfo(store.value);
+        if (shiftedStream.mode === "late-inputs" && shiftedStream.phase % 2 &&
+            (op.op === b.SubVecI16x8 || op.op === b.AddSatSVecI16x8))
+            return 0;
         const measured = singleInput
             ? op.id === b.UnaryId ? op.op === b.AbsVecI16x8 : op.id === b.BinaryId &&
                 (op.op === b.MulVecF32x4 || op.op === b.AddVecF32x4 || op.op === b.XorVec128)
