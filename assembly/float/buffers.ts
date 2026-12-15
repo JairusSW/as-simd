@@ -1,7 +1,7 @@
 import { FloatFormat, convertFloat16ToFP8, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
 import { lookupFloatBits, smallFloatTable } from "./tables";
 import {
-  encodeFourFloats, loadEightCompactCodes, loadFourFloats, prepareCompactCodes, quietNaNs, storeCompactSixteen,
+  decodeCompactHalfwords, encodeFourFloats, loadEightCompactCodes, loadFourFloats, prepareCompactCodes, quietNaNs, storeCompactSixteen,
   widenPreparedCompact,
 } from "./vector";
 
@@ -120,8 +120,12 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
   const bytes = usize(width >> 1);
   if (ASC_FEATURE_SIMD) {
     const scale = f32x4.splat(factor);
-    if (isDefined(AS_SIMD_COMPACT_GROUP_DECODE) && AS_SIMD_COMPACT_GROUP_DECODE != 0 &&
-        width < 16 && !ASC_FEATURE_THREADS && sizeof<usize>() == 4 && count >= 8) {
+    let integer = false;
+    if (isDefined(AS_SIMD_COMPACT_INTEGER_DECODE) && AS_SIMD_COMPACT_INTEGER_DECODE != 0) integer = !scaled;
+    let grouped = false;
+    if (isDefined(AS_SIMD_COMPACT_GROUP_DECODE) && AS_SIMD_COMPACT_GROUP_DECODE != 0) grouped = true;
+    if ((integer || grouped) &&
+        width < 16 && !ASC_FEATURE_THREADS && sizeof<usize>() == 4 && count >= (integer ? 64 : 8)) {
       const dstEnd = u64(dst) + u64(count) * 4;
       const srcEnd = u64(src) + ((u64(count) * width + 7) >> 3);
       const limit = u64(memory.size()) << 16;
@@ -130,9 +134,15 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
       if (dstEnd <= limit && srcEnd <= limit && (dstEnd <= u64(src) || srcEnd <= u64(dst))) {
         do {
           const packed = loadEightCompactCodes(src, width);
-          const bits = prepareCompactCodes(packed, format, true);
-          v128.store(dst, scaleFloatVector(widenPreparedCompact(bits, false, format, true), scaled, scale));
-          v128.store(dst, scaleFloatVector(widenPreparedCompact(bits, true, format, true), scaled, scale), 16);
+          if (integer) {
+            const bits = decodeCompactHalfwords(packed, format);
+            v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_low_i16x8_u(bits), 16), scaled, scale));
+            v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_high_i16x8_u(bits), 16), scaled, scale), 16);
+          } else {
+            const bits = prepareCompactCodes(packed, format, true);
+            v128.store(dst, scaleFloatVector(widenPreparedCompact(bits, false, format, true), scaled, scale));
+            v128.store(dst, scaleFloatVector(widenPreparedCompact(bits, true, format, true), scaled, scale), 16);
+          }
           src += 2 * bytes;
           dst += 32;
           count -= 8;

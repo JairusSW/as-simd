@@ -167,6 +167,34 @@ import { FloatFormat } from "./formats";
   return scaled;
 }
 
+/** Convert FP6 or FP8 to the upper halves of their exact binary32 encodings. */
+@inline export function decodeCompactHalfwords(codes: v128, format: FloatFormat): v128 {
+  const fp6 = format == FloatFormat.E2M3 || format == FloatFormat.E3M2;
+  const threeFractionBits = format == FloatFormat.E2M3 || format == FloatFormat.E4M3FN;
+  const bias = format == FloatFormat.E2M3 ? 1 : format == FloatFormat.E3M2 ? 3 :
+    format == FloatFormat.E4M3FN ? 7 : 15;
+  const shift = threeFractionBits ? 4 : 5;
+  const magnitude = v128.and(codes, i16x8.splat(fp6 ? 31 : 127));
+  const sign = v128.and(i16x8.shl(codes, fp6 ? 10 : 8), i16x8.splat(<i16>0x8000));
+  const shifted = i16x8.shl(magnitude, shift);
+  // Subnormal corrections are measured in units of the shifted mantissa.
+  // Index zero and all normal indices have zero correction.
+  const corrections = threeFractionBits
+    ? i8x16(0, 17, 10, 7, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    : i8x16(0, 5, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const adjustment = i16x8.shl(i8x16.swizzle(corrections, magnitude), shift);
+  let bits = i16x8.add(i16x8.sub(shifted, adjustment), i16x8.splat(<i16>((127 - bias) << 7)));
+  bits = v128.andnot(bits, i16x8.eq(magnitude, i16x8.splat(0)));
+  if (format == FloatFormat.E4M3FN) {
+    bits = v128.bitselect(i16x8.splat(0x7fc0), bits, i16x8.eq(magnitude, i16x8.splat(127)));
+  } else if (format == FloatFormat.E5M2) {
+    const nan = i16x8.gt_s(magnitude, i16x8.splat(124));
+    const special = v128.or(i16x8.add(shifted, i16x8.splat(0x7000)), v128.and(nan, i16x8.splat(0x40)));
+    bits = v128.bitselect(special, bits, i16x8.gt_s(magnitude, i16x8.splat(123)));
+  }
+  return v128.or(bits, sign);
+}
+
 @inline export function widenCompactCodes(codes: v128, format: FloatFormat, quiet: bool = false): v128 {
   switch (format) {
     case FloatFormat.E2M1: return miniFloats(codes, 3, 1, 1, false);

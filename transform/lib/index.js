@@ -462,8 +462,9 @@ export default class AsSimdTransform extends Transform {
             this.wordScratchPreset ??= "private";
         const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
             (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
-        const tunedDecodePairs = speedProfile && (armJs || armWago)
-            ? (engine === "v8" ? "signed-padded" : "signed") : undefined;
+        const x64Compact = simdTarget() === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+        const tunedDecodePairs = speedProfile && (armJs || armWago || x64Compact)
+            ? (engine === "v8" || x64Compact ? "signed-padded" : "signed") : undefined;
         const decodePairs = process.env["AS_SIMD_COMPACT_DECODE_PAIRS"] ??
             tunedDecodePairs;
         if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
@@ -472,6 +473,12 @@ export default class AsSimdTransform extends Transform {
             const widths = [4, 6, 8].filter(width => signed !== undefined || decodePairs === "all" || formats.includes(`fp${width}`));
             if (widths.length)
                 specializeFloatDecodePairs(parser, new Set(widths), signed);
+        }
+        const compactInteger = process.env["AS_SIMD_COMPACT_INTEGER_DECODE"] ?? (x64Compact ? "1" : "0");
+        if (speedProfile && canSpecialize && compactInteger === "1" &&
+            parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
+                source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
+            (options.globalAliases ??= new Map()).set("AS_SIMD_COMPACT_INTEGER_DECODE", "1");
         }
         if (privateMemory && !canSpecialize &&
             (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {

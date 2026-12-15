@@ -3,11 +3,11 @@ import { ASTBuilder, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer 
 
 type Width = 4 | 6 | 8;
 type DecodeTable = "pair" | "signed" | "signed-padded";
-const libraryFunction = (source: Source | undefined, name: string, fingerprint: string) => {
+const libraryFunction = (source: Source | undefined, name: string, ...fingerprints: string[]) => {
   const decl = source?.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
   if (!(decl instanceof FunctionDeclaration)) return;
   const text = ASTBuilder.build(decl);
-  return createHash("sha256").update(text).digest("hex") === fingerprint ? { decl, text } : undefined;
+  return fingerprints.includes(createHash("sha256").update(text).digest("hex")) ? { decl, text } : undefined;
 };
 
 /** Pair two exact magnitude lookups. Restore the two sign bits in the packed word. */
@@ -78,7 +78,9 @@ export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<W
     const tables = find("tables");
     const magnitudes = libraryFunction(tables, "smallFloatTable", "f32d441236b80906cfa9650178e5b505f8b59110d7627f99267f5f3bb5e6eed8");
     const lookup = libraryFunction(tables, "lookupFloatBits", "b316794fbd960debfa65d3f8140d482eb607241b32645db5e9590f060b64157d");
-    const groups = libraryFunction(owner, "decodeGroups", "5522503cfc3127dd644cc2afed94eae2c167e85de9e32e4f8806ba3e5b177706");
+    const groups = libraryFunction(owner, "decodeGroups",
+      "5522503cfc3127dd644cc2afed94eae2c167e85de9e32e4f8806ba3e5b177706",
+      "c38e5841b33d7230d57833ccfa42e1cc83dd99ec34dfd5cae9e9baa98da210ba");
     const pair = libraryFunction(owner, "decodePair", "fec33bd47dc8ad06ad1f63133429a17aa38e1476f4f9c5c2a896a2cdcda99410");
     if (!magnitudes || !lookup || !groups || !pair) return false;
     const cases: string[] = [];
