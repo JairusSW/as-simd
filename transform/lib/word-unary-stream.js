@@ -1,6 +1,7 @@
-import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
+import { simpleType } from "./source-tree.js";
 import { equalWordInputBody, indexedMultiWordMap } from "./word-multi-stream.js";
 import { matchWordSaturation, wordSaturationBody } from "./word-saturation-stream.js";
 function integer(expr) {
@@ -155,7 +156,10 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const cursorAll = cursorSetting === "all";
     const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
     const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
-    const wide = wordWidth !== 0 && process.env["AS_SIMD_WORD_WIDE_MAPS"] === "1";
+    const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
+    const selectedWide = wordWidth !== 0 && (wideSetting === "selected" ||
+        wideSetting === undefined && indexed !== false && indexed !== "all");
+    const wide = wordWidth !== 0 && (wideSetting === "1" || selectedWide);
     const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
     const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
@@ -178,10 +182,12 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             continue;
         const pointer = forLoop?.pointer ?? wordStreamName;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
-        const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined || wide : cursorArithmetic || cursorBulk || wide)
-            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual, wide) : undefined;
-        const multi = multiCandidate && (!("cursors" in stream) ||
-            (cursorArithmetic || wide && multiCandidate.sources.length === 4 ||
+        const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
+        const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : cursorArithmetic || cursorBulk || mayUseWide)
+            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual, mayUseWide) : undefined;
+        const wideCandidate = multiCandidate?.sources.length === 4;
+        const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
+            (cursorArithmetic || wideCandidate ||
                 multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
                 new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
         const method = forLoop ? lane(expr) : undefined;
@@ -219,6 +225,32 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const params = ["src", "mix", "mask", "extra"].slice(0, sources.length);
         const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params) : "";
         const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
+        const outside = [...params.map(src => `${src}End > limit`), "u64(dst) + span > limit"].join(" || ");
+        const checkedSpan = `
+        if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
+        const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
+        ${params.map(src => `const ${src}End = u64(${src}) + span;`).join("\n")}`;
+        if (selectedWide && multi && sources.length === 4 && "cursors" in stream) {
+            if (!equal)
+                continue;
+            const aliases = multi.alternatives.map(({ left, right }) => `${sources[left]} == ${sources[right]}`).join(" || ");
+            definitions.push(`
+        function ${name}(${signature}): u32 {${checkedSpan}
+          if (${outside}) return 0;${equal}
+          return 0;
+        }
+      `);
+            if (fn.body instanceof BlockStatement && fn.body.statements.at(-1) === stream.loop &&
+                simpleType(fn.signature.returnType, "void")) {
+                const args = [stream.dst, ...sources, stream.blocks].join(", ");
+                const setup = statement(`if ((${aliases}) && ${name}(${args}) != 0) return;`);
+                result.push({ loop: stream.loop, setup });
+            }
+            else {
+                result.push(wordStreamSetup(stream, sources, name, text => statement(`if (${aliases}) ${text}`)));
+            }
+            continue;
+        }
         const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
         const scale = float && scaleSchedule && float.packed?.shift
             ? emitScale(prefix, float.apply, float.packed, width) : undefined;
@@ -308,14 +340,10 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         ${normalLoop}
       }
     `;
-        const outside = [...params.map(src => `${src}End > limit`), "u64(dst) + span > limit"].join(" || ");
         const overlap = params.map(src => `(dst > ${src} && u64(dst) < ${src}End)`).join(" || ");
         definitions.push(sat && schedule
             ? wordSaturationBody(sat, name, prefix, stageMulti && schedule === "wago-adaptive" ? "bound" : schedule, stageMulti, equal) : `
-      function ${name}(${signature}): u32 {
-        if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
-        const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
-        ${params.map(src => `const ${src}End = u64(${src}) + span;`).join("\n")}
+      function ${name}(${signature}): u32 {${checkedSpan}
         ${equal ? `if (${outside}) return 0;${equal}\n        if (${overlap}) return 0;`
             : `if (${outside} || ${overlap}) return 0;`}
         const done = blocks & ${~(width - 1)};

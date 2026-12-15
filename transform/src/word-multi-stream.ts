@@ -42,6 +42,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
   const sources: string[] = [];
   let budget = 16;
   let packedArithmetic = false;
+  let bitwiseOnly = true;
   function match(value: Expression): PackedValue | undefined {
     value = resolve(value);
     if (--budget < 0 || !(value instanceof CallExpression)) return;
@@ -62,6 +63,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
     const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic ? 2 : 0;
     if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length)) return;
     packedArithmetic ||= !!(wrapping || average);
+    bitwiseOnly &&= !arithmetic;
     const args = value.args.map(match);
     if (!args.every(arg => arg !== undefined)) return;
     return {
@@ -97,7 +99,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
   if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3)) return;
   const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
   if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length) return;
-  return { sources, emit: value.emit, alternatives };
+  return { sources, emit: value.emit, alternatives, bitwiseOnly };
 }
 
 /** Emit whole-span replacements after all the original loads are proven in bounds. */

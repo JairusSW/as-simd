@@ -613,6 +613,40 @@ in the old profile. Its 1 MiB rate moved by +0.6% on V8, −7.6% on
 JavaScriptCore, and −13.8% on Wago.
 [Paired samples and hash-checked summaries](equal-swar-results/arm64-wide-maps.tar.gz).
 
+ARM64 speed builds now use the packed loop for indexed four-source
+bitwise selection. For pointer-walking four-source bitwise maps, they
+prepend the guarded alias shortcuts and keep the original SIMD-free
+loop for separate inputs. Both profiles preserve forward overlap and
+partial writes before traps. A separate fixture also checks the live
+cursors and block counter after the shortcut.
+
+At 1 MiB the selected profile measured the following MiB/s of one
+input span on M4 Max. Parentheses compare the separate-input
+compositor with the prior SIMD-free profile and the equal-input fill
+with plain SIMD.
+
+| Runtime | Separate-input compositor, aligned | Equal-input fill, aligned | Equal-input fill, one-byte offset |
+| --- | ---: | ---: | ---: |
+| V8 | 10,918 (126.81×) | 235,299 (10.30×) | 229,807 (11.84×) |
+| JavaScriptCore | 11,213 (110.86×) | 236,023 (9.65×) | 234,716 (11.49×) |
+| Wago | 9,083 (129.78×) | 73,818 (4.63×) | 72,950 (4.89×) |
+
+Separate-input change detection ran at 0.989–1.018× the prior
+SIMD-free profile across both placements, both sizes and all engines.
+The aligned 1 MiB equal-input fills matched handwritten within 0.4%.
+The selected benchmarks matched the normal ARM64 builds byte for byte.
+[Paired samples and verified summaries](equal-swar-results/arm64-wide-maps-selected.tar.gz).
+
+Set `AS_SIMD_WORD_WIDE_MAPS=0` to compare the prior SIMD-free profile,
+or use `selected` to request the ARM64 scheduling rules explicitly.
+To rebuild the selected comparison, export
+`AS_SIMD_WIDE_MAP_CANDIDATE=selected` and
+`AS_SIMD_EQUAL_INPUT_MODULES=build/equal-wide-selected` before running the
+same build and measurement steps. Repeat the measurement with
+`AS_SIMD_BUFFER_PHASE=1` for misalignment and use
+`AS_SIMD_EQUAL_INPUT_RESULTS` to give each phase its own output directory.
+Use the same phase and module directory when reporting.
+
 ```sh
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-wide-words
 root=build/$AS_SIMD_EQUAL_INPUT_SUITE

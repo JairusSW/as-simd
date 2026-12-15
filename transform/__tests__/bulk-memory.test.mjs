@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
 function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true,
-  forwardWords = false, equalInputs = false, aliasSchedule = "branch", bitwise = equalInputs ? "1" : "0") {
+  forwardWords = false, equalInputs = false, aliasSchedule = "branch", bitwise = equalInputs ? "1" : "0", extraEnv = {}) {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
@@ -28,7 +28,7 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
         AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
         AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0",
         AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0", AS_SIMD_BULK_EQUAL_INPUTS: equalInputs ? "1" : "0",
-        AS_SIMD_BULK_EQUAL_BITWISE: bitwise, AS_SIMD_NATIVE_ALIAS_SCHEDULE: aliasSchedule },
+        AS_SIMD_BULK_EQUAL_BITWISE: bitwise, AS_SIMD_NATIVE_ALIAS_SCHEDULE: aliasSchedule, ...extraEnv },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -37,6 +37,12 @@ compile("plain", []);
 const flags = ["--transform", "./transform"];
 const maskFixture = "corpora/bulk-memory/equal-bitwise.ts";
 compile("mask-plain", [], maskFixture);
+const maskScalarSelected = compile("mask-scalar-selected", flags, maskFixture, false, true, false, false, "branch", "0", {
+  AS_SIMD_WORD_UNARY_STREAM: "4", AS_SIMD_WORD_INDEXED_STREAMS: "1",
+  AS_SIMD_WORD_EQUAL_INPUTS: "1", AS_SIMD_WORD_WIDE_MAPS: "selected",
+});
+assert.ok(maskScalarSelected.split("\n (func ").some(func =>
+  func.startsWith("$corpora/bulk-memory/equal-bitwise/unmaskedLive (") && func.includes("memory.fill")));
 const maskControl = compile("mask-control", flags, maskFixture, true, true, false, false, "branch", "1");
 const maskTree = compile("mask-tree", flags, maskFixture, true, true, false, false, "branch", "tree");
 for (const [name, instruction] of [
@@ -49,7 +55,7 @@ for (const [name, instruction] of [
 }
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-equal-bitwise.mjs",
-  out + "/mask-plain.wasm", out + "/mask-control.wasm", out + "/mask-tree.wasm",
+  out + "/mask-plain.wasm", out + "/mask-control.wasm", out + "/mask-tree.wasm", out + "/mask-scalar-selected.wasm",
 ], { stdio: "inherit" });
 const equalFixture = "transform/__tests__/equal-input-fixture.ts";
 compile("equal-plain", [], equalFixture);

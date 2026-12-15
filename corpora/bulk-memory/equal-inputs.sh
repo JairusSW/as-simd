@@ -70,7 +70,7 @@ case "$action" in
           if [ "$wordBulk/$profile" = 1/auto ]; then equalWord=1; fi
           if [ "$suite" = equal-wide-words ]; then
             equalWord=1
-            wideWord=$enabled
+            case "$profile" in auto) wideWord=${AS_SIMD_WIDE_MAP_CANDIDATE:-1} ;; *) wideWord=0 ;; esac
           fi
           case "$suite/$profile" in
             equal-cursor-swar/auto) cursor=1 ;;
@@ -137,13 +137,22 @@ case "$action" in
           "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       fi
     done
+    if [ "$arch/$suite/${AS_SIMD_WIDE_MAP_CANDIDATE:-1}" = arm64/equal-wide-words/selected ]; then
+      sh corpora/bulk-memory/equal-inputs.sh "$arch" verify-default
+    fi
     ;;
   verify-default)
-    if [ "$suite" = equal-indexed-cursors ] || [ "$word" = 1 ]; then exit 2; fi
+    feature=--enable
+    if [ "$suite" = equal-wide-words ]; then
+      test "${AS_SIMD_WIDE_MAP_CANDIDATE:-1}" = selected
+      feature=--disable
+    elif [ "$suite" = equal-indexed-cursors ] || [ "$word" = 1 ]; then exit 2
+    fi
     test "$arch" = arm64
     for engine in $engines; do
       dir="$root/$arch/$engine"
       set -- env -u "$flag"
+      if [ "$suite" = equal-wide-words ]; then set -- "$@" -u AS_SIMD_WORD_WIDE_MAPS; fi
       profile=auto
       case "$suite/$engine" in
         equal-input-maps/wago|equal-indexed-maps/wago)
@@ -158,7 +167,7 @@ case "$action" in
           fi ;;
       esac
       "$@" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-        node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory \
+        node_modules/.bin/asc "$source" --config none "$feature" simd --enable bulk-memory \
         --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
       cmp "$dir/default.wasm" "$dir/$profile.wasm"
     done

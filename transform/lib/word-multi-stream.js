@@ -25,6 +25,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     const sources = [];
     let budget = 16;
     let packedArithmetic = false;
+    let bitwiseOnly = true;
     function match(value) {
         value = resolve(value);
         if (--budget < 0 || !(value instanceof CallExpression))
@@ -48,6 +49,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
         if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length))
             return;
         packedArithmetic ||= !!(wrapping || average);
+        bitwiseOnly &&= !arithmetic;
         const args = value.args.map(match);
         if (!args.every(arg => arg !== undefined))
             return;
@@ -101,7 +103,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
     if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length)
         return;
-    return { sources, emit: value.emit, alternatives };
+    return { sources, emit: value.emit, alternatives, bitwiseOnly };
 }
 export function equalWordInputBody(alternatives, params) {
     return alternatives.map(({ left, right, result }) => {
