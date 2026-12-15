@@ -57,6 +57,18 @@ case "$action" in
       node corpora/check.mjs "$out"/plain.wasm "$out"/hand.wasm "$out"/control.wasm "$out"/auto.wasm
       node corpora/stream-order/traps.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/auto.wasm
       if [ "$kind" = reverse ]; then
+        if [ "$arch" = arm64 ] && [ "$width" = 8 ]; then
+          (
+            unset AS_SIMD_WORD_REVERSE_STREAM
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNARY_STREAM=4 \
+              AS_SIMD_WORD_FLOAT_STREAM=0 AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$floatMemory" \
+              node_modules/.bin/asc corpora/applications/index.ts --config none --disable simd --exportRuntime -O3 \
+                --transform ./transform -o "$out/reverse-shipping.wasm"
+          )
+          expected=auto
+          if [ "$engine" = wago ]; then expected=control; fi
+          cmp "$out/$expected.wasm" "$out/reverse-shipping.wasm"
+        fi
         fixture=corpora/byte-permutations/reverse-streams.ts
         node_modules/.bin/asc "$fixture" --config none --enable simd -O3 \
           -o "$out/reverse-reference.wasm"

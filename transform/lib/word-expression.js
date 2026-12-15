@@ -756,8 +756,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
     const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
-    let reverseStream = allowStream && /^(2|4|8)(-serial)?$/.test(reverseStreamOption ?? "")
-        ? reverseStreamOption : undefined;
+    let reverseStream = !allowStream ? undefined :
+        reverseStreamOption === undefined && streamArm && (engine === "v8" || engine === "jsc") ? "8-32" :
+            /^(2|4|8)(-serial)?$/.test(reverseStreamOption ?? "") ? reverseStreamOption : undefined;
     const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
     const indexedStreams = indexedOption === "1" ? "all" :
         indexedOption === undefined && streamArm ? streamEngine : false;

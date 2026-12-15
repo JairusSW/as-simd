@@ -33,7 +33,7 @@ const identity = (expr: Expression): Expression => expr;
 
 function reverseMap(expr: CallExpression, prefix: string, injected: readonly string[],
   vector: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
-  bindings: ReadonlyMap<string, Expression>) {
+  bindings: ReadonlyMap<string, Expression>, only32: boolean) {
   const member = expr.expression;
   if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
       !injected.includes(member.expression.text) || member.property.text !== "shuffle" ||
@@ -54,7 +54,7 @@ function reverseMap(expr: CallExpression, prefix: string, injected: readonly str
       (bindings.size !== 1 || binding === undefined || binding !== wordStreamName(second) || !bindings.has(binding))) return;
   const lanes = indices.map(integer);
   const width = (lanes[0] ?? -1) + 1;
-  if ((width !== 2 && width !== 4 && width !== 8) || lanes.some((lane, i) => lane !== (i ^ (width - 1)))) return;
+  if ((width !== 4 && (only32 || width !== 2 && width !== 8)) || lanes.some((lane, i) => lane !== (i ^ (width - 1)))) return;
   const reverse = width === 2 ? "reverse16Quads" : width === 4 ? "reverse32Pair" : "reverse64";
   return { src, apply: (word: string) => `${prefix}.${reverse}(${word})` };
 }
@@ -228,7 +228,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const value = stream.call.args[1];
     const reversal = reverseWidth && value instanceof CallExpression
       ? reverseMap(value, prefix, injected, vector, pointer, "aliases" in stream
-        ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer]))) : undefined;
+        ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer])),
+        reverseStream === "8-32") : undefined;
     if (!reversal && "aliases" in stream && stream.aliases.size) continue;
     const resolve = forLoop && named && !reversal ? indexedWordLocals(forLoop) : identity;
     if (!resolve) continue;

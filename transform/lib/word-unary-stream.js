@@ -24,7 +24,7 @@ function uniformBound(expr, bits, operation) {
         (0xffffffffffffffffn / ((1n << width) - 1n))).toString(16)})`;
 }
 const identity = (expr) => expr;
-function reverseMap(expr, prefix, injected, vector, pointer, bindings) {
+function reverseMap(expr, prefix, injected, vector, pointer, bindings, only32) {
     const member = expr.expression;
     if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
         !injected.includes(member.expression.text) || member.property.text !== "shuffle" ||
@@ -47,7 +47,7 @@ function reverseMap(expr, prefix, injected, vector, pointer, bindings) {
         return;
     const lanes = indices.map(integer);
     const width = (lanes[0] ?? -1) + 1;
-    if ((width !== 2 && width !== 4 && width !== 8) || lanes.some((lane, i) => lane !== (i ^ (width - 1))))
+    if ((width !== 4 && (only32 || width !== 2 && width !== 8)) || lanes.some((lane, i) => lane !== (i ^ (width - 1))))
         return;
     const reverse = width === 2 ? "reverse16Quads" : width === 4 ? "reverse32Pair" : "reverse64";
     return { src, apply: (word) => `${prefix}.${reverse}(${word})` };
@@ -210,7 +210,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const value = stream.call.args[1];
         const reversal = reverseWidth && value instanceof CallExpression
             ? reverseMap(value, prefix, injected, vector, pointer, "aliases" in stream
-                ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer]))) : undefined;
+                ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer])), reverseStream === "8-32") : undefined;
         if (!reversal && "aliases" in stream && stream.aliases.size)
             continue;
         const resolve = forLoop && named && !reversal ? indexedWordLocals(forLoop) : identity;
