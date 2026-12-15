@@ -1190,6 +1190,26 @@ node corpora/byte-windows/report-three-tap-lanes.mjs arm64 build/twitter.min.jso
 To replay, extract the archive and pass the extracted directory as the
 reporter's third argument.
 
+#### JavaScriptCore pair reuse in a bounded range
+
+`AS_SIMD_NATIVE_LANE_WINDOWS=pairs-jsc` tries four-vector pair reuse for
+halfword and word extrema at 64–128 KiB on ARM64 JavaScriptCore. The
+emitted loop retains one vector of adjacent extrema and uses one shuffle
+per output. The range guard passes shorter and longer buffers to the
+existing schedule. The correctness check exercises calls immediately
+below, at, and above both cutoffs.
+
+```sh
+export AS_SIMD_LANE_WINDOWS_DIR=build/three-tap-lanes-jsc/arm64
+atock -t build -d 'as-simd: ranged JavaScriptCore pair reuse' -- sh -eu -c '
+  npm run build:transform
+  sh corpora/byte-windows/three-tap-lanes.sh build-jsc-pairs arm64
+'
+atock -t bench -d 'as-simd: ranged JavaScriptCore pair reuse' -e 3m -- env AS_SIMD_BUN="$(command -v bun)" \
+  AS_SIMD_BUFFER_PHASE=0 sh corpora/byte-windows/three-tap-lanes.sh measure-jsc-pairs arm64 build/twitter.min.json
+node corpora/byte-windows/report-three-tap-lanes.mjs arm64 build/twitter.min.json "$AS_SIMD_LANE_WINDOWS_DIR" --jsc-pairs
+```
+
 In the complete 24-program M4 JavaScriptCore module, horizontal maximum
 reached 71,770 MiB/s from 45,105 MiB/s with plain SIMD at 64 KiB. In the
 direct comparison with the previous transform it reached 68,391 from

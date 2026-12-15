@@ -9,6 +9,63 @@ source=corpora/byte-windows/live-pairs.ts
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 round=4194304
 
+if [ "$mode" = build-jsc-pairs ]; then
+  test "$arch" = arm64
+  mkdir -p "$out/jsc"
+  asc=node_modules/.bin/asc
+  "$asc" "$source" --config none --enable simd -O3 --exportRuntime -o "$out/jsc/plain.wasm"
+  for profile in current jsc-pairs; do
+    laneSetting=0
+    if [ "$profile" = jsc-pairs ]; then laneSetting=pairs-jsc; fi
+    (
+      unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
+      AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=jsc AS_SIMD_NATIVE_LANE_WINDOWS="$laneSetting" \
+        "$asc" "$source" --config none --enable simd -O3 --exportRuntime --transform ./transform \
+        -o "$out/jsc/$profile.wasm" -t "$out/jsc/$profile.wat"
+    )
+  done
+  node corpora/byte-windows/check-native.mjs --bounded "$out/jsc/plain.wasm" \
+    "$out/jsc/current.wasm" "$out/jsc/jsc-pairs.wasm"
+  node --input-type=module - "$out/jsc" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const dir = process.argv[2];
+const modules = ["current", "jsc-pairs"].map(name => b.readBinary(readFileSync(`${dir}/${name}.wasm`)));
+function body(m, name) {
+  const exp = b.getExportInfo(m.getExport(name));
+  return b.emitText(b.getFunctionInfo(m.getFunction(exp.value)).body);
+}
+assert.equal(body(modules[0], "byte"), body(modules[1], "byte"));
+for (const name of ["pcm", "depth"]) {
+  const prior = body(modules[0], name), paired = body(modules[1], name);
+  assert.notEqual(paired, prior);
+  assert.match(paired, /\(i32\.le_u\s+\(i32\.sub\s+\(local\.get \$2\)\s+\(i32\.const 4096\)\s+\)\s+\(i32\.const 4096\)/);
+  assert.ok(paired.includes("i8x16.shuffle"));
+}
+modules.forEach(m => m.dispose());
+NODE
+  exit
+fi
+
+if [ "$mode" = measure-jsc-pairs ]; then
+  test "$arch" = arm64
+  input=${3:?input file}
+  mkdir -p "$out/results"
+  for size in 4096 32768 65536 131072 262144 1048576; do
+    for order in forward reverse; do
+      for control in plain current; do
+        set -- "$out/jsc/$control.wasm" "$out/jsc/jsc-pairs.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        "${AS_SIMD_BUN:-bun}" corpora/applications/run.mjs "$@" "$input" "$size" "$round" \
+          > "$out/results/jsc-$control-$order-$size.jsonl"
+      done
+    done
+  done
+  exit
+fi
+
 if [ "$mode" = build ]; then
   mkdir -p "$out"
   asc=node_modules/.bin/asc

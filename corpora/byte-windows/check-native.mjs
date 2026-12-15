@@ -6,9 +6,10 @@ const wide = files[0] === "--wide";
 const rectangular = files[0] === "--rows-wide";
 const rows = rectangular || files[0] === "--rows";
 if (wide || rows) files.shift();
-const large = files[0] === "--large";
+const bounded = files[0] === "--bounded";
+const large = bounded || files[0] === "--large";
 if (large) files.shift();
-const size = large ? 196608 : 16384;
+const size = bounded ? 393216 : large ? 196608 : 16384;
 const lookaheadLimit = wide ? 32 : 8;
 const lookaheads = rectangular ? [0, 254, 256, 258, 511, 512, 767, 768, 1023, 1024, 1025, 1028, 1031, 1032, 1033] :
   rows ? [0, 254, 256, 258, 510, 511, 512, 513, 514, 515, 516, 517, 518, 519, 520, 521] :
@@ -25,11 +26,13 @@ for (const file of files) {
 const initial = Uint8Array.from({ length: size }, (_, i) => (i * 29 + (i >>> 3)) & 255);
 const cases = [];
 const counts = large ? [0, 8, 4095, 4096, 4097] : [0, 1, 7, 8, 9, 14, 15, 16, 17, 30, 31, 37, 63, 64, 65, 257];
+if (bounded) counts.push(8191, 8192, 8193);
 for (const count of counts) {
   const bytes = count * 16;
   cases.push([17, 1027, count], [17, 21, count], [21, 17, count], [17, 17, count]);
   cases.push([17, 18, count], [17, 19, count]);
   if (large) cases.push([17, 65569, count], [65569, 17, count]);
+  if (bounded) cases.push([17, bytes + 49, count], [bytes + 49, 17, count]);
   if (rows) cases.push([273, 17, count], [529, 17, count], [531, 17, count], [534, 17, count]);
   if (rectangular) cases.push([785, 17, count], [1041, 17, count], [1049, 17, count]);
   if (bytes > 0) {

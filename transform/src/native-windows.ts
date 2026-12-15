@@ -71,7 +71,7 @@ export function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<type
   if (!speedBuild || !/^(?:roll|stream|mask)(?:2|4|8)$/.test(setting)) return;
   const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
   return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide: undefined,
-    laneWindowMinimum: undefined, rowLayouts: [], rowMinimum: 8 };
+    laneWindows: undefined, rowLayouts: [], rowMinimum: 8 };
 }
 
 function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
@@ -117,8 +117,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
   const adaptive = setting === "adaptive" || (setting === undefined && target === "arm64" && engine === "jsc");
   const layout = setting === "adaptive" ? "roll4" : setting ?? (armWago ? "roll-stream4-index" : profile ? "roll4" : "");
-  const laneWindows = speedBuild && setting === undefined && target === "arm64" &&
-    (engine === "wago" || engine === "v8") && process.env["AS_SIMD_NATIVE_LANE_WINDOWS"] !== "0";
+  const laneSetting = process.env["AS_SIMD_NATIVE_LANE_WINDOWS"];
   if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
     "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
     "roll4-index", "roll-stream4-index", "roll-lanes-stream4-index",
@@ -132,6 +131,13 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout)) return;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
   const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
+  const laneMinimum = minimumOverride ?? 4096;
+  const laneWindows = speedBuild && setting === undefined && target === "arm64" && laneSetting !== "0"
+    ? engine === "wago" || engine === "v8"
+      ? { layout: "roll-lanes-stream4-index", minimum: laneMinimum, maximum: undefined }
+      : engine === "jsc" && laneSetting === "pairs-jsc"
+        ? { layout: "pairs4", minimum: laneMinimum, maximum: 8192 } : undefined
+    : undefined;
   const wide = setting === undefined && (target === undefined || target === "arm64" || target === "x64")
     ? {
       layout: armWago ? "tree2" : "tree-load4",
@@ -153,7 +159,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   }
   return {
     layout, minimum: minimumOverride ?? cutoff,
-    adaptive, wide, laneWindowMinimum: laneWindows ? minimumOverride ?? 4096 : undefined,
+    adaptive, wide, laneWindows,
     rowLayouts, rowMinimum: minimumOverride ?? 64,
   };
 }
@@ -211,7 +217,7 @@ export function reuseNativeWindows(
   for (const layout of schedule.rowLayouts) {
     const fast = reuseNativeWindows(m, func, body, count, saved, loopName,
       { ...schedule, layout, minimum: schedule.rowMinimum, rowLayouts: [], adaptive: false, wide: undefined,
-        laneWindowMinimum: undefined });
+        laneWindows: undefined });
     if (fast) return fast;
   }
   const rows = schedule.layout.startsWith("rows-");
@@ -277,10 +283,11 @@ export function reuseNativeWindows(
     layout = schedule.wide.layout;
     minimum = schedule.wide.minimum;
   }
-  if (schedule.laneWindowMinimum !== undefined && !rows && !binary && !gradient && inputs.length === 3 &&
-      (extremaWidth.get(operation) ?? 0) > 1) {
-    layout = "roll-lanes-stream4-index";
-    minimum = schedule.laneWindowMinimum;
+  const laneWindow = !rows && !binary && !gradient && inputs.length === 3 && (extremaWidth.get(operation) ?? 0) > 1
+    ? schedule.laneWindows : undefined;
+  if (laneWindow) {
+    layout = laneWindow.layout;
+    minimum = laneWindow.minimum;
   }
   if (!layout) return 0;
   const indexed = layout.endsWith("-index");
@@ -319,7 +326,7 @@ export function reuseNativeWindows(
   if (!cursors.has(dst) || sources.some(source => !cursors.has(source)) ||
       [...rowAliases.keys()].some(alias => cursors.has(alias))) return 0;
 
-  if (!tree && schedule.adaptive && outer.op !== b.XorVec128) {
+  if (!tree && schedule.adaptive && !laneWindow && outer.op !== b.XorVec128) {
     const withinRange = m.i32.le_u(
       m.i32.sub(m.local.get(count, b.i32), m.i32.const(256)), m.i32.const(8192 - 256),
     );
@@ -417,7 +424,10 @@ export function reuseNativeWindows(
     steps.push(topTest ? m.br(label) : m.br(label, hasWork));
     const loopBody = m.block(null, steps);
     const loop = m.loop(label, topTest ? m.if(hasWork, loopBody) : loopBody);
-    return m.if(m.i32.ge_u(at(count), c(Math.max(minimum, needed))), m.block(null, [
+    const first = Math.max(minimum, needed);
+    const entry = laneWindow?.maximum === undefined ? m.i32.ge_u(at(count), c(first)) :
+      m.i32.le_u(m.i32.sub(at(count), c(first)), c(laneWindow.maximum - first));
+    return m.if(entry, m.block(null, [
       m.local.set(span, m.i64.shl(m.i64.extend_u(at(count)), m.i64.const(4))),
       m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
       m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
