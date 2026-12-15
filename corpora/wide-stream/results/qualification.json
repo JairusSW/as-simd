@@ -12,7 +12,7 @@
   "wide": "67b9950ad53f7e99fb807e5a64f485171ca73ece",
   "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
   "verified": [
-    "All seven modules' eligible exports contain a native-wide path and an ordinary SIMD fallback.",
+    "All seven eligible kernels in both Wide modules contain a wide path and an ordinary SIMD fallback.",
     "Wago on Apple ARM64 matched stock output for all seven kernels in 17 memory cases per kernel, including aliases and trapping prefixes.",
     "Wago Wide externref and mixed-lane optimizer regression tests passed.",
     "All nine plugin-free AMD64 profiles compiled byte-identically for the 24-application cohort."
