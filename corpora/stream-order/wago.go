@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,54 @@ type variant struct {
 func must(err error) {
 	if err != nil {
 		panic(err)
+	}
+}
+
+func checkPrefixBounds(kernel string, variants []variant) {
+	var initial [256]byte
+	for i := range initial {
+		initial[i] = byte(i*29 + (i >> 3))
+	}
+	cases := [][3]uint64{
+		{17, 21, 8}, {21, 17, 8}, {17, 17, 8}, {224, 1, 2}, {1, 224, 2}, {256, 256, 0},
+		{225, 1, 2}, {1, 225, 2}, {241, 1, 1}, {249, 1, 1}, {1, 249, 1},
+	}
+	for _, c := range cases {
+		var expected []byte
+		end := max(c[0], c[1]) + c[2]*16
+		wantTrap := end > uint64(len(initial))
+		for _, v := range variants {
+			// The boxed control can allocate and grow memory. Its output
+			// is checked in the pinned managed allocation instead.
+			if v.name == "control" {
+				continue
+			}
+			memory, err := v.instance.ExportedMemory("memory")
+			must(err)
+			base := uint64(len(memory.UnsafeBytes()) - len(initial))
+			if !v.instance.Write(uint32(base), initial[:]) {
+				panic("cannot initialize the prefix boundary fixture")
+			}
+			_, err = v.instance.Invoke(kernel, base+c[0], base+c[1], c[2])
+			if err != nil {
+				var trap *wago.TrapError
+				if !errors.As(err, &trap) || trap.Code != wago.TrapLinMemOutOfBounds {
+					panic(fmt.Errorf("%s %s %v: %w", v.name, kernel, c, err))
+				}
+			}
+			if wantTrap != (err != nil) {
+				panic(fmt.Errorf("%s %s %v: expected memory trap %t, got %v", v.name, kernel, c, wantTrap, err))
+			}
+			got, ok := v.instance.Read(uint32(base), uint32(len(initial)))
+			if !ok {
+				panic("cannot read the prefix boundary fixture")
+			}
+			if v.name == "plain" {
+				expected = got
+			} else if !bytes.Equal(got, expected) {
+				panic(fmt.Errorf("%s %s %v: different prefix bytes", v.name, kernel, c))
+			}
+		}
 	}
 }
 
@@ -1413,6 +1462,9 @@ func main() {
 			}
 		}
 		if order == "check" {
+			if prefixCarry && os.Args[5] == "prefix-carry-words" {
+				checkPrefixBounds(kernel, variants)
+			}
 			continue
 		}
 		samples := make([][]int64, len(variants))

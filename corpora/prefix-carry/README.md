@@ -109,7 +109,8 @@ both carry placements, using mutable and separate-local source forms. It
 compares the three scalar schedules with native SIMD at exact memory ends,
 on shifted overlaps, and after traps, and requires call-free generated loops.
 The corpus build also checks grayscale, RGB, RGBA, stereo PCM, and XOR
-against a scalar oracle.
+against a scalar oracle. Wago's check compares both overlap directions,
+exact memory ends, and partial output before load and store traps.
 
 The same batch tests `AS_SIMD_PREFIX_CARRY=mixed` in SIMD-enabled builds.
 When the channel group divides the vector evenly, the local prefix stays in
@@ -129,6 +130,8 @@ export AS_SIMD_PREFIX_SUITE=prefix-carry-words
 root=build/prefix-carry-words
 sh corpora/prefix-carry/run.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_STREAM_SWEEP_BYTES=65536 "$root/runner/wago" "$root/arm64/wago" build/twitter.min.json \
+  check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 prefix-carry-words
 python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed prefix schedules' -- \
   sh corpora/prefix-carry/run.sh arm64 measure build/twitter.min.json "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
