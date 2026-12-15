@@ -1896,6 +1896,28 @@ the four paired maps change. Large-span checks compare the full memory
 contents after normal calls and after traps, including partial tiles
 and overlaps.
 
+The M4 Max capture tried both module orders at 64 KiB and 1 MiB,
+with aligned buffers and with all buffers offset by one byte. The
+1 MiB ratios below are geometric means against each runtime's
+current default across PCM mix, PCM residual, luma blend, and
+bitmap difference. Each JavaScript schedule was paired separately
+with the default. Wago rotated all seven profiles together.
+
+| Runtime | Buffer phase | Forward 4 | Reverse 4 | Forward 8 | Reverse 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 0.895× | 0.562× | 0.839× | 0.811× |
+| JavaScriptCore | 0 | 0.995× | 0.329× | 0.939× | 0.855× |
+| Wago | 0 | 0.994× | 0.418× | 0.972× | 0.828× |
+| V8 | 1 | 0.754× | 0.396× | 0.711× | 0.753× |
+| JavaScriptCore | 1 | 0.790× | 0.346× | 0.712× | 0.680× |
+| Wago | 1 | 0.824× | 0.419× | 0.798× | 0.674× |
+
+All runtime defaults remain as measured in the 24-program refresh.
+The hashed baseline modules matched that capture. The tile candidates
+were built from the worktree committed as `6e60b51c`. The build manifest
+records the parent commit that was checked out during compilation.
+[Receipts, module hashes, and per-program MiB/s](results/arm64-disjoint-tiles.tar.gz).
+
 ```sh
 export AS_SIMD_COHORT_DIR=build/disjoint-tiles/arm64
 atock -t test -- sh -eu -c '
