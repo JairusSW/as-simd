@@ -8,5 +8,23 @@ export type WordHelper = {
     result: Expression;
     returnType: string;
 };
-export declare function wordEqualityHelpers(source: Source, operands: (result: Expression) => readonly Expression[] | undefined, aliases: ReadonlyMap<string, string> | undefined): Map<string, number>;
+type EqualityPlan = {
+    operands: readonly Expression[];
+    bits: bigint;
+};
+type EqualityHelper = {
+    arity: number;
+} & ({
+    bits: bigint;
+    selector?: undefined;
+} | {
+    selector: {
+        parameters: string[];
+        types: string[];
+        body: string;
+    };
+    bits?: undefined;
+});
+export declare function wordEqualityHelpers(source: Source, equality: (result: Expression) => EqualityPlan | undefined, aliases: ReadonlyMap<string, string> | undefined): Map<string, EqualityHelper>;
 export declare function wordHelpers(source: Source, resultTypes: readonly string[], aliases?: ReadonlyMap<string, string>): Map<string, WordHelper>;
+export {};

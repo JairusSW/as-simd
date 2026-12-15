@@ -1000,18 +1000,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? wordEqualityHelpers(source, result => {
             if (result instanceof BinaryExpression && result.operator === 76) {
                 const comparison = fullIntegerComparison(result, injected, laneCall);
-                if (comparison?.bits === -1n)
-                    return comparison.operands;
-                return;
+                if (comparison)
+                    return { operands: comparison.operands, bits: comparison.bits };
             }
             if (!(result instanceof UnaryPrefixExpression) || result.operator !== 95 ||
                 !(result.operand instanceof CallExpression) || reduction(result.operand, injected) !== "any_true")
                 return;
             const xor = result.operand.args[0];
             if (xor instanceof CallExpression && injected.includes("v128") && operation(xor) === "xor" && xor.args.length === 2)
-                return xor.args;
+                return { operands: xor.args, bits: -1n };
             return undefined;
         }, globalAliases) : undefined;
+    const equalitySelectors = new Map();
     const tunedWordNarrowing = tunedByteRouting && target === "arm64";
     const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
@@ -1265,7 +1265,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (declarations && equalityHelpers?.size && localsMode !== "0")
             walk(fn.body, node => {
                 if (!(node instanceof CallExpression) || !(node.expression instanceof IdentifierExpression) ||
-                    equalityHelpers.get(node.expression.text) !== node.args.length)
+                    equalityHelpers.get(node.expression.text)?.arity !== node.args.length)
                     return;
                 for (const input of node.args.slice(0, 2)) {
                     if (input instanceof IdentifierExpression)
@@ -1586,10 +1586,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }
             if (!(node instanceof CallExpression))
                 return;
-            const helperEquality = !previous && !pairInput && !reuse && node.expression instanceof IdentifierExpression &&
-                unshadowed(node.expression) && !node.typeArguments?.length &&
-                equalityHelpers?.get(node.expression.text) === node.args.length && node.args.slice(2).every(arg => arg instanceof IntegerLiteralExpression || arg instanceof IdentifierExpression && !ambiguous.has(arg.text) &&
-                ["i32", "u32", "bool"].includes(scalars.get(arg.text) ?? ""));
+            const equalityName = !previous && !pairInput && !reuse && node.expression instanceof IdentifierExpression &&
+                unshadowed(node.expression) && !node.typeArguments?.length ? node.expression.text : undefined;
+            const helperPlan = equalityName === undefined ? undefined : equalityHelpers?.get(equalityName);
+            const helperEquality = helperPlan?.arity === node.args.length && node.args.slice(2).every(arg => arg instanceof IntegerLiteralExpression || arg instanceof IdentifierExpression && !ambiguous.has(arg.text) &&
+                ["i32", "u32", "bool"].includes(scalars.get(arg.text) ?? "")) ? helperPlan : undefined;
             const equality = fullComparison?.operands ?? (helperEquality ? node.args.slice(0, 2) : undefined);
             const floatMemoryAllowed = scalarFloats && !observableScratch && (memoryMode === "store" || memoryMode === "direct");
             const storeOffset = node.args.length === 3 ? wordOffset(node.args[2], floatMemoryAllowed) : undefined;
@@ -2774,8 +2775,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 : undefined;
             if (secondWord) {
                 const differences = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi))`;
-                const bits = fullComparison?.bits ?? -1n;
-                const inspected = bits === -1n ? differences : `(${differences} & u64(0x${bits.toString(16)}))`;
+                const bits = fullComparison?.bits ?? helperEquality?.bits ?? -1n;
+                let mask = bits === -1n ? undefined : `u64(0x${bits.toString(16)})`;
+                if (helperEquality?.selector && equalityName !== undefined) {
+                    const selector = helperEquality.selector;
+                    let name = equalitySelectors.get(equalityName);
+                    if (!name) {
+                        name = prefix + "EqualityMask" + equalitySelectors.size;
+                        equalitySelectors.set(equalityName, name);
+                        definitions.push(`@inline function ${name}(${selector.parameters.join(", ")}): u64 { ${selector.body} }`);
+                    }
+                    const parameters = selector.types.map((_, i) => "p" + (args.length + i));
+                    mask = `${name}(${parameters.join(", ")})`;
+                    args.push(...node.args.slice(2));
+                    argTypes.push(...selector.types);
+                }
+                const inspected = mask ? `(${differences} & ${mask})` : differences;
                 const test = `${inspected} == 0`;
                 scalarResult = helperEquality ? test : `i32(${test})`;
             }

@@ -7,7 +7,7 @@ const [target, fixture, directory, profileSet = "full"] = process.argv.slice(2);
 const input = readFileSync(fixture);
 const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
-const sampled = profileSet === "sampled";
+const sampled = profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
 const controls = sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
@@ -29,8 +29,9 @@ const provenance = (engine, row, arch, length, count) => {
   assert.equal(length, size);
   assert.equal(count, calls);
 };
+const moduleRoot = process.env.AS_SIMD_EQUALITY_MODULES ?? "build/corpora/vector-equality";
 for (const engine of ["v8", "jsc", "wago"]) {
-  const modules = join("build/corpora/vector-equality", `${profileSet}-${target}-${engine}`);
+  const modules = join(moduleRoot, `${profileSet}-${target}-${engine}`);
   const hashes = Object.fromEntries(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
   const wago = engine === "wago" ? orders.map(order => {
     const rows = read(`wago-${order}`);

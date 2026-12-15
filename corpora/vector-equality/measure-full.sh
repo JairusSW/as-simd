@@ -9,7 +9,7 @@ root=build/corpora/vector-equality
 mkdir -p "$out"
 controls="plain direct control hand"
 suite=full-equality
-if [ "$profile_set" = sampled ]; then
+if [ "$profile_set" = sampled ] || [ "$profile_set" = sampled-helpers ]; then
   controls="plain control hand native-auto"
   suite=sampled-equality
 fi
@@ -24,7 +24,7 @@ for order in forward reverse; do
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
         > "$out/$engine-$control-$order.jsonl"
     done
-    if [ "$profile_set" = sampled ]; then
+    if [ "$suite" = sampled-equality ]; then
       set -- "$modules/plain.wasm" "$modules/native-auto.wasm"
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \

@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, Node, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, UnaryPrefixExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, Node, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, UnaryPrefixExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 function visibleIntegerAliases(source, aliases) {
     const constants = new Map([...aliases ?? []].filter(([, value]) => /^-?\d+$/.test(value)));
@@ -19,7 +19,7 @@ function visibleIntegerAliases(source, aliases) {
     }
     return constants;
 }
-export function wordEqualityHelpers(source, operands, aliases) {
+export function wordEqualityHelpers(source, equality, aliases) {
     const helpers = new Map();
     const constants = visibleIntegerAliases(source, aliases);
     for (const fn of source.statements) {
@@ -43,19 +43,47 @@ export function wordEqualityHelpers(source, operands, aliases) {
             return expr instanceof BinaryExpression && (expr.operator === 76 ||
                 expr.operator === 77) && pure(expr.left) && pure(expr.right);
         };
-        function returnsEqual(stmt) {
+        function returnedBits(stmt) {
             if (stmt instanceof BlockStatement)
-                return stmt.statements.length === 1 && returnsEqual(stmt.statements[0]);
+                return stmt.statements.length === 1 ? returnedBits(stmt.statements[0]) : undefined;
             if (!(stmt instanceof ReturnStatement) || !stmt.value)
-                return false;
-            const pair = operands(stmt.value);
-            return !!pair && pair[0] instanceof IdentifierExpression && pair[1] instanceof IdentifierExpression &&
-                pair[0].text !== pair[1].text && vectors.has(pair[0].text) && vectors.has(pair[1].text);
+                return;
+            const test = equality(stmt.value);
+            const pair = test?.operands;
+            if (pair && pair[0] instanceof IdentifierExpression && pair[1] instanceof IdentifierExpression &&
+                pair[0].text !== pair[1].text && vectors.has(pair[0].text) && vectors.has(pair[1].text))
+                return test?.bits;
+            return undefined;
         }
         const statements = fn.body.statements;
         const last = statements.at(-1);
-        if (last && returnsEqual(last) && statements.slice(0, -1).every(stmt => stmt instanceof IfStatement && !stmt.ifFalse && pure(stmt.condition) && returnsEqual(stmt.ifTrue)))
-            helpers.set(fn.name.text, params.length);
+        const fallback = last && returnedBits(last);
+        if (fallback === undefined)
+            continue;
+        const arms = [];
+        if (!statements.slice(0, -1).every(stmt => {
+            if (!(stmt instanceof IfStatement) || stmt.ifFalse || !pure(stmt.condition))
+                return false;
+            const bits = returnedBits(stmt.ifTrue);
+            if (bits === undefined)
+                return false;
+            arms.push({ condition: stmt.condition, bits });
+            return true;
+        }))
+            continue;
+        if (arms.every(arm => arm.bits === fallback)) {
+            helpers.set(fn.name.text, { arity: params.length, bits: fallback });
+            continue;
+        }
+        const literal = (bits) => `u64(0x${BigInt.asUintN(64, bits).toString(16)})`;
+        const scalarParams = params.slice(2);
+        const types = scalarParams.map(param => ["i32", "u32", "bool"].find(type => simpleType(param.type, type)));
+        helpers.set(fn.name.text, { arity: params.length, selector: {
+                parameters: scalarParams.map((param, index) => `${param.name.text}: ${types[index]}`),
+                types,
+                body: [...arms.map(({ condition, bits }) => `if (${ASTBuilder.build(condition)}) return ${literal(bits)};`),
+                    `return ${literal(fallback)};`].join("\n"),
+            } });
     }
     return helpers;
 }

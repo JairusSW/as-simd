@@ -5,10 +5,11 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
-  --sampled)
+  --sampled|--sampled-helpers)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
-  out="$out/sampled-$target-$engine"
+  suite=${1#--}
+  out="$out/$suite-$target-$engine"
   mkdir -p "$out"
   for profile in plain control auto native-auto hand; do
     simd=--disable; sampled=0; hand=0
@@ -26,6 +27,18 @@ case "${1:-}" in
     if [ "$simd" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"; fi
   done
   node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/native-auto.wasm" "$out/hand.wasm"
+  if [ "$suite" = sampled-helpers ]; then
+    node --input-type=module - "$out/auto.wat" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const functions = readFileSync(process.argv[2], "utf8").split(/^ \(func /m);
+for (const kernel of ["alpha", "depth", "timestamp", "codeUnitPage"]) {
+  const body = functions.find(text => text.split(" ", 1)[0].endsWith("/" + kernel));
+  assert.match(body, /loop .*as-simd-record-batch/);
+  assert.doesNotMatch(body, /call .*__new|global\.set .*itcms\/total/);
+}
+NODE
+  fi
   exit
   ;;
   --swar-full|--swar-helpers|--swar-batch[248]|--swar-batch16)

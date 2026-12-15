@@ -828,6 +828,8 @@ export default class AsSimdTransform extends Transform {
             module.hasMemory() && !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 |
                 binaryen.Features.MultiMemory | binaryen.Features.CustomPageSizes))) {
+            if (process.env["AS_SIMD_CROSS_WIDTH_EQUALITY"] === "1")
+                module.runPasses(["precompute-propagate", "remove-unused-brs", "merge-blocks", "simplify-locals", "vacuum"]);
             const maskedRecords = maskedRecordSchedule(speedBuild);
             const masked = maskedRecords === "factor" || maskedRecords === "unfactored" ? maskedRecords : undefined;
             const batches = new RecordEqualityBatches(module, recordWidth, masked);
