@@ -531,6 +531,21 @@ Both timing orders cover equal and separate inputs at 64 KiB and 1 MiB.
 The transform tests also cover a four-source mask, shifted overlap,
 and partial output before a trap in a dropped input stream.
 
+At 1 MiB on M4 Max with equal inputs, rates count MiB/s of one input
+span. Ratios compare directly with plain SIMD.
+
+| Runtime | Composite copy | Masked-change fill |
+| --- | ---: | ---: |
+| V8 | 78,480 (2.20×) | 239,400 (6.90×) |
+| JavaScriptCore | 74,883 (2.17×) | 228,981 (6.53×) |
+| Wago | 53,948 (2.72×) | 72,085 (3.73×) |
+
+At 1 MiB the equal-input rates were within 0.8% of the handwritten
+branches on all three runtimes. Separate aligned inputs stayed within
+1.7% of the previous transform at both sizes. The archived rates are
+paired with the same source and buffer placement in opposite process
+orders. [Aligned receipts and summaries](equal-native-layout-results/arm64-mask-trees.tar.gz).
+
 ```sh
 export AS_SIMD_EQUAL_INPUT_SUITE=equal-mask-trees
 root=build/$AS_SIMD_EQUAL_INPUT_SUITE
