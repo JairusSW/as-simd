@@ -83,3 +83,17 @@ export function bytesRaidParity(dst: usize, a: usize, b: usize, first: usize, en
     v128.store(dst + offset, newParity);
   }
 }
+
+export function bytesSignedMagnitude(dst: usize, src: usize, _: usize, first: i32, end: i32): void {
+  for (let i: i32 = first; i < end; i += 16) {
+    const input = v128.load(src + <usize>i);
+    v128.store(dst + (i as usize), i16x8.abs(input));
+  }
+}
+
+export function bytesSignedZero(dst: usize, src: usize, _: usize, end: i32): void {
+  for (let i: i32 = 0; i < end; i += 16) {
+    const input = v128.load(src + <usize>i);
+    v128.store(dst + (i as usize), i16x8.abs(input));
+  }
+}

@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, ForStatement, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPostfixExpression, UnaryPrefixExpression, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { AssertionExpression, BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, ForStatement, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPostfixExpression, UnaryPrefixExpression, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
 import { wordFor } from "./word-map-fusion.js";
 export function wordStreamName(expr) {
@@ -93,6 +93,8 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
             const value = unwrap(expr);
             if (wordStreamName(value) === form.i)
                 return true;
+            if (form.byteStride && value instanceof AssertionExpression && simpleType(value.toType ?? undefined, "usize"))
+                return wordStreamName(unwrap(value.expression)) === form.i;
             return value instanceof CallExpression && wordStreamName(value.expression) === "usize" &&
                 !value.typeArguments?.length && value.args.length === 1 && wordStreamName(unwrap(value.args[0])) === form.i;
         };
@@ -201,17 +203,37 @@ export function indexedWordLocals({ call, locals }) {
 export function wordRangeCount(first, end) {
     return first === undefined ? end : `(${first} < ${end} ? u32(${end}) - u32(${first}) : 0)`;
 }
-export function wordIndexedSetup({ loop, index, dst, blocks, first, type }, sources, helper, statement, ordered) {
-    const start = first === undefined ? "" : ` + (usize(${first}) << 4)`;
-    const args = [[dst, ...sources].map(pointer => pointer + start).join(", "), wordRangeCount(first, blocks)].join(", ");
+export function wordIndexedSpan({ byteStride, blocks, first, type }) {
+    if (!byteStride)
+        return {
+            count: wordRangeCount(first, blocks),
+            displacement: first === undefined ? "" : ` + (usize(${first}) << 4)`,
+            wrapLimit: undefined,
+        };
+    const distance = wordRangeCount(type === "i32" ? first ?? "0" : first, blocks);
+    return {
+        count: `((${distance} + 15) >>> 4)`,
+        displacement: first === undefined ? "" : ` + usize(${first})`,
+        wrapLimit: type === "i32" ? "0x7ffffff0" : "0xfffffff0",
+    };
+}
+export function wordIndexedSetup(stream, sources, helper, statement, ordered) {
+    const { loop, index, dst, blocks, first, type, byteStride } = stream;
+    const { count, displacement, wrapLimit } = wordIndexedSpan(stream);
+    const args = [[dst, ...sources].map(pointer => pointer + displacement).join(", "), count].join(", ");
+    const memoryGuard = "ASC_FEATURE_THREADS || sizeof<usize>() != 4";
+    const guard = wrapLimit ? `${memoryGuard} || ${blocks} > ${wrapLimit}` : memoryGuard;
     if (ordered) {
-        const setup = statement(`if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else ${ordered}(${args});`);
+        const setup = statement(`if (${guard}) {} else ${ordered}(${args});`);
         setup.ifTrue = loop;
         return { loop, setup, replace: true };
     }
-    const resume = first === undefined ? `${helper}(${args})` : `${type}(u32(${first}) + ${helper}(${args}))`;
+    const processed = byteStride ? `(${helper}(${args}) << 4)` : `${helper}(${args})`;
+    let resume = first === undefined ? processed : `${type}(u32(${first}) + ${processed})`;
+    if (byteStride)
+        resume = `(${guard} ? ${first ?? "0"} : ${type}(${resume}))`;
     const setup = statement(`for (let ${index}: ${type} = ${resume};
-    ${index} < ${blocks}; ++${index}) {}`);
+    ${index} < ${blocks}; ${byteStride ? `${index} += 16` : `++${index}`}) {}`);
     setup.body = loop.body;
     return { loop, setup, replace: true };
 }

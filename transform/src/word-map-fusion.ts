@@ -73,7 +73,7 @@ export function wordFor(loop: Statement, allowSingleStore = false, allowRange = 
   const first = allowRange ? name(index.initializer) : undefined;
   const type: "i32" | "u32" | "usize" | undefined = simpleType(index.type ?? undefined, "u32") ? "u32" :
     byteStride && simpleType(index.type ?? undefined, "usize") ? "usize" :
-    !byteStride && first && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
+    (byteStride || first !== undefined) && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
   if (!type || first === undefined && !literal(index.initializer, 0)) return;
   if (!(condition instanceof BinaryExpression) || condition.operator !== Token.LessThan || name(condition.left) !== i ||
       !byteStride && !((incrementor instanceof UnaryPostfixExpression || incrementor instanceof UnaryPrefixExpression) &&

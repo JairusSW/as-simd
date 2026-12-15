@@ -225,9 +225,10 @@ containing the extracted samples to the reporter.
 
 The ARM64 Wago speed profile schedules
 `for (let offset: u32 = start; offset < end; offset += 16)` and equivalent
-`usize` loops on wasm32. The pass rounds the byte distance up to the number
+`usize` and `i32` loops on wasm32. The pass rounds the byte distance up to the number
 of complete vector accesses performed by the original loop. An end above
-`0xfffffff0` uses the original loop because its offset can wrap. The usual
+`0xfffffff0` for unsigned offsets or `0x7ffffff0` for signed offsets
+uses the original loop because its offset can wrap. The usual
 cursor bounds and overlap checks also apply. Set
 `AS_SIMD_NATIVE_BYTE_STRIDE=0` to disable the rule. The JavaScript profiles
 keep this experiment opt-in. Set both `AS_SIMD_NATIVE_INDEXED_STREAMS=1`
@@ -268,6 +269,15 @@ root=build/word-indexed-stream/native-bytes
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
+
+For a SIMD-free build, set `AS_SIMD_WORD_BYTE_STRIDE=1` to try the packed
+integer and scalar float loops on the same byte ranges. The checked
+ordered tail and the option that resumes the original loop both use
+the byte stride. Run `sh corpora/word-indexed/build.sh arm64 bytes` to
+build the comparison and validate it with Wasm SIMD disabled. The
+range check compares memory and trap behavior with the original SIMD
+source, including negative signed starts and casts written as
+`<usize>offset` or `offset as usize`.
 
 ### SIMD-free buffer subranges
 

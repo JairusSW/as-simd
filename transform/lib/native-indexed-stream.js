@@ -1,6 +1,6 @@
 import { BlockStatement, CallExpression, DeclarationStatement, FloatLiteralExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-import { wordIndexedStreams, wordRangeCount } from "./word-stream-loop.js";
+import { wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
@@ -54,7 +54,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
         for (const stream of wordIndexedStreams(fn, true, true, allowByteStride)) {
-            const { loop, call, dst, blocks, first, pointer, locals, byteStride } = stream;
+            const { loop, call, dst, blocks, pointer, locals } = stream;
             const op = intrinsic(call);
             if (op?.[0] !== "v128" || op[1] !== "store")
                 continue;
@@ -126,9 +126,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             const bases = new Set([dst, ...reads.map(({ base }) => base)]);
             const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
             const count = `${prefix}Remaining`;
-            const distance = wordRangeCount(first, blocks);
-            const remaining = byteStride ? `((${distance} + 15) >>> 4)` : distance;
-            const displacement = first === undefined ? "" : byteStride ? ` + usize(${first})` : ` + (usize(${first}) << 4)`;
+            const { count: remaining, displacement, wrapLimit } = wordIndexedSpan(stream);
             const setup = statement(`{
         let ${count} = ${remaining};
         ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base}${displacement};`).join("\n")}
@@ -155,8 +153,8 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
                 ], original.range);
             }), Node.createExpressionStatement(withCursors(call)));
             let replacement = setup;
-            if (byteStride) {
-                const guard = statement(`if (${blocks} <= 0xfffffff0) {} else {}`);
+            if (wrapLimit) {
+                const guard = statement(`if (${blocks} <= ${wrapLimit}) {} else {}`);
                 guard.ifTrue = setup;
                 guard.ifFalse = loop;
                 replacement = guard;

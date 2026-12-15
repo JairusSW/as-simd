@@ -32,5 +32,14 @@ export declare function wordStreamSetup({ loop, dst, blocks }: WordStream, sourc
 export declare function wordIndexedStreams(fn: FunctionDeclaration, allowLocals?: boolean, allowRange?: boolean, allowByteStride?: boolean): IndexedWordStream[];
 export declare function indexedWordLocals({ call, locals }: IndexedWordStream): ((expr: Expression) => Expression) | undefined;
 export declare function wordRangeCount(first: string | undefined, end: string): string;
-export declare function wordIndexedSetup({ loop, index, dst, blocks, first, type }: IndexedWordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup;
+export declare function wordIndexedSpan({ byteStride, blocks, first, type }: IndexedWordStream): {
+    count: string;
+    displacement: string;
+    wrapLimit: undefined;
+} | {
+    count: string;
+    displacement: string;
+    wrapLimit: string;
+};
+export declare function wordIndexedSetup(stream: IndexedWordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup;
 export {};

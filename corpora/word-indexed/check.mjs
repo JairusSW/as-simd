@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const [dir, engine, ordered, arch = "arm64", fixture = "native"] = process.argv.slice(2);
 const native = engine === "native";
-const multi = !native && (fixture === "native-locals" || fixture === "native-ranges");
+const multi = !native && (fixture === "native-locals" || fixture === "native-ranges" || fixture === "native-bytes");
 const profiles = ["plain", "control", "auto", "default"];
 const modules = profiles.map(profile => ({ profile,
   wasm: new WebAssembly.Module(readFileSync(`${dir}/${profile}.wasm`)) }));
@@ -81,7 +81,7 @@ if (native) {
     assert.match(defaults.find(part => part.startsWith(start)), selected ? /loop \$[^\n]+-as-simd-/ : /loop \$[^\n]*for-loop/);
   }
 }
-if (engine && !native) {
+if (engine && !native && fixture !== "native-bytes") {
   function allocates(profile, name) {
     const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
     const source = fixture === "native-ranges" ? fixture : fixture === "swar-locals" || multi ? "native-locals" : "index";

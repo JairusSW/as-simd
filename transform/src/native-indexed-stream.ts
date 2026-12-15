@@ -4,7 +4,7 @@ import {
   ParenthesizedExpression, PropertyAccessExpression, Source, Statement, Token, UnaryPrefixExpression, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-import { wordIndexedStreams, wordRangeCount } from "./word-stream-loop.js";
+import { wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
 
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
@@ -57,7 +57,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
     for (const stream of wordIndexedStreams(fn, true, true, allowByteStride)) {
-      const { loop, call, dst, blocks, first, pointer, locals, byteStride } = stream;
+      const { loop, call, dst, blocks, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
       const loads = new Map<CallExpression, IndexedLoad>();
@@ -116,9 +116,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const bases = new Set([dst, ...reads.map(({ base }) => base)]);
       const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
       const count = `${prefix}Remaining`;
-      const distance = wordRangeCount(first, blocks);
-      const remaining = byteStride ? `((${distance} + 15) >>> 4)` : distance;
-      const displacement = first === undefined ? "" : byteStride ? ` + usize(${first})` : ` + (usize(${first}) << 4)`;
+      const { count: remaining, displacement, wrapLimit } = wordIndexedSpan(stream);
       const setup = statement(`{
         let ${count} = ${remaining};
         ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base}${displacement};`).join("\n")}
@@ -147,10 +145,9 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       }), Node.createExpressionStatement(withCursors(call)));
 
       let replacement: Statement = setup;
-      if (byteStride) {
-        // If rounding could cross the end of the u32 address space, the
-        // original induction variable can wrap and continue iterating.
-        const guard = statement(`if (${blocks} <= 0xfffffff0) {} else {}`) as IfStatement;
+      if (wrapLimit) {
+        // The induction variable can wrap and continue iterating.
+        const guard = statement(`if (${blocks} <= ${wrapLimit}) {} else {}`) as IfStatement;
         guard.ifTrue = setup;
         guard.ifFalse = loop;
         replacement = guard;
