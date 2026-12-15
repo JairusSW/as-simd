@@ -31,6 +31,7 @@ import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerNativeIndexedStreams, type NativeIndexedProfile } from "./native-indexed-stream.js";
+import { schedulePrefixCarries } from "./prefix-carry.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
@@ -179,7 +180,15 @@ export function injectPortableVectors(
           globalTargets,
         )
       : new Set<Source>();
+  const prefixMode = process.env["AS_SIMD_PREFIX_CARRY"];
+  const prefixEngine = process.env["AS_SIMD_ENGINE"];
+  const tunedPrefix = simdTarget() === "arm64" &&
+    (prefixEngine === "v8" || prefixEngine === "jsc" || prefixEngine === "wago") &&
+    parser.options?.shrinkLevelHint === 0;
+  const schedulePrefixes = !injectV128 && privateSimd && process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+    (prefixMode === "1" || (prefixMode === undefined && tunedPrefix)) && (parser.options?.optimizeLevelHint ?? 0) >= 3;
   for (const source of sources) {
+    if (schedulePrefixes) schedulePrefixCarries(source, parser.options?.globalAliases ?? undefined);
     if (nativeIndexedStreams) lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));
     const dependency = source.internalPath.startsWith(libraryPrefix);
     const declared = declaredNames(source);

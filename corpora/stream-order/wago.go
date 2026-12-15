@@ -127,9 +127,10 @@ func main() {
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
 	laneMemory := len(os.Args) == 6 && (os.Args[5] == "lane-memory" || os.Args[5] == "lane-shuffle-share")
+	prefixCarry := len(os.Args) == 6 && os.Args[5] == "prefix-carry"
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
-		os.Args[5] == "word-stride4-gather") || laneMemory
+		os.Args[5] == "word-stride4-gather") || laneMemory || prefixCarry
 	rotatedFingerprint := len(os.Args) == 6 && os.Args[5] == "map-fingerprint-rotations"
 	nativeMagnitude := len(os.Args) == 6 && (os.Args[5] == "native-magnitude" || os.Args[5] == "native-magnitude-compose")
 	bulkMemory := len(os.Args) == 6 &&
@@ -266,6 +267,9 @@ func main() {
 				profiles = []string{"plain", "control", "hand", "shared", "auto"}
 			}
 			kernels = []string{"rgbxToRgb", "rgbToRgbx"}
+		case "prefix-carry":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"pngGraySub", "pngRgbSub", "pngRgbaSub", "pcmStereoDelta", "xorDelta"}
 		case "native-magnitude", "native-magnitude-compose":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"pcmMagnitude", "residualMagnitude", "wideMagnitude"}
@@ -1316,7 +1320,7 @@ func main() {
 			if mapJoin {
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length), v.args[1], v.args[2], v.args[3]}
 			}
-			if mapFusion || textStatistics || rangeShifts || horizontalExtrema || laneMemory {
+			if mapFusion || textStatistics || rangeShifts || horizontalExtrema || laneMemory || prefixCarry {
 				return []uint64{v.args[0], v.args[1], v.args[3]}
 			}
 			if kernel == "countLineBreaks" || kernel == "decrementClippedSamples" {

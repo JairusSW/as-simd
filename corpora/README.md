@@ -31,6 +31,8 @@ For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh b
 
 The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned byte extrema and handwritten load reuse on V8, JavaScriptCore and Wago. [Throughput and reproduction](byte-windows).
 
+The prefix-carry corpus runs PNG Sub and audio delta reconstruction using ordinary AssemblyScript SIMD. It compares carrying the previous block through every prefix stage with producing the local prefix independently. [Throughput and reproduction](prefix-carry).
+
 The buffer-addressing corpus compares independent cursors, a shared index, end-relative addressing, and cache-line alignment on five audio, image and bitmap operations. [Throughput and reproduction](buffer-addressing).
 
 The affine-counts corpus benchmarks UTF-16 text sizing, non-ASCII counting, and two JSON character scans on V8, JavaScriptCore, and Wago. It compares ordinary mask popcounts with handwritten and automatic SIMD batches. [Throughput and reproduction](affine-counts).
