@@ -156,6 +156,20 @@ the same range guard, scalar count, and SIMD tail. The build checks that
 the group has the expected number of vector and word loads. The capture
 also includes the automatic native and SWAR profiles.
 
+At 1 MiB, the following geometric means compare the handwritten mixed
+schedule with each matched control across all four kernels.
+
+| Runtime | vs four SIMD comparisons | vs four GP comparisons | vs automatic native SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 0.880× | 1.100× | 0.828× |
+| JavaScriptCore | 0.919× | 1.092× | 0.836× |
+| Wago | 0.995× | 1.100× | 0.932× |
+
+At 64 KiB, the mixed schedule reached 0.943×, 0.960×, and 1.010×
+the matched SIMD loop on V8, JavaScriptCore, and Wago, respectively.
+[Wasm and timings in both orders](sampled-mixed-arm64.tar.gz).
+Replay uses the earlier archive's inputs and the `sampled-mixed` profile.
+
 ```sh
 root=build/corpora/vector-equality
 atock -t build -d 'as-simd: mixed field-count loops' -- sh -eu -c '
@@ -174,3 +188,14 @@ atock -t bench -d 'as-simd: mixed field-count loops' -e 4m -- env AS_SIMD_BUN="$
   done
 ' sh "$root"
 ```
+
+### Automatic eight-record schedules
+
+`AS_SIMD_NATIVE_RECORD_COUNT=words8` uses packed GP comparisons for
+all eight records in the guarded interior. `mixed8` interleaves four GP
+comparisons with four vector comparisons and accumulates the SIMD lanes
+in a vector across the loop. Both require two direct loads and retain the
+ordered SIMD tail for short and potentially trapping spans. The
+`--sampled-auto-mixed` corpus build compares those schedules with
+plain SIMD, the automatic SIMD and SWAR profiles, and the handwritten
+mixed loop.
