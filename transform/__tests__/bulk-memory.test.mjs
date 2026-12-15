@@ -41,6 +41,9 @@ assert.match(compile("equal-auto", flags, equalFixture, true, true, false, true)
 const equalOutlined = compile("equal-outline", flags, equalFixture, true, true, false, true, "outline");
 assert.match(equalOutlined, /call \$as-simd\.equal-input-fill/);
 assert.match(equalOutlined, /call \$as-simd\.equal-input-copy/);
+const equalIsolated = compile("equal-isolate", flags, equalFixture, true, true, false, true, "isolate");
+assert.match(equalIsolated, /call \$[^\n]*terminalBlend\.as-simd-dense/);
+assert.doesNotMatch(equalIsolated, /call \$[^\n]*postLoopStore\.as-simd-dense/);
 for (const [name, extra] of [
   ["equal-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
   ["equal-no-bulk", ["--disable", "bulk-memory"]],
@@ -51,7 +54,7 @@ for (const [name, extra] of [
 }
 execFileSync(process.execPath, [
   "corpora/stream-order/traps.mjs", "--large-groups", "--equal-inputs",
-  out + "/equal-plain.wasm", out + "/equal-auto.wasm", out + "/equal-outline.wasm",
+  out + "/equal-plain.wasm", out + "/equal-auto.wasm", out + "/equal-outline.wasm", out + "/equal-isolate.wasm",
 ], { stdio: "inherit" });
 const forwardFixture = "corpora/bulk-memory/forward.ts";
 const allocatedFlags = [...flags, "--exportRuntime"];

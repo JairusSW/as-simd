@@ -15,3 +15,22 @@ export function liveIndexedBlend(dst: usize, left: usize, right: usize, count: u
   }
   return u32(offset);
 }
+
+export function terminalBlend(dst: usize, left: usize, right: usize, count: u32): void {
+  while (count--) {
+    v128.store(dst, i8x16.avgr_u(v128.load(left), v128.load(right)));
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+}
+
+export function postLoopStore(dst: usize, left: usize, right: usize, count: u32): void {
+  while (count--) {
+    v128.store(dst, i16x8.sub(v128.load(left), v128.load(right)));
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+  store<u8>(dst, 0xa7);
+}

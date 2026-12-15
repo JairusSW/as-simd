@@ -350,6 +350,28 @@ atock -t bench -d 'as-simd: native Wago alias layout cohort' -- sh -eu -c '
 ' sh "$WAGO_STREAM_RUNNER"
 ```
 
+The `alias-dense` cohort build compares two additional layouts for
+binary maps whose loop is the entire void function. `terminal` returns
+after a successful bulk operation, so its separate-input loop can
+remain at the top level. `isolate` also puts that loop in a private
+function, so the alias guard has its own set of Wasm locals. Loops
+with subsequent work keep their existing continuation. The build
+checks that the separate-input callee has the same SIMD operation
+sequence as the Wago control.
+
+Use `alias-dense` in place of `alias-layout` in the cohort build
+command above, and set
+`AS_SIMD_COHORT_ALTERNATIVES=alias-terminal-wago,alias-isolate-wago`
+for the measurement and report.
+
+On M4 Max Wago, all three maps using the terminal-return variant
+stayed within 2.3% of the previous separate-input profile at both
+sizes and placements. At 64 KiB with buffers one byte off alignment,
+PCM residual reached **26,314 MiB/s**, or **1.02×** the previous Wago
+profile. The earlier inlined branch had reached **0.70×** in that
+case. The isolated variant reached **26,727 MiB/s** in the new
+comparison. [Full cohort samples and module hashes](equal-native-layout-results/terminal-cohort-arm64.tar.gz).
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit
