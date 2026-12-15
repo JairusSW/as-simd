@@ -43,6 +43,16 @@ function vectorSet(expr) {
     const set = b.getExpressionInfo(expr);
     return set.id === b.LocalSetId && b.getExpressionType(set.value) === b.v128 ? set : undefined;
 }
+function maskedBlend(expr) {
+    const select = b.getExpressionInfo(expr);
+    if (select.id !== b.SIMDTernaryId || select.op !== b.BitselectVec128 || localIndex(select.b) === undefined)
+        return false;
+    const luma = binary(select.a, b.AddSatUVecI8x16);
+    if (luma)
+        return !!binary(luma.left, b.AvgrUVecI8x16) && !!binary(select.c, b.GtUVecI8x16);
+    const pcm = binary(select.a, b.MinSVecI16x8);
+    return !!pcm && !!binary(pcm.left, b.AddSatSVecI16x8) && !!binary(select.c, b.GtSVecI16x8);
+}
 class EndIndexedAddresses extends ExpressionRewriter {
     cursors;
     position;
@@ -103,6 +113,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         store.isAtomic ||
         store.offset !== 0 ||
         b.getExpressionType(store.value) !== b.v128)
+        return 0;
+    const masked = selection === "masked-blend";
+    if (masked && !maskedBlend(store.value))
         return 0;
     if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary") {
         const value = b.getExpressionInfo(store.value);
@@ -307,6 +320,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             reads.size !== loadCount)))
         return 0;
     if (stageLocals && (!writesVectorLocal || operations > 10))
+        return 0;
+    if (masked && loadCount !== 2)
         return 0;
     if (separate && reads.has(dst))
         return 0;

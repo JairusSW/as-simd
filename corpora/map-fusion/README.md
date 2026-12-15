@@ -106,11 +106,31 @@ loads ahead. Vector local updates and stores keep their original
 iteration order, including updates that carry a value to the next
 iteration or out of the loop.
 
+The ARM64 Wago speed profile selects four iterations with descending
+loads for the masked byte average and saturated PCM mix patterns.
+Set `AS_SIMD_GROUPED_LOCALS=0` to restore the prior schedule. The
+JavaScript profiles retain their previous schedules.
+
+| Wago on M4 Max | Input | MiB/s | vs. single-pass control | vs. handwritten SIMD | vs. plain two-pass SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Masked luma | 64 KiB | 23,811 | 1.17× | 1.57× | 2.19× |
+| Masked PCM | 64 KiB | 23,888 | 1.17× | 1.44× | 2.16× |
+| Masked luma | 1 MiB | 26,962 | 1.20× | 1.60× | 2.34× |
+| Masked PCM | 1 MiB | 26,782 | 1.19× | 1.52× | 2.34× |
+
+At 1 MiB, four forward iterations gained 5–7% over the Wago control,
+and two forward iterations gained 8–12%. Descending four-iteration
+groups lost 2–4% on V8 at 1 MiB. On JavaScriptCore they gained 9% on
+the luma map at 1 MiB, with the PCM map within 2% of control.
+[Wasm and both timing orders](qualification-results/masked-locals-arm64/arm64.tar.gz),
+[hashes](qualification-results/masked-locals-arm64/sha256.txt),
+[descending four-iteration results](qualification-results/masked-locals-arm64/4r.jsonl).
+
 ```sh
 atock -t test -- sh -eu -c '
   npm run build:transform
   for engine in v8 jsc wago; do
-    sh corpora/map-fusion/build.sh arm64-$engine masked-locals
+    AS_SIMD_MAP_LOCAL_WIDTH=4r sh corpora/map-fusion/build.sh arm64-$engine masked-locals
   done
 '
 atock -t bench -d 'as-simd: grouped masked maps' -e 4m -- \
@@ -119,8 +139,8 @@ atock -t bench -d 'as-simd: grouped masked maps' -e 4m -- \
 node corpora/map-fusion/report.mjs build/twitter.min.json build/map-masked-locals/results
 ```
 
-Set `AS_SIMD_MAP_LOCAL_WIDTH=2` when building to test two iterations,
-or `4r` to test four with descending loads.
+Set `AS_SIMD_MAP_LOCAL_WIDTH=2` or `4` when building to test the
+forward-load schedules.
 The matched control and candidate both start from the same single-pass
 AssemblyScript loop. The plain build measures the original two-pass
 source and the handwritten build measures the guarded one-pass source.

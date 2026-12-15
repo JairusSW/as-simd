@@ -6,7 +6,8 @@ target=${profile%-*}
 engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
-  masked|masked-locals) source=masked; modes="plain hand control auto";;
+  masked) source=masked; modes="plain hand control auto";;
+  masked-locals) source=masked; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
   word-uniform) source=chains; modes="control extrema saturation auto";;
@@ -82,6 +83,7 @@ for mode in $modes; do
     case "$mode" in
       control) hand=2 ;;
       auto) hand=2; export AS_SIMD_GROUPED_LOCALS="${AS_SIMD_MAP_LOCAL_WIDTH:-4}" ;;
+      default) hand=2; unset AS_SIMD_GROUPED_LOCALS ;;
     esac
   fi
   if [ "$suite" = word-chain ]; then
