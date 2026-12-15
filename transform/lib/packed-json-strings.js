@@ -57,7 +57,35 @@ function __shortProbe(): void {
       __packedStringPage(srcStart, srcSize, dstStart)) {
     const end = srcStart + srcSize;
     const dst = dstStart + 2;
-    if (srcSize >= 8) {
+    if (PACKED_STRING_MODE == 4) {
+      if (srcSize == 4) {
+        const word = load<u32>(srcStart);
+        if (!hasStringSpecial(i32x4.splat(word))) {
+          store<u64>(dstStart, (<u64>word << 16) | 0x0022000000000022);
+          return dstStart + 8;
+        }
+      } else {
+        let first: u64;
+        let last: u64;
+        let special: bool;
+        if (srcSize == 6) {
+          first = <u64>load<u32>(srcStart) | (<u64>load<u32>(end - 4) << 16);
+          last = first << 16;
+          // The spare lane is a space, so it never requests escaping.
+          special = hasStringSpecial(i64x2.splat(first | 0x0020000000000000));
+        } else {
+          first = load<u64>(srcStart);
+          last = load<u64>(end - 8);
+          special = hasStringSpecial(i64x2.replace_lane(i64x2.splat(first), 1, last));
+        }
+        if (!special) {
+          store<u64>(dstStart, (first << 16) | 34);
+          if (srcSize == 14) store<u16>(dstStart + 8, <u16>(first >> 48));
+          store<u64>(dstStart + srcSize - 4, (last >> 16) | 0x0022000000000000);
+          return dstStart + srcSize + 4;
+        }
+      }
+    } else if (srcSize >= 8) {
       const a = load<u64>(srcStart);
       const b = load<u64>(end - 8);
       if (__packedStringShort(a, b)) {
@@ -124,7 +152,7 @@ export function schedulePackedJsonStrings(parser, mode) {
         const medium = entries.get("serializeMediumStringReservedAt_SIMD")?.body;
         if (!(short instanceof BlockStatement) || !(medium instanceof BlockStatement))
             return false;
-        const modeValue = mode === "gp" ? "1" : mode === "simd" ? "2" : "3";
+        const modeValue = mode === "gp" ? "1" : mode === "simd" ? "2" : mode === "both" ? "3" : "4";
         const source = new Source(0, owner.normalizedPath, implementation.replaceAll("PACKED_STRING_MODE", modeValue));
         const tokenizer = new Tokenizer(source);
         const previous = parser.currentSource;

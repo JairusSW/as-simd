@@ -200,7 +200,7 @@ export default class AsSimdTransform extends Transform {
             console.error("[as-simd] carried SIMD JSON escape masks across windows");
         }
         const jsonStrings = process.env["AS_SIMD_PACKED_JSON_STRINGS"];
-        if (canSpecialize && (jsonStrings === "gp" || jsonStrings === "simd" || jsonStrings === "both") &&
+        if (canSpecialize && (jsonStrings === "gp" || jsonStrings === "simd" || jsonStrings === "both" || jsonStrings === "quoted") &&
             schedulePackedJsonStrings(parser, jsonStrings) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed bounds-checked JSON string copies");

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [arch, receipts] = process.argv.slice(2);
-const root = "build/json-packed-strings";
+const root = process.env.JSON_PACKED_ROOT ?? "build/json-packed-strings";
 const payloads = join(root, "upstream/assembly/__benches__/payloads");
 const hash = data => createHash("sha256").update(data).digest("hex");
 const median = data => {
@@ -18,10 +18,12 @@ function rows(name) {
   const data = existsSync(file) ? readFileSync(file) : gunzipSync(readFileSync(file + ".gz"));
   return data.toString("utf8").trim().split("\n").map(JSON.parse);
 }
-const profiles = ["plain", "control", "gp", "simd", "both"];
+const profiles = process.env.JSON_PACKED_PROFILES
+  ? ["control", ...process.env.JSON_PACKED_PROFILES.trim().split(/\s+/)] : ["plain", "control", "gp", "simd", "both"];
 const measure = process.env.JSON_MEASURE ?? "both";
-const wagoModels = (process.env.JSON_WAGO_MODELS ?? "canada citm_catalog twitter").split(/\s+/);
-const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? profiles.join(" ")).split(/\s+/);
+const models = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter").trim();
+const wagoModels = (process.env.JSON_WAGO_MODELS ?? models).trim().split(/\s+/);
+const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? profiles.join(" ")).trim().split(/\s+/);
 assert.ok(wagoProfiles.includes("control"));
 const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch, engine,
   model + "-" + profile + ".wasm")));
@@ -29,7 +31,7 @@ const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch
 function emit(engine, model, phase, profile, control, rate) {
   console.log(JSON.stringify({ arch, engine, model, phase, profile, control, rate }));
 }
-for (const model of ["canada", "citm_catalog", "twitter", "raw"]) {
+for (const model of [...models.split(/\s+/), "raw"]) {
   const payload = readFileSync(join(payloads, (model === "raw" ? "twitter" : model) + ".min.json"));
   const inputSha256 = hash(payload);
   const modelCalls = Math.max(2, Math.min(32, Math.ceil(4194304 / Buffer.byteLength(payload.toString("utf8"), "utf16le"))));
@@ -43,7 +45,7 @@ for (const model of ["canada", "citm_catalog", "twitter", "raw"]) {
         assert.equal(row.engine, "Wago");
         assert.equal(row.order, directions[i]);
         assert.equal(row.phase, "serialize");
-        assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+        assert.equal(row.revision, process.env.JSON_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.arch, arch === "x64" ? "amd64" : "arm64");
         assert.equal(row.model, model);
         assert.equal(row.inputSha256, inputSha256);

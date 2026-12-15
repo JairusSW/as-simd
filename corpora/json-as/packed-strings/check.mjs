@@ -82,6 +82,12 @@ for (const size of [...[0, 2, 4, 6, 8, 10, 12, 14], ...(range ? [16, 18, 24, 30,
   emit(-32, size, -131068);
   emit(-131074, size, -25);
 }
+for (let units = 2; units <= 7; ++units) {
+  const text = "Aͱ漢¥zƀZ".slice(0, units);
+  for (const dst of [-104, -103, -102, -101, -100, -97, -70])
+    emit(-100, units * 2, dst, text);
+  emit(-units * 2, units * 2, -70, text);
+}
 if (range) {
   const mixed = "漢字\\\u0000\ud800\ud800\udc00\udfff\"å\uffff𐐷";
   for (let prefix = 0; prefix < 24; prefix++)

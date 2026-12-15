@@ -286,3 +286,44 @@ Pass `escape-mask` as the baseline argument after the model name in
 [Model samples](tiered-results), [fresh parse samples](tiered-parse-results),
 [round-trip samples](tiered-roundtrip-results), [split prefix samples](suffix-split-results),
 [CITM parser profiles and call comparison](tiered-profiles).
+
+### Packed opening and closing quotes
+
+`AS_SIMD_PACKED_JSON_STRINGS=quoted` uses the exact SIMD escape predicate
+and emits the opening and closing quotes as part of the payload stores.
+It handles two through seven UTF-16 units, including clean non-ASCII
+input. Two-unit strings use one 64-bit store. Three- through six-unit
+strings use two stores that can overlap. Seven-unit strings also store
+the middle unit. All stores end within the quoted string. The existing
+page and overlap checks protect the reordered addresses, and exceptional
+input uses the ordinary writer.
+
+The complete-model comparison includes upstream without as-simd, the
+existing transform, the SIMD check with separate quote stores, and the
+fused quote stores. In the pinned minified fixtures, Twitter has 1,836
+string values of two through seven UTF-16 units. CITM has 13 and Canada
+has three. These counts describe input values, including those that may
+need escaping, and exclude typed field names.
+
+```sh
+npm run build:transform
+export JSON_PACKED_ROOT=build/json-packed-quotes
+export JSON_PACKED_PROFILES='plain simd quoted' JSON_WAGO_PROFILES='plain control simd quoted'
+export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+root=$JSON_PACKED_ROOT
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
+python3 ~/benchmark-lock.py --wait --planned-minutes 7 --owner 'as-simd: fused quotes in full JSON models' -- \
+  sh -ec '
+    node corpora/json-as/packed-strings/build.mjs arm64 --quoted
+    for engine in v8 jsc wago; do
+      dir="$JSON_PACKED_ROOT/arm64/$engine"
+      node corpora/json-as/packed-strings/check.mjs "$dir/raw-plain.wasm" "$dir/raw-control.wasm" "$dir/raw-simd.wasm" "$dir/raw-quoted.wasm"
+    done
+    sh corpora/json-as/packed-strings/measure.sh arm64 "$JSON_PACKED_ROOT/results" "$JSON_PACKED_ROOT/runner/wago"
+  '
+node corpora/json-as/packed-strings/report.mjs arm64 "$root/results"
+```
+
+Set `JSON_PACKED_MODELS` to a space-separated list of models before
+building, measuring, and reporting to compare another subset of Classic.

@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const [arch] = process.argv.slice(2);
+const [arch, modeFlag] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
+assert.ok(modeFlag === undefined || modeFlag === "--quoted");
+const quoted = modeFlag === "--quoted";
 const sibling = resolve(process.env.JSON_AS_DIR ?? "../json-as");
-const out = resolve("build/json-packed-strings");
+const out = resolve(process.env.JSON_PACKED_ROOT ?? (quoted ? "build/json-packed-quotes" : "build/json-packed-strings"));
 const upstream = out + "/upstream";
 const models = out + "/models";
 const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
 mkdirSync(upstream, { recursive: true });
-const modelsToBuild = ["canada", "citm_catalog", "twitter"];
+const modelsToBuild = (process.env.JSON_PACKED_MODELS ?? "canada citm_catalog twitter").trim().split(/\s+/);
+assert.ok(modelsToBuild.every(name => /^[a-z][a-z0-9_-]*$/.test(name)));
 const tree = execFileSync("git", ["-C", sibling, "ls-tree", "--name-only", revision + ":assembly"],
   { encoding: "utf8" }).trim().split("\n");
 const assembly = tree.filter(name => !name.startsWith("__")).map(name => "assembly/" + name);
@@ -60,8 +63,8 @@ function compile(args, env) {
 }
 const engines = ["v8", "jsc", "wago"];
 for (const engine of engines) mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
-for (const mode of ["plain", "control", "gp", "simd", "both"]) {
-  const handMode = { gp: 1, simd: 2, both: 3 }[mode];
+for (const mode of quoted ? ["plain", "control", "simd", "quoted"] : ["plain", "control", "gp", "simd", "both"]) {
+  const handMode = quoted ? undefined : { gp: 1, simd: 2, both: 3 }[mode];
   for (const name of ["raw", ...modelsToBuild]) {
     const output = engine => out + "/" + arch + "/" + engine + "/" + name + "-" + mode + ".wasm";
     await Promise.all((mode === "plain" ? ["v8"] : engines).map(async engine => {
@@ -71,9 +74,16 @@ for (const mode of ["plain", "control", "gp", "simd", "both"]) {
         ...(mode === "plain" ? [] : ["--transform", "./transform"]),
         ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
         "-o", output(engine)];
-      await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch });
+      await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
+        ...(quoted && { AS_SIMD_PACKED_JSON_STRINGS: mode }) });
     }));
     if (mode === "plain")
       for (const engine of ["jsc", "wago"]) copyFileSync(output("v8"), output(engine));
   }
+}
+if (quoted) for (const engine of engines) {
+  const dir = out + "/" + arch + "/" + engine;
+  for (const mode of ["simd", "quoted"])
+    assert.ok(!readFileSync(`${dir}/raw-${mode}.wasm`).equals(readFileSync(`${dir}/raw-control.wasm`)),
+      `${engine}/${mode} must change the raw serializer`);
 }

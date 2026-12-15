@@ -3,10 +3,11 @@ set -eu
 arch=$1
 out=$2
 wago=$3
-root=build/json-packed-strings
+root=${JSON_PACKED_ROOT:-build/json-packed-strings}
 payloads="$root/upstream/assembly/__benches__/payloads"
 models="$root/models"
-revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+fixtures=${JSON_PACKED_MODELS:-canada citm_catalog twitter}
+revision=${JSON_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 mkdir -p "$out"
 
 if [ "${JSON_MEASURE:-both}" != wago ]; then
@@ -14,8 +15,8 @@ if [ "${JSON_MEASURE:-both}" != wago ]; then
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
       dir="$root/$arch/$engine"
-      for mode in plain gp simd both; do
-        for model in canada citm_catalog twitter raw; do
+      for mode in ${JSON_PACKED_PROFILES:-plain gp simd both}; do
+        for model in $fixtures raw; do
           control="$dir/$model-control.wasm"
           candidate="$dir/$model-$mode.wasm"
           if [ "$order" = forward ]; then set -- "$control" "$candidate"
@@ -34,7 +35,7 @@ if [ "${JSON_MEASURE:-both}" != wago ]; then
 fi
 if [ "${JSON_MEASURE:-both}" != js ]; then
   for order in forward reverse; do
-    for model in ${JSON_WAGO_MODELS:-canada citm_catalog twitter}; do
+    for model in ${JSON_WAGO_MODELS:-$fixtures}; do
       AS_SIMD_JSON_PHASE=serialize "$wago" "$root/$arch/wago" "$payloads" "$order" "$revision" \
         "$model" ${JSON_WAGO_PROFILES:-plain control gp simd both} > "$out/wago-$model-$order.jsonl"
     done
