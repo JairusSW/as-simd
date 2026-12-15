@@ -106,3 +106,37 @@ and set `root=build/word-residuals-select`. This also builds a `native`
 variant, which uses `AS_SIMD_SELECTED_DIFFERENCES=1` to enable the native
 comparison rewrite. The `auto` variant uses SIMD-free fusion and the
 32-bit handwritten references use independent scalar comparisons.
+
+### Ryzen 9 5950X throughput
+
+These are geometric means in input MiB/s across the six kernels at
+1 MiB. The input is the pinned Twitter file repeated as bytes and
+interpreted as lanes of each width. Both module orders were measured
+with the process pinned to guest CPU 2.
+
+| Runtime | Plain SIMD | Optimized SIMD | Direct polyfill | Handwritten fallback | Automatic fallback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 21,186 | 22,904 | 48 | 4,723 | 4,371 |
+| JavaScriptCore | 17,632 | 19,945 | 38 | 3,777 | 4,814 |
+| Wago | 8,235 | 9,615 | 26 | 2,178 | 2,524 |
+
+Across the five compare-and-select kernels, native SIMD was 1.21×,
+1.30×, and 1.25× as fast as stock SIMD at 64 KiB for V8,
+JavaScriptCore, and Wago respectively. At 1 MiB the gains were 1.10×,
+1.15×, and 1.19×. The signed 32-bit source already uses extrema, so
+it is included in the throughput table and excluded from those ratios.
+
+Automatic SWAR was 1.71–2.05× as fast as the previous optimized
+fallback across the tested engine and size combinations. At 1 MiB it
+reached 93% of handwritten fallback throughput on V8, 128% on
+JavaScriptCore, and 116% on Wago. Wago's handwritten 32-bit scalar
+kernels and V8's handwritten 8- and 16-bit guarded subtraction leave
+room for separate schedules.
+
+The AMD64 V8, JavaScriptCore, and Wago speed profiles enable the native
+and SIMD-free rules by default. Set `AS_SIMD_SELECTED_DIFFERENCES=0` to
+disable the native rewrite or `AS_SIMD_WORD_ABS_DIFF=0` to disable SWAR
+residual fusion. For replay, rebuild the profiles and unpack the raw
+samples, then pass the extracted `results/x64` to `report-tiles.mjs`.
+[Per-kernel rates for both sizes](results/x64-selected.jsonl),
+[raw samples and module hashes](results/x64-selected.tar.gz).

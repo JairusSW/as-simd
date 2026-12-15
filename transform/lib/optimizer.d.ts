@@ -13,6 +13,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly unsignedRangeWidth;
     private readonly widenedArithmetic;
     private readonly byteDifferences;
+    private readonly selectedDifferences;
     private readonly constantBytePairs;
     private readonly boxAverage;
     private readonly boxWindows?;
@@ -33,7 +34,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly sampledEquality;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;
-    private readonly selectedDifferences;
     private readonly packedTags;
     private readonly floatClamps;
     private readonly floatRounding;

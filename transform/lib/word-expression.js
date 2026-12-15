@@ -1046,7 +1046,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
     const wordDifferences = (process.env["AS_SIMD_WORD_ABS_DIFF"] ??
-        (tunedWordNarrowing ? "1" : "0")) === "1";
+        (tunedByteRouting ? "1" : "0")) === "1";
     const packedByteProducts = speedBuild && !observableScratch && source.text.includes("dot");
     const pairedSquares = packedByteProducts && process.env["AS_SIMD_WORD_BYTE_SQUARES"] !== "0";
     const pairedProducts = packedByteProducts && process.env["AS_SIMD_WORD_BYTE_PRODUCTS"] === "1";

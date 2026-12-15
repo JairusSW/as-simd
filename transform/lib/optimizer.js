@@ -60,6 +60,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     unsignedRangeWidth;
     widenedArithmetic;
     byteDifferences;
+    selectedDifferences;
     constantBytePairs;
     boxAverage;
     boxWindows;
@@ -150,6 +151,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.laneFields = (process.env["AS_SIMD_LANE_FIELDS"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
             (tunedArmArithmetic || (tunedX64Pairs && engine === "wago") ? "1" : "0")) === "1";
+        this.selectedDifferences = (process.env["AS_SIMD_SELECTED_DIFFERENCES"] ??
+            (speedBuild && target === "x64" && (tunedX64Pairs || engine === "jsc") ? "1" : "0")) === "1";
         this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
             (tunedArmArithmetic || tunedX64Pairs ? "1" : "0")) === "1";
         this.narrowChannels = (process.env["AS_SIMD_CHANNEL_NARROW"] ??
@@ -159,7 +162,6 @@ export class VectorOptimizer extends ExpressionRewriter {
             (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
-    selectedDifferences = process.env["AS_SIMD_SELECTED_DIFFERENCES"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
