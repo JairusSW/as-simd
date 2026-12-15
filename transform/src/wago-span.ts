@@ -168,12 +168,14 @@ export function wagoSpan(
     }
   }
   const arity = pointers.length + 1;
-  const helper = "__as_simd_span_" + plan.name;
+  const schedule = process.env["AS_SIMD_WAGO_SPAN_SCHEDULE"];
+  const name = schedule === "memory" || schedule === "memory256" ? schedule + "." + plan.name : plan.name;
+  const helper = "__as_simd_span_" + name;
   if (!m.getFunction(helper))
     m.addFunctionImport(
       helper,
       "as-simd-span",
-      plan.name,
+      name,
       b.createType(Array(arity).fill(b.i32)),
       b.i32,
     );

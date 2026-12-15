@@ -86,40 +86,49 @@ for (const [profile, bits] of [
   module.dispose();
 }
 
-const span = b.readBinary(readFileSync(`${dir}/span.wasm`));
-const spans = new Set(
-  Array.from({ length: span.getNumFunctions() }, (_, i) =>
-    b.getFunctionInfo(span.getFunctionByIndex(i)),
-  )
-    .filter((info) => info.module === "as-simd-span")
-    .map((info) => info.name),
-);
-assert.equal(spans.size, kernels.length);
-class SpanCheck extends ExpressionRewriter {
-  calls = 0;
-  rewrite(expr) {
-    if (
-      b.getExpressionId(expr) === b.CallId &&
-      spans.has(b.getExpressionInfo(expr).target)
+for (const [profile, prefix] of [["span", ""], ["span-memory", "memory."], ["span-memory256", "memory256."]]) {
+  const span = b.readBinary(readFileSync(`${dir}/${profile}.wasm`));
+  const spans = new Set(
+    Array.from({ length: span.getNumFunctions() }, (_, i) =>
+      b.getFunctionInfo(span.getFunctionByIndex(i)),
     )
-      this.calls++;
-    return expr;
+      .filter((info) => info.module === "as-simd-span")
+      .map((info) => {
+        assert.ok(info.base.startsWith(prefix), profile);
+        return info.name;
+      }),
+  );
+  assert.equal(spans.size, kernels.length);
+  class SpanCheck extends ExpressionRewriter {
+    calls = 0;
+    rewrite(expr) {
+      if (
+        b.getExpressionId(expr) === b.CallId &&
+        spans.has(b.getExpressionInfo(expr).target)
+      )
+        this.calls++;
+      return expr;
+    }
   }
-}
-for (const name of kernels) {
-  const exported = b.getExportInfo(span.getExport(name));
-  const func = span.getFunction(exported.value);
-  const check = new SpanCheck(span);
-  check.runFunction(func);
-  assert.equal(check.calls, 1, name);
-  assert.match(b.emitText(b.getFunctionInfo(func).body), /v128.store/, name);
-}
-span.dispose();
+  for (const name of kernels) {
+    const exported = b.getExportInfo(span.getExport(name));
+    const func = span.getFunction(exported.value);
+    const check = new SpanCheck(span);
+    check.runFunction(func);
+    assert.equal(check.calls, 1, name);
+    assert.match(b.emitText(b.getFunctionInfo(func).body), /v128.store/, name);
+  }
+  span.dispose();
 
+}
+
+const schedules = ["", "memory.", "memory256."];
 const contract = b.parseText(`(module
-  (import "as-simd-span" "i16.sub" (func $span (param i32 i32 i32 i32) (result i32)))
+  ${schedules.map((prefix, index) => `
+    (import "as-simd-span" "${prefix}i16.sub" (func $span${index} (param i32 i32 i32 i32) (result i32)))`).join("")}
   (memory (export "memory") 1 1)
-  (func (export "probe") (param i32 i32 i32 i32) (result i32)
-    (call $span (local.get 0) (local.get 1) (local.get 2) (local.get 3))))`);
+  ${schedules.map((_, index) => `
+    (func (export "probe${index}") (param i32 i32 i32 i32) (result i32)
+      (call $span${index} (local.get 0) (local.get 1) (local.get 2) (local.get 3)))`).join("")})`);
 writeFileSync(`${dir}/span-contract.wasm`, contract.emitBinary());
 contract.dispose();

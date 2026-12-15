@@ -38,15 +38,20 @@ func (spanProvider) Register(reg *wago.Registrar) error {
 		if op.inputs == 2 {
 			params = append(params, 32)
 		}
-		var lowering codegen.Lowering
-		if runtime.GOARCH == "amd64" {
-			lowering = nativeSpan(op)
-		}
-		if err := instructions.Define(wago.InstructionSpec{
-			Module: spanModule, Name: op.name, Input: params, Output: []int32{32},
-			Codegen: lowering, Handler: portableSpan(op),
-		}); err != nil {
-			return err
+		for _, schedule := range []struct {
+			prefix string
+			width  int32
+		}{{"", 128}, {"memory.", 128}, {"memory256.", 256}} {
+			var lowering codegen.Lowering
+			if runtime.GOARCH == "amd64" {
+				lowering = nativeSpan(op, schedule.prefix != "", schedule.width)
+			}
+			if err := instructions.Define(wago.InstructionSpec{
+				Module: spanModule, Name: schedule.prefix + op.name, Input: params, Output: []int32{32},
+				Codegen: lowering, Handler: portableSpan(op),
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -138,7 +143,7 @@ func portableSpan(op spanOp) wago.InstructionHandler {
 	}
 }
 
-func nativeSpan(op spanOp) *x86.Lowering {
+func nativeSpan(op spanOp, foldLoads bool, step int32) *x86.Lowering {
 	return &x86.Lowering{
 		Compatibility: x86.CompatibilityFullAccess,
 		Features:      x86.FeatureAVX2,
@@ -192,38 +197,63 @@ func nativeSpan(op spanOp) *x86.Lowering {
 			y := ctx.AllocYMM(x)
 			z := ctx.AllocYMM(x, y)
 			a.MovImm32(cursor, 0)
-			start := a.Len()
-			for offset := int32(0); offset < 128; offset += 32 {
-				a.YMovdquLoadIdx(x, pointers[1], cursor, offset)
-				if op.inputs == 2 {
-					a.YMovdquLoadIdx(y, pointers[2], cursor, offset)
+			emitTile := func(width int32) {
+				for offset := int32(0); offset < width; offset += 32 {
+					if foldLoads && op.name != "i16.abs" {
+						emitSpanMemoryOperand(a, op, pointers, cursor, offset, x)
+						continue
+					}
+					a.YMovdquLoadIdx(x, pointers[1], cursor, offset)
+					if op.inputs == 2 {
+						a.YMovdquLoadIdx(y, pointers[2], cursor, offset)
+					}
+					switch op.name {
+					case "i16.add_sat_s":
+						a.YPaddsw(x, x, y)
+					case "i16.sub":
+						a.YPsubw(x, x, y)
+					case "i16.abs":
+						a.YPabsw(x, x)
+					case "u8.avgr":
+						a.YPavgb(x, x, y)
+					case "u8.max3":
+						a.YMovdquLoadIdx(y, pointers[1], cursor, offset+1)
+						a.YMovdquLoadIdx(z, pointers[1], cursor, offset+2)
+						a.YPmaxub(x, x, y)
+						a.YPmaxub(x, x, z)
+					case "andnot":
+						a.YPandn(x, y, x)
+					case "xor_update":
+						a.YMovdquLoadIdx(z, pointers[0], cursor, offset)
+						a.YPxor(x, x, y)
+						a.YPxor(x, x, z)
+					}
+					a.YMovdquStoreIdx(pointers[0], cursor, x, offset)
 				}
-				switch op.name {
-				case "i16.add_sat_s":
-					a.YPaddsw(x, x, y)
-				case "i16.sub":
-					a.YPsubw(x, x, y)
-				case "i16.abs":
-					a.YPabsw(x, x)
-				case "u8.avgr":
-					a.YPavgb(x, x, y)
-				case "u8.max3":
-					a.YMovdquLoadIdx(y, pointers[1], cursor, offset+1)
-					a.YMovdquLoadIdx(z, pointers[1], cursor, offset+2)
-					a.YPmaxub(x, x, y)
-					a.YPmaxub(x, x, z)
-				case "andnot":
-					a.YPandn(x, y, x)
-				case "xor_update":
-					a.YMovdquLoadIdx(z, pointers[0], cursor, offset)
-					a.YPxor(x, x, y)
-					a.YPxor(x, x, z)
-				}
-				a.YMovdquStoreIdx(pointers[0], cursor, x, offset)
+				a.AluRI(0, cursor, width, false)
 			}
-			a.AluRI(0, cursor, 128, false)
-			a.Cmp32(cursor, length)
+			var tail int
+			if step == 256 {
+				a.AluRI(7, length, 256, false)
+				tail = a.JccPlaceholder(x86.CondB)
+				a.MovRegReg32(status, length)
+				a.AluRI(4, status, -256, false) // and
+			}
+			start := a.Len()
+			emitTile(step)
+			if step == 256 {
+				a.Cmp32(cursor, status)
+			} else {
+				a.Cmp32(cursor, length)
+			}
 			a.PatchRel32(a.JccPlaceholder(x86.CondB), start)
+			if step == 256 {
+				a.PatchRel32(tail, a.Len())
+				a.Cmp32(cursor, length)
+				done := a.JccPlaceholder(x86.CondE)
+				emitTile(128)
+				a.PatchRel32(done, a.Len())
+			}
 			a.MovImm32(status, 1)
 			for _, branch := range invalid {
 				a.PatchRel32(branch, a.Len())
@@ -239,4 +269,35 @@ func nativeSpan(op spanOp) *x86.Lowering {
 			return ctx.OutputI32(status)
 		},
 	}
+}
+
+func emitSpanMemoryOperand(a *x86.Asm, op spanOp, ptr [3]x86.Reg, cursor x86.Reg, offset int32, value x86.Reg) {
+	// The pinned encoder's packed-double helper emits the VEX.256.66.0F
+	// memory form shared by these integer operations. The opcode selects
+	// the operation, and the last flag selects the mandatory 0x66 prefix.
+	mem := func(opcode byte, source x86.Reg, disp int32) {
+		a.YFPackedMemIdx(opcode, value, value, source, cursor, disp, true)
+	}
+	input, rhs := ptr[1], ptr[2]
+	if op.name == "andnot" {
+		input, rhs = rhs, input
+	}
+	a.YMovdquLoadIdx(value, input, cursor, offset)
+	switch op.name {
+	case "i16.add_sat_s":
+		mem(0xed, rhs, offset)
+	case "i16.sub":
+		mem(0xf9, rhs, offset)
+	case "u8.avgr":
+		mem(0xe0, rhs, offset)
+	case "u8.max3":
+		mem(0xde, input, offset+1)
+		mem(0xde, input, offset+2)
+	case "andnot":
+		mem(0xdf, rhs, offset)
+	case "xor_update":
+		mem(0xef, rhs, offset)
+		mem(0xef, ptr[0], offset)
+	}
+	a.YMovdquStoreIdx(ptr[0], cursor, value, offset)
 }

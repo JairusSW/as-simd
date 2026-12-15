@@ -77,21 +77,23 @@ func checkSpanContract(rt *wago.Runtime, path string) {
 		{[4]uint64{1024, 4096, 65536 - 31, 128}, true},
 		{[4]uint64{1024, 4096, 0xfffffff8, 128}, true},
 	} {
-		if !instance.Write(0, initial) {
-			panic("cannot prepare span ABI fixture")
-		}
-		result, err := instance.Invoke("probe", tc.args[:]...)
-		var trap *wago.TrapError
-		if tc.trap {
-			if !errors.As(err, &trap) || trap.Code != wago.TrapLinMemOutOfBounds {
-				panic(fmt.Errorf("span ABI %v: expected an out-of-bounds trap, got %v %v", tc.args, result, err))
+		for _, probe := range []string{"probe0", "probe1", "probe2"} {
+			if !instance.Write(0, initial) {
+				panic("cannot prepare span ABI fixture")
 			}
-		} else if err != nil || len(result) != 1 || result[0] != 0 {
-			panic(fmt.Errorf("span ABI %v: expected rejection, got %v %v", tc.args, result, err))
-		}
-		data, ok := instance.Read(0, uint32(len(initial)))
-		if !ok || !bytes.Equal(data, initial) {
-			panic(fmt.Errorf("span ABI %v modified memory", tc.args))
+			result, err := instance.Invoke(probe, tc.args[:]...)
+			var trap *wago.TrapError
+			if tc.trap {
+				if !errors.As(err, &trap) || trap.Code != wago.TrapLinMemOutOfBounds {
+					panic(fmt.Errorf("span ABI %v: expected an out-of-bounds trap, got %v %v", tc.args, result, err))
+				}
+			} else if err != nil || len(result) != 1 || result[0] != 0 {
+				panic(fmt.Errorf("span ABI %v: expected rejection, got %v %v", tc.args, result, err))
+			}
+			data, ok := instance.Read(0, uint32(len(initial)))
+			if !ok || !bytes.Equal(data, initial) {
+				panic(fmt.Errorf("span ABI %v modified memory", tc.args))
+			}
 		}
 	}
 }
@@ -107,7 +109,7 @@ func checkWideStreams(kernel string, profiles []variant) {
 		initial[i] = byte(state)
 	}
 	cases := [][4]uint64{
-		{1, 4, 8, 0}, {8200, 23, 4131, 255}, {8200, 23, 4131, 256}, {8200, 23, 4131, 257},
+		{1, 4, 8, 0}, {8200, 23, 4131, 255}, {8200, 23, 4131, 256}, {8200, 23, 4131, 257}, {8200, 23, 4131, 267},
 		{25, 25, 8300, 259}, {23, 25, 8300, 259}, {25, 23, 8300, 259}, {24, 24, 24, 259},
 		{4096, 8200, 4094, 288}, {4094, 8200, 4096, 288}, {6500, 1600, 1600, 257},
 		{length - 4096, 632, 5576, 257}, {632, length - 4096, 5576, 257},

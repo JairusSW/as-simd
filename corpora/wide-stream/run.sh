@@ -7,19 +7,21 @@ wago_revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 wide_revision=67b9950ad53f7e99fb807e5a64f485171ca73ece
 if [ "$action" = build ]; then
   mkdir -p "$out/modules" "$out/runner" "$out/wago-source" "$out/wide-source"
-  for profile in plain hand control width32 width64 span; do
+  for profile in plain hand control width32 width64 span span-memory span-memory256; do
     source=corpora/applications/buffers.ts
     set -- --transform ./transform
     plugins=""
     wide=""
+    span=""
     case "$profile" in
       plain) set -- ;;
       hand) source=corpora/handwritten/buffers.ts; set -- ;;
       control) wide=32 ;;
       width*) plugins=wide; wide=${profile#width} ;;
       span) plugins=span-stream ;;
+      span-*) plugins=span-stream; span=${profile#span-} ;;
     esac
-    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago AS_SIMD_WIDE_STREAM="$wide" WAGO_PLUGINS="$plugins" \
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago AS_SIMD_WIDE_STREAM="$wide" AS_SIMD_WAGO_SPAN_SCHEDULE="$span" WAGO_PLUGINS="$plugins" \
       node_modules/.bin/asc "$source" --config none --enable simd -O3 --exportRuntime "$@" -o "$out/modules/$profile.wasm"
   done
   node corpora/wide-stream/check.mjs "$out/modules"

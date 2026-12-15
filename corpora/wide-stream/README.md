@@ -100,3 +100,16 @@ control.
 [All span comparisons](results/ryzen-5950x-span.md) ·
 [Raw span samples](results/ryzen-5950x-span-samples.tar.gz) ·
 [Span build and verification record](results/ryzen-5950x-span.json)
+
+## AVX2 memory operands and group width
+
+The span experiment also builds two memory-operand profiles. Set
+`AS_SIMD_WAGO_SPAN_SCHEDULE=memory` to fold the second load into the
+arithmetic instruction, or `memory256` to do that in 256-byte groups.
+The 256-byte schedule can finish with a 128-byte group. Both profiles
+use the existing `WAGO_PLUGINS=span-stream` loop recognition and bounds
+guards. The default `span` profile uses the original 128-byte groups.
+
+The sweep runs both sizes (64 KiB and 1 MiB), aligned and one-byte-offset
+buffers, and both measurement orders. It includes the stock AssemblyScript
+loops, the handwritten loops, and the previous as-simd schedules.

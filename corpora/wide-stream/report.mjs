@@ -18,15 +18,19 @@ function median(samples) {
   return (sorted[8] + sorted[9]) / 2;
 }
 
-console.log(
-  "| Phase | KiB | Kernel | Profile | MiB/s | vs stock | vs transform | vs handwritten |",
-);
-console.log("|---:|---:|---|---|---:|---:|---:|---:|");
 const firstRun = readFileSync(`${dir}/wago-0-65536-forward.jsonl`, "utf8")
   .trim()
   .split("\n")
   .map(JSON.parse);
-if (firstRun.some((row) => row.name === "span")) profiles.push("span");
+for (const profile of ["span", "span-memory", "span-memory256"]) {
+  if (firstRun.some((row) => row.name === profile)) profiles.push(profile);
+}
+const compareSpan = profiles.includes("span-memory");
+console.log(
+  "| Phase | KiB | Kernel | Profile | MiB/s | vs stock | vs transform | vs handwritten |" +
+    (compareSpan ? " vs span |" : ""),
+);
+console.log("|---:|---:|---|---|---:|---:|---:|---:|" + (compareSpan ? "---:|" : ""));
 for (const phase of [0, 1]) {
   for (const size of [65536, 1048576]) {
     const runs = ["forward", "reverse"].map((order) => {
@@ -60,13 +64,15 @@ for (const phase of [0, 1]) {
           return row.samplesNS;
         });
       const [plain, hand, control] = profiles.slice(0, 3).map(samples);
+      const span = compareSpan && samples("span");
       for (const profile of profiles) {
         const native = samples(profile);
         const ratio = (baseline) =>
           median(native.map((ns, i) => baseline[i] / ns)).toFixed(2) + "×";
         const mibps = median(native.map((ns) => 4e9 / ns)).toFixed(0);
         console.log(
-          `| ${phase} | ${size >> 10} | ${kernel} | ${profile} | ${mibps} | ${ratio(plain)} | ${ratio(control)} | ${ratio(hand)} |`,
+          `| ${phase} | ${size >> 10} | ${kernel} | ${profile} | ${mibps} | ${ratio(plain)} | ${ratio(control)} | ${ratio(hand)} |` +
+            (span ? ` ${ratio(span)} |` : ""),
         );
       }
     }
