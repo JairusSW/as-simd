@@ -14,21 +14,24 @@ const escapeMode = eventMode === "escape" || ownedMode;
 const closes = eventMode === "closes";
 const exact = eventMode === "exact";
 const resume = eventMode === "resume";
+const tiles = eventMode === "tiles";
 assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
-const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || closes || escapeMode;
+const stringEvents = eventMode === "1" || eventMode === "long" || exact || resume || tiles || closes || escapeMode;
 const control = ownedMode ? "1" : "control";
 const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
-  exact ? ["exact"] : resume ? ["resume"] : closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+  exact ? ["exact"] : resume ? ["resume"] : tiles ? ["tiles", "tiles-gp"] :
+  closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = resume ? [[control, "resume"]] : selection === "--matched-only" ? [[control, "exact"]] :
   ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
-const fixtures = eventMode === "long" || exact || closes ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
+const fixtures = eventMode === "long" || exact || closes || tiles ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
   escapeMode || resume ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
   stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
-  exact ? "string-events-exact" : resume ? "string-events-resume" : closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
+  exact ? "string-events-exact" : resume ? "string-events-resume" : tiles ? "string-events-tiles" :
+  closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
 const moduleDir = process.env.AS_SIMD_FIRST_LANE_OUT ?? join(root, modules);
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);

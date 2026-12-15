@@ -5,7 +5,58 @@ import {
 
 const signature = "dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e";
 const flagName = "__asSimdStringEventFlags";
-export type JsonStringEvents = "pair" | "tail" | "both" | "long" | "long-gp" | "exact" | "resume";
+export type JsonStringEvents = "pair" | "tail" | "both" | "long" | "long-gp" | "exact" | "resume" | "tiles" | "tiles-gp";
+
+const wordFlags = `
+@inline function ${flagName}(word: u64): u64 {
+  const top: u64 = 0x8000800080008000;
+  const ones: u64 = 0x0001000100010001;
+  const quote = word ^ 0x0022002200220022;
+  const slash = word ^ 0x005c005c005c005c;
+  const controls = ~(((word | top) - 0x0020002000200020) | word);
+  return (((quote - ones) & ~quote) | ((slash - ones) & ~slash) | controls) & top;
+}
+`;
+
+function eventTile(mixed: boolean): string {
+  const vectorType = mixed ? "i16x8" : "i8x16";
+  const input = mixed ? "tail" : "i8x16.narrow_i16x8_s(tail, last)";
+  return `
+function __asSimdEventTile(): void {
+  if (ptr <= end && end - ptr >= 128 && u64(end) <= (u64(memory.size()) << 16)) {
+    while (end - ptr >= 64) {
+      const head = v128.load(ptr);
+      ${mixed ? "const lo = load<u64>(ptr, 48);" : ""}
+      const middle = v128.load(ptr, 16);
+      ${mixed ? "const hi = load<u64>(ptr, 56);" : ""}
+      const tail = v128.load(ptr, 32);
+      ${mixed ? "" : "const last = v128.load(ptr, 48);"}
+      const first = i8x16.narrow_i16x8_s(head, middle);
+      const second = ${input};
+      const earlier = v128.or(
+        v128.or(i8x16.eq(first, i8x16.splat(34)), i8x16.eq(first, i8x16.splat(92))),
+        i8x16.lt_u(first, i8x16.splat(32)),
+      );
+      const later = v128.or(
+        v128.or(${vectorType}.eq(second, ${vectorType}.splat(34)), ${vectorType}.eq(second, ${vectorType}.splat(92))),
+        ${vectorType}.lt_u(second, ${vectorType}.splat(32)),
+      );
+      ${mixed ? `const loEvents = ${flagName}(lo), hiEvents = ${flagName}(hi);` : ""}
+      if (v128.any_true(v128.or(earlier, later))${mixed ? " || (loEvents | hiEvents) != 0" : ""}) {
+        const mask = i8x16.bitmask(earlier);
+        if (mask) return ptr + usize(ctz(mask) << 1);
+        const laterMask = ${vectorType}.bitmask(later);
+        ${mixed ? `if (laterMask) return ptr + 32 + usize(ctz(laterMask) << 1);
+        if (loEvents) return ptr + 48 + usize((ctz(loEvents) >> 4) << 1);
+        return ptr + 56 + usize((ctz(hiEvents) >> 4) << 1);` :
+        "return ptr + 32 + usize(ctz(laterMask) << 1);"}
+      }
+      ptr += 64;
+    }
+  }
+}
+`;
+}
 
 /** Compact the discard entry independently from the ordered UTF-16 tail. */
 export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents): boolean {
@@ -19,6 +70,28 @@ export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents)
     if (!(vector instanceof IfStatement) || !(vector.ifTrue instanceof BlockStatement)) return false;
     const [entry, long, tail] = vector.ifTrue.statements;
     if (!(entry instanceof IfStatement) || !(long instanceof WhileStatement) || !(tail instanceof WhileStatement)) return false;
+
+    if (mode === "tiles" || mode === "tiles-gp") {
+      const mixed = mode === "tiles-gp";
+      const source = new Source(SourceKind.User, owner.normalizedPath,
+        (mixed ? wordFlags : "") + eventTile(mixed));
+      const previous = parser.currentSource;
+      parser.currentSource = owner;
+      try {
+        const tokenizer = new Tokenizer(source);
+        const flags = mixed ? parser.parseTopLevelStatement(tokenizer) : undefined;
+        const fragment = parser.parseTopLevelStatement(tokenizer);
+        if (mixed && !(flags instanceof FunctionDeclaration) ||
+            !(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
+        // Keep the original entry, the remainder, and unchecked spans in
+        // the original access order. The new tile proves all its reads first.
+        vector.ifTrue.statements.splice(1, 0, fragment.body.statements[0]);
+        if (flags) owner.statements.push(flags);
+        return true;
+      } finally {
+        parser.currentSource = previous;
+      }
+    }
 
     if (mode === "exact" || mode === "resume") {
       const exactLoop = `
@@ -105,15 +178,7 @@ function __asSimdJsonLongEvents(): void {
       }
     }
 
-    const source = new Source(SourceKind.User, owner.normalizedPath, `
-@inline function ${flagName}(word: u64): u64 {
-  const top: u64 = 0x8000800080008000;
-  const ones: u64 = 0x0001000100010001;
-  const quote = word ^ 0x0022002200220022;
-  const slash = word ^ 0x005c005c005c005c;
-  const controls = ~(((word | top) - 0x0020002000200020) | word);
-  return (((quote - ones) & ~quote) | ((slash - ones) & ~slash) | controls) & top;
-}
+    const source = new Source(SourceKind.User, owner.normalizedPath, wordFlags + `
 function __asSimdJsonEventScan(): void {
   if (!isBoolean<ExactLong>() && ptr + 32 <= end) {
     // Signed narrowing preserves ASCII and maps every other code unit

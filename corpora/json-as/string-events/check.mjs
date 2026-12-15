@@ -22,7 +22,9 @@ export function owned(start: usize, end: usize): usize { return plainStringEnd<b
 `);
 writeFileSync(out + "/entry.ts", 'export { discard, owned } from "./assembly/deserialize/cursor";\n');
 const modules = [];
-const modes = ["0", "pair", "tail", "both", "long", "long-gp", "exact", "resume"];
+const modes = process.env.AS_SIMD_JSON_EVENTS_CHECK_MODES?.split(",") ??
+  ["0", "pair", "tail", "both", "long", "long-gp", "exact", "resume", "tiles", "tiles-gp"];
+assert.equal(modes[0], "0");
 for (const mode of modes) {
   const file = out + "/" + mode + ".wasm";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
@@ -48,7 +50,7 @@ function invoke(entry, method, start, end) {
     return "trap";
   }
 }
-for (const length of [8, 16, 32, 48, 64]) {
+for (const length of [8, 16, 32, 48, 64, 96]) {
   for (const { view, base } of modules) {
     for (let lane = 0; lane < length; ++lane) view.setUint16(base + 1 + lane * 2, 0xe041, true);
     view.setUint16(base + 1 + length * 2, 34, true);
@@ -68,7 +70,7 @@ for (const length of [8, 16, 32, 48, 64]) {
   }
 }
 
-for (let available = 1; available <= 65; ++available) {
+for (let available = 1; available <= 161; ++available) {
   const start = 65536 - available;
   for (let hit = 0; hit <= available / 2; ++hit) {
     for (const { view, base } of modules)

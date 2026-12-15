@@ -32,7 +32,7 @@ if [ "$events" = escape-owned ]; then
   control=1
   profiles="owned"
 fi
-if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
+if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ] || [ "$events" = tiles ]; then
   if [ "$events" = closes ]; then
     out="$root/close-runs"
     profiles="run word"
@@ -41,6 +41,11 @@ if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ]; then
   elif [ "$events" = long ]; then
     out="$root/string-events-long"
     profiles="long long-gp"
+  elif [ "$events" = tiles ]; then
+    out="$root/string-events-tiles"
+    profiles="tiles tiles-gp"
+    setting=AS_SIMD_JSON_STRING_EVENTS
+    rebuild_native=1
   else
     out="$root/string-events-exact"
     profiles="exact"
