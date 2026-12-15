@@ -536,9 +536,9 @@ a background VM and indexing.
 
 The corpus checks rounding against a scalar oracle, including nonaligned
 and overlapping rows and stores that trap. It also checks actual Wasm
-opcodes and validates the integer-word variant with SIMD disabled. The
-target defaults rebuild the measured ARM64 modules byte for byte. x64
-was checked for correctness with the pass enabled. All nine ARM64
+opcodes and validates the integer-word variant with SIMD disabled.
+`AS_SIMD_BOX_WINDOWS=0` reproduces the ARM64 SIMD schedule in this
+capture. x64 was checked for correctness with the pass enabled. All nine ARM64
 build profiles of the 24-program cohort also match the previously
 qualified modules byte for byte.
 [Rates](results/arm64-box-average.jsonl) · [Raw samples](results/arm64-box-average.tar.gz)
@@ -576,6 +576,30 @@ overlap in the other direction.
 The corpus pairs each against the previous optimized SIMD loop and
 pairs the four-vector build directly against plain and handwritten
 SIMD on the JavaScript engines. Wago rotates the five profiles.
+Set `AS_SIMD_BOX_QUALIFY=1` and use a separate `AS_SIMD_BOX_ROOT`
+to reproduce the selected 64 KiB cutoff. That suite adds the 1 KiB
+control and uses `box-rolling-qualified` as the reporting suite.
+
+The ARM64 V8 and Wago speed profiles select four-vector tiles at
+64 KiB and above. At 1 MiB on M4 Max, throughput in input MiB/s
+per row was:
+
+| Runtime | Buffer phase | 8-bit filter | 16-bit filter |
+| --- | ---: | ---: | ---: |
+| V8 | 0 | 22,883 (1.40×) | 22,124 (1.40×) |
+| V8 | 1 | 22,877 (1.40×) | 22,844 (1.42×) |
+| Wago | 0 | 16,974 (1.83×) | 17,349 (1.87×) |
+| Wago | 1 | 16,870 (1.85×) | 16,798 (1.80×) |
+
+Each multiplier compares with plain SIMD. Against the previous
+as-simd schedule at 1 MiB, V8 gained **12–16%** and Wago gained
+**52–54%**. JavaScriptCore's rolling loop gained **4–7%** at 1 MiB,
+while its 1 KiB cases lost **6–14%** even though the rolling path
+was bypassed. JavaScriptCore keeps the previous default. Use
+`AS_SIMD_BOX_WINDOWS=0` to disable the new V8 or Wago schedule.
+The selected default modules match the measured Wasm byte for byte.
+The 24-program corpus also rebuilt byte for byte on ARM64 and AMD64.
+[Raw receipts, per-program results, and module hashes](results/arm64-box-windows.tar.gz).
 
 ```sh
 export AS_SIMD_BOX_ROLLING=1
