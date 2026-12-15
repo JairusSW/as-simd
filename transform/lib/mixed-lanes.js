@@ -208,7 +208,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     let shifts = 0, rightShifts = 0, multiplies = 0, masks = 0, loads = 0;
     let inputXor = false;
     const directInputs = new Set();
-    let directLoads = 0, averages = 0;
+    let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false;
     const defined = new Set();
     const resolve = (expr) => productSchedule ? immutableConstantInput(m, expr) : expr;
     function supported(expr) {
@@ -286,6 +286,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                     masks++;
                 if (v.op === b.MulVecI64x2)
                     multiplies++;
+                if (productSchedule === "auto") {
+                    if (v.op === b.AddVecI64x2 || v.op === b.SubVecI64x2)
+                        productAdds++;
+                    if (v.op === b.AndVec128 || v.op === b.OrVec128 || v.op === b.XorVec128)
+                        productBitwise = true;
+                }
                 if (tuneTwoInputs && v.op === b.XorVec128 &&
                     b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
                     inputXor = true;
@@ -308,6 +314,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return;
     const rotations = rotates.size + byteRotates.size;
     if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations))
+        return;
+    if (productSchedule === "auto" && (productAdds > 1 || productBitwise))
         return;
     const product = productSchedule === "auto" ? tunedI64ProductSchedule(loads) : productSchedule;
     if (productSchedule && !product)
