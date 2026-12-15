@@ -18,12 +18,13 @@ const median = samples => {
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-(fusion|masked(?:-locals|-fused-loads|-(?:word-)?exact-inputs)?|chain|word-chain|word-uniform|clamp|reduction4?|statistics(?:-packed|-batch|-sum|-split|-loads)?)-(?:(node|bun)-(plain|hand|hand4|control|prior|extrema|saturation)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|masked(?:-locals|-fused-loads|-exact-loads|-(?:word-)?exact-inputs)?|chain|word-chain|word-uniform|clamp|reduction4?|statistics(?:-packed|-batch|-sum|-split|-loads)?)-(?:(node|bun)-(plain|hand|hand4|control|prior|extrema|saturation)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
   const placement = process.env.AS_SIMD_MAP_ALIAS_PLACEMENT ?? "first-input";
-  const alias = suite.endsWith("-exact-inputs") && placement === "first-input" ? placement : undefined;
+  const alias = (suite.endsWith("-exact-inputs") || suite === "masked-exact-loads") &&
+    placement === "first-input" ? placement : undefined;
   const kernels = suite === "fusion" ? ["pcmLimit", "lumaThreshold", "floatGainBias"] :
     suite.startsWith("masked") ? ["maskedLuma", "maskedPcm"] :
     suite.startsWith("reduction") ? ["pcmMixPeak", "lumaBlendSum", "floatBlendSum"] :

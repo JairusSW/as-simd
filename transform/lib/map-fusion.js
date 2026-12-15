@@ -936,6 +936,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     tuneReductionLoads;
     exactMapInputs;
     tuneExactMapInputs;
+    shareExactMapCursors = process.env["AS_SIMD_EXACT_MAP_CURSORS"] === "1";
     thresholdSchedule;
     batchByteCounts;
     batchByteSums;
@@ -1932,10 +1933,19 @@ export class VectorMapFusion extends ExpressionRewriter {
             readCounts.set(source, (readCounts.get(source) ?? 0) + 1);
         }
         const sources = [...readCounts.keys()];
-        const inputs = new Map(sources.map(source => [source, slot(b.i32)]));
-        const reused = new Map([...readCounts].filter(([source, count]) => count > 1 && source !== packedInput?.source)
-            .map(([source]) => [inputs.get(source), slot(b.v128)]));
-        const [output, remaining, saved] = Array.from({ length: 3 }, () => slot(b.i32));
+        const sharedOutput = exact.length && this.shareExactMapCursors ? slot(b.i32) : undefined;
+        const usesOutput = (source) => sharedOutput !== undefined && readsPrevious(source);
+        const inputs = new Map(sources.filter(source => !usesOutput(source)).map(source => [source, slot(b.i32)]));
+        const cursor = (source) => usesOutput(source) ? sharedOutput : inputs.get(source);
+        const cursorReads = new Map();
+        for (const [source, count] of readCounts) {
+            if (source === packedInput?.source)
+                continue;
+            const index = cursor(source);
+            cursorReads.set(index, (cursorReads.get(index) ?? 0) + count);
+        }
+        const reused = new Map([...cursorReads].filter(([, count]) => count > 1).map(([index]) => [index, slot(b.v128)]));
+        const output = sharedOutput ?? slot(b.i32), remaining = slot(b.i32), saved = slot(b.i32);
         const span = slot(b.i64), capacity = slot(b.i64);
         const c = (n) => m.i32.const(n);
         const get = (n) => m.local.get(n, b.i32);
@@ -2013,7 +2023,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const emit = (offset, lane, hoist) => {
             const address = (base) => position === undefined || lane === undefined ? get(base) :
                 m.i32.add(get(base), get(position));
-            const load = (source) => m.v128.load(offset, 1, address(inputs.get(source)));
+            const load = (source) => m.v128.load(offset, 1, address(cursor(source)));
             const prepare = [];
             const values = packedInput
                 ? first.loads.map(input => m.v128.load((offset << (packedInput.shift - 4)) + input.offset, 1, get(inputs.get(packedInput.source))))

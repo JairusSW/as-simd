@@ -6,7 +6,7 @@ import { groupVectorStores } from "../../transform/lib/grouped-stores.js";
 
 const [plain, automatic, text, schedule, width = "4", original] = process.argv.slice(2);
 const staged = schedule === "locals" || schedule === "fused-locals";
-const exact = schedule === "exact" || schedule === "word-exact";
+const exact = schedule === "exact" || schedule === "exact-loads" || schedule === "word-exact";
 const compare = async (modules, names) => {
   const instances = await Promise.all(modules.map(async bytes =>
     (await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } })).instance.exports));
@@ -52,6 +52,7 @@ for (const kernel of kernels) {
   const body = new RegExp(`^ \\(func \\$\\S*/${kernel} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
   const loop = schedule === "fused-locals" ? /\bloop \$[^\s]+-as-simd-fused-map-as-simd-grouped-locals/ :
     staged ? /\bloop \$[^\s]+-as-simd-grouped-locals/ :
+    schedule === "exact-loads" ? /\bloop \$[^\s]+-exact-1-as-simd-fused-map-as-simd-grouped-locals/ :
     schedule === "exact" ? /\bloop \$[^\s]+-exact-[\d-]+-as-simd-fused-map/ : /\bloop \$[^\s]+-as-simd-fused-map/;
   if (schedule === "word-exact") {
     assert.match(body, /\bi64\.load\b/, kernel);

@@ -149,6 +149,20 @@ node corpora/map-fusion/report.mjs build/twitter.min.json "$root/results"
 Set `AS_SIMD_MAP_ALIAS_PLACEMENT=disjoint` for the disjoint
 measurement and its report, using a separate receipts directory.
 
+#### Scheduling native exact-alias loops
+
+`AS_SIMD_EXACT_MAP_LOADS=4e` stages descending loads in four-vector
+groups on the native exact-alias path. The transform checks the
+arithmetic that produces the reused vector, including when the
+compiler puts that arithmetic in an earlier local assignment.
+`AS_SIMD_EXACT_MAP_CURSORS=1` also shares the destination cursor
+with inputs that were proved equal to it. If both inputs equal the
+destination, the fused map can reuse a single input load.
+
+Build `masked-exact-loads` to compare the schedules with the
+existing exact-alias profile. Set `AS_SIMD_MAP_SHARE_EXACT_CURSORS=0`
+to measure load staging on its own.
+
 #### Exact in-place inputs without SIMD
 
 `AS_SIMD_WORD_MAP_EXACT_INPUTS=1` enables exact in-place forwarding

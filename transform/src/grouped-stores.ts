@@ -51,13 +51,24 @@ function vectorSet(expr: number): b.LocalSetInfo | undefined {
   return set.id === b.LocalSetId && b.getExpressionType(set.value) === b.v128 ? set : undefined;
 }
 
-function maskedBlend(expr: number): boolean {
+function maskedBlend(expr: number, exact: boolean, locals: readonly number[]): boolean {
   const select = b.getExpressionInfo(expr) as b.SIMDTernaryInfo;
   if (select.id !== b.SIMDTernaryId || select.op !== b.BitselectVec128 || localIndex(select.b) === undefined) return false;
+  const mapped = (expr: number): number => {
+    if (!exact) return expr;
+    const tee = vectorSet(expr);
+    if (tee?.isTee) return tee.value;
+    const read = localIndex(expr);
+    for (let i = locals.length - 1; read !== undefined && i >= 0; --i) {
+      const set = vectorSet(locals[i]);
+      if (set?.index === read) return set.value;
+    }
+    return expr;
+  };
   const luma = binary(select.a, b.AddSatUVecI8x16);
-  if (luma) return !!binary(luma.left, b.AvgrUVecI8x16) && !!binary(select.c, b.GtUVecI8x16);
+  if (luma) return !!binary(mapped(luma.left), b.AvgrUVecI8x16) && !!binary(select.c, b.GtUVecI8x16);
   const pcm = binary(select.a, b.MinSVecI16x8);
-  return !!pcm && !!binary(pcm.left, b.AddSatSVecI16x8) && !!binary(select.c, b.GtSVecI16x8);
+  return !!pcm && !!binary(mapped(pcm.left), b.AddSatSVecI16x8) && !!binary(select.c, b.GtSVecI16x8);
 }
 
 class EndIndexedAddresses extends ExpressionRewriter {
@@ -126,7 +137,7 @@ export function groupVectorStores(
     index: number,
   ) => number,
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
-    "average-control" | "average2" | "average4" | "masked-blend",
+    "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -153,8 +164,10 @@ export function groupVectorStores(
     b.getExpressionType(store.value) !== b.v128
   )
     return 0;
-  const masked = selection === "masked-blend";
-  if (masked && !maskedBlend(store.value)) return 0;
+  const exactBlend = selection === "masked-exact-blend";
+  const masked = exactBlend || selection === "masked-blend";
+  const locals = body.slice(0, storeIndex);
+  if (masked && !maskedBlend(store.value, exactBlend, locals)) return 0;
   if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary") {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
     const supported = [b.SubVecI16x8, b.AddSatSVecI16x8];
@@ -333,7 +346,6 @@ export function groupVectorStores(
   const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
   const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
   const ordered = kind === "ordered";
-  const locals = body.slice(0, storeIndex);
   if (locals.some(expr => !independent(vectorSet(expr)!.value))) return 0;
   if (interleaveInputs !== undefined) for (const input of interleaveInputs) reads.set(input, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
@@ -341,7 +353,7 @@ export function groupVectorStores(
       !reads.size || ((groupLoads || endIndexed) && (loadCount < (stageLocals ? 1 : 2) || loadCount > 3 ||
         reads.size !== loadCount))) return 0;
   if (stageLocals && (!writesVectorLocal || operations > 10)) return 0;
-  if (masked && loadCount !== 2) return 0;
+  if (masked && loadCount !== 2 && !(exactBlend && loadCount === 1)) return 0;
   if (separate && reads.has(dst)) return 0;
   if (shiftedStream) {
     if (shiftedStream.mode === "xor-delta") {

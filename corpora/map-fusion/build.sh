@@ -7,7 +7,7 @@ engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
   masked) source=masked; modes="plain hand control auto";;
-  masked-locals|masked-fused-loads|masked-exact-inputs) source=masked; modes="plain hand control auto default";;
+  masked-locals|masked-fused-loads|masked-exact-inputs|masked-exact-loads) source=masked; modes="plain hand control auto default";;
   masked-word-exact-inputs) source=masked-words; modes="plain hand control auto default";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
@@ -107,6 +107,17 @@ for mode in $modes; do
       default) unset AS_SIMD_MAP_EXACT_INPUTS ;;
     esac
   fi
+  if [ "$suite" = masked-exact-loads ]; then
+    export AS_SIMD_EXACT_MAP_LOADS=0 AS_SIMD_EXACT_MAP_CURSORS=0
+    case "$mode" in
+      hand) hand=3 ;;
+      auto)
+        export AS_SIMD_EXACT_MAP_LOADS=4e
+        export AS_SIMD_EXACT_MAP_CURSORS="${AS_SIMD_MAP_SHARE_EXACT_CURSORS:-1}"
+        ;;
+      default) unset AS_SIMD_EXACT_MAP_LOADS AS_SIMD_EXACT_MAP_CURSORS ;;
+    esac
+  fi
   if [ "$suite" = masked-word-exact-inputs ]; then
     case "$mode" in
       plain) set -- --enable simd ;;
@@ -153,6 +164,9 @@ case "$suite" in
     exit 0;;
   masked-exact-inputs)
     node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" exact 4r "$dir/hand.wasm"
+    exit 0;;
+  masked-exact-loads)
+    node corpora/map-fusion/check-masked.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/auto.wat" exact-loads 4e "$dir/hand.wasm"
     exit 0;;
   masked-word-exact-inputs)
     for profile in control auto default; do
