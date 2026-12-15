@@ -29,19 +29,19 @@ const shuffleLanes = new Map([
     ["i8x16", 16], ["i16x8", 8], ["i32x4", 4], ["i64x2", 2],
     ["f32x4", 4], ["f64x2", 2],
 ]);
-function selectedPermutation(lanes) {
+function selectedPermutation(lanes, profile) {
     if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8))
         return;
     if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
-        return "8";
+        return profile === "arm64" ? "8" : profile === "x64-wago" ? "4" : undefined;
     const channels = lanes.slice(0, 4);
     if (new Set(channels).size !== 4 || channels.some(source => source < 0 || source >= 4) ||
         channels.some((source, i) => lanes[i + 4] !== source + 4))
         return;
     if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4))
-        return "8";
+        return profile === "x64-wago" ? "4-serial" : profile === "x64-jsc" ? "8-shifts" : "8";
     if (channels.filter((source, i) => source !== i).length === 2)
-        return "4";
+        return profile === "arm64" ? "4" : "4-serial";
     return;
 }
 function shuffleMap(expr, prefix, injected, vector, pointer, bindings, { reverse, permutation }) {
@@ -84,10 +84,11 @@ function shuffleMap(expr, prefix, injected, vector, pointer, bindings, { reverse
     }
     if (!permutation || lanes.every((lane, i) => lane === i))
         return;
-    const schedule = permutation === "selected" ? selectedPermutation(lanes) : permutation;
+    const schedule = permutation === "arm64" || permutation.startsWith("x64-")
+        ? selectedPermutation(lanes, permutation) : permutation;
     if (!schedule)
         return;
-    const preferPacked = !permutation.endsWith("-shifts");
+    const preferPacked = !schedule.endsWith("-shifts");
     const low = permuteWordBytes(lanes.slice(0, 8), prefix, preferPacked);
     const high = permuteWordBytes(lanes.slice(8).map(lane => lane - 8), prefix, preferPacked);
     if (low && high)
