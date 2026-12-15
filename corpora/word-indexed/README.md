@@ -296,6 +296,13 @@ plain SIMD, the previous SIMD-free lowering, and the optimized SIMD-free
 lowering. It also includes handwritten SIMD and an unchanged bitwise map
 as controls.
 
+The pointer-walking versions of those kernels use three cursors in
+`while (blocks--)` loops. Set `AS_SIMD_WORD_CURSOR_ARITHMETIC=1` to
+try the packed lowering, or use `AS_SIMD_EQUAL_INPUT_SUITE=equal-cursor-swar`
+in the commands above and substitute `equal-cursor-swar` in the results
+path. The build checks the native and packed arithmetic on overlapping
+spans and at the memory boundary.
+
 ### SIMD-free indexed loops with named values
 
 The SIMD-free transform also recognizes named immutable values in an

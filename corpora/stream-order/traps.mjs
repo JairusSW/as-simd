@@ -19,6 +19,7 @@ const equalInputs = files[0] === "--equal-inputs";
 if (equalInputs) files.shift();
 const uniformOutput = files[0] === "--uniform-output";
 if (uniformOutput) files.shift();
+const onlyKernels = files[0]?.startsWith("--kernels=") ? files.shift().slice(10).split(",") : undefined;
 if (!files.length)
   files.push(
     "build/corpora/stream-order.wasm",
@@ -39,11 +40,18 @@ for (const path of files) {
   api.memory.grow(Math.ceil(windowSize / 65536));
   variants.push(api);
 }
+for (const api of variants) {
+  for (const name of onlyKernels ?? []) {
+    assert.equal(typeof api[name], "function", name);
+    assert.equal(api[name].length, 4, name);
+  }
+}
 for (const name of Object.keys(variants[0]).filter(
   (n) =>
     typeof variants[0][n] === "function" &&
     variants[0][n].length === 4 &&
-    !n.startsWith("__"),
+    !n.startsWith("__") &&
+    (!onlyKernels || onlyKernels.includes(n)),
 )) {
   const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
   if ((largeCursor || shiftedBinary) && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;

@@ -151,10 +151,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
+    const cursorArithmetic = wordWidth && process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"] === "1";
     const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
     const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
-    if (binaryWidth)
+    if (binaryWidth || cursorArithmetic)
         loops.push(...wordStreamLoops(fn, 3));
     for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true, true) : [])]) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
@@ -169,8 +170,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             continue;
         const pointer = forLoop?.pointer ?? wordStreamName;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
-        const multi = forLoop && wordWidth && (tryMulti || multiSetting === undefined)
-            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, !tryMulti) : undefined;
+        const multiCandidate = wordWidth && (forLoop ? tryMulti || multiSetting === undefined : cursorArithmetic)
+            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, !forLoop || !tryMulti) : undefined;
+        const multi = multiCandidate && ("cursors" in stream
+            ? stream.cursors.length === 3 && multiCandidate.sources.length === 2 && !multiCandidate.sources.includes(stream.dst)
+            : true) ? multiCandidate : undefined;
         const method = forLoop ? lane(expr) : undefined;
         if (forLoop && indexed !== "all" && !multi) {
             const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
@@ -330,7 +334,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             result.push(wordIndexedSetup(stream, sources, name, statement, ordered));
             continue;
         }
-        if (!float && !binary) {
+        if (!float && !binary && !multi) {
             result.push(wordStreamSetup(stream, sources, name, statement));
             continue;
         }
