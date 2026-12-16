@@ -62,7 +62,7 @@ function reachableProducts(mod, name, path = new Set()) {
   return [...wat.matchAll(/i(?:32|64)\.mul/g)].length +
     [...wat.matchAll(/\(call \$([^\s()]+)/g)].reduce((sum, call) => sum + reachableProducts(mod, call[1], active), 0);
 }
-const profiles = portable ? ["polyfill", "word-control", "word-factored"] : ["plain", "control", "hand", "factored", "mixed"];
+const profiles = portable ? ["plain", "polyfill", "word-control", "word-factored"] : ["plain", "control", "hand", "factored", "mixed"];
 if (layout === "selected") profiles.push("selected");
 for (const profile of profiles) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
@@ -115,8 +115,7 @@ if (portable) {
   for (const name of Object.keys(specs)) {
     const control = gpProducts["word-control"][name], factored = gpProducts["word-factored"][name];
     console.log(`${dir}/${name}: ${control} → ${factored} GP multiply sites`);
-    if (name === "counterResidual" || name === "pcmDifference")
-      assert.ok(factored < control, `${name} fuses the SWAR products`);
+    assert.ok(factored < control, `${name} fuses the SWAR products`);
   }
 }
 

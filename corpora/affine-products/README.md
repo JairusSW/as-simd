@@ -39,8 +39,11 @@ the selected kernel bodies with the measured profiles via
 The 24-program cohort remained byte-identical across the six target and
 engine profiles, and the existing qword product regression suite passed.
 Use `AS_SIMD_FACTOR_INTEGER_PRODUCTS=0` to compare with the prior
-compiler. Use `1` to try factoring narrower SIMD products or uniform
-scales in portable source. The same setting also factors wrapping
+compiler. Use `1` to try factoring narrower SIMD products or lane-specific
+scales in portable source. The portable pass handles literal splats and
+lane constructors, including constants reused through local variables.
+It can carry a factored result in two words into a later vector operation.
+The same setting also factors wrapping
 32- and 64-bit scalar products after lowering. Run
 `atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
 to compare the portable SIMD polyfill with and without factoring. This
@@ -48,7 +51,8 @@ check also validates that the Wasm contains no SIMD instructions. It
 counts multiplies through helper calls, so an outlined product and an
 inlined product count equally. The portable counter residual drops from
 four to two GP multiplication sites, and the PCM difference drops from
-sixteen to four. The portable test covers valid overlapping spans, and
+sixteen to four. The counter merge drops from four to two, and the sensor
+sum drops from eight to four. The portable test covers valid overlapping spans, and
 the native test also covers writes before traps.
 
 ## Paired results

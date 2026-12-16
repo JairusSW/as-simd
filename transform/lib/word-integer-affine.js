@@ -16,7 +16,7 @@ function literal(node, width, signed) {
         return;
     return constant;
 }
-function stages(lane, shift, resolve) {
+function stages(lane, shift) {
     const stage = (value) => {
         if (!(value instanceof CallExpression))
             return;
@@ -45,7 +45,7 @@ function stages(lane, shift, resolve) {
             };
         }
         for (const position of [1, 0]) {
-            const splat = resolve(args[position]);
+            const splat = args[position];
             if (!(splat instanceof CallExpression) || splat.args.length !== 1)
                 continue;
             const name = lane(splat);
@@ -67,7 +67,7 @@ function stages(lane, shift, resolve) {
     return stage;
 }
 export function wordIntegerAffine(expression, lane, shift) {
-    const stage = stages(lane, shift, value => value);
+    const stage = stages(lane, shift);
     const outer = stage(expression);
     const plan = outer && integerAffine(outer, stage);
     if (!plan ||
@@ -77,22 +77,65 @@ export function wordIntegerAffine(expression, lane, shift) {
         return;
     return plan;
 }
-export function wordIntegerProductSum(expression, lane, resolve) {
+export function wordProductScale(value, lane, constructor) {
+    if (!(value instanceof CallExpression))
+        return;
+    const splat = /^splat<([iu])(16|32|64)>$/.exec(lane(value) ?? "");
+    if (splat && value.args.length === 1) {
+        const width = Number(splat[2]);
+        const constant = literal(value.args[0], width, splat[1] === "i");
+        if (constant !== undefined)
+            return { width, lanes: [BigInt.asUintN(width, constant)] };
+    }
+    const width = constructor(value);
+    if (width === undefined || value.args.length !== 128 / width)
+        return;
+    const lanes = [];
+    for (const argument of value.args) {
+        const constant = literal(argument, width, true);
+        if (constant === undefined)
+            return;
+        lanes.push(BigInt.asUintN(width, constant));
+    }
+    return { width, lanes };
+}
+export function wordIntegerProductSum(expression, lane, constructor, resolve) {
     const operation = /^(add|sub)<[iu](16|32|64)>$/.exec(lane(expression) ?? "");
     if (!operation || expression.args.length !== 2)
         return;
     const width = Number(operation[2]);
-    const stage = stages(lane, () => undefined, resolve);
-    const left = stage(expression.args[0]), right = stage(expression.args[1]);
-    if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width)
+    function product(value) {
+        if (!(value instanceof CallExpression) || value.args.length !== 2)
+            return;
+        const method = lane(value);
+        if (method !== `mul<i${width}>` && method !== `mul<u${width}>`)
+            return;
+        for (const i of [1, 0]) {
+            const scale = wordProductScale(resolve(value.args[i]), lane, constructor);
+            if (scale?.width === width)
+                return { input: value.args[1 - i], lanes: scale.lanes };
+        }
+        return undefined;
+    }
+    const left = product(expression.args[0]), right = product(expression.args[1]);
+    if (!left || !right)
         return;
-    const scale = BigInt.asUintN(width, left.constants[0]);
-    if (scale !== BigInt.asUintN(width, right.constants[0]))
+    const multipliers = Array.from({ length: 128 / width }, (_, i) => left.lanes[i % left.lanes.length]);
+    if (!multipliers.every((value, i) => value === right.lanes[i % right.lanes.length]))
         return;
-    return {
-        left: left.input, right: right.input, op: operation[1], width,
-        scale: "mul", biased: false, biases: [0n], multipliers: [scale],
-    };
+    return { left: left.input, right: right.input, op: operation[1], width, multipliers };
+}
+export function emitWordIntegerProduct(plan, prefix, input, output) {
+    const { width, multipliers } = plan;
+    if (multipliers.every(value => value === multipliers[0])) {
+        return emitWordIntegerAffine({ width, scale: "mul", biased: false, biases: [0n], multipliers }, prefix, input, output);
+    }
+    const half = 64 / width;
+    const pack = (lanes) => `u64(0x${lanes.reduce((word, value, i) => word | value << BigInt(i * width), 0n).toString(16)})`;
+    const low = pack(multipliers.slice(0, half)), high = pack(multipliers.slice(half));
+    const lane = `${prefix}.lane`;
+    return `const ${output}lo = ${lane}.mul<i${width}>(${input}lo, ${input}hi, ${low}, ${high}); ` +
+        `const ${output}hi = ${lane}.take_hi();`;
 }
 export function emitWordIntegerAffine(plan, prefix, input, output) {
     const { width, biased, scale } = plan;

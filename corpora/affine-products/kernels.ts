@@ -1,6 +1,6 @@
 // Equal calibration coefficients applied independently to two input streams.
 export function counterMerge(dst: usize, a: usize, b: usize, blocks: u32): void {
-  const weights = i64x2(0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f);
+  const weights = i64x2(-0x61c8864e7a143579, -0x3d4d51c2d82b14b1);
   while (blocks--) {
     const x = v128.load(a);
     const y = v128.load(b);
@@ -30,9 +30,12 @@ export function sensorSum(dst: usize, a: usize, b: usize, blocks: u32): void {
   while (blocks--) {
     const x = v128.load(a);
     const y = v128.load(b);
-    const scaled = HAND ? i32x4.mul(i32x4.add(x, y), weights) :
-      i32x4.add(i32x4.mul(x, weights), i32x4.mul(y, weights));
-    v128.store(dst, i32x4.add(scaled, i32x4.splat(3000)));
+    if (HAND) {
+      v128.store(dst, i32x4.add(i32x4.mul(i32x4.add(x, y), weights), i32x4.splat(3000)));
+    } else {
+      const scaled = i32x4.add(i32x4.mul(x, weights), i32x4.mul(y, weights));
+      v128.store(dst, i32x4.add(scaled, i32x4.splat(3000)));
+    }
     dst += 16;
     a += 16;
     b += 16;

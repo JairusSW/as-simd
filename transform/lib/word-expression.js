@@ -6,7 +6,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
-import { emitWordIntegerAffine, wordIntegerAffine, wordIntegerProductSum } from "./word-integer-affine.js";
+import { emitWordIntegerAffine, emitWordIntegerProduct, wordIntegerAffine, wordIntegerProductSum, wordProductScale } from "./word-integer-affine.js";
 import { foldWordNarrowing, packedQuarter } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
@@ -1059,6 +1059,20 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const factorProducts = integerAffine && process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "1";
     const affineLane = (call) => laneCall(call)?.[0];
     const affineShift = (call) => wordShift(call, injected);
+    const productConstructor = (call) => {
+        if (!(call.expression instanceof IdentifierExpression) || call.typeArguments?.length)
+            return;
+        const name = call.expression.text;
+        if (!injected.includes(name))
+            return;
+        if (name === "i16x8")
+            return 16;
+        if (name === "i32x4")
+            return 32;
+        if (name === "i64x2")
+            return 64;
+        return undefined;
+    };
     const equalityHelpers = lowerEqualityHelpers
         ? wordEqualityHelpers(source, result => {
             if (result instanceof BinaryExpression && result.operator === 76) {
@@ -1323,7 +1337,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (input instanceof IdentifierExpression)
                     popcountLocals.add(input.text);
             });
-        const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
+        const packedProducts = factorProducts && localsMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0";
+        const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || packedProducts || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
         const productCaptures = pairedSquares || pairedProducts ? new Map() : undefined;
         const equalityCaptures = new Set();
@@ -1408,7 +1423,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     laneCall(n.initializer)?.[0] === "splat<i16>")
                     halfwordSplats.set(name, { declaration: n, scope });
                 if (factorProducts && scope && (n.flags & 8) && init instanceof CallExpression &&
-                    (!n.type || simpleType(n.type, "v128")) && /^splat<[iu](16|32|64)>$/.test(affineLane(init) ?? ""))
+                    (!n.type || simpleType(n.type, "v128")) && wordProductScale(init, affineLane, productConstructor))
                     productScales.set(name, { declaration: n, scope, initializer: init });
                 if (boundedDots && n.flags & 8) {
                     const bound = unsignedHalfwordBound(n.initializer ?? undefined);
@@ -1445,6 +1460,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             halfwordSplats.delete(name);
             productScales.delete(name);
         }
+        const findProductSum = (expr) => wordIntegerProductSum(expr, affineLane, productConstructor, value => {
+            if (!(value instanceof IdentifierExpression))
+                return value;
+            const binding = productScales.get(value.text);
+            return binding && value.range.start >= binding.declaration.range.end && value.range.end <= binding.scope.range.end
+                ? binding.initializer : value;
+        });
+        if (affineSafe && packedProducts && declarations)
+            walk(fn.body, node => {
+                if (!(node instanceof VariableDeclaration) || !(node.flags & 8) ||
+                    (node.type && !simpleType(node.type, "v128")) || !(node.initializer instanceof CallExpression) ||
+                    ambiguous.has(node.name.text) || !findProductSum(node.initializer))
+                    return;
+                declarations.set(node.name.text, node);
+                vectors.add(node.name.text);
+            });
         const laneStoreBytes = new Map();
         if (laneLocals && (sharedShuffle === "1" || shareLaneStores) && declarations) {
             const outputs = new Map();
@@ -1921,13 +1952,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (!(expr instanceof CallExpression))
                     return;
                 if (affineSafe && !bindings) {
-                    const factor = factorProducts && wordIntegerProductSum(expr, affineLane, value => {
-                        if (!(value instanceof IdentifierExpression))
-                            return value;
-                        const binding = productScales.get(value.text);
-                        return binding && value.range.start >= binding.declaration.range.end && value.range.end <= binding.scope.range.end
-                            ? binding.initializer : value;
-                    });
+                    const factor = factorProducts && findProductSum(expr);
                     if (factor) {
                         const left = match(factor.left, bindings);
                         const right = left && match(factor.right, bindings);
@@ -1939,7 +1964,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         steps.push(`const ${sum}lo = ${lane}.${factor.op}<i${factor.width}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
                             `const ${sum}hi = ${lane}.take_hi();`);
                         const output = "w" + steps.length;
-                        steps.push(emitWordIntegerAffine(factor, prefix, sum, output));
+                        steps.push(emitWordIntegerProduct(factor, prefix, sum, output));
                         vectorOps += 3;
                         return output;
                     }
