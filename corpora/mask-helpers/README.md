@@ -120,6 +120,21 @@ fallback high words.
 The builder includes stock SIMD, handwritten SIMD, and enabled
 and disabled optimizer controls in native and SIMD-free builds.
 
+At 1 MiB on M4 Max, the native profile with range fusion enabled
+measured the following input rates. The ratios compare with stock SIMD.
+
+| Runtime | PCM clips | Sensor samples | Depth blocks |
+| --- | ---: | ---: | ---: |
+| V8 | 43,786 MiB/s (1.30×) | 26,823 MiB/s (1.34×) | 44,168 MiB/s (1.66×) |
+| JavaScriptCore | 42,838 MiB/s (1.17×) | 21,729 MiB/s (1.09×) | 42,925 MiB/s (1.46×) |
+| Wago | 31,403 MiB/s (1.28×) | 20,277 MiB/s (1.25×) | 31,762 MiB/s (1.26×) |
+
+Across both sizes and placements, the native rule improved 1–11%
+over the otherwise identical profile with range fusion disabled.
+The first SIMD-free capture still allocated a vector at each helper
+call. That limited throughput to 0.02–0.03× stock SIMD.
+[M4 samples and module hashes](results/outside-ranges/arm64).
+
 ```sh
 arch=arm64
 atock -t test -- sh corpora/mask-helpers/outside-ranges.sh build "$arch"

@@ -1,0 +1,33 @@
+{
+  "commit": "c1c2b945626107d2d9ab5d4418ed007f9e60f233",
+  "arch": "arm64",
+  "asc": "Version 0.28.20",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "profiles": {
+    "v8": {
+      "auto": "d25df9dc3aa66b51369558b5d8e16a08af43a27b0683a2fd7b9598e0ec307c85",
+      "control": "8bdd89aea2f75377632f0f342fca8c421de2a83be13ecf3cfed899bb301310cf",
+      "hand": "2588b15576d7045c4f4600e16e6a1418f25a2878174377a4cde731e3969cc217",
+      "plain": "ea8cdab7c3a6bf3a0727d21bc89814a9e737ac67e4c3ffbf974d1bba41c8ee57",
+      "swar-control": "3e324f0690279129450e7c9886e7fef1f51da0c4bdcec0bc1b4e9d7b742bdb89",
+      "swar": "de003ec45a3c868cf4ccb46237b95b959e591b2d1e507a97f86154b7450cca1a"
+    },
+    "jsc": {
+      "auto": "d25df9dc3aa66b51369558b5d8e16a08af43a27b0683a2fd7b9598e0ec307c85",
+      "control": "8bdd89aea2f75377632f0f342fca8c421de2a83be13ecf3cfed899bb301310cf",
+      "hand": "2588b15576d7045c4f4600e16e6a1418f25a2878174377a4cde731e3969cc217",
+      "plain": "ea8cdab7c3a6bf3a0727d21bc89814a9e737ac67e4c3ffbf974d1bba41c8ee57",
+      "swar-control": "3e324f0690279129450e7c9886e7fef1f51da0c4bdcec0bc1b4e9d7b742bdb89",
+      "swar": "de003ec45a3c868cf4ccb46237b95b959e591b2d1e507a97f86154b7450cca1a"
+    },
+    "wago": {
+      "auto": "d25df9dc3aa66b51369558b5d8e16a08af43a27b0683a2fd7b9598e0ec307c85",
+      "control": "8bdd89aea2f75377632f0f342fca8c421de2a83be13ecf3cfed899bb301310cf",
+      "hand": "2588b15576d7045c4f4600e16e6a1418f25a2878174377a4cde731e3969cc217",
+      "plain": "ea8cdab7c3a6bf3a0727d21bc89814a9e737ac67e4c3ffbf974d1bba41c8ee57",
+      "swar-control": "3e324f0690279129450e7c9886e7fef1f51da0c4bdcec0bc1b4e9d7b742bdb89",
+      "swar": "de003ec45a3c868cf4ccb46237b95b959e591b2d1e507a97f86154b7450cca1a"
+    }
+  }
+}
