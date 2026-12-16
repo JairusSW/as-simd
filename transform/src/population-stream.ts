@@ -8,17 +8,30 @@ type Input =
   | { load: b.LoadInfo; cursor: number }
   | { op: number; left: Input; right: Input };
 type PopulationSchedule = "simd" | "gp" | "mixed" | "arm64-wago" | "x64-v8";
-const profiles: Readonly<Record<string, Readonly<Record<string, PopulationSchedule>>>> = {
+type PopulationProfiles = Readonly<Record<string, Readonly<Record<string, PopulationSchedule>>>>;
+const profiles: PopulationProfiles = {
   arm64: { v8: "simd", jsc: "simd", wago: "arm64-wago" },
   x64: { v8: "x64-v8", jsc: "gp", wago: "gp" },
 };
+const storeProfiles: PopulationProfiles = {
+  arm64: { v8: "simd", jsc: "simd", wago: "simd" },
+  x64: { v8: "mixed", jsc: "mixed", wago: "simd" },
+};
 
-export function populationSchedule(speedBuild: boolean): PopulationSchedule | undefined {
+function selectSchedule(speedBuild: boolean, variable: string, profiles: PopulationProfiles): PopulationSchedule | undefined {
   if (!speedBuild) return;
-  const setting = process.env["AS_SIMD_POPULATION_STREAM"];
+  const setting = process.env[variable];
   if (setting === "simd" || setting === "gp" || setting === "mixed") return setting;
   if (setting !== undefined) return;
   return profiles[simdTarget() ?? ""]?.[process.env["AS_SIMD_ENGINE"] ?? ""];
+}
+
+export function populationSchedule(speedBuild: boolean): PopulationSchedule | undefined {
+  return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STREAM", profiles);
+}
+
+export function populationStoreSchedule(speedBuild: boolean): PopulationSchedule | undefined {
+  return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STORES", storeProfiles);
 }
 
 const raw = b as unknown as {

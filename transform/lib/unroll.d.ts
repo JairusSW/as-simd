@@ -27,6 +27,7 @@ export declare class VectorLoopUnroller {
     private readonly shuffleSampledRecords;
     private readonly deltaCount?;
     private readonly population;
+    private readonly populationStores;
     private readonly resultPipeline;
     private readonly resultPipelineFallbacks;
     constructor(module: b.Module, speedBuild?: boolean, boxWindow?: {

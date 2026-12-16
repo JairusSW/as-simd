@@ -19,7 +19,7 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount } from "./delta-count.js";
-import { batchPopulationStream, populationSchedule } from "./population-stream.js";
+import { batchPopulationStream, populationSchedule, populationStoreSchedule } from "./population-stream.js";
 import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp } from "./packed-arithmetic.js";
@@ -473,6 +473,7 @@ export class VectorLoopUnroller {
     shuffleSampledRecords;
     deltaCount;
     population;
+    populationStores;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
     constructor(module, speedBuild = false, boxWindow) {
@@ -482,6 +483,7 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         this.population = populationSchedule(speedBuild);
+        this.populationStores = populationStoreSchedule(speedBuild);
         const arm64 = target === "arm64";
         const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
         const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
@@ -783,11 +785,8 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }
-        const storePopulation = this.speedBuild ? process.env["AS_SIMD_POPULATION_STORES"] : undefined;
-        const populationStores = storePopulation === "simd" || storePopulation === "gp" || storePopulation === "mixed"
-            ? storePopulation : undefined;
-        if (header && grouped && !tail && (this.population || populationStores)) {
-            const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-population", this.population, populationStores);
+        if (header && grouped && !tail && (this.population || this.populationStores)) {
+            const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-population", this.population, this.populationStores);
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }

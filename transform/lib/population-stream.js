@@ -7,15 +7,25 @@ const profiles = {
     arm64: { v8: "simd", jsc: "simd", wago: "arm64-wago" },
     x64: { v8: "x64-v8", jsc: "gp", wago: "gp" },
 };
-export function populationSchedule(speedBuild) {
+const storeProfiles = {
+    arm64: { v8: "simd", jsc: "simd", wago: "simd" },
+    x64: { v8: "mixed", jsc: "mixed", wago: "simd" },
+};
+function selectSchedule(speedBuild, variable, profiles) {
     if (!speedBuild)
         return;
-    const setting = process.env["AS_SIMD_POPULATION_STREAM"];
+    const setting = process.env[variable];
     if (setting === "simd" || setting === "gp" || setting === "mixed")
         return setting;
     if (setting !== undefined)
         return;
     return profiles[simdTarget() ?? ""]?.[process.env["AS_SIMD_ENGINE"] ?? ""];
+}
+export function populationSchedule(speedBuild) {
+    return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STREAM", profiles);
+}
+export function populationStoreSchedule(speedBuild) {
+    return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STORES", storeProfiles);
 }
 const raw = b;
 const wordOps = new Map([
