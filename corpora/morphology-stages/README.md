@@ -1,0 +1,61 @@
+# SIMD opening and closing
+
+A three-tap erosion followed by a three-tap dilation can remove a
+small bright feature. The reverse sequence can fill a small dark
+gap. The corpus covers adjacent byte samples, one channel in
+interleaved RGBA pixels, signed 16-bit height samples, and unsigned
+32-bit depth samples.
+
+The direct stencil finds the extremum of three overlapping, opposite
+extrema. For a closing on five samples `a` through `e`, the direct
+expression is:
+
+```text
+min(max(a,b,c), max(b,c,d), max(c,d,e))
+```
+
+The center belongs to all three windows. Distributing minimum over
+maximum and factoring the two remaining overlaps gives:
+
+```text
+max(max(c,min(a,d)), min(b,max(d,e)))
+```
+
+Opening swaps the two operations. Both forms use the same five inputs.
+The factored expression uses five extrema where the direct version uses
+eight. The transform recognizes equivalent operand orders, signed or
+unsigned integer lanes, and input loads shared through compiler locals.
+It retains live local assignments, skips shared-memory loads, and adds
+no reads beyond the original addresses.
+
+The corpus checks the transformed opcode counts and compares all four
+builds with an independent scalar oracle. The checks cover unaligned
+buffers, in-place and partial overlap, zero iterations, and writes
+committed before a memory trap. The timed controls are stock SIMD,
+as-simd with the fusion disabled, and a handwritten five-extrema loop.
+
+```sh
+arch=arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/morphology-stages/run.sh build "$arch"
+atock -t bench -d 'as-simd: overlapping SIMD morphology' -e 3m -- \
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/morphology-stages/run.sh measure "$arch"
+node corpora/morphology-stages/report.mjs "build/morphology-stages/$arch/results"
+```
+
+For AMD64, cross-build with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`,
+then stage the modules, input, runner, and scripts on the benchmark
+host. The runner checks Wago against stock SIMD before sampling.
+
+## Ryzen 9 5950X
+
+The table summarizes the four kernels at 1 MiB. Throughput is from the
+direct pair with stock SIMD. Each speedup is the median of paired ratios.
+
+| Engine | Optimized MiB/s | vs. stock SIMD | vs. matched transform | vs. handwritten |
+|---|---:|---:|---:|---:|
+| V8 | 19,124–20,365 | 1.06–1.10× | 1.03–1.06× | 1.00× |
+| JavaScriptCore | 19,607–20,415 | 1.17–1.24× | 1.04× | 1.00–1.09× |
+| Wago | 14,660–15,043 | 1.63–1.72× | 1.22–1.33× | 1.34–1.42× |
+
+[Ryzen results](results/x64-report.md) · [Ryzen samples](results/x64-samples.tar.gz).
