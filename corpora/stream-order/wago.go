@@ -1819,7 +1819,7 @@ func main() {
 					panic(v.name + ": incorrect child scan total")
 				}
 			}
-			if !v.instance.Write(uint32(v.args[0]), zeroes) {
+			if forwardOverlap == 0 && !v.instance.Write(uint32(v.args[0]), zeroes) {
 				panic("cannot clear output")
 			}
 			result, err := v.instance.Invoke(kernel, arguments(v)...)
