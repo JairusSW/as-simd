@@ -17,6 +17,29 @@ It includes both signs of zero, signaling and quiet NaNs, and random
 binary32 and binary64 inputs. A separate check covers overlapping buffers
 and bytes written before memory traps.
 
+## Apple M4 Max
+
+Rates are input MiB/s for aligned 1 MiB buffers, paired with stock SIMD.
+Ratios are geometric means across 64 KiB and 1 MiB at both alignments.
+The handwritten baseline uses explicit pseudo extrema compiled with
+stock ASC.
+
+| Runtime | Kernel | as-simd MiB/s | vs. stock | vs. transform with folds disabled | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Nearer depth | 37,383 | 1.00× | 1.00× | 1.00× |
+| V8 | Audio peak | 37,296 | 0.99× | 1.00× | 1.00× |
+| V8 | Spectrum ceiling | 46,841 | 1.49× | 1.36× | 1.03× |
+| JavaScriptCore | Nearer depth | 36,433 | 1.13× | 0.99× | 1.17× |
+| JavaScriptCore | Audio peak | 36,247 | 1.13× | 0.99× | 1.17× |
+| JavaScriptCore | Spectrum ceiling | 55,252 | 1.33× | 1.18× | 1.23× |
+| Wago | Nearer depth | 29,502 | 1.37× | 1.16× | 1.20× |
+| Wago | Audio peak | 29,421 | 1.36× | 1.16× | 1.19× |
+| Wago | Spectrum ceiling | 39,507 | 1.43× | 1.22× | 1.39× |
+
+[Paired timings and hashes](float-extrema-results/d28e020e/arm64).
+
+## Reproduce
+
 ```sh
 arch=arm64
 atock -t build -- sh -eu -c '
