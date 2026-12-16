@@ -8,6 +8,7 @@ const kernels = {
   "round-compare": ["quantizedGain", "floorDistance", "ceilDeadline", "truncatedMix"],
   "int-float-compare": ["counterDisplayGate", "signedGridGate", "positionBins", "timestampGain"],
   "int-float-pairs": ["pcmOrder", "pixelLimit", "fixedDepth", "positionOrder", "timestampBlend"],
+  "extended-narrow-masks": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags", "pcmMixedGate", "lumaMixedGate"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);

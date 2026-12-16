@@ -107,7 +107,7 @@ func main() {
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
 	stencilRows := len(os.Args) == 6 && (os.Args[5] == "morphology-stencil-rows" || os.Args[5] == "morphology-stencil-rows-index")
 	boxSums := len(os.Args) == 6 && os.Args[5] == "box-sums"
-	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates" || os.Args[5] == "affine-gates" || os.Args[5] == "float-ranges" || os.Args[5] == "round-gates" || os.Args[5] == "int-float-gates" || os.Args[5] == "int-float-pairs" || os.Args[5] == "lane-intervals")
+	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates" || os.Args[5] == "affine-gates" || os.Args[5] == "float-ranges" || os.Args[5] == "round-gates" || os.Args[5] == "int-float-gates" || os.Args[5] == "int-float-pairs" || os.Args[5] == "extended-narrow-masks" || os.Args[5] == "lane-intervals")
 	fourMaskInputs := stencilRows || boxSums || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
@@ -1226,6 +1226,9 @@ func main() {
 		case "narrow-masks":
 			profiles = []string{"plain", "hand", "control", "fold", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"lumaHighlights", "pcmFloorMask", "pcmHigherMask", "colorKeyMask"}
+		case "extended-narrow-masks":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"pcmChannelLimits", "pixelKeys", "signedPixelFlags", "pcmMixedGate", "lumaMixedGate"}
 		case "quantize-affine":
 			profiles = []string{"plain", "hand", "control", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"lumaAffine", "depthAffine", "audioAffine"}

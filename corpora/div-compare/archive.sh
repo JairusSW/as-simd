@@ -4,9 +4,13 @@ cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 corpus=${2:-div-compare}
-case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|lane-intervals) ;; *) exit 2 ;; esac
+case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|lane-intervals) ;; *) exit 2 ;; esac
 build="build/$corpus/$arch"
 results="corpora/$corpus/results"
+if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
+  build="$build/swar"
+  results="$results/swar"
+fi
 mkdir -p "$results"
 replay=$(mktemp -d)
 trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$replay"' EXIT

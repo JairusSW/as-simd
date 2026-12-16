@@ -11,10 +11,14 @@ case "$corpus" in
   round-compare) suite=round-gates ;;
   int-float-compare) suite=int-float-gates ;;
   int-float-pairs) suite=int-float-pairs ;;
+  extended-narrow-masks) suite=extended-narrow-masks ;;
   lane-intervals) suite=lane-intervals ;;
   *) exit 2 ;;
 esac
 out=build/$corpus/$arch
+if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
+  out="$out/swar"
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
   build|modules)
@@ -31,6 +35,7 @@ case "$action" in
         casts=0
         intervals=0
         castPairs=0
+        extendedMasks=0
         case "$corpus" in affine-compare|round-compare|int-float-compare) divisions=1 ;; esac
         if [ "$corpus" = round-compare ] || [ "$corpus" = int-float-compare ]; then
           affine=1
@@ -38,6 +43,7 @@ case "$action" in
         fi
         if [ "$corpus" = int-float-compare ]; then rounds=1; fi
         if [ "$corpus" = lane-intervals ] && [ "$arch/$engine" != arm64/jsc ]; then casts=1; fi
+        if [ "$corpus" = extended-narrow-masks ]; then casts=1; fi
         case "$profile" in
           plain) set -- ;;
           hand) hand=1; set -- ;;
@@ -49,15 +55,30 @@ case "$action" in
             if [ "$corpus" = int-float-compare ]; then casts=1; fi
             if [ "$corpus" = lane-intervals ]; then intervals=1; fi
             if [ "$corpus" = int-float-pairs ]; then castPairs=1; fi
+            if [ "$corpus" = extended-narrow-masks ]; then
+              extendedMasks=1
+              if [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" != 1 ]; then casts=0; fi
+            fi
             ;;
         esac
+        simd=enable
+        if [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ] && [ "$corpus" = extended-narrow-masks ] && [ "$profile" != plain ]; then
+          simd=disable
+          set -- --transform ./transform
+        fi
+        if [ "$corpus" = extended-narrow-masks ]; then set -- "$@" --initialMemory 8; fi
         AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
           AS_SIMD_ROUND_COMPARISONS="$rounds" AS_SIMD_INT_FLOAT_COMPARISONS="$casts" \
           AS_SIMD_LANE_INTERVALS="$intervals" AS_SIMD_INT_FLOAT_PAIRS="$castPairs" \
+          AS_SIMD_EXTENDED_NARROW_MASKS="$extendedMasks" \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
+          node_modules/.bin/asc "corpora/$corpus/index.ts" --config none "--$simd" simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
-        wasm-tools validate "$dir/$profile.wasm"
+        if [ "$simd" = disable ]; then
+          wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+        else
+          wasm-tools validate "$dir/$profile.wasm"
+        fi
       done
       case "$corpus" in
         div-compare) expensive='\bf(32x4|64x2)\.div\b' ;;
@@ -65,6 +86,7 @@ case "$action" in
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
         round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
         int-float-compare|int-float-pairs) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
+        extended-narrow-masks) expensive='^[[:space:]]+i(8x16|16x8)\.narrow_i(16x8|32x4)_s[[:space:]]*$' ;;
         lane-intervals) expensive='' ;;
       esac
       if [ -n "$expensive" ]; then
@@ -72,6 +94,17 @@ case "$action" in
         if rg -q "$expensive" "$dir/auto.wat"; then
           echo "$dir/auto.wasm retained an instruction matched by $expensive" >&2
           exit 1
+        fi
+        if [ "$corpus" = extended-narrow-masks ]; then
+          if [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
+            if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
+              echo "$dir/auto.wasm did not apply a packed comparison rewrite" >&2
+              exit 1
+            fi
+          elif rg -q '^[[:space:]]+f32x4\.convert_i32x4_s[[:space:]]*$' "$dir/auto.wat"; then
+            echo "$dir/auto.wasm retained a conversion inside the packed comparison" >&2
+            exit 1
+          fi
         fi
       else
         rg -q '\bi32x4\.add\b' "$dir/auto.wat"
@@ -86,7 +119,11 @@ case "$action" in
         exit 1
       fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
-      node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      if [ "$corpus" = extended-narrow-masks ]; then
+        node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      else
+        node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      fi
       if [ "$corpus" = affine-compare ]; then
         node corpora/affine-compare/check-boundaries.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       fi
@@ -189,6 +226,9 @@ if (process.argv[3] === "lane-intervals") {
     view.setBigUint64(16 * i + 8, BigInt.asUintN(64, edges[(i + 3) % edges.length]), true);
   }
 }
+if (process.argv[3] === "extended-narrow-masks") {
+  for (let offset = 0; offset < bytes.length; offset += 2) view.setUint16(offset, next() * 65536, true);
+}
 writeFileSync(process.argv[2], bytes);
 JS
     if [ "$action" = build ]; then
@@ -205,9 +245,19 @@ JS
     unset AS_SIMD_ROUND_COMPARISONS
     unset AS_SIMD_INT_FLOAT_COMPARISONS
     unset AS_SIMD_INT_FLOAT_PAIRS
+    unset AS_SIMD_EXTENDED_NARROW_MASKS
     unset AS_SIMD_LANE_INTERVALS
     for engine in v8 jsc wago; do
       dir="$out/$engine"
+      if [ "$corpus" = extended-narrow-masks ]; then
+        simd=enable
+        if [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then simd=disable; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          "corpora/$corpus/index.ts" --config none "--$simd" simd --initialMemory 8 --exportRuntime \
+          --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
+        node corpora/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+        continue
+      fi
       measured=auto
       case "$corpus/$arch/$engine" in
         lane-intervals/x64/jsc|lane-intervals/x64/wago) ;;

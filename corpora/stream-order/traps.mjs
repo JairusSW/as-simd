@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 
 const variants = [];
 const files = process.argv.slice(2);
+const primeHeap = files[0] === "--prime-heap";
+if (primeHeap) files.shift();
 const longPipeline = files[0] === "--long-pipeline";
 if (longPipeline) files.shift();
 const shiftedBinary = files[0] === "--shifted-binary";
@@ -39,6 +41,8 @@ for (const path of files) {
       },
     },
   });
+  // Initialize the managed allocator before growing the separate boundary test window.
+  if (primeHeap) api.__pin(api.__new(16, 1));
   api.memory.grow(Math.ceil(windowSize / 65536));
   variants.push(api);
 }
