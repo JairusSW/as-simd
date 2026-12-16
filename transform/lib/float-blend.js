@@ -72,7 +72,7 @@ export function fuseFloatBlend(m, func, expr, schedule) {
     const lanes = m.i16x8;
     const splat = (n) => lanes.splat(m.i32.const(n));
     const bias = (expr) => signed ? m.v128.xor(expr, splat(0x8000)) : expr;
-    const ceil = !equalWeights && schedule === "ceil";
+    const ceil = !equalWeights && (schedule === "ceil" || (schedule === "signed-half-up" && !signed));
     const average = equalWeights ? bias(lanes.avgr_u(bias(read(heavy)), bias(read(light)))) :
         packedQuarterAverage(m, 16, signed, ceil ? 3 : 2, read(heavy), read(heavy), read(light));
     const slot = raw._BinaryenFunctionAddVar(func, b.v128);

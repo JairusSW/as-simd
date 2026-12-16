@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { constantF32Splat } from "./exact-float-integer.js";
 import { packedQuarterAverage, sameInputs } from "./packed-arithmetic.js";
 
-export type FloatBlendSchedule = "half-up" | "ceil";
+export type FloatBlendSchedule = "half-up" | "ceil" | "signed-half-up";
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 function unary(expr: number, op: number): number {
@@ -69,7 +69,7 @@ export function fuseFloatBlend(m: b.Module, func: number, expr: number, schedule
   const lanes = m.i16x8;
   const splat = (n: number) => lanes.splat(m.i32.const(n));
   const bias = (expr: number) => signed ? m.v128.xor(expr, splat(0x8000)) : expr;
-  const ceil = !equalWeights && schedule === "ceil";
+  const ceil = !equalWeights && (schedule === "ceil" || (schedule === "signed-half-up" && !signed));
   const average = equalWeights ? bias(lanes.avgr_u(bias(read(heavy)), bias(read(light)))) :
     packedQuarterAverage(m, 16, signed, ceil ? 3 : 2, read(heavy), read(heavy), read(light));
   const slot = raw._BinaryenFunctionAddVar(func, b.v128);
