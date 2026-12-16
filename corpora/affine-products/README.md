@@ -37,3 +37,27 @@ SIMD-free builds after lowering. Run
 `atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
 to compare the portable SIMD polyfill with and without factoring. This
 check also validates that the Wasm contains no SIMD instructions.
+
+## Paired results
+
+The table covers the two 64-bit kernels on 1 MiB input planes. The
+rates use the aligned stock-SIMD pairs. Speedup ranges cover both
+placements and use the matched control or stock pairs independently.
+The compared loops used the exact same AssemblyScript expressions.
+
+| Host | Engine | Schedule | Aligned MiB/s | vs. stock SIMD | vs. prior as-simd |
+| --- | --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | Mixed | 30,099–30,890 | 1.91–2.31× | 1.92–2.33× |
+| M4 Max | JavaScriptCore | Factored SIMD | 28,273–28,687 | 1.92–2.00× | 1.90–1.99× |
+| M4 Max | Wago | Factored SIMD | 22,181–22,440 | 1.51–1.56× | 1.51–1.56× |
+| Ryzen 5950X | V8 | Factored SIMD | 20,848–20,931 | 1.99–2.80× | 1.48–1.58× |
+| Ryzen 5950X | JavaScriptCore | Mixed | 14,020–14,312 | 2.16–2.37× | 1.89–2.08× |
+| Ryzen 5950X | Wago | Factored SIMD | 15,727–15,781 | 1.83–1.95× | 1.41–1.45× |
+
+The biggest gains over handwritten factored SIMD were on the 64-bit
+kernels. The 16- and 32-bit kernels often matched the existing transform.
+[Apple captures and module hashes](results/cd8a3299/arm64) and
+[Ryzen captures and module hashes](results/cd8a3299/x64) include individual
+results for all four kernels, two buffer sizes, and both module orders.
+Rebuild `cd8a3299`, extract the archive into the matching build output,
+and run the reporter to check the input and module hashes.
