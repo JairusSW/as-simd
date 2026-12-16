@@ -245,3 +245,61 @@ staged.dispose();
   assert.notDeepEqual(readFileSync(files[1]), readFileSync(files[2]));
   execFileSync(process.execPath, ["corpora/check.mjs", ...files], { stdio: "inherit" });
 }
+
+// Preserve exact masks for wrapping intervals and count each member once.
+{
+  const dir = "build/interval-union-tests";
+  mkdirSync(dir, { recursive: true });
+  const source = `${dir}/input.ts`;
+  writeFileSync(source, `
+    export function byteMask(src: usize): i32 {
+      const x = v128.load(src);
+      return i8x16.bitmask(v128.or(i8x16.lt_u(i8x16.sub(x, i8x16.splat(-6)), i8x16.splat(9)),
+        i8x16.eq(i8x16.splat(73), x)));
+    }
+    export function halfwordMask(src: usize): i32 {
+      const x = v128.load(src);
+      return i16x8.bitmask(v128.or(i16x8.eq(x, i16x8.splat(32)),
+        i16x8.le_u(i16x8.sub(x, i16x8.splat(9)), i16x8.splat(4))));
+    }
+    export function countWords(src: usize): u32 {
+      const x = v128.load(src);
+      return popcnt<u32>(i32x4.bitmask(v128.or(i32x4.ge_u(i32x4.splat(7), i32x4.add(i32x4.splat(2), x)),
+        i32x4.eq(x, i32x4.splat(0)))));
+    }
+  `);
+  const files = ["plain", "control", "folded"].map(name => `${dir}/${name}.wasm`);
+  const flags = [source, "--config", "none", "-O3", "--exportRuntime"];
+  execFileSync("node_modules/.bin/asc", [...flags, "--enable", "simd", "-o", files[0]]);
+  for (const [index, fold] of ["0", "1"].entries()) {
+    execFileSync("node_modules/.bin/asc", [...flags, "--disable", "simd", "--transform", "./transform",
+      "-o", files[index + 1]], { env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8",
+      AS_SIMD_WORD_INTERVAL_UNION: fold } });
+  }
+  assert.notDeepEqual(readFileSync(files[1]), readFileSync(files[2]));
+  for (const file of files) {
+    const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
+      env: { abort() { throw Error("AssemblyScript abort"); } },
+    });
+    const base = api.__pin(api.__new(32, 1));
+    for (const [width, name, samples, matches] of [
+      [1, "byteMask", Array.from({ length: 256 }, (_, i) => i), x => x >= 250 || x <= 2 || x === 73],
+      [2, "halfwordMask", [0, 1, 8, 9, 10, 11, 12, 13, 14, 31, 32, 33, 256, 32768, 65535],
+        x => x >= 9 && x <= 13 || x === 32],
+      [4, "countWords", [0, 1, 4, 5, 6, 0x7fffffff, 0x80000000, 0xfffffffd, 0xfffffffe, 0xffffffff],
+        x => x >= 0xfffffffe || x <= 5],
+    ]) {
+      for (const address of [base, base + 1]) for (const [i] of samples.entries()) {
+        const lanes = 16 / width;
+        const input = Buffer.from(api.memory.buffer, address, 16);
+        let expected = 0;
+        for (let lane = 0; lane < lanes; ++lane) {
+          const value = samples[(i + lane * 7) % samples.length];
+          input.writeUIntLE(value, lane * width, width);
+          if (matches(value)) expected += name === "countWords" ? 1 : 1 << lane;
+        }
+        assert.equal(api[name](address), expected, `${file} ${name} case ${i}`);
+      }
+    }
+  }
+}

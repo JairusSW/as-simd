@@ -796,6 +796,18 @@ export namespace FloatOps {
   return top ^ unsignedGreaterFlags(value, limit, top);
 }
 
+@inline export function rangeOrLaneMask<T, PowerOfTwo, Count>(
+  lo: u64, hi: u64, bias: u64, limit: u64, member: u64,
+): i32 {
+  const top = laneTop<T>();
+  const loRange = rangeFlags<PowerOfTwo>(bias == 0 ? lo : biasRangeWord(lo, bias, top), limit, top);
+  const hiRange = rangeFlags<PowerOfTwo>(bias == 0 ? hi : biasRangeWord(hi, bias, top), limit, top);
+  const loFlags = loRange | zeroLaneFlags(lo ^ member, top);
+  const hiFlags = hiRange | zeroLaneFlags(hi ^ member, top);
+  if (isBoolean<Count>()) return i32(popcnt<u64>(loFlags | (hiFlags >> 1)));
+  return v128_swar.bitmask<T>(loFlags, hiFlags);
+}
+
 @inline export function rangeMask<T, LastLower, PowerOfTwo, Count = void>(
   lo: u64, hi: u64, bias: u64, limit: u64, lastLimit: u64, complement: bool = false,
 ): i32 {

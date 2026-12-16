@@ -4,7 +4,7 @@ import { allocationCounter } from "../../allocation-counter.mjs";
 
 const [out] = process.argv.slice(2);
 const whitespace = code => code === 32 || (code >= 9 && code <= 13);
-const profiles = ["plain", "swar-control", "swar"];
+const profiles = ["plain", "swar-control", "union-control", "swar"];
 const variants = [];
 for (const profile of profiles) {
   const file = `${out}/${profile}.wasm`;

@@ -6,6 +6,54 @@ import {
 import type { WordHelper } from "./word-helpers.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 
+/** Keep a wrapping interval and a singleton in top-bit form until reduction. */
+export function wordRangeOrLane(
+  input: Expression,
+  reduction: string,
+  operation: (call: CallExpression) => string | undefined,
+  lane: (call: CallExpression) => string | undefined,
+  literal: (expr: Expression, width: number) => number | undefined,
+  helper: WordHelper | undefined,
+) {
+  const width = Number(/^bitmask<[iu](8|16|32)>$/.exec(reduction)?.[1]);
+  if (!width || (helper && (helper.params.length !== 1 || helper.writes.length)) ||
+      !(input instanceof CallExpression) || operation(input) !== "or" || input.args.length !== 2) return;
+  const [left, right] = input.args;
+  if (!(left instanceof CallExpression) || !(right instanceof CallExpression)) return;
+  const equality = `eq<i${width}>`;
+  const [single, interval] = lane(left) === equality ? [left, right] : [right, left];
+  if (lane(single) !== equality || single.args.length !== 2 || interval.args.length !== 2) return;
+  const [a, b] = single.args;
+  const constant = literal(b, width);
+  const value = constant === undefined ? b : a;
+  const member = constant ?? literal(a, width);
+  if (!(value instanceof IdentifierExpression) || (helper && value.text !== helper.params[0]) ||
+      member === undefined) return;
+  const relation = lane(interval);
+  const reverse = relation === `ge<u${width}>` || relation === `gt<u${width}>`;
+  const strict = relation === `lt<u${width}>` || relation === `gt<u${width}>`;
+  if (!reverse && !strict && relation !== `le<u${width}>`) return;
+  const [shifted, bound] = reverse ? [interval.args[1], interval.args[0]] : interval.args;
+  if (!(shifted instanceof CallExpression) || shifted.args.length !== 2) return;
+  const op = lane(shifted);
+  const subtract = op === `sub<i${width}>`;
+  if (!subtract && op !== `add<i${width}>`) return;
+  const [src, offset] = shifted.args;
+  const swap = !subtract && !(src instanceof IdentifierExpression && src.text === value.text);
+  const shift = swap ? src : offset;
+  const read = swap ? offset : src;
+  if (!(read instanceof IdentifierExpression) || read.text !== value.text) return;
+  const immediate = literal(shift, width);
+  const cutoff = literal(bound, width);
+  if (immediate === undefined || cutoff === undefined) return;
+  const modulus = 2 ** width;
+  const limit = (cutoff >>> 0) % modulus - Number(strict);
+  if (limit < 0 || limit === modulus - 1) return;
+  const powerOfTwo = Number.isInteger(Math.log2(limit + 1));
+  return { value, width, bias: subtract ? -immediate : immediate, limit: powerOfTwo ? ~limit : limit,
+    member, powerOfTwo };
+}
+
 // Match two bounds on the same vector parameter.
 export function wordRange(
   input: Expression,

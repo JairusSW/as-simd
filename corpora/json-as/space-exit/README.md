@@ -74,6 +74,21 @@ replay the archived timings, rebuild from the revision in the
 manifest, extract `samples.tar.gz` into the build directory, and run
 the report commands.
 
+### Fusing an interval and a single value
+
+The whitespace predicate accepts a wrapping unsigned interval
+together with a single code unit for space. as-simd can compare both
+parts in packed words and keep only the top bit of each lane until
+the bitmask or count is extracted. This works with byte, halfword,
+and word lanes, including an interval that crosses zero. Callers
+that can observe the fallback scratch words keep their original
+comparison sequence.
+
+The focused build compares upstream SIMD, the allocation-free
+control with interval fusion disabled, and the combined pass.
+Use `measure-union` in the command above and pass `union` after
+the phase to the report command.
+
 ## Classic models
 
 The pretty Twitter fixture has 12,506 lines indented by at least
