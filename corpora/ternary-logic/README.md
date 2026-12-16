@@ -96,3 +96,20 @@ node corpora/ternary-logic/report.mjs "$out/results" "$out"
 
 Passing the build directory checks the input and module hashes against
 each timing receipt before calculating throughput.
+
+### M4 Max packed results
+
+At 1 MiB, three of the four kernels have fewer packed Boolean operations
+in the emitted Wasm. Disagreement drops from 16 to 11 instruction sites.
+The V8 timings were effectively unchanged, while the JavaScriptCore
+disagreement and unanimity loops gained 5% and 4% over the matched SWAR
+control. These four kernels favor hardware SIMD at both sizes.
+
+| Engine | Packed MiB/s | vs. stock SIMD | vs. matched SWAR |
+|---|---:|---:|---:|
+| V8 | 7,108–8,699 | 0.28–0.34× | 1.00× |
+| JavaScriptCore | 14,758–15,381 | 0.56–0.57× | 1.00–1.05× |
+| Wago | 10,273–11,694 | 0.61–0.64× | 1.00–1.02× |
+
+[Per-kernel results](results/word/arm64.md) ·
+[Raw samples](results/word/arm64-samples.tar.gz).
