@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const dir = process.argv[2];
+const [dir, arch] = process.argv.slice(2);
 const units = {
   findControlByte: [1, 31, 32, "i8x16.min_u"],
   findNegativePeak: [2, -30000, -29999, "i16x8.min_s"],
   findHighCounter: [4, 0xa0000001, 0xa0000000, "i32x4.max_u"],
 };
 
-for (const profile of ["plain", "control", "hand", "extrema", "any"]) {
+for (const profile of ["plain", "control", "hand", "extrema", "any", "legacy", "guarded"]) {
   const wasm = readFileSync(dir + "/" + profile + ".wasm");
   const wat = readFileSync(dir + "/" + profile + ".wat", "utf8");
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
@@ -24,7 +24,10 @@ for (const profile of ["plain", "control", "hand", "extrema", "any"]) {
     const code = wat.slice(start, endOfFunction === -1 ? undefined : endOfFunction);
     const grouped = profile !== "plain" && profile !== "control";
     assert.equal(code.includes(instruction), grouped, profile + "/" + name);
-    assert.equal(code.includes("v128.any_true"), profile === "any" || profile === "hand", profile + "/" + name);
+    const usesAny = profile === "any" || profile === "hand" ||
+      arch === "arm64" && (profile === "legacy" || profile === "guarded");
+    assert.equal(code.includes("v128.any_true"), usesAny, profile + "/" + name);
+    assert.equal(code.includes("-as-simd-scan-guarded"), profile === "guarded", profile + "/" + name);
     const set = (p, x) => view["setUint" + unit * 8](p, x, true);
     const run = (p, count) => api[name](0, p, 0, count);
     const p = end - 513;
@@ -49,5 +52,7 @@ for (const profile of ["plain", "control", "hand", "extrema", "any"]) {
     set(edge + 64, adjacent);
     assert.throws(() => run(edge, 9), WebAssembly.RuntimeError, name);
     assert.throws(() => run(end - 8, 1), WebAssembly.RuntimeError, name);
+    // A wrapped end is below the cursor, so the source never loads.
+    assert.equal(run(0xfffffff0, 2), 32, name + " wrapped end");
   }
 }

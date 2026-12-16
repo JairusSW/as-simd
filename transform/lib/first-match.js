@@ -339,6 +339,30 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
     const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const valid = m.i32.and(m.i32.ge_u(limit(), m.i32.const(span)), m.i64.le_u(m.i64.extend_u(limit()), bytes));
     const immediate = as(hit, b.ReturnId);
+    if (folded && immediate && scalarReturn(immediate.value) && !windowed && !body.resume &&
+        bound.op === b.LtUInt32 && process.env["AS_SIMD_SCAN_EXTREMA_LAYOUT"] === "guarded") {
+        const finish = loop.name + "-as-simd-scan-finished";
+        const groupLabel = loop.name + "-as-simd-scan-guarded";
+        const stillScanning = () => m.i32.lt_u(ptr(), limit());
+        const last = raw._BinaryenFunctionAddVar(func, b.i32);
+        const ready = m.i64.le_u(m.i64.add(m.i64.extend_u(ptr()), m.i64.const(span)), m.i64.extend_u(limit()));
+        const inMemory = m.i64.le_u(m.i64.extend_u(limit()), m.copyExpression(bytes));
+        const next = m.local.set(p, m.i32.add(ptr(), m.i32.const(span)));
+        const backedge = m.br(groupLabel, m.i32.le_u(ptr(), m.local.get(last, b.i32)));
+        const effects = saved ? [next, m.local.set(saved.index, m.i32.const(0)), backedge] : [next, backedge];
+        const bulk = m.block(null, [
+            m.local.set(last, m.i32.sub(limit(), m.i32.const(span))),
+            m.loop(groupLabel, m.if(noMatch, m.block(null, effects))),
+        ]);
+        return m.block(finish, [
+            m.br(finish, m.i32.eqz(stillScanning())),
+            m.if(m.copyExpression(condition), m.copyExpression(hit)),
+            m.copyExpression(advance),
+            m.br(finish, m.i32.eqz(stillScanning())),
+            m.if(ready, m.if(inMemory, bulk)),
+            expr,
+        ]);
+    }
     const exit = windowed && as(hit, b.BreakId);
     const scalarHit = immediate
         ? scalarReturn(immediate.value)

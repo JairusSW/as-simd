@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
-const [dir, candidate = "any"] = process.argv.slice(2);
-const variants = await Promise.all(["plain", candidate].map(async (name) => {
+const [dir, candidate = "any", baseline = "plain"] = process.argv.slice(2);
+const profiles = [baseline, candidate];
+const variants = await Promise.all(profiles.map(async (name) => {
   const wasm = readFileSync(dir + "/" + name + ".wasm");
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
     env: { abort() { throw Error("unexpected abort"); } },
@@ -44,7 +45,7 @@ for (const [name, unit, hit] of [
       }
       const median = samples.map(([a, b]) => a / b).sort((a, b) => a - b)[5];
       console.log(JSON.stringify({
-        name, bytes, found, calls, arch: process.arch,
+        name, bytes, found, calls, profiles, arch: process.arch,
         runtime: process.versions.bun ?? process.version,
         moduleSha256: variants.map((v) => v.fingerprint), median, samples,
       }));

@@ -165,7 +165,7 @@ func main() {
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
-	scanExtrema := len(os.Args) == 6 && os.Args[5] == "scan-extrema"
+	scanExtrema := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "scan-extrema")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	sampledEquality := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "sampled-equality")
 	fullEquality := sampledEquality || len(os.Args) == 6 && os.Args[5] == "full-equality"
@@ -295,6 +295,9 @@ func main() {
 			kernels = []string{"seededIndex", "combineFingerprints", "offsetFingerprint"}
 		case "scan-extrema":
 			profiles = []string{"plain", "control", "hand", "extrema", "any"}
+			kernels = []string{"findControlByte", "findNegativePeak", "findHighCounter"}
+		case "scan-extrema-layout":
+			profiles = []string{"plain", "legacy", "hand", "guarded"}
 			kernels = []string{"findControlByte", "findNegativePeak", "findHighCounter"}
 		case "population-stream":
 			profiles = []string{"plain", "control", "hand", "simd", "gp", "mixed"}
@@ -1358,6 +1361,9 @@ func main() {
 	}
 	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts || windowFanout || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic || fourInputLogic || mixedSeeds || populationStream || scanExtrema {
 		calls = 4194304 / length
+	}
+	if scanExtrema && length < 1024 {
+		calls = 262144 / length
 	}
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
