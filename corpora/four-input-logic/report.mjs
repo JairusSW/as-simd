@@ -6,4 +6,5 @@ reportStreams(process.argv[2], {
   kernels: ["priorityOverlay", "gatedDifference", "blockedUnion"],
   profiles: ["plain", "control", "hand", "auto"],
   build: process.argv[3],
+  inputSpans: 4,
 });

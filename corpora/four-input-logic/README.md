@@ -33,3 +33,16 @@ Mac, set `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` on the build command.
 Stage the Wasm, payload, runner, and measurement scripts on the AMD64
 host. The report checks input and Wasm hashes against each paired receipt.
 Throughput counts one plane's bytes per call.
+
+## M4 Max results
+
+At 1 MiB, the automatic profile gave the following throughput across all
+three kernels. Each speedup uses its own paired comparison.
+
+| Engine | MiB/s | vs. stock SIMD | vs. matched transform | vs. handwritten SIMD |
+|---|---:|---:|---:|---:|
+| V8 | 19,608–20,458 | 1.00–1.01× | 0.99–1.02× | 1.00× |
+| JavaScriptCore | 20,118–21,380 | 1.00–1.01× | 1.00–1.01× | 0.99× |
+| Wago | 14,983–15,565 | 1.12–1.24× | 1.01–1.19× | 0.99–1.00× |
+
+[Per-kernel report](results/arm64.md) · [Raw samples](results/arm64-samples.tar.gz).
