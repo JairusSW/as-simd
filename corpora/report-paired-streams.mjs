@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, wagoBaselines = baselines }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, wagoBaselines = baselines, wagoRoundBytes = 4 * 1024 * 1024 }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const inputHash = build && hash(input);
@@ -23,11 +23,13 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
   );
   console.log("|---|---:|---|---|---|---:|---:|---:|");
   for (const engine of engines) {
+    const roundBytes = engine === "wago" ? wagoRoundBytes : 4 * 1024 * 1024;
+    const roundMiB = roundBytes / (1024 * 1024);
     const moduleHashes = build && Object.fromEntries(
       profiles.map((profile) => [profile, hash(`${build}/${engine}/${profile}.wasm`)]),
     );
     for (const length of [65536, 1048576]) {
-      const calls = 4194304 / length;
+      const calls = roundBytes / length;
       const wago =
         engine === "wago"
           ? orders.map((order) => read(`wago-${length}-${order}`))
@@ -90,7 +92,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               return row.samples.map(([a, b]) => (index ? [b, a] : [a, b]));
             });
             const throughput = (i) =>
-              median(samples.map((pair) => 4000 / pair[i])).toFixed(0);
+              median(samples.map((pair) => (1000 * roundMiB) / pair[i])).toFixed(0);
             const speedup = median(samples.map(([a, b]) => a / b)).toFixed(2);
             console.log(
               `| ${engine} | ${length >> 10} | ${kernel} | ${candidate} | ${baseline} | ${throughput(0)} | ${throughput(1)} | ${speedup}× |`,

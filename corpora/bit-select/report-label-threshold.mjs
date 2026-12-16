@@ -6,6 +6,7 @@ const options = {
   profiles: ["plain", "control", "hand", "auto", "polyfill", "swar-control", "swar"],
   build,
   bufferPhase: Number(phase),
+  wagoRoundBytes: 32 * 1024 * 1024,
 };
 reportStreams(`${build}/phase-${phase}`, {
   ...options,

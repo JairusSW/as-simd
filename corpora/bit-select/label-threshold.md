@@ -21,6 +21,31 @@ It also builds the direct SIMD-free polyfill and both SIMD-free optimizer
 profiles. The build checks tails, unaligned addresses, overlap, and
 memory-boundary behavior.
 
+## M4 Max
+
+The 1 MiB aligned rates below are MiB/s of input. The numbers in
+parentheses compare native as-simd with stock SIMD and optimized SWAR
+with the otherwise identical SWAR build with this rule disabled.
+
+| Runtime | Native confidence / audio / field | SWAR confidence / audio / field |
+| --- | --- | --- |
+| V8 | 36,945 (1.01×) / 37,320 (1.00×) / 37,855 (1.24×) | 11,179 (1.42×) / 9,389 (1.41×) / 9,456 (1.48×) |
+| JavaScriptCore | 36,426 (1.00×) / 35,350 (0.99×) / 37,632 (0.99×) | 12,493 (1.48×) / 9,855 (1.40×) / 11,498 (1.47×) |
+| Wago | 33,326 (1.68×) / 26,443 (1.86×) / 23,023 (1.36×) | 8,512 (1.32×) / 7,801 (1.36×) / 6,201 (1.49×) |
+
+Across both buffer sizes and placements, the fusion improved optimized
+SWAR by 32–57% against its disabled control. The SWAR path measured
+0.21–0.55× the throughput of stock SIMD. Wago's native profile reached
+1.14–1.49× the handwritten SIMD comparator. V8 measured 0.91–1.01×
+against handwritten SIMD and JavaScriptCore measured 1.00–1.46×.
+[Raw samples, module hashes, and complete throughput tables](label-threshold-results/arm64).
+
+## Reproduction
+
+V8 and JavaScriptCore measure independent pairs at 4 MiB per round.
+Wago rotates the seven profiles at 32 MiB per round. Both use the
+two process orders and the same pinned payload.
+
 ```sh
 arch=arm64
 atock -t build -- npm run build:transform

@@ -1187,6 +1187,10 @@ With the rest of the transform enabled in both builds, the clamp rule alone meas
 
 Run `npm run build:transform && sh corpora/lane-clamp/build.sh` to build all variants, compare the automatic and handwritten modules byte-for-byte, and check overlapping and unaligned buffers against a scalar oracle. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/lane-clamp/plain.wasm build/corpora/lane-clamp/auto.wasm corpora/frame-blend/plain.ts 65536 134217728`. Substitute `bun` for JavaScriptCore and swap module order for the reverse pair. Set `AS_SIMD_LANE_CLAMP=0` to disable the rule.
 
+### Thresholds over selected labels
+
+The transform can remove constant label selection followed by an integer comparison. The confidence, audio status, and field validation kernels compare stock SIMD, handwritten SIMD, optimized SIMD, and SIMD-free profiles. [Source, correctness checks, and reproduction commands](bit-select/label-threshold.md).
+
 ### Signed integer magnitude
 
 Four kernels compute the magnitude of signed samples at byte, halfword, word, and doubleword width. For a sign mask `s = x >> (width - 1)`, the integer expressions `(x ^ s) - s` and `(x + s) ^ s` implement wrapping absolute value. The transform replaces the arithmetic with the corresponding SIMD `abs` instruction. It retains any observable input assignment and any subsequent use of the sign mask. The most-negative lane keeps its original bit pattern.
