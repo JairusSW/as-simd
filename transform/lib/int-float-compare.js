@@ -32,8 +32,8 @@ function firstInteger(format, rank, strict, domain) {
     const exponent = Math.min(a.exponent, c.exponent);
     const sum = (a.mantissa << BigInt(a.exponent - exponent)) + (c.mantissa << BigInt(c.exponent - exponent));
     const shift = BigInt(exponent - 1);
-    const floor = sum << shift;
-    const exact = shift >= 0n || (floor >> shift) === sum;
+    const floor = shift >= 0n ? sum << shift : sum >> -shift;
+    const exact = shift >= 0n || (floor << -shift) === sum;
     return exact && (upper & 1n) === 0n ? floor : floor + 1n;
 }
 function interval(format, bits, predicate, domain) {

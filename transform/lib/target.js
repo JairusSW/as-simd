@@ -47,6 +47,19 @@ export function roundComparisonsMode(speedBuild) {
         return false;
     return simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" ? "directed" : true;
 }
+export function integerFloatComparisonsMode(speedBuild) {
+    const setting = process.env["AS_SIMD_INT_FLOAT_COMPARISONS"];
+    if (setting !== undefined)
+        return setting === "1";
+    if (!speedBuild || !nativeFloatComparisons())
+        return false;
+    const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+    if (target === "arm64" && engine === "jsc")
+        return "scalar";
+    if (target === "x64" && engine === "wago")
+        return "no-signed-vector-f32";
+    return true;
+}
 function nativeFloatComparisons() {
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];

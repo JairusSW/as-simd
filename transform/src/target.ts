@@ -1,3 +1,5 @@
+import type { IntegerFloatComparisonMode } from "./int-float-compare.js";
+
 // "native" opts into the compiler process architecture for same-host builds.
 export function simdTarget(): string | undefined {
   const target = process.env["AS_SIMD_TARGET"];
@@ -49,6 +51,16 @@ export function roundComparisonsMode(speedBuild: boolean): boolean | "directed" 
   if (setting !== undefined) return setting === "1";
   if (!speedBuild || !nativeFloatComparisons()) return false;
   return simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" ? "directed" : true;
+}
+
+export function integerFloatComparisonsMode(speedBuild: boolean): IntegerFloatComparisonMode {
+  const setting = process.env["AS_SIMD_INT_FLOAT_COMPARISONS"];
+  if (setting !== undefined) return setting === "1";
+  if (!speedBuild || !nativeFloatComparisons()) return false;
+  const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+  if (target === "arm64" && engine === "jsc") return "scalar";
+  if (target === "x64" && engine === "wago") return "no-signed-vector-f32";
+  return true;
 }
 
 function nativeFloatComparisons(): boolean {

@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { type IntegerFloatComparisonMode } from "./int-float-compare.js";
 export declare class FloatComparisons extends ExpressionRewriter {
     private readonly options;
     private readonly bounds;
@@ -16,8 +17,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         ranges?: boolean | "scalar";
         rounding?: boolean | "directed";
         vectorRoundingOnly?: boolean;
-        integerConversions?: boolean;
-        vectorConversionsOnly?: boolean;
+        integerConversions?: IntegerFloatComparisonMode;
     });
     protected rewrite(expr: number): number;
     lowerRangeBlock(block: number): number;

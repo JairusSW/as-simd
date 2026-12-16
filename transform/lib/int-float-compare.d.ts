@@ -5,6 +5,7 @@ type Conversion = {
     signed: boolean;
     vector: boolean;
 };
+export type IntegerFloatComparisonMode = boolean | "scalar" | "no-signed-vector-f32";
 export declare function readIntegerConversion(ref: number): (Conversion & {
     input: number;
 }) | undefined;

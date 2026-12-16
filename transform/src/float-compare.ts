@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit, type Format } from "./float-bits.js";
-import { emitIntegerFloatComparison, readIntegerConversion } from "./int-float-compare.js";
+import { emitIntegerFloatComparison, readIntegerConversion, type IntegerFloatComparisonMode } from "./int-float-compare.js";
 
 const families = [
   { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
@@ -411,8 +411,7 @@ export class FloatComparisons extends ExpressionRewriter {
     ranges?: boolean | "scalar";
     rounding?: boolean | "directed";
     vectorRoundingOnly?: boolean;
-    integerConversions?: boolean;
-    vectorConversionsOnly?: boolean;
+    integerConversions?: IntegerFloatComparisonMode;
   } = {}) {
     super(module);
   }
@@ -607,10 +606,11 @@ export class FloatComparisons extends ExpressionRewriter {
     const match = comparisons.get(pair.op);
     if (!match) return expr;
     const { family } = match;
-    if (this.options.integerConversions && (!this.options.vectorConversionsOnly || family.vector)) {
+    if (this.options.integerConversions && (!family.vector || this.options.integerConversions !== "scalar")) {
       const left = readIntegerConversion(pair.left);
       const conversion = left ?? readIntegerConversion(pair.right);
-      if (conversion) {
+      if (conversion && !(this.options.integerConversions === "no-signed-vector-f32" &&
+          family.vector && family.width === 32 && conversion.signed)) {
         const constants = constantBits(this.module, left ? pair.right : pair.left, family);
         if (constants)
           return emitIntegerFloatComparison(this.module, family, conversion, constants,

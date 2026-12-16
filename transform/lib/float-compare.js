@@ -609,10 +609,11 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!match)
             return expr;
         const { family } = match;
-        if (this.options.integerConversions && (!this.options.vectorConversionsOnly || family.vector)) {
+        if (this.options.integerConversions && (!family.vector || this.options.integerConversions !== "scalar")) {
             const left = readIntegerConversion(pair.left);
             const conversion = left ?? readIntegerConversion(pair.right);
-            if (conversion) {
+            if (conversion && !(this.options.integerConversions === "no-signed-vector-f32" &&
+                family.vector && family.width === 32 && conversion.signed)) {
                 const constants = constantBits(this.module, left ? pair.right : pair.left, family);
                 if (constants)
                     return emitIntegerFloatComparison(this.module, family, conversion, constants, left ? match.predicate : reversed[match.predicate]);

@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { infinity, signedDyadic, signedRank, signBit, type Format } from "./float-bits.js";
 
 type Conversion = { width: 32 | 64; signed: boolean; vector: boolean };
+export type IntegerFloatComparisonMode = boolean | "scalar" | "no-signed-vector-f32";
 const convert = new Map<number, Conversion>([
   [b.ConvertSInt32ToFloat32, { width: 32, signed: true, vector: false }],
   [b.ConvertUInt32ToFloat32, { width: 32, signed: false, vector: false }],
@@ -38,8 +39,8 @@ function firstInteger(format: Format, rank: bigint, strict: boolean, domain: Int
   const exponent = Math.min(a.exponent, c.exponent);
   const sum = (a.mantissa << BigInt(a.exponent - exponent)) + (c.mantissa << BigInt(c.exponent - exponent));
   const shift = BigInt(exponent - 1);
-  const floor = sum << shift;
-  const exact = shift >= 0n || (floor >> shift) === sum;
+  const floor = shift >= 0n ? sum << shift : sum >> -shift;
+  const exact = shift >= 0n || (floor << -shift) === sum;
   return exact && (upper & 1n) === 0n ? floor : floor + 1n;
 }
 
