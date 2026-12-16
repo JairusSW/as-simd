@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseMaskCounts, fuseWideSignCounts } from "../lib/mask-count.js";
+import { fuseMaskCounts, fuseWideSignCounts, packSignMasks } from "../lib/mask-count.js";
 import { foldWordSignLoop } from "../lib/word-sign-loop.js";
 
 import { packedPredicate } from "../lib/packed-predicate.js";
@@ -35,6 +35,44 @@ m.dispose();
 console.log(
   "Packed sign counts matched all 65,536 sign patterns and wrapping i32 accumulation.",
 );
+
+{
+  const wasm = new b.Module();
+  wasm.setFeatures(b.Features.SIMD128);
+  wasm.setMemory(1, 1, "memory");
+  const load = offset => wasm.v128.load(offset, 1, wasm.i32.const(0));
+  for (const [width, lanes] of [[16, wasm.i16x8], [32, wasm.i32x4]]) {
+    const shift = 128 / width;
+    for (const schedule of ["narrow", "shuffle", "mixed"]) {
+      const name = schedule + width;
+      const func = wasm.addFunction(name, b.none, b.i32, [], wasm.i32.const(0));
+      const low = lanes.bitmask(lanes.lt_s(load(0), lanes.splat(wasm.i32.const(0))));
+      const high = wasm.i32.shl(lanes.bitmask(lanes.le_s(load(16), lanes.splat(wasm.i32.const(-1)))), wasm.i32.const(shift));
+      const original = wasm.i32.or(low, high);
+      const folded = packSignMasks(wasm, func, original, schedule);
+      assert.notEqual(folded, original);
+      assert.doesNotMatch(wasm.emitText(folded), /\b(?:i16x8|i32x4)\.(?:lt_s|le_s)\b/);
+      b._BinaryenFunctionSetBody(func, folded);
+      wasm.addFunctionExport(name, name);
+      const reversed = wasm.i32.or(high, low);
+      assert.equal(packSignMasks(wasm, func, reversed, schedule), reversed);
+      const wrongShift = wasm.i32.or(low, wasm.i32.shl(lanes.bitmask(load(16)), wasm.i32.const(shift - 1)));
+      assert.equal(packSignMasks(wasm, func, wrongShift, schedule), wrongShift);
+    }
+  }
+  const { instance: { exports } } = await WebAssembly.instantiate(wasm.emitBinary());
+  for (const [width, values] of [[16, new Int16Array(exports.memory.buffer, 0, 16)],
+    [32, new Int32Array(exports.memory.buffer, 0, 8)]]) {
+    for (let mask = 0; mask < 2 ** values.length; ++mask) {
+      for (let i = 0; i < values.length; ++i) {
+        const magnitude = (Math.imul(mask + 23, i * 397 + 31) >>> 0) % 2 ** (width - 1);
+        values[i] = mask & (1 << i) ? ~magnitude : magnitude;
+      }
+      for (const schedule of ["narrow", "shuffle", "mixed"]) assert.equal(exports[schedule + width](), mask);
+    }
+  }
+  wasm.dispose();
+}
 
 const predicates = new b.Module();
 predicates.setFeatures(b.Features.SIMD128);

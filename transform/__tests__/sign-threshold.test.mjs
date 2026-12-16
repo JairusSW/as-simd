@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { recoverSignThreshold, signThreshold } from "../lib/sign-threshold.js";
+import { recoverSignThreshold, signedSignThreshold, signThreshold } from "../lib/sign-threshold.js";
 import { foldHighLaneMask, fuseVectorRange } from "../lib/vector-range.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
+const signedCases = [];
+for (const [width, lane] of [[8, m.i8x16], [16, m.i16x8], [32, m.i32x4]]) {
+  for (const [op, k, test] of [
+    ["lt_s", 0, (x, y) => x < y], ["ge_s", 0, (x, y) => x >= y],
+    ["gt_s", -1, (x, y) => x > y], ["le_s", -1, (x, y) => x <= y],
+  ]) for (const swap of [false, true]) {
+    // A swapped inequality has a different canonical boundary.
+    const bound = swap ? -1 - k : k;
+    const constant = lane.splat(m.i32.const(bound));
+    const value = lane.splat(m.local.get(0, b.i32));
+    const original = lane.bitmask(swap ? lane[op](constant, value) : lane[op](value, constant));
+    const folded = signedSignThreshold(m, original);
+    assert.notEqual(folded, original);
+    const name = "sign" + signedCases.length;
+    m.addFunction(name, b.i32, b.i32, [], folded);
+    m.addFunctionExport(name, name);
+    signedCases.push({ name, width, expected: x => swap ? test(bound, x) : test(x, bound) });
+  }
+  const unrelated = lane.bitmask(lane.le_s(lane.splat(m.local.get(0, b.i32)), lane.splat(m.i32.const(0))));
+  assert.equal(signedSignThreshold(m, unrelated), unrelated);
+}
 const cases = [];
 for (const width of [8, 16]) {
   const lane = width === 8 ? m.i8x16 : m.i16x8;
@@ -90,6 +111,11 @@ assert.equal(foldHighLaneMask(m, partialPrefix, "compare"), partialPrefix);
 const {
   instance: { exports: api },
 } = await WebAssembly.instantiate(m.emitBinary());
+for (const { name, width, expected } of signedCases) {
+  const min = -(2 ** (width - 1));
+  for (const value of [min, -2, -1, 0, 1, ~min])
+    assert.equal(api[name](value), expected(value) ? 2 ** (128 / width) - 1 : 0, name);
+}
 assert.ok(cases.some(({ width, recovered }) => width === 8 && recovered));
 assert.ok(cases.some(({ width, recovered }) => width === 16 && recovered));
 for (const { name, width, all, expected, recovered } of cases) {

@@ -1,5 +1,34 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+const signedMasks = [
+    { width: 8, mask: b.BitmaskVecI8x16, lt: b.LtSVecI8x16, ge: b.GeSVecI8x16, gt: b.GtSVecI8x16, le: b.LeSVecI8x16 },
+    { width: 16, mask: b.BitmaskVecI16x8, lt: b.LtSVecI16x8, ge: b.GeSVecI16x8, gt: b.GtSVecI16x8, le: b.LeSVecI16x8 },
+    { width: 32, mask: b.BitmaskVecI32x4, lt: b.LtSVecI32x4, ge: b.GeSVecI32x4, gt: b.GtSVecI32x4, le: b.LeSVecI32x4 },
+];
+export function signedSignInput(m, mask) {
+    const lane = signedMasks.find(lane => lane.mask === mask.op);
+    if (mask.id !== b.UnaryId || !lane)
+        return;
+    const cmp = b.getExpressionInfo(mask.value);
+    if (cmp.id !== b.BinaryId || ![lane.lt, lane.ge, lane.gt, lane.le].some(op => op === cmp.op))
+        return;
+    const right = integerSplat(m, cmp.right, lane.width);
+    const reverse = right === undefined;
+    const limit = right ?? integerSplat(m, cmp.left, lane.width);
+    const strict = reverse ? cmp.op === lane.gt || cmp.op === lane.le : cmp.op === lane.lt || cmp.op === lane.ge;
+    if (limit !== (strict ? 0 : 2 ** lane.width - 1))
+        return;
+    const input = reverse ? cmp.right : cmp.left;
+    const negative = reverse ? cmp.op === lane.gt || cmp.op === lane.ge : cmp.op === lane.lt || cmp.op === lane.le;
+    return { input, negative, width: lane.width };
+}
+export function signedSignThreshold(m, expr) {
+    const sign = signedSignInput(m, b.getExpressionInfo(expr));
+    if (!sign)
+        return expr;
+    const bits = (sign.width === 8 ? m.i8x16 : sign.width === 16 ? m.i16x8 : m.i32x4).bitmask(sign.input);
+    return sign.negative ? bits : m.i32.xor(bits, m.i32.const(2 ** (128 / sign.width) - 1));
+}
 export function signThreshold(m, expr) {
     const mask = b.getExpressionInfo(expr);
     const width = mask.op === b.BitmaskVecI8x16 ? 8 : mask.op === b.BitmaskVecI16x8 ? 16 : 0;

@@ -1,6 +1,11 @@
 import b from "assemblyscript/binaryen";
 
 import { packedPredicate } from "./packed-predicate.js";
+import { signedSignInput } from "./sign-threshold.js";
+
+const raw = b as unknown as {
+  _BinaryenFunctionAddVar(func: number, type: number): number;
+};
 
 export function countedSigns(expr: number, op = b.BitmaskVecI16x8): number {
   const count = b.getExpressionInfo(expr) as b.UnaryInfo;
@@ -26,6 +31,45 @@ export function wideSignSchedule(engine = ""): WideSignSchedule | undefined {
 const highHalfwords = [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31];
 const highBytes = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31];
 const wordSignBytes = [3, 7, 11, 15, 19, 23, 27, 31, 0, 0, 0, 0, 0, 0, 0, 0];
+
+export type PackedSignMasks = "narrow" | "shuffle" | "mixed";
+
+/** Concatenate adjacent masks while keeping each input in evaluation order. */
+export function packSignMasks(m: b.Module, func: number, expr: number, schedule: PackedSignMasks): number {
+  const join = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (join.id !== b.BinaryId || (join.op !== b.OrInt32 && join.op !== b.XorInt32 && join.op !== b.AddInt32)) return expr;
+  const lo = b.getExpressionInfo(join.left) as b.UnaryInfo;
+  if (lo.id !== b.UnaryId || (lo.op !== b.BitmaskVecI16x8 && lo.op !== b.BitmaskVecI32x4)) return expr;
+  const shift = b.getExpressionInfo(join.right) as b.BinaryInfo;
+  if (shift.id !== b.BinaryId || shift.op !== b.ShlInt32) return expr;
+  const hi = b.getExpressionInfo(shift.left) as b.UnaryInfo;
+  const distance = b.getExpressionInfo(shift.right) as b.ConstInfo;
+  const words = lo.op === b.BitmaskVecI32x4;
+  if (hi.id !== b.UnaryId || hi.op !== lo.op || distance.id !== b.ConstId ||
+      distance.value !== (words ? 4 : 8)) return expr;
+  const signLo = signedSignInput(m, lo), signHi = signedSignInput(m, hi);
+  const left = signLo?.negative ? signLo.input : lo.value;
+  const right = signHi?.negative ? signHi.input : hi.value;
+  if (!words && schedule !== "mixed" && process.env["AS_SIMD_PACK_PREDICATES"] !== "0") {
+    const shared = packedPredicate(m, func, left, right);
+    if (shared) return m.i8x16.bitmask(shared);
+  }
+  if (schedule === "mixed") {
+    const packed = m.i8x16.shuffle(left, right, words ? wordSignBytes : highBytes);
+    const gather = (value: number, lane: number) => m.i32.wrap(m.i64.shr_u(
+      m.i64.mul(m.i64.and(m.i64x2.extract_lane(value, lane), m.i64.const(0x8080808080808080n)),
+        m.i64.const(0x0002040810204081n)), m.i64.const(56)));
+    if (words) return gather(packed, 0);
+    if (!func) return expr;
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    return m.i32.or(gather(m.local.tee(slot, packed, b.v128), 0),
+      m.i32.shl(gather(m.local.get(slot, b.v128), 1), m.i32.const(8)));
+  }
+  if (words) return m.i16x8.bitmask(schedule === "narrow" ? m.i16x8.narrow_i32x4_s(left, right) :
+    m.i8x16.shuffle(left, right, highHalfwords));
+  return m.i8x16.bitmask(schedule === "narrow" ? m.i8x16.narrow_i16x8_s(left, right) :
+    m.i8x16.shuffle(left, right, highBytes));
+}
 
 /** Reduce four word sign counts to one vector-to-scalar mask extraction. */
 export function fuseWideSignCounts(m: b.Module, expr: number, schedule: WideSignSchedule): number {

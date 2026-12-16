@@ -57,6 +57,37 @@ arithmetic fusion could match it.
 [M4 samples and manifest](results/sum-thresholds/arm64.tar.gz),
 [Ryzen samples and manifest](results/sum-thresholds/x64.tar.gz).
 
+## Native paired sign masks
+
+`paired-signs.ts` emits compact masks for depth flooring, PCM gates,
+and signed residuals. Two adjacent 16-bit lane masks fit in one byte-lane
+bitmask, and two adjacent 32-bit lane masks fit in one halfword-lane
+bitmask. The transform keeps the original input order, including trapping
+loads, and reduces the pair with one signed narrow or shuffle.
+
+When two halfword comparisons have the same threshold safely inside the
+range of a signed byte, the vector schedules can narrow the inputs first and
+compare them together. A signed comparison against zero or minus one can
+also collapse to a direct bitmask of the input signs. The mixed schedule
+uses a SIMD shuffle followed by GP lane extraction and a multiply to
+gather the packed bits. The handwritten baseline uses signed narrowing.
+
+```sh
+arch=arm64                    # x64 on Ryzen
+out="build/paired-signs/$arch"
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/frame-blend/paired-signs.sh "$arch" "$out"
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: native paired sign masks' -e 90s -- \
+  sh corpora/measure-paired-streams.sh "$out" paired-signs "$revision" narrow shuffle mixed
+node corpora/frame-blend/report-paired-signs.mjs "$out"
+```
+
+`AS_SIMD_PACK_SIGN_MASKS` selects `narrow`, `shuffle`, or `mixed`.
+`AS_SIMD_SIGNED_SIGN_MASKS=1` enables sign folding for standalone
+bitmask consumers, including the odd tail in this corpus.
+
 ## Signed rounded midpoints
 
 The signed fixture mixes two PCM channels at equal gain. Its original

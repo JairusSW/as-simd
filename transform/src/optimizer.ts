@@ -50,11 +50,11 @@ import {
 } from "./shared-mask.js";
 import { narrowByteShift } from "./byte-shift.js";
 import { fuseLaneFields } from "./lane-fields.js";
-import { signThreshold } from "./sign-threshold.js";
+import { signedSignThreshold, signThreshold } from "./sign-threshold.js";
 import { groupCompareScan } from "./compare-scan.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
-import { fuseMaskCounts, fuseWideSignCounts, wideSignSchedule } from "./mask-count.js";
+import { fuseMaskCounts, fuseWideSignCounts, packSignMasks, wideSignSchedule, type PackedSignMasks } from "./mask-count.js";
 import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -209,6 +209,10 @@ export class VectorOptimizer extends ExpressionRewriter {
       (engine === "v8" || engine === "jsc" || engine === "wago");
     this.boxAverage = (process.env["AS_SIMD_BOX_AVERAGE"] ?? (tunedBoxAverage ? "1" : "0")) === "1";
     this.wideSignCounts = wideSignSchedule(speedBuild && target === "arm64" ? engine : undefined);
+    const signPacking = process.env["AS_SIMD_PACK_SIGN_MASKS"];
+    this.packedSignMasks = speedBuild && (signPacking === "narrow" || signPacking === "shuffle" || signPacking === "mixed")
+      ? signPacking : undefined;
+    this.signedSignMasks = speedBuild && process.env["AS_SIMD_SIGNED_SIGN_MASKS"] === "1";
     const tunedHorizontal = speedBuild && target === "arm64" &&
       process.env["AS_SIMD_LANE_POPCOUNT"] === undefined && process.env["AS_SIMD_POPCOUNT_LOADS"] === undefined;
     const horizontal = process.env["AS_SIMD_LANE_POPCOUNT_HORIZONTAL"] ??
@@ -334,6 +338,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly wideSignCounts: ReturnType<typeof wideSignSchedule>;
+  private readonly packedSignMasks?: PackedSignMasks;
+  private readonly signedSignMasks: boolean;
   private readonly wordSignLoops: ReturnType<typeof signLoopSchedule>;
   private readonly wordSignFallbacks = new Set<number>();
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
@@ -391,6 +397,13 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
+    if (this.packedSignMasks && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.i32) {
+      const packed = packSignMasks(this.module, this.currentFunction, expr, this.packedSignMasks);
+      if (packed !== expr) {
+        this.rewrites++;
+        return super.visit(packed);
+      }
+    }
     if (this.ternaryLogic && expr && isVectorLogic(expr)) {
       const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, this.selectCost, this.fourInputs);
       if (fused !== expr) {
@@ -612,6 +625,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.floatRounding && rewritten === expr) rewritten = eliminateFloatRounding(this.module, expr);
         if (this.byteDots && rewritten === expr)
           rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);
+        if (this.signedSignMasks && rewritten === expr)
+          rewritten = signedSignThreshold(this.module, expr);
         if (this.thresholds && rewritten === expr)
           rewritten = signThreshold(this.module, expr);
         break;
