@@ -86,8 +86,13 @@ The plain and handwritten SIMD modules serve as hardware baselines.
 ```sh
 export AS_SIMD_TERNARY_VARIANT=word
 arch=arm64
+atock -t build -- npm run build:transform
 atock -t build -- sh corpora/ternary-logic/run.sh build "$arch"
 atock -t bench -d 'as-simd: packed ternary Boolean synthesis' -e 3m -- \
   env AS_SIMD_BUN="$(command -v bun)" sh corpora/ternary-logic/run.sh measure "$arch"
-node corpora/ternary-logic/report.mjs "build/ternary-logic-word/$arch/results"
+out="build/ternary-logic-word/$arch"
+node corpora/ternary-logic/report.mjs "$out/results" "$out"
 ```
+
+Passing the build directory checks the input and module hashes against
+each timing receipt before calculating throughput.

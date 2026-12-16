@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"] }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build }) {
   const orders = ["forward", "reverse"];
+  const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+  const inputHash = build && hash(`${build}/input.bin`);
   const read = (base) =>
     readFileSync(`${dir}/${base}.jsonl`, "utf8")
       .trim()
@@ -20,6 +23,9 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
   );
   console.log("|---|---:|---|---|---|---:|---:|---:|");
   for (const engine of engines) {
+    const moduleHashes = build && Object.fromEntries(
+      profiles.map((profile) => [profile, hash(`${build}/${engine}/${profile}.wasm`)]),
+    );
     for (const length of [65536, 1048576]) {
       const calls = 4194304 / length;
       const wago =
@@ -59,6 +65,11 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
                   assert.equal(row.samplesNS.length, 9);
                 }
                 assert.equal(a.inputSha256, b.inputSha256);
+                if (moduleHashes) {
+                  assert.equal(a.inputSha256, inputHash);
+                  assert.equal(a.sha256, moduleHashes[baseline]);
+                  assert.equal(b.sha256, moduleHashes[candidate]);
+                }
                 return a.samplesNS.map((ns, i) => [
                   ns / 1e6,
                   b.samplesNS[i] / 1e6,
@@ -69,6 +80,11 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               assert.equal(row.callsPerRound, calls);
               assert.equal(row.samples.length, 9);
               assert.deepEqual(row.bufferPhases, [0, 0]);
+              if (moduleHashes) {
+                const order = index ? [candidate, baseline] : [baseline, candidate];
+                assert.equal(row.inputSha256, inputHash);
+                assert.deepEqual(row.moduleSha256, order.map((profile) => moduleHashes[profile]));
+              }
               return row.samples.map(([a, b]) => (index ? [b, a] : [a, b]));
             });
             const throughput = (i) =>

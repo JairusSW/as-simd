@@ -5,4 +5,5 @@ reportStreams(process.argv[2], {
   candidates: ["auto"],
   kernels: ["consensusMask", "disagreementMask", "unanimousMask", "maskedAgreement"],
   profiles: ["plain", "control", "hand", "auto"],
+  build: process.argv[3],
 });
