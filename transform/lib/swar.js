@@ -10,6 +10,7 @@ class SwarRewriter extends ExpressionRewriter {
     rewrites = 0;
     wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
+    factorProducts = process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "1";
     ternaryLogic = process.env["AS_SIMD_WORD_TERNARY_LOGIC"] === "1";
     fourInputs = process.env["AS_SIMD_FOUR_INPUT_LOGIC"] === "1";
     ternaryMemory = this.ternaryLogic && this.module.hasMemory() &&
@@ -59,6 +60,7 @@ class SwarRewriter extends ExpressionRewriter {
             return expr;
         return ((this.wordPopcount && op === shrUOp(width) && this.softwarePopcount(expr, width)) ||
             (this.flagCounts && this.sumLaneFlags(expr, op, width)) ||
+            (this.factorProducts && this.factorScaledSum(expr, op, width)) ||
             this.fuseZeroLaneComparison(expr, op, width) ||
             this.fuseExpandedLaneReduction(expr, op, width) ||
             this.fuseExpandedLaneMask(expr, op, width) ||
@@ -396,6 +398,17 @@ class SwarRewriter extends ExpressionRewriter {
     changed(expr) {
         this.rewrites++;
         return expr;
+    }
+    factorScaledSum(expr, op, width) {
+        if (op !== addOp(width) && op !== subOp(width))
+            return null;
+        const { left, right } = binary(expr);
+        const a = valueAndConstantOp(left, width, mulOp(width));
+        const b = valueAndConstantOp(right, width, mulOp(width));
+        if (!a || !b || a.constant !== b.constant)
+            return null;
+        const sum = makeBinary(this.module, op, a.value, b.value);
+        return this.changed(makeBinary(this.module, mulOp(width), sum, integerConstant(this.module, width, a.constant)));
     }
     mergeConstantMasks(expr, op, width) {
         const isAdd = op === addOp(width);

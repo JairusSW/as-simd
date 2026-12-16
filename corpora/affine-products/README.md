@@ -32,4 +32,8 @@ Use `x64` for AMD64. On a Mac, cross-build the Wago runner with
 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and copy it to the AMD64 host
 with the corresponding Wasm modules, input, and measurement scripts.
 Set `AS_SIMD_FACTOR_INTEGER_PRODUCTS=1` to enable the experimental
-rewrite for other programs.
+rewrite for other programs. The same setting factors scalar products in
+SIMD-free builds after lowering. Run
+`atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
+to compare the portable SIMD polyfill with and without factoring. This
+check also validates that the Wasm contains no SIMD instructions.

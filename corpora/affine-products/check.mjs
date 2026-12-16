@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { fuseIntegerAffine } from "../../transform/lib/native-integer-affine.js";
 
-const [dir, fixture] = process.argv.slice(2);
+const [dir, fixture, layout] = process.argv.slice(2);
+const portable = layout === "portable";
 const specs = {
   counterMerge: [64, [0x9e3779b185ebca87n, 0xc2b2ae3d27d4eb4fn], 1n, 0n],
   counterResidual: [64, [0xbf58476d1ce4e5b9n], -1n, 0n],
@@ -48,7 +49,8 @@ function oracle([width, scales, sign, bias], [dst, a, c, blocks]) {
 }
 
 const bodies = {};
-for (const profile of ["plain", "control", "hand", "factored", "mixed"]) {
+for (const profile of portable ? ["polyfill", "word-control", "word-factored"] :
+  ["plain", "control", "hand", "factored", "mixed"]) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
   const mod = b.readBinary(bytes);
   bodies[profile] = Object.fromEntries(Object.keys(specs).map(name => {
@@ -70,7 +72,7 @@ for (const profile of ["plain", "control", "hand", "factored", "mixed"]) {
   }
 }
 
-for (const [name, [width]] of Object.entries(specs)) {
+for (const [name, [width]] of portable ? [] : Object.entries(specs)) {
   const product = new RegExp(`i${width}x${128 / width}\\.mul`, "g");
   const perInput = profile => {
     const body = bodies[profile][name];
@@ -79,6 +81,15 @@ for (const [name, [width]] of Object.entries(specs)) {
   assert.equal(perInput("control"), 1, `${name} keeps both products in the control`);
   assert.equal(perInput("factored"), 0.5, `${name} fuses the products`);
   if (width === 64) assert.match(bodies.mixed[name], /i64\.mul/, `${name} has GP products in the mixed loop`);
+}
+
+if (portable) {
+  const products = (profile, name) => [...bodies[profile][name].matchAll(/i(?:32|64)\.mul/g)].length;
+  for (const name of Object.keys(specs)) {
+    const control = products("word-control", name), factored = products("word-factored", name);
+    console.log(`${dir}/${name}: ${control} → ${factored} GP multiply sites`);
+    if (specs[name][0] === 64) assert.ok(factored < control, `${name} fuses the SWAR products`);
+  }
 }
 
 const m = new b.Module();
