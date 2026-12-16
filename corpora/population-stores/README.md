@@ -63,6 +63,29 @@ The benchmark compares stock SIMD, handwritten SIMD, and the existing
 all-SIMD and mixed-count schedules at aligned and one-byte-shifted
 buffer addresses. The source uses ordinary AssemblyScript SIMD.
 
+| Host | Engine | Schedule | MiB/s at 1 MiB | vs. stock SIMD | vs. default as-simd |
+| --- | --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | Mixed words | 24,964 | 1.02× | 0.81× |
+| M4 Max | JavaScriptCore | Mixed words | 26,358 | 1.07× | 0.59× |
+| M4 Max | Wago | Staged words | 20,952 | 1.36× | 0.80× |
+| Ryzen 5950X | V8 | Mixed words | 14,233 | 0.92× | 0.71× |
+| Ryzen 5950X | JavaScriptCore | Mixed words | 21,308 | 1.34× | 0.96× |
+| Ryzen 5950X | Wago | Staged words | 10,735 | 1.41× | 0.98× |
+
+Ratios are geometric means across the three kernels, both sizes, both
+placements, and both execution orders. On Wago, staging improved
+the mixed-word schedule by about 9% against the common control on both
+hosts. Splitting work into GP words removes register transfers on those
+iterations and increases the number of loads and stores. The existing
+schedules remain the defaults.
+[M4 Max reports and raw samples](results/word-schedules/239a6944/arm64) ·
+[Ryzen reports and raw samples](results/word-schedules/239a6944/x64).
+
+Both captures use AssemblyScript 0.28.20, Node 26.4.0, Bun 1.4.0, and
+Wago `227dfd64`. The M4 shell reported a parse error after the final
+capture because its script changed during the run. All 200 expected
+receipts replayed with matching inputs, module hashes, and buffer phases.
+
 ```sh
 arch=arm64
 export AS_SIMD_POPULATION_STORE_EXPERIMENT=1
