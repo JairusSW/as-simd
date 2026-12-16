@@ -364,6 +364,66 @@ The new V8 and Wago defaults match the measured `bound` modules
 byte for byte. The JavaScriptCore byte subtraction body matches the
 measured body, and its other three bodies match the previous profile.
 
+### Indexed saturation on AMD64
+
+The indexed corpus expresses the same signed byte and halfword addition
+and subtraction with a nonzero starting index and named vector loads.
+The ordered candidate captures both complete inputs before each store.
+The bound candidate groups two vectors after checking the spans and
+overlap. The staged candidate keeps one packed word live at a time.
+Both grouped candidates use the ordered loop for unsafe spans and tails.
+
+The AMD64 V8, JavaScriptCore, and Wago profiles select the staged loop.
+At 1 MiB on Ryzen 5950X with 64-byte buffer alignment, these rates and
+ratios are geometric means across quiet tone, loud tone, and full-range
+noise. The baseline is the prior indexed SWAR profile.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Signed 16-bit add | 4,207 MiB/s · 1.29× | 4,503 MiB/s · 1.33× | 3,347 MiB/s · 1.36× |
+| Signed 16-bit subtract | 4,266 MiB/s · 1.33× | 4,670 MiB/s · 1.41× | 3,443 MiB/s · 1.41× |
+| Signed 8-bit add | 4,227 MiB/s · 1.44× | 4,485 MiB/s · 1.41× | 3,342 MiB/s · 1.44× |
+| Signed 8-bit subtract | 4,266 MiB/s · 1.83× | 4,556 MiB/s · 1.85× | 3,418 MiB/s · 1.86× |
+
+At phase one, signed byte subtraction reached 1.69×, 1.75×, and 1.89×
+the previous SWAR profile on the same engines. The staged loop improved
+every operation in both process orders at both sizes and phases. Stock
+SIMD remained faster. The default modules match the measured staged
+modules byte for byte. Set `AS_SIMD_WORD_INDEXED_SATURATION=0` to restore
+the prior indexed lowering.
+[Raw timings and module hashes](stream-results/indexed-x64/ba4e0e6b).
+
+The range fixture also checks signed vector indexes and byte loops with
+unaligned starting indexes, nonmultiple lengths, and wraparound bounds.
+Each build compares the scalar results, traps, and preceding writes
+against stock SIMD.
+
+```sh
+out=build/packed-saturation-stream-indexed-x64
+export AS_SIMD_SAT_EXPERIMENT=indexed-x64
+atock -t build -- sh -ec 'npm run build:transform; sh corpora/saturating-mix/packed/stream.sh x64 build'
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+atock -t bench -d 'as-simd: indexed saturation phases' -- sh -ec '
+  out=build/packed-saturation-stream-indexed-x64
+  for phase in 0 1; do
+    AS_SIMD_SAT_PHASE="$phase" sh corpora/saturating-mix/packed/stream.sh x64 measure "$out/wago-build/wago"
+    mkdir -p "$out/phase-$phase"
+    mv "$out/results-65536" "$out/results-1048576" "$out/phase-$phase/"
+  done
+'
+for phase in 0 1; do
+  for size in 65536 1048576; do
+    AS_SIMD_SAT_PHASE="$phase" node corpora/saturating-mix/packed/report.mjs \
+      x64 "$out/pcm" "$out/phase-$phase/results-$size" '' wago "$size" indexed-x64
+  done
+done
+```
+
+Rebuild `ba4e0e6b` with AssemblyScript 0.28.20 and extract
+`samples.tar.gz` into `build/packed-saturation-stream-indexed-x64` to
+replay the archived measurements. The report verifies the fixture,
+placement, module hashes, and medians.
+
 ### Saturation in indexed buffer ranges
 
 The SIMD-free indexed pass now routes a signed byte or halfword add or

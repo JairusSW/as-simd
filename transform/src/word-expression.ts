@@ -889,6 +889,9 @@ export function lowerWordExpressions(
     permutationOption === undefined ? permutationDefault :
     /^(4|8)(-shifts|-serial)?$/.test(permutationOption ?? "") ? permutationOption : undefined;
   const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
+  const x64IndexedSaturation = !x64Saturation || indexedOption === "0" ? undefined
+    : indexedSaturation === "bound" || indexedSaturation === "staged" || indexedSaturation === "ordered" ? indexedSaturation
+    : indexedSaturation === undefined && indexedOption === undefined && saturationDefault ? "staged" : undefined;
   const indexedStreams = indexedOption === "1" ? "all" :
     indexedOption === undefined && streamArm ? streamEngine : false;
   const indexedWindowOption = process.env["AS_SIMD_WORD_INDEXED_WINDOWS"];
@@ -1683,9 +1686,8 @@ export function lowerWordExpressions(
       return matchWordSaturation(call.args[1], operation,
         value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
     }, definitions, statement));
-    if (streamSaturation && statement && x64Saturation && !globalAliases?.has("usize") && indexedOption !== "0" &&
-        (indexedSaturation === "bound" || indexedSaturation === "staged" || indexedSaturation === "ordered")) {
-      streamLoops.push(...streamIndexedWordSaturation(fn, prefix, () => indexedSaturation, operation,
+    if (streamSaturation && statement && x64IndexedSaturation && !globalAliases?.has("usize")) {
+      streamLoops.push(...streamIndexedWordSaturation(fn, prefix, () => x64IndexedSaturation, operation,
         call => laneOperation(call, injected)?.[0], definitions, statement));
     }
     if (extremaMode && extremaHelpers && statement)

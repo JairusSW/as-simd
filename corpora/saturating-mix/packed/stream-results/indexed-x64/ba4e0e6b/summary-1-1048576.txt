@@ -1,0 +1,156 @@
+node tone mix16 plain 3305.07 21236.93
+node tone difference16 plain 3268.17 21438.79
+node tone mix8 plain 3049.39 22085.79
+node tone difference8 plain 2580.26 22042.88
+node tone mix16 ordered 3338.74 3683.26
+node tone difference16 ordered 3231.26 3519.11
+node tone mix8 ordered 2925.24 3502.44
+node tone difference8 ordered 2574.39 3533.54
+node tone mix16 bound 3336.66 4554.88
+node tone difference16 bound 3294.67 4279.52
+node tone mix8 bound 3024.73 4521.46
+node tone difference8 bound 2589.77 4283.72
+node tone mix16 staged 3375.73 4413.76
+node tone difference16 staged 3296.30 4438.26
+node tone mix8 staged 3048.16 4406.87
+node tone difference8 staged 2592.34 4414.69
+bun tone mix16 plain 3202.30 18957.03
+bun tone difference16 plain 3144.63 18142.14
+bun tone mix8 plain 3148.09 18420.15
+bun tone difference8 plain 2487.10 18561.66
+bun tone mix16 ordered 3135.11 3787.34
+bun tone difference16 ordered 3126.58 3662.06
+bun tone mix8 ordered 3154.18 3796.11
+bun tone difference8 ordered 2495.32 3648.05
+bun tone mix16 bound 3196.85 4370.44
+bun tone difference16 bound 3117.42 4302.22
+bun tone mix8 bound 3161.29 4372.45
+bun tone difference8 bound 2488.03 4288.31
+bun tone mix16 staged 3209.88 4272.93
+bun tone difference16 staged 3121.42 4474.27
+bun tone mix8 staged 3160.69 4181.39
+bun tone difference8 staged 2467.08 4519.16
+wago tone mix16 plain 11566.74
+wago tone mix16 control 2845.37
+wago tone mix16 ordered 2714.26
+wago tone mix16 bound 3376.16
+wago tone mix16 staged 3405.42
+wago tone difference16 plain 11991.38
+wago tone difference16 control 2678.94
+wago tone difference16 ordered 2681.62
+wago tone difference16 bound 3481.62
+wago tone difference16 staged 3472.39
+wago tone mix8 plain 11204.79
+wago tone mix8 control 2791.42
+wago tone mix8 ordered 2740.69
+wago tone mix8 bound 3420.07
+wago tone mix8 staged 3424.96
+wago tone difference8 plain 11494.71
+wago tone difference8 control 1978.85
+wago tone difference8 ordered 2680.91
+wago tone difference8 bound 3464.94
+wago tone difference8 staged 3473.23
+node loud mix16 plain 3045.60 23030.87
+node loud difference16 plain 3063.77 22776.64
+node loud mix8 plain 2827.06 22975.24
+node loud difference8 plain 2278.31 21695.62
+node loud mix16 ordered 3084.58 3344.10
+node loud difference16 ordered 3089.02 3233.38
+node loud mix8 ordered 2841.22 3342.79
+node loud difference8 ordered 2356.67 3231.00
+node loud mix16 bound 2843.89 3439.45
+node loud difference16 bound 2893.76 3314.30
+node loud mix8 bound 2631.89 3391.72
+node loud difference8 bound 2149.99 3321.31
+node loud mix16 staged 2821.41 3609.36
+node loud difference16 staged 2899.10 3610.99
+node loud mix8 staged 2662.41 3613.01
+node loud difference8 staged 2151.67 3626.22
+bun loud mix16 plain 3115.78 19064.53
+bun loud difference16 plain 3074.25 19237.17
+bun loud mix8 plain 2901.21 18927.54
+bun loud difference8 plain 2417.18 19396.62
+bun loud mix16 ordered 3154.33 3814.00
+bun loud difference16 ordered 3080.89 3629.26
+bun loud mix8 ordered 2893.43 3778.11
+bun loud difference8 ordered 2386.30 3611.75
+bun loud mix16 bound 3096.65 3790.97
+bun loud difference16 bound 3129.41 2976.16
+bun loud mix8 bound 2854.64 3743.26
+bun loud difference8 bound 2373.82 3002.85
+bun loud mix16 staged 3070.09 4258.60
+bun loud difference16 staged 3106.09 4203.40
+bun loud mix8 staged 2871.97 4022.52
+bun loud difference8 staged 2382.57 4103.11
+wago loud mix16 plain 11324.97
+wago loud mix16 control 1957.75
+wago loud mix16 ordered 2035.87
+wago loud mix16 bound 2430.76
+wago loud mix16 staged 3136.49
+wago loud difference16 plain 11650.65
+wago loud difference16 control 2022.42
+wago loud difference16 ordered 2142.01
+wago loud difference16 bound 2611.54
+wago loud difference16 staged 3187.12
+wago loud mix8 plain 11006.56
+wago loud mix8 control 1756.89
+wago loud mix8 ordered 2053.61
+wago loud mix8 bound 2439.36
+wago loud mix8 staged 3114.33
+wago loud difference8 plain 11615.93
+wago loud difference8 control 1622.51
+wago loud difference8 ordered 2132.85
+wago loud difference8 bound 2621.55
+wago loud difference8 staged 3201.69
+node noise mix16 plain 2797.56 22738.13
+node noise difference16 plain 2915.82 23108.90
+node noise mix8 plain 2655.57 23068.82
+node noise difference8 plain 2140.66 22543.57
+node noise mix16 ordered 2853.03 3076.69
+node noise difference16 ordered 2943.07 2938.68
+node noise mix8 ordered 2644.37 3008.51
+node noise difference8 ordered 2137.84 2910.98
+node noise mix16 bound 2837.32 3457.55
+node noise difference16 bound 2926.43 3322.74
+node noise mix8 bound 2642.12 3387.49
+node noise difference8 bound 2130.62 3291.70
+node noise mix16 staged 2872.16 3674.89
+node noise difference16 staged 2937.89 3666.89
+node noise mix8 staged 2651.04 3619.17
+node noise difference8 staged 2128.09 3581.25
+bun noise mix16 plain 3106.57 18988.82
+bun noise difference16 plain 3032.37 19237.71
+bun noise mix8 plain 2886.47 19097.86
+bun noise difference8 plain 2403.00 19269.80
+bun noise mix16 ordered 3107.59 3763.37
+bun noise difference16 ordered 3022.89 3577.80
+bun noise mix8 ordered 2872.40 3773.69
+bun noise difference8 ordered 2384.07 3610.43
+bun noise mix16 bound 3089.36 3761.89
+bun noise difference16 bound 3072.85 2934.08
+bun noise mix8 bound 2890.47 3754.15
+bun noise difference8 bound 2374.58 2982.41
+bun noise mix16 staged 3093.22 4003.40
+bun noise difference16 staged 2985.57 4160.46
+bun noise mix8 staged 2872.06 4253.04
+bun noise difference8 staged 2392.87 4085.86
+wago noise mix16 plain 12047.58
+wago noise mix16 control 1967.36
+wago noise mix16 ordered 2057.42
+wago noise mix16 bound 2432.18
+wago noise mix16 staged 3140.06
+wago noise difference16 plain 11968.72
+wago noise difference16 control 2014.85
+wago noise difference16 ordered 2128.11
+wago noise difference16 bound 2604.18
+wago noise difference16 staged 3190.84
+wago noise mix8 plain 11176.60
+wago noise mix8 control 1765.19
+wago noise mix8 ordered 2056.51
+wago noise mix8 bound 2436.72
+wago noise mix8 staged 3133.96
+wago noise difference8 plain 11397.54
+wago noise difference8 control 1630.65
+wago noise difference8 ordered 2129.27
+wago noise difference8 bound 2614.68
+wago noise difference8 staged 3189.30
