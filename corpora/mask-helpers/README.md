@@ -135,6 +135,30 @@ The first SIMD-free capture still allocated a vector at each helper
 call. That limited throughput to 0.02–0.03× stock SIMD.
 [M4 samples and module hashes](results/outside-ranges/arm64).
 
+On Ryzen 9 5950X at 1 MiB with aligned input, the native profile
+measured these input rates against stock SIMD.
+
+| Runtime | PCM clips | Sensor samples | Depth blocks |
+| --- | ---: | ---: | ---: |
+| V8 | 23,523 MiB/s (1.46×) | 27,616 MiB/s (1.67×) | 23,616 MiB/s (1.55×) |
+| JavaScriptCore | 22,328 MiB/s (1.10×) | 29,667 MiB/s (1.29×) | 22,208 MiB/s (1.16×) |
+| Wago | 14,103 MiB/s (1.18×) | 17,353 MiB/s (1.37×) | 14,568 MiB/s (1.47×) |
+
+The Ryzen JavaScriptCore 64 KiB PCM case was sensitive to module order.
+Two captures of the same aligned native binaries gave 1.06× and
+0.80× against the rule-disabled control.
+[Ryzen samples and module hashes](results/outside-ranges/x64).
+
+Resolving the compile-time branch in each scalar helper removed all
+4,096 vector allocations per 64 KiB on all three SIMD-free kernels.
+After that change, range fusion reached 1.72–2.98× on M4 and
+1.73–3.30× on Ryzen against the allocation-free control with only the
+range fusion disabled. Optimized SWAR reached 0.42–0.85× stock SIMD
+across the two hosts. Ryzen Wago's aligned 1 MiB sensor rate went from
+159 to 6,793 MiB/s in the two captures.
+[M4 allocation-free capture](results/outside-ranges/unboxed-arm64) ·
+[Ryzen allocation-free capture](results/outside-ranges/unboxed-x64).
+
 ```sh
 arch=arm64
 atock -t test -- sh corpora/mask-helpers/outside-ranges.sh build "$arch"
@@ -146,7 +170,8 @@ done
 ```
 
 Use `arch=x64` on AMD64. Both module orders measure 64 KiB and
-1 MiB input spans, aligned to 64 bytes and offset by one byte.
+1 MiB input spans, aligned to 64 bytes and offset by one byte. The
+runner treats the same pinned Twitter bytes as input to each kernel.
 
 ## Unsigned lane windows
 
