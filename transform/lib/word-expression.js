@@ -1003,7 +1003,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const reduceLoads = speedBuild && process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0" &&
         (process.env["AS_SIMD_WORD_REDUCTION_LOADS"] ?? (tunedReductionLoads ? "1" : "0")) === "1";
     const scalarHelpers = maskHelperMode === "1" || reduceLoads
-        ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
+        ? wordHelpers(source, ["i32", "u32", "bool"], helperAliases) : undefined;
     const maskHelpers = maskHelperMode === "1" ? scalarHelpers : undefined;
     const wideningHelpers = widenedSums && scalarReadNames && maskHelpers
         ? vectorHelpers ?? wordHelpers(source, ["v128"]) : undefined;

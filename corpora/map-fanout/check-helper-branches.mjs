@@ -69,3 +69,32 @@ for (const mode of [0, 3]) {
     }
   }
 }
+
+function compileRangeCaller(profile, simd, branches) {
+  const file = `${root}/range-${profile}.wasm`;
+  execFileSync("node_modules/.bin/asc", [
+    "corpora/mask-helpers/outside-ranges.ts", "--config", "none", "-O3", "--exportRuntime",
+    "--use", "HAND_RANGE=0", simd ? "--enable" : "--disable", "simd",
+    ...(simd ? [] : ["--transform", "./transform"]), "-o", file,
+  ], { env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8",
+    AS_SIMD_WORD_RANGES: "1", AS_SIMD_GENERAL_WORD_RANGES: "1", AS_SIMD_UNSIGNED_RANGES: "1",
+    AS_SIMD_RANGE_POPCOUNT: "1", AS_SIMD_WORD_HELPER_BRANCHES: branches } });
+  return file;
+}
+const rangeReference = compileRangeCaller("native", true, "1");
+const rangeBoxed = compileRangeCaller("boxed", false, "0");
+const rangePacked = compileRangeCaller("packed", false, "1");
+execFileSync("node", ["corpora/check.mjs", rangeReference, rangeBoxed, rangePacked], { stdio: "inherit" });
+for (const [profile, file] of [["boxed", rangeBoxed], ["packed", rangePacked]]) {
+  const api = await allocationCounter(file);
+  const span = 65536;
+  const base = api.__pin(api.__new(span, 1));
+  for (const name of ["clippedSampleBlocks", "rejectedSensorSamples", "rejectedDepthBlocks"]) {
+    const before = api.allocations.value;
+    api[name](base, span / 16);
+    const count = api.allocations.value - before;
+    if (profile === "packed") assert.equal(count, 0n, name);
+    else assert.ok(count > 0n, name);
+    console.log(`${profile} ${name} allocated ${count} objects per 64 KiB.`);
+  }
+}

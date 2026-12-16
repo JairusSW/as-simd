@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 action=${1:?build, modules, or measure}
 arch=${2:?arm64 or x64}
-out="build/outside-ranges/$arch"
+out=${AS_SIMD_OUTSIDE_DIR:-"build/outside-ranges/$arch"}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
