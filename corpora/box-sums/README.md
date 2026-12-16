@@ -1,0 +1,59 @@
+# Sliding integer box filters
+
+The transform finds rectangular sums written with AssemblyScript SIMD
+loads and vector adds. It sums each vertical column once, then builds
+the horizontal window from disjoint partial sums. Partial vectors that
+extend into the next group stay live across iterations. Reassociating
+wrapping integer addition preserves every lane, including when the
+filter applies a rounding bias and right shift to the completed sum.
+The 4×7 loop uses four new vector loads per output vector after seeding,
+down from 28 loads in the direct implementation.
+Bounds and overlap checks gate the scheduled loop. The original loop
+handles unsafe overlap, potentially trapping spans, and the tail.
+
+The corpus covers a rounded 4×4 blur for byte pixels held in halfword
+lanes, and wrapping 4×5 byte, 4×7 halfword, and 4×3 word sums.
+Full-width test inputs also exercise wraparound in the blur.
+The handwritten implementation rolls
+the vertical column sums and explicitly adds the horizontally shifted
+vectors. The scalar oracle checks all memory, including may-alias
+rows, overlapping output, and writes preceding a trap.
+
+Both hosts used AssemblyScript 0.28.20, Node 26.4.0, Bun 1.4.0,
+and Wago `227dfd64`. The Ryzen task ran on logical CPU 2. The
+table gives the geometric mean across the four filters at 1 MiB per
+row. Throughput is per row, and the JavaScript rates against handwritten
+SIMD come from separate pairs.
+
+| Host and runtime | Schedule | Aligned MiB/s | vs. stock | vs. handwritten | Unaligned MiB/s | vs. stock | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| M4 Max V8 | Four, indexed | 20,419 | 4.14× | 1.10× | 16,297 | 3.61× | 1.07× |
+| M4 Max JavaScriptCore | Four, indexed | 21,032 | 4.14× | 1.12× | 17,052 | 3.62× | 1.07× |
+| M4 Max Wago | Four, indexed | 16,202 | 4.25× | 1.37× | 14,965 | 3.96× | 1.35× |
+| Ryzen 5950X V8 | Four, cursors | 13,362 | 2.58× | 1.10× | 12,908 | 2.74× | 1.21× |
+| Ryzen 5950X JavaScriptCore | Two, cursors | 12,261 | 2.28× | 1.31× | 10,488 | 2.21× | 1.19× |
+| Ryzen 5950X Wago | Four, cursors | 5,454 | 1.83× | 1.27× | 7,569 | 2.27× | 1.27× |
+
+The selected schedules cover all 16 combinations of kernel, size,
+and alignment on each runtime. They met 1.5× stock SIMD and matched
+or exceeded the handwritten implementation in each combination.
+The best single result was the aligned 4×7 halfword sum on M4 Wago
+at 15,893 MiB/s and 6.20× stock SIMD.
+[Full rates, hashes, and raw samples](results).
+
+```sh
+arch=arm64
+out=build/box-sums/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/run.sh build "$arch"
+atock -t test -- sh corpora/box-sums/run.sh verify "$arch"
+atock -t bench -d 'as-simd: aligned and unaligned box filters' -e 3m -- sh -ec '
+  sh corpora/box-sums/run.sh measure "$1"
+  AS_SIMD_PAIRED_PHASE=1 AS_SIMD_PAIRED_RESULTS="$2/phase-1" sh corpora/box-sums/run.sh measure "$1"
+' sh "$arch" "$out"
+node corpora/box-sums/report.mjs "$out/results" "$out"
+node corpora/box-sums/report.mjs "$out/phase-1" "$out" 1
+```
+
+Use `AS_SIMD_NATIVE_BOX_SUM=0` to disable the optimization or
+`1`, `2`, `4`, and `4-index` to set a schedule explicitly.
