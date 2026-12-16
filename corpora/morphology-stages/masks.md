@@ -83,6 +83,12 @@ with a greater-than threshold below 127. The default emits the timed
 byte-opening body, keeps the bitwise halfword schedule, and preserves the
 control bodies for interleaved closing and the three-neighbor test.
 
+On the Ryzen 9 5950X, the same byte opening reached 8,929 MiB/s on V8,
+9,183 MiB/s on JavaScriptCore and 7,568 MiB/s on Wago in the matched
+1 MiB pairs. Those are 0.52×, 0.52× and 0.55× the prior transform.
+The x64 deployment profiles retain their existing schedules.
+[Ryzen scalar-tail samples and build hashes](mask-results/x64-mixed.tar.gz).
+
 ## Reproduce
 
 ```sh
