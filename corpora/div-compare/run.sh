@@ -10,6 +10,7 @@ case "$corpus" in
   float-range) suite=float-ranges ;;
   round-compare) suite=round-gates ;;
   int-float-compare) suite=int-float-gates ;;
+  int-float-pairs) suite=int-float-pairs ;;
   lane-intervals) suite=lane-intervals ;;
   *) exit 2 ;;
 esac
@@ -29,6 +30,7 @@ case "$action" in
         rounds=0
         casts=0
         intervals=0
+        castPairs=0
         case "$corpus" in affine-compare|round-compare|int-float-compare) divisions=1 ;; esac
         if [ "$corpus" = round-compare ] || [ "$corpus" = int-float-compare ]; then
           affine=1
@@ -46,11 +48,12 @@ case "$action" in
             if [ "$corpus" = round-compare ]; then rounds=1; fi
             if [ "$corpus" = int-float-compare ]; then casts=1; fi
             if [ "$corpus" = lane-intervals ]; then intervals=1; fi
+            if [ "$corpus" = int-float-pairs ]; then castPairs=1; fi
             ;;
         esac
         AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
           AS_SIMD_ROUND_COMPARISONS="$rounds" AS_SIMD_INT_FLOAT_COMPARISONS="$casts" \
-          AS_SIMD_LANE_INTERVALS="$intervals" \
+          AS_SIMD_LANE_INTERVALS="$intervals" AS_SIMD_INT_FLOAT_PAIRS="$castPairs" \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -61,7 +64,7 @@ case "$action" in
         affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
         round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
-        int-float-compare) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
+        int-float-compare|int-float-pairs) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
         lane-intervals) expensive='' ;;
       esac
       if [ -n "$expensive" ]; then
@@ -128,9 +131,9 @@ case "$action" in
       done
       node corpora/check.mjs "$out/v8/plain.wasm" "$out/swar-0.wasm" "$out/swar-1.wasm"
     fi
-    if [ "$corpus" = lane-intervals ]; then
-      AS_SIMD_LANE_INTERVALS=1 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
-        node_modules/.bin/asc corpora/lane-intervals/index.ts --config none --disable simd --exportRuntime \
+    if [ "$corpus" = lane-intervals ] || [ "$corpus" = int-float-pairs ]; then
+      AS_SIMD_LANE_INTERVALS=1 AS_SIMD_INT_FLOAT_PAIRS=1 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
+        node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --disable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$out/swar.wasm"
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar.wasm"
       node corpora/check.mjs "$out/v8/plain.wasm" "$out/swar.wasm"
@@ -167,7 +170,7 @@ if (process.argv[3] === "round-compare") {
     view.setFloat64(16 * i + 8, edges64[i % edges64.length], true);
   }
 }
-if (process.argv[3] === "int-float-compare") {
+if (process.argv[3] === "int-float-compare" || process.argv[3] === "int-float-pairs") {
   for (let offset = 0; offset < bytes.length; offset += 4) view.setUint32(offset, next() * 0x100000000, true);
   const edges32 = [0, 0xffffffff, 16777216, 16777217, 16777218, -16777215, -16777216, -16777217, 2999, 3000];
   const edges64 = [9007199254740992n, 9007199254740993n, 9007199254740994n, 0n, (1n << 64n) - 1n];
@@ -201,6 +204,7 @@ JS
     unset AS_SIMD_FLOAT_RANGES
     unset AS_SIMD_ROUND_COMPARISONS
     unset AS_SIMD_INT_FLOAT_COMPARISONS
+    unset AS_SIMD_INT_FLOAT_PAIRS
     unset AS_SIMD_LANE_INTERVALS
     for engine in v8 jsc wago; do
       dir="$out/$engine"
@@ -208,6 +212,7 @@ JS
       case "$corpus/$arch/$engine" in
         lane-intervals/x64/jsc|lane-intervals/x64/wago) ;;
         lane-intervals/*/*) measured=control ;;
+        int-float-pairs/*/*) measured=control ;;
         affine-compare/arm64/jsc) measured=control ;;
       esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
