@@ -7,6 +7,8 @@ suite=integer-float
 dyadic=0
 if [ "${AS_SIMD_DYADIC_CORPUS:-0}" = 1 ]; then suite="dyadic-float"; dyadic=1; fi
 if [ "${AS_SIMD_Q15_CORPUS:-0}" = 1 ]; then suite="fractional-q15"; dyadic=1; fi
+boost=0
+if [ "${AS_SIMD_Q15_CORPUS:-0}" = boost ]; then suite="boost-q15"; dyadic=1; boost=1; fi
 out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
@@ -22,16 +24,17 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          control) if [ "$suite" != fractional-q15 ]; then enabled=0; fi ;;
+          control) case "$suite" in *-q15) ;; *) enabled=0 ;; esac ;;
           hand) hand=1; set -- ;;
-          auto) if [ "$suite" = fractional-q15 ]; then packed=1; fi ;;
+          auto) case "$suite" in *-q15) packed=1 ;; esac ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXACT_FLOAT_INTEGER="$enabled" \
-          AS_SIMD_DYADIC_FLOAT="$dyadic" AS_SIMD_FRACTIONAL_Q15="$packed" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
+          AS_SIMD_DYADIC_FLOAT="$dyadic" AS_SIMD_FRACTIONAL_Q15="$packed" AS_SIMD_Q15_BOOST="$boost" \
+          node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
           --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use "HAND=$hand" \
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
-      if [ "$suite" = fractional-q15 ]; then
+      if [ "$suite" = fractional-q15 ] || [ "$suite" = boost-q15 ]; then
         rg -q 'i16x8\.q15mulr_sat_s' "$dir/auto.wat"
         if rg -q 'i16x8\.q15mulr_sat_s|f32x4\.|i32x4\.trunc_sat_f32x4_' "$dir/control.wat"; then
           echo "The fractional control did not lower to widened integer lanes in $arch/$engine" >&2
@@ -44,7 +47,9 @@ case "$action" in
         echo "A float operation escaped integer lowering in $arch/$engine" >&2
         exit 1
       fi
-      node "corpora/bit-select/check-$suite.mjs" "$out/input.bin" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      checker="$suite"
+      if [ "$suite" = boost-q15 ]; then checker="fractional-q15"; fi
+      node "corpora/bit-select/check-$checker.mjs" "$out/input.bin" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
     done
     if [ "$action" = build ]; then

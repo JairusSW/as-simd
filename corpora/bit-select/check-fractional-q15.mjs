@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
 const [fixture, ...paths] = process.argv.slice(2);
+const boost = process.env.AS_SIMD_Q15_CORPUS === "boost";
 const size = 65536 * 2;
 const payload = Buffer.alloc(size);
 for (let lane = 0; lane < 65536; ++lane) payload.writeUInt16LE((lane * 1889 + 33569) & 65535, 2 * lane);
@@ -35,7 +36,39 @@ for (let weight = 1; weight < 32768; ++weight) {
   }
 }
 
-const kernels = [
+const saturate = x => Math.max(-32768, Math.min(32767, x));
+if (boost) {
+  for (let weight = 1; weight < 32768; ++weight) {
+    const divisor = weight & -weight;
+    const period = 32768 / divisor;
+    if (32768 * ((32768 + weight) / divisor) + period / 2 > 2 ** 24) continue;
+    for (const whole of [-1, 1]) {
+      const fraction = whole * weight;
+      const gain = whole + fraction / 32768;
+      for (const end of [-32768, 32767]) {
+        for (const edge of [Math.floor(end / gain), end, -period / 2, period / 2]) {
+          for (const delta of [-1, 0, 1]) {
+            const x = edge + delta;
+            if (x < -32768 || x > 32767) continue;
+            const q = (x * fraction + 16384) >> 15;
+            const tie = (x & (period - 1)) === period / 2;
+            const sample = Math.fround(x * gain);
+            assert.equal(saturate(whole * x + q), saturate(Math.floor(Math.fround(sample + 0.5))));
+            assert.equal(saturate(whole * x + q - Number(tie && ((q ^ x) & 1) !== 0)), saturate(nearestEven(sample)));
+            assert.equal(saturate(whole * x + q - Number(tie || whole * x > 0)),
+              saturate(Math.trunc(Math.fround(sample - 0.5)) | 0));
+          }
+        }
+      }
+    }
+  }
+}
+const kernels = boost ? [
+  ["makeupGain", x => saturate(Math.floor(x * 1.625 + 0.5))],
+  ["invertAndBoost", x => saturate(nearestEven(x * -1.875))],
+  ["sensorBoost", x => saturate(Math.trunc(x * 1.75 - 0.5) | 0)],
+  ["invertSensor", x => saturate(Math.trunc(x * -1.25 - 0.5) | 0)],
+] : [
   ["softFader", x => Math.floor(x * 0.625 + 0.5)],
   ["nearestFader", x => nearestEven(x * 0.875)],
   ["sensorBias", x => Math.trunc(x * 0.75 - 0.5) | 0],
@@ -48,7 +81,9 @@ for (const path of paths) {
     for (const [name] of kernels) {
       const { value } = b.getExportInfo(m.getExport(name));
       const { body } = b.getFunctionInfo(m.getFunction(value));
-      assert.match(b.emitText(body), /i16x8.q15mulr_sat_s/, name);
+      const text = b.emitText(body);
+      assert.match(text, /i16x8.q15mulr_sat_s/, name);
+      if (boost) assert.match(text, /i16x8.(add|sub)_sat_s/, name);
     }
     m.dispose();
   }

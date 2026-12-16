@@ -104,6 +104,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly nativeQ15: "prove" | "repair" | undefined;
   private readonly dyadicFloat: boolean | "unsigned-ceil";
   private readonly fractionalQ15: boolean;
+  private readonly q15Boost = process.env["AS_SIMD_Q15_BOOST"] === "1";
   private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
@@ -436,7 +437,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     const packedGain = this.fractionalQ15 && this.speedBuild;
     if ((packedGain || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
       // Inspect the whole pack before visiting float clamps or inner narrows.
-      let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr) : expr;
+      let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr, this.q15Boost) : expr;
       if (narrowed === expr && this.floatNarrow)
         narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
       if (narrowed !== expr) {
