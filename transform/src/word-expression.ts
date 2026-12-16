@@ -1129,6 +1129,7 @@ export function lowerWordExpressions(
   const insertLanes = splitLocals && profileScalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
   const laneInsert = (call: CallExpression) => insertLanes ? wordLaneInsert(call, injected) : undefined;
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
+  const capturedShifts = process.env["AS_SIMD_WORD_CAPTURED_SHIFTS"] !== "0";
   const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
     (tunedWords ? "1" : "0")) === "1";
   const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
@@ -1491,7 +1492,7 @@ export function lowerWordExpressions(
         const conditional = splitConditionalLocals && init instanceof TernaryExpression;
         if (conditional) conditionalLocals.push(n);
         const constructor = init instanceof CallExpression && loadConstructor(init);
-        if (constructor) constructorLocals.add(name);
+        if (!capturedShifts && constructor) constructorLocals.add(name);
         if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
             init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text)) counterLocals.add(name);
         if (laneLocals || splitLocals || packedSumLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
@@ -2180,10 +2181,11 @@ export function lowerWordExpressions(
           (packedShuffle(expr, shuffleVectors, share, pendingBytes) ??
             (pendingBytes === undefined ? undefined : packedShuffle(expr, shuffleVectors, share)));
         const shiftInput = expr.args[0];
+        // A captured operand already has both words available to the shift.
         const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings) ||
           (shiftInput instanceof CallExpression && loadConstructor(shiftInput)) ||
           (shiftInput instanceof IdentifierExpression && packed?.has(shiftInput.text) &&
-            constructorLocals.has(shiftInput.text));
+            (capturedShifts || constructorLocals.has(shiftInput.text)));
         const shift = (lowerShift || shiftBroadcast) && wordShift(expr, injected);
         if (!op && !load && !laneLoad && !lane && !insert && !shuffle && !shift && !permutation) return;
         // Only lane arithmetic with no possible traps or hidden reads can move across stores.

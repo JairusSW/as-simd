@@ -1017,6 +1017,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const insertLanes = splitLocals && profileScalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
+    const capturedShifts = process.env["AS_SIMD_WORD_CAPTURED_SHIFTS"] !== "0";
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
         (tunedWords ? "1" : "0")) === "1";
     const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
@@ -1403,7 +1404,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (conditional)
                     conditionalLocals.push(n);
                 const constructor = init instanceof CallExpression && loadConstructor(init);
-                if (constructor)
+                if (!capturedShifts && constructor)
                     constructorLocals.add(name);
                 if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
                     init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
@@ -2109,7 +2110,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings) ||
                     (shiftInput instanceof CallExpression && loadConstructor(shiftInput)) ||
                     (shiftInput instanceof IdentifierExpression && packed?.has(shiftInput.text) &&
-                        constructorLocals.has(shiftInput.text));
+                        (capturedShifts || constructorLocals.has(shiftInput.text)));
                 const shift = (lowerShift || shiftBroadcast) && wordShift(expr, injected);
                 if (!op && !load && !laneLoad && !lane && !insert && !shuffle && !shift && !permutation)
                     return;
