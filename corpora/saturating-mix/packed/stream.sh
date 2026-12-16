@@ -27,6 +27,13 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = units ]; then
   profiles="plain control vector bound hybrid wago-adaptive"
   comparisons="plain vector bound hybrid"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = mantissa ]; then
+  root="$root-mantissa"
+  suite=packed-saturation-mantissa
+  profiles="plain control bound hybrid mantissa"
+  comparisons="plain bound hybrid mantissa"
+  export AS_SIMD_BUFFER_PHASE=0
+fi
 
 case "$action" in
   build)
@@ -68,7 +75,18 @@ case "$action" in
         if [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
-        if [ "$schedule" != 0 ]; then rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"; fi
+        if [ "$schedule" != 0 ] && { [ "$schedule" != current ] || [ "$suite" != packed-saturation-mantissa ]; }; then
+          rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"
+        fi
+        if [ "$profile" = mantissa ]; then
+          rg -q 'f64\.add' "$out/$profile.wat"
+          rg -q 'f64\.sub' "$out/$profile.wat"
+          rg -q 'i64\.reinterpret_f64' "$out/$profile.wat"
+          if rg -q 'f64\.convert_i64|i64\.trunc_f64' "$out/$profile.wat"; then
+            echo "The mantissa schedule should use bitcasts instead of integer to float conversions" >&2
+            exit 1
+          fi
+        fi
       done
       if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed ]; then
         if [ "$arch" = arm64 ]; then

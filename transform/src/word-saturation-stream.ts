@@ -1,7 +1,7 @@
 import { CallExpression, type Expression, type FunctionDeclaration, type Statement } from "assemblyscript/dist/assemblyscript.js";
 import { emitWordCursorLoop, wordCursorLayout, wordStreamLoops, wordStreamSetup, type WordStreamSetup } from "./word-stream-loop.js";
 
-export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"] as const;
+export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive"] as const;
 export type SaturationSchedule = typeof saturationSchedules[number];
 type Schedule = SaturationSchedule;
 type LoopSchedule = Exclude<Schedule, "adaptive" | "wago-adaptive">;
@@ -33,7 +33,7 @@ function saturationLoop(bits: number, subtract: boolean, prefix: string, width: 
     const body: string[] = [];
     const flush = () => {
       body.push(...prepare);
-      if (schedule === "always" || schedule === "bound" || schedule === "hybrid") {
+      if (schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
         body.push(...clampedStores);
       } else {
         body.push(`if ((${flags.join(" | ")}) == 0) {
@@ -51,14 +51,25 @@ function saturationLoop(bits: number, subtract: boolean, prefix: string, width: 
       const other = schedule === "carry" ? `(${b} ^ ${raw})` : signs;
       const flip = schedule === "carry" ? subtract : !subtract;
       let rawSum = rawWord(a, b, subtract);
-      if (schedule === "hybrid" && word % 2 === 0) {
-        // Three guard-bearing halfwords fit in the exact integer range of f64.
-        // The fourth halfword remains an independent GP calculation.
-        const mask = "0x0000ffffffffffff";
-        const left = subtract ? `(${a} | top)` : `(${a} & ~top)`;
+      if ((schedule === "hybrid" || schedule === "mantissa") && word % 2 === 0) {
+        // Three halfwords or six bytes fit in the exact integer range of f64.
+        const left = `(${a} ${subtract ? "| top" : "& ~top"})`;
         const right = `(${b} & ~top)`;
-        const low = `u64(f64(${left} & ${mask}) ${subtract ? "-" : "+"} f64(${right} & ${mask}))`;
-        rawSum = `(${low} | ((${rawSum}) & ~<u64>${mask}))`;
+        const mask = "<u64>0x0000ffffffffffff";
+        const operation = subtract ? "-" : "+";
+        if (schedule === "mantissa") {
+          // Encode the low words as 2^52 + x and 2^51 + y. The exact sum
+          // stays in the 2^52 binade, so its low mantissa bits are x + y.
+          // The guarded difference stays in the 2^51 binade, where the
+          // fractional field contains twice the nonnegative difference.
+          const x = `reinterpret<f64>(0x4330000000000000 | (${left} & ${mask}))`;
+          const y = `reinterpret<f64>(0x4320000000000000 | ((${right} & ${mask}) << 1))`;
+          const low = `(reinterpret<u64>(${x} ${operation} ${y})${subtract ? " >> 1" : ""}) & ${mask}`;
+          rawSum = `((${low}) | ((${left} & ~${mask}) ${operation} (${right} & ~${mask})))`;
+        } else {
+          const low = `u64(f64(${left} & ${mask}) ${operation} f64(${right} & ${mask}))`;
+          rawSum = `(${low} | ((${rawSum}) & ~${mask}))`;
+        }
       }
       prepare.push(
         `const ${a} = load<u64>(${src}, ${offset});`,

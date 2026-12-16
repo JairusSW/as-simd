@@ -1,6 +1,6 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { emitWordCursorLoop, wordCursorLayout, wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
-export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"];
+export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive"];
 export function matchWordSaturation(value, vector, lane, pointer, resolve) {
     if (!(value instanceof CallExpression) || value.args.length !== 2)
         return;
@@ -24,7 +24,7 @@ function saturationLoop(bits, subtract, prefix, width, schedule, stageWords) {
         const body = [];
         const flush = () => {
             body.push(...prepare);
-            if (schedule === "always" || schedule === "bound" || schedule === "hybrid") {
+            if (schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
                 body.push(...clampedStores);
             }
             else {
@@ -43,12 +43,21 @@ function saturationLoop(bits, subtract, prefix, width, schedule, stageWords) {
             const other = schedule === "carry" ? `(${b} ^ ${raw})` : signs;
             const flip = schedule === "carry" ? subtract : !subtract;
             let rawSum = rawWord(a, b, subtract);
-            if (schedule === "hybrid" && word % 2 === 0) {
-                const mask = "0x0000ffffffffffff";
-                const left = subtract ? `(${a} | top)` : `(${a} & ~top)`;
+            if ((schedule === "hybrid" || schedule === "mantissa") && word % 2 === 0) {
+                const left = `(${a} ${subtract ? "| top" : "& ~top"})`;
                 const right = `(${b} & ~top)`;
-                const low = `u64(f64(${left} & ${mask}) ${subtract ? "-" : "+"} f64(${right} & ${mask}))`;
-                rawSum = `(${low} | ((${rawSum}) & ~<u64>${mask}))`;
+                const mask = "<u64>0x0000ffffffffffff";
+                const operation = subtract ? "-" : "+";
+                if (schedule === "mantissa") {
+                    const x = `reinterpret<f64>(0x4330000000000000 | (${left} & ${mask}))`;
+                    const y = `reinterpret<f64>(0x4320000000000000 | ((${right} & ${mask}) << 1))`;
+                    const low = `(reinterpret<u64>(${x} ${operation} ${y})${subtract ? " >> 1" : ""}) & ${mask}`;
+                    rawSum = `((${low}) | ((${left} & ~${mask}) ${operation} (${right} & ~${mask})))`;
+                }
+                else {
+                    const low = `u64(f64(${left} & ${mask}) ${operation} f64(${right} & ${mask}))`;
+                    rawSum = `(${low} | ((${rawSum}) & ~${mask}))`;
+                }
             }
             prepare.push(`const ${a} = load<u64>(${src}, ${offset});`, `const ${b} = load<u64>(${mix}, ${offset});`, `const ${raw} = ${rawSum};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
             flags.push(overflow);

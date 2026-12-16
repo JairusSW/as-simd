@@ -916,13 +916,16 @@ func main() {
 				profiles = []string{"plain", "simd", "control", "hand", "packed", "banks", "scalar32", "direct", "direct32"}
 			}
 			kernels = []string{"minimumDepth", "pcmPeak", "maximumLuma"}
-		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units":
+		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units", "packed-saturation-mantissa":
 			profiles = []string{"plain", "control", "predicted", "pair", "quad", "carry", "always"}
 			if suite == "packed-saturation-adaptive" {
 				profiles = []string{"plain", "control", "adaptive"}
 			}
 			if suite == "packed-saturation-units" {
 				profiles = []string{"plain", "control", "vector", "bound", "hybrid", "wago-adaptive"}
+			}
+			if suite == "packed-saturation-mantissa" {
+				profiles = []string{"plain", "control", "bound", "hybrid", "mantissa"}
 			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
 		case "float-formats":

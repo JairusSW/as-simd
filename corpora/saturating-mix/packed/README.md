@@ -270,6 +270,43 @@ done
 
 Set `AS_SIMD_WORD_SAT_ADAPTIVE=0` to restore the previous Wago loop.
 
+### Mixing floating-point and packed integer arithmetic
+
+`AS_SIMD_WORD_SAT_STREAM=mantissa` moves part of the guarded addition or
+subtraction to a floating-point instruction. It handles the low 48 bits
+of alternating packed words there and uses integer arithmetic for the
+upper bits and the other words. The existing clamp then applies to each
+signed lane.
+
+Bitcasts encode the two unsigned guarded values as (2^52 + x) and
+(2^51 + y). Integer lane guards keep the low-word sum below (2^48)
+and keep subtraction nonnegative. The addition stays in the range where
+the floating-point spacing is one, so the low fraction bits directly
+encode the sum. Subtraction produces a value with spacing one half,
+so shifting the result bits right once recovers the difference.
+Neither path needs integer-to-float conversions or rounded integer
+extraction.
+
+The experiment covers signed byte and halfword addition and subtraction,
+with quiet tones, loud tones, and full-range noise at both 64 KiB and
+1 MiB. All profiles use matching 64-byte buffer alignment. Builds compare
+outputs with a scalar oracle and check overlap and writes before a trap.
+The mantissa build also checks for floating-point add, subtract, and
+bitcast opcodes in the SIMD-free module.
+
+```sh
+arch=arm64
+out=build/packed-saturation-stream-mantissa
+export AS_SIMD_SAT_EXPERIMENT=mantissa
+atock -t build -- sh -ec 'npm run build:transform; sh corpora/saturating-mix/packed/stream.sh "$1" build' _ "$arch"
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+atock -t bench -d 'as-simd: mantissa saturation' -- \
+  sh corpora/saturating-mix/packed/stream.sh "$arch" measure "$out/wago-build/wago"
+for size in 65536 1048576; do
+  node corpora/saturating-mix/packed/report.mjs "$arch" "$out/pcm" "$out/results-$size" '' wago "$size" mantissa
+done
+```
+
 ### Saturation in indexed buffer ranges
 
 The SIMD-free indexed pass now routes a signed byte or halfword add or
