@@ -24,11 +24,13 @@ function number(bits, width) {
 const module = new b.Module();
 const division = process.argv.includes("--division");
 const affine = process.argv.includes("--affine");
+const rounding = process.argv.includes("--rounding");
 module.setFeatures(b.Features.SIMD128);
 module.setMemory(1, 1, "memory");
 module.addFunctionImport("record", "env", "record", b.i32, b.i32);
 const transform = new FloatComparisons(module, {
-  squareRoots: !division, divisions: division || affine, affine, ranges: process.argv.includes("--ranges"),
+  squareRoots: !division && !rounding, divisions: division || affine, affine, rounding,
+  ranges: process.argv.includes("--ranges"),
 });
 const tests = [];
 let state = 0x17afe4a5;
@@ -47,6 +49,12 @@ for (const width of [32, 64]) {
     raw(Math.sqrt(number(inf - 1n, width)), width),
     raw(Math.sqrt(number(1n, width)), width),
   ];
+  if (rounding) {
+    for (const x of [-2, -1, -0.5, 1.5, 2.5, 3, 2 ** (width === 32 ? 23 : 52), 2 ** (width === 32 ? 24 : 53)]) {
+      const bits = raw(x, width);
+      cutoffs.push(bits - 1n, bits, bits + 1n);
+    }
+  }
   for (let i = 0; i < 15; i++) cutoffs.push((BigInt(next()) << BigInt(width - 32)) & (sign - 1n));
   for (const vector of [false, true]) {
     const count = vector ? 128 / width : 1;
@@ -77,7 +85,8 @@ for (const width of [32, 64]) {
     for (let offset = 0; offset < cutoffs.length; offset += count) {
       const constants = Array.from({ length: count }, (_, i) => cutoffs[(offset + i) % cutoffs.length]);
       for (const [predicate, cmp] of compare(ops).entries()) {
-        for (const reverse of [false, true]) {
+        const rounds = rounding ? [ops.floor, ops.ceil, ops.trunc, ops.nearest] : [undefined];
+        for (const [reverse, round] of [false, true].flatMap(reverse => rounds.map(round => [reverse, round]))) {
           const name = `case${tests.length}`;
           const ptr = () => module.call("record", [module.i32.const(0)], b.i32);
           const input = vector ? module.v128.load(0, 1, ptr()) : ops.load(0, 1, ptr());
@@ -93,7 +102,7 @@ for (const width of [32, 64]) {
             (a, c) => ops.mul(a, c), (a, c) => ops.mul(c, a), (a, c) => ops.add(a, c),
             (a, c) => ops.add(c, a), (a, c) => ops.sub(a, c), (a, c) => ops.sub(c, a),
           ];
-          const lhs = coefficients ? expressions[affineKind](input, literal(coefficients)) :
+          const lhs = round ? round(input) : coefficients ? expressions[affineKind](input, literal(coefficients)) :
             divisors ? ops.div(input, literal(divisors)) : ops.sqrt(input);
           const rhs = literal(constants);
           const value = reverse ? cmp(rhs, lhs) : cmp(lhs, rhs);
@@ -137,7 +146,7 @@ for (const width of [32, 64]) {
       }
       continue;
     }
-    if (division) continue;
+    if (division || rounding) continue;
     const name = `square${tests.length}`;
     const type = vector ? b.v128 : width === 32 ? b.f32 : b.f64;
     const ptr = module.call("record", [module.i32.const(0)], b.i32);
@@ -181,10 +190,13 @@ for (const { name, width, count, constants, divisors, coefficients, affineKind, 
         const c = number(coefficients[lane], width);
         approximate = affineKind < 2 ? root / c : affineKind < 4 ? root - c : affineKind === 4 ? root + c : c - root;
       }
-      const edge = raw(chain ? root : approximate, width);
+      const roundedEdges = [root, Math.floor(root), Math.ceil(root), Math.floor(root) + 0.5, Math.ceil(root) - 0.5,
+        Math.floor(root) - 0.5, Math.ceil(root) + 0.5];
+      const edge = raw(rounding ? roundedEdges[Math.floor((i - 10) / 5)] : chain ? root : approximate, width);
       const random = (BigInt(next()) << BigInt(width - 32)) | BigInt(width === 64 ? next() : 0);
       const edges = [0n, sign, 1n, sign | 1n, inf, inf | sign, inf + 1n, inf | sign | 1n, inf - 1n, random];
-      const bits = i < edges.length ? edges[i] : i < 29 ? (edge + BigInt(i - 19)) & mask : random & mask;
+      const bits = i < edges.length ? edges[i] : rounding && i < 45 ? (edge + BigInt((i - 10) % 5 - 2)) & mask :
+        !rounding && i < 29 ? (edge + BigInt(i - 19)) & mask : random & mask;
       write(memory, lane * (width / 8), width, bits);
     }
     const size = count === 1 ? 4 : 16;
@@ -196,4 +208,4 @@ for (const { name, width, count, constants, divisors, coefficients, affineKind, 
   assert.equal(calls, 1);
   trap = false;
 }
-console.log(`${tests.length} scalar and vector comparisons matched Wasm ${affine ? "affine expressions" : division ? "division" : "sqrt"} for mixed thresholds, boundary inputs, and trapping operands.`);
+console.log(`${tests.length} scalar and vector comparisons matched Wasm ${rounding ? "rounding" : affine ? "affine expressions" : division ? "division" : "sqrt"} for mixed thresholds, boundary inputs, and trapping operands.`);

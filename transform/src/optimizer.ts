@@ -130,9 +130,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     const divisions = divisionComparisonsEnabled(speedBuild);
     const affine = affineComparisonsEnabled(speedBuild);
     this.floatRanges = floatRangeMode(speedBuild);
-    if (squareRoots || divisions || affine || this.floatRanges)
+    const rounding = process.env["AS_SIMD_ROUND_COMPARISONS"] === "1";
+    if (squareRoots || divisions || affine || rounding || this.floatRanges)
       this.floatComparisons = new FloatComparisons(module, {
-        squareRoots, divisions, affine, ranges: this.floatRanges,
+        squareRoots, divisions, affine, rounding, ranges: this.floatRanges,
         vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
         vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
         vectorAffineOnly: process.env["AS_SIMD_AFFINE_COMPARISONS"] !== "1",

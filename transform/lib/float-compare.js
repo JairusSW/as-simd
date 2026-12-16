@@ -3,20 +3,33 @@ import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
+        rounds: [b.FloorFloat32, b.CeilFloat32, b.TruncFloat32, b.NearestFloat32],
         add: b.AddFloat32, sub: b.SubFloat32, mul: b.MulFloat32, div: b.DivFloat32,
         comparisons: [b.LtFloat32, b.LeFloat32, b.GtFloat32, b.GeFloat32, b.EqFloat32, b.NeFloat32] },
     { width: 64, fraction: 52, bias: 1023, vector: false, sqrt: b.SqrtFloat64, abs: b.AbsFloat64,
+        rounds: [b.FloorFloat64, b.CeilFloat64, b.TruncFloat64, b.NearestFloat64],
         add: b.AddFloat64, sub: b.SubFloat64, mul: b.MulFloat64, div: b.DivFloat64,
         comparisons: [b.LtFloat64, b.LeFloat64, b.GtFloat64, b.GeFloat64, b.EqFloat64, b.NeFloat64] },
     { width: 32, fraction: 23, bias: 127, vector: true, sqrt: b.SqrtVecF32x4, abs: b.AbsVecF32x4,
+        rounds: [b.FloorVecF32x4, b.CeilVecF32x4, b.TruncVecF32x4, b.NearestVecF32x4],
         add: b.AddVecF32x4, sub: b.SubVecF32x4, mul: b.MulVecF32x4, div: b.DivVecF32x4, splat: b.SplatVecF32x4,
         comparisons: [b.LtVecF32x4, b.LeVecF32x4, b.GtVecF32x4, b.GeVecF32x4, b.EqVecF32x4, b.NeVecF32x4] },
     { width: 64, fraction: 52, bias: 1023, vector: true, sqrt: b.SqrtVecF64x2, abs: b.AbsVecF64x2,
+        rounds: [b.FloorVecF64x2, b.CeilVecF64x2, b.TruncVecF64x2, b.NearestVecF64x2],
         add: b.AddVecF64x2, sub: b.SubVecF64x2, mul: b.MulVecF64x2, div: b.DivVecF64x2, splat: b.SplatVecF64x2,
         comparisons: [b.LtVecF64x2, b.LeVecF64x2, b.GtVecF64x2, b.GeVecF64x2, b.EqVecF64x2, b.NeVecF64x2] },
 ];
 const comparisons = new Map(families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }])));
 const reversed = [2, 3, 0, 1, 4, 5];
+const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value) => {
+        if (!Number.isFinite(value))
+            return value;
+        const magnitude = Math.abs(value);
+        const floor = Math.floor(magnitude);
+        const rest = magnitude - floor;
+        const nearest = rest > 0.5 || (rest === 0.5 && floor % 2 === 1) ? floor + 1 : floor;
+        return value < 0 ? -nearest : nearest;
+    }];
 const raw = b;
 function signBit(format) {
     return 1n << BigInt(format.width - 1);
@@ -147,6 +160,32 @@ function literal(m, family, bits) {
 }
 function signedRank(bits, sign) {
     return bits >= sign ? -(bits & (sign - 1n)) : bits;
+}
+function bitsFromRank(rank, sign) {
+    return rank < 0n ? sign | -rank : rank;
+}
+function firstRoundedTrue(format, threshold, operation, strict) {
+    const sign = signBit(format), inf = infinity(format);
+    const view = new DataView(new ArrayBuffer(8));
+    const read = format.width === 32 ? (bits) => {
+        view.setUint32(0, Number(bits), true);
+        return view.getFloat32(0, true);
+    } : (bits) => {
+        view.setBigUint64(0, bits, true);
+        return view.getFloat64(0, true);
+    };
+    const bound = read(threshold);
+    const round = wholeFloatRounds[operation];
+    let low = -inf, high = inf + 1n;
+    while (low < high) {
+        const middle = (low + high) >> 1n;
+        const value = round(read(bitsFromRank(middle, sign)));
+        if (strict ? value > bound : value >= bound)
+            high = middle;
+        else
+            low = middle + 1n;
+    }
+    return low;
 }
 function rangeComparison(m, ref) {
     const node = b.getExpressionInfo(ref);
@@ -380,6 +419,7 @@ export class FloatComparisons extends ExpressionRewriter {
     options;
     bounds = new Map();
     arithmeticBounds = new Map();
+    roundingBounds = new Map();
     rewrites = 0;
     constructor(module, options = {}) {
         super(module);
@@ -452,8 +492,58 @@ export class FloatComparisons extends ExpressionRewriter {
             const rank = less ? first - 1n : first;
             if (rank < -inf || rank > inf)
                 return nan;
-            return rank < 0n ? sign | -rank : rank;
+            return bitsFromRank(rank, sign);
         });
+    }
+    lowerRounding(pair, family, comparison, func) {
+        const readRound = (ref) => {
+            const node = b.getExpressionInfo(ref);
+            if (node.id !== b.UnaryId)
+                return;
+            const operation = family.rounds.indexOf(node.op);
+            return operation < 0 ? undefined : { operation, input: node.value };
+        };
+        const left = readRound(pair.left);
+        const rounding = left ?? readRound(pair.right);
+        if (!rounding)
+            return;
+        const constants = constantBits(this.module, left ? pair.right : pair.left, family);
+        if (!constants)
+            return;
+        const sign = signBit(family), inf = infinity(family);
+        const nan = inf | (1n << BigInt(family.fraction - 1));
+        const { operation, input } = rounding;
+        const cutoff = (strict, less) => literal(this.module, family, constants.map(value => {
+            if ((value & (sign - 1n)) > inf)
+                return nan;
+            const key = `${family.width}:${operation}:${value}:${strict}`;
+            let first = this.roundingBounds.get(key);
+            if (first === undefined) {
+                first = firstRoundedTrue(family, value, operation, strict);
+                this.roundingBounds.set(key, first);
+            }
+            const rank = less ? first - 1n : first;
+            return rank < -inf || rank > inf ? nan : bitsFromRank(rank, sign);
+        }));
+        return this.emitOrdered(family, left ? comparison : reversed[comparison], input, func, cutoff);
+    }
+    emitOrdered(family, predicate, input, func, cutoff) {
+        const m = this.module;
+        const ops = family.vector ? family.width === 32 ? m.f32x4 : m.f64x2 : family.width === 32 ? m.f32 : m.f64;
+        if (predicate < 2)
+            return ops.le(input, cutoff(predicate === 1, true));
+        if (predicate < 4)
+            return ops.ge(input, cutoff(predicate === 2, false));
+        const type = family.vector ? b.v128 : family.width === 32 ? b.f32 : b.f64;
+        const direct = b.getExpressionId(input) === b.LocalGetId;
+        const slot = direct ? b.getExpressionInfo(input).index : raw._BinaryenFunctionAddVar(func, type);
+        const first = direct ? input : m.local.tee(slot, input, type);
+        const second = m.local.get(slot, type);
+        const join = family.vector ? m.v128.and : m.i32.and;
+        const equal = join(ops.ge(first, cutoff(false, false)), ops.le(second, cutoff(true, true)));
+        if (predicate === 4)
+            return equal;
+        return family.vector ? m.v128.not(equal) : m.i32.eqz(equal);
     }
     lowerArithmetic(pair, family, comparison, func, divisions, affine) {
         const m = this.module;
@@ -510,20 +600,7 @@ export class FloatComparisons extends ExpressionRewriter {
         else if (negative.some(value => value === sign))
             input = m.v128.xor(input, literal(m, family, negative));
         const cutoff = (strict, less) => literal(m, family, this.arithmeticCutoff(family, thresholds, signedConstants, arithmetic, strict, less));
-        if (predicate < 2)
-            return ops.le(input, cutoff(predicate === 1, true));
-        if (predicate < 4)
-            return ops.ge(input, cutoff(predicate === 2, false));
-        const type = family.vector ? b.v128 : family.width === 32 ? b.f32 : b.f64;
-        const direct = b.getExpressionId(input) === b.LocalGetId;
-        const slot = direct ? b.getExpressionInfo(input).index : raw._BinaryenFunctionAddVar(func, type);
-        const first = direct ? input : m.local.tee(slot, input, type);
-        const second = m.local.get(slot, type);
-        const join = family.vector ? m.v128.and : m.i32.and;
-        const equal = join(ops.ge(first, cutoff(false, false)), ops.le(second, cutoff(true, true)));
-        if (predicate === 4)
-            return equal;
-        return family.vector ? m.v128.not(equal) : m.i32.eqz(equal);
+        return this.emitOrdered(family, predicate, input, func, cutoff);
     }
     lower(expr, func) {
         if (this.options.ranges) {
@@ -535,7 +612,9 @@ export class FloatComparisons extends ExpressionRewriter {
         if (result === expr)
             return result;
         let current = expr;
-        if (this.options.affine && (!this.options.vectorAffineOnly || b.getExpressionType(expr) === b.v128)) {
+        const vector = b.getExpressionType(expr) === b.v128;
+        if ((this.options.affine && (!this.options.vectorAffineOnly || vector)) ||
+            (this.options.rounding && (!this.options.vectorRoundingOnly || vector))) {
             for (let depth = 1; depth < 8 && result !== current && b.getExpressionId(result) === b.BinaryId; depth++) {
                 current = result;
                 result = this.lowerOne(result, func);
@@ -549,6 +628,11 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!match)
             return expr;
         const { family } = match;
+        if (this.options.rounding && (!this.options.vectorRoundingOnly || family.vector)) {
+            const rounding = this.lowerRounding(pair, family, match.predicate, func);
+            if (rounding !== undefined)
+                return rounding;
+        }
         const divisions = !!this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector);
         const affine = !!this.options.affine && (!this.options.vectorAffineOnly || family.vector);
         if (divisions || affine) {
