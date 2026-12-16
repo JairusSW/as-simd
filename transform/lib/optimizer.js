@@ -98,7 +98,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     nativeQ15;
     dyadicFloat;
     fractionalQ15;
-    q15Boost = process.env["AS_SIMD_Q15_BOOST"] === "1";
+    q15Boost;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -107,9 +107,12 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const measuredPackedGain = (target === "arm64" || target === "x64") &&
+            (engine === "v8" || engine === "jsc" || engine === "wago");
         const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
-        this.fractionalQ15 = packedGain !== undefined ? packedGain === "1" :
-            (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
+        this.fractionalQ15 = packedGain === undefined ? measuredPackedGain : packedGain === "1";
+        const packedBoost = process.env["AS_SIMD_Q15_BOOST"];
+        this.q15Boost = packedBoost === undefined ? measuredPackedGain : packedBoost === "1";
         const dyadic = process.env["AS_SIMD_DYADIC_FLOAT"];
         this.dyadicFloat = dyadic !== undefined ? dyadic === "1" :
             target === "x64" && (engine === "jsc" ? "unsigned-ceil" : engine === "v8" || engine === "wago");

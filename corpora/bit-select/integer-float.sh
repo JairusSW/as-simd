@@ -10,6 +10,8 @@ if [ "${AS_SIMD_Q15_CORPUS:-0}" = 1 ]; then suite="fractional-q15"; dyadic=1; fi
 boost=0
 if [ "${AS_SIMD_Q15_CORPUS:-0}" = boost ]; then suite="boost-q15"; dyadic=1; boost=1; fi
 out="build/$suite/$arch"
+checker="$suite"
+if [ "$suite" = boost-q15 ]; then checker="fractional-q15"; fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
@@ -47,8 +49,6 @@ case "$action" in
         echo "A float operation escaped integer lowering in $arch/$engine" >&2
         exit 1
       fi
-      checker="$suite"
-      if [ "$suite" = boost-q15 ]; then checker="fractional-q15"; fi
       node "corpora/bit-select/check-$checker.mjs" "$out/input.bin" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
     done
@@ -57,19 +57,22 @@ case "$action" in
     fi
     ;;
   verify-selected)
-    test "$suite" = fractional-q15 || { test "$suite" = dyadic-float && test "$arch" = x64; }
-    unset AS_SIMD_DYADIC_FLOAT AS_SIMD_EXACT_FLOAT_INTEGER AS_SIMD_FRACTIONAL_Q15
+    case "$suite" in
+      *-q15) ;;
+      dyadic-float) test "$arch" = x64 ;;
+      *) exit 2 ;;
+    esac
+    unset AS_SIMD_DYADIC_FLOAT AS_SIMD_EXACT_FLOAT_INTEGER AS_SIMD_FRACTIONAL_Q15 AS_SIMD_Q15_BOOST
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
         --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use HAND=0 \
         --transform ./transform -o "$dir/selected.wasm"
-      if [ "$suite" = fractional-q15 ]; then
-        cmp "$dir/auto.wasm" "$dir/selected.wasm"
-      else
-        node corpora/bit-select/verify-dyadic-profile.mjs "$dir" "$engine"
-      fi
-      node "corpora/bit-select/check-$suite.mjs" "$out/input.bin" "$dir/selected.wasm"
+      case "$suite" in
+        *-q15) cmp "$dir/auto.wasm" "$dir/selected.wasm" ;;
+        *) node corpora/bit-select/verify-dyadic-profile.mjs "$dir" "$engine" ;;
+      esac
+      node "corpora/bit-select/check-$checker.mjs" "$out/input.bin" "$dir/selected.wasm"
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/selected.wasm"
     done
     ;;

@@ -104,7 +104,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly nativeQ15: "prove" | "repair" | undefined;
   private readonly dyadicFloat: boolean | "unsigned-ceil";
   private readonly fractionalQ15: boolean;
-  private readonly q15Boost = process.env["AS_SIMD_Q15_BOOST"] === "1";
+  private readonly q15Boost: boolean;
   private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
@@ -113,9 +113,12 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const measuredPackedGain = (target === "arm64" || target === "x64") &&
+      (engine === "v8" || engine === "jsc" || engine === "wago");
     const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
-    this.fractionalQ15 = packedGain !== undefined ? packedGain === "1" :
-      (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.fractionalQ15 = packedGain === undefined ? measuredPackedGain : packedGain === "1";
+    const packedBoost = process.env["AS_SIMD_Q15_BOOST"];
+    this.q15Boost = packedBoost === undefined ? measuredPackedGain : packedBoost === "1";
     const dyadic = process.env["AS_SIMD_DYADIC_FLOAT"];
     this.dyadicFloat = dyadic !== undefined ? dyadic === "1" :
       target === "x64" && (engine === "jsc" ? "unsigned-ceil" : engine === "v8" || engine === "wago");
