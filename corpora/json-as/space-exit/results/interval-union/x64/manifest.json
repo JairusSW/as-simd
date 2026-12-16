@@ -1,0 +1,25 @@
+{
+  "commit": "516b49f2421b26628862e2eabb2156ce57354421",
+  "arch": "x64",
+  "asc": "Version 0.28.20",
+  "inputSha256": "70e61d2326cfb37cb5d2b627b60eff01e1f3cb805ec3435e7d350a1fd8a29c5a",
+  "jsonAs": "4bbe5d86a339419289c652954e5c192b98e537f6",
+  "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "profiles": {
+    "v8": {
+      "plain": "6f6e88503f18360c9504710fbc6b2100dc3653076fddc0856ed22ba8269c820b",
+      "union-control": "b94af86477613055389f14a47749d65fdbccad2d40cca5944647a3b64a31173f",
+      "swar": "dfaba98fba065f6b01ca95101415d406ee90d569c9017fda41fc8168b7af2238"
+    },
+    "jsc": {
+      "plain": "6f6e88503f18360c9504710fbc6b2100dc3653076fddc0856ed22ba8269c820b",
+      "union-control": "b94af86477613055389f14a47749d65fdbccad2d40cca5944647a3b64a31173f",
+      "swar": "dfaba98fba065f6b01ca95101415d406ee90d569c9017fda41fc8168b7af2238"
+    },
+    "wago": {
+      "plain": "6f6e88503f18360c9504710fbc6b2100dc3653076fddc0856ed22ba8269c820b",
+      "union-control": "b94af86477613055389f14a47749d65fdbccad2d40cca5944647a3b64a31173f",
+      "swar": "dfaba98fba065f6b01ca95101415d406ee90d569c9017fda41fc8168b7af2238"
+    }
+  }
+}

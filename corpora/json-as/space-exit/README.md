@@ -89,12 +89,20 @@ control with interval fusion disabled, and the combined pass.
 Use `measure-union` in the command above and pass `union` after
 the phase to the report command.
 
-On M4 Max, the packed union improved the allocation-free control
-by 31–43% across both input sizes and placements. At 1 MiB with
-aligned input, V8 reached 4,884 MiB/s, JavaScriptCore reached
-5,031 MiB/s, and Wago reached 3,940 MiB/s. The scanner's reachable
-Wasm went from 11 global-store instructions to one.
-[M4 interval-union results](results/interval-union/arm64).
+The scanner's reachable Wasm went from 11 global-store instructions
+to one on both hosts. The table shows 1 MiB aligned input rates in
+MiB/s with multipliers against the allocation-free control.
+
+| Host | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| M4 Max | 4,884 (1.33×) | 5,031 (1.31×) | 3,940 (1.42×) |
+| Ryzen 9 5950X | 2,917 (1.39×) | 2,844 (1.38×) | 2,563 (1.51×) |
+
+Across both sizes and placements, the rule improved throughput by
+31–43% on M4 and 35–55% on Ryzen. The packed scanner reached
+0.41–0.43× upstream SIMD on M4 and 0.18–0.30× on Ryzen.
+[M4 interval-union results](results/interval-union/arm64) ·
+[Ryzen interval-union results](results/interval-union/x64).
 
 ## Classic models
 
