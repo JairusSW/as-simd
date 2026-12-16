@@ -16,6 +16,7 @@ import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
 import { factorWeightedSum, fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
+import { SqrtComparisons } from "./sqrt-compare.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
@@ -277,6 +278,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
+    sqrtComparisons = process.env["AS_SIMD_SQRT_COMPARISONS"] === "1" ? new SqrtComparisons(this.module) : undefined;
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;
@@ -694,6 +696,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.sqrtComparisons) {
+                    rewritten = this.sqrtComparisons.lower(expr, this.currentFunction);
+                    if (rewritten !== expr)
+                        break;
+                }
                 if (this.boxSumAdds && isBoxSumAddition(b.getExpressionInfo(expr).op)) {
                     const func = this.currentFunction;
                     this.boxSumAdds.set(func, (this.boxSumAdds.get(func) ?? 0) + 1);

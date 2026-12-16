@@ -31,6 +31,7 @@ import { weightedBytesEnabled } from "./weighted-sum.js";
 import { i64ProductProfile, integerProductFactoring, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
+import { SqrtComparisons } from "./sqrt-compare.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
@@ -694,6 +695,7 @@ export default class AsSimdTransform extends Transform {
     }
     const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
     let mapsFused = 0;
+    let scalarSqrt = 0;
     let widenedShuffles = 0;
     if (module.getFeatures() & binaryen.Features.SIMD128) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
@@ -729,7 +731,14 @@ export default class AsSimdTransform extends Transform {
         if (debug && dots.rewrites) console.error(`[as-simd] lowered ${dots.rewrites} byte dots to standard SIMD`);
       }
     }
-    else rewriteScalarByteLoops(module, speedBuild);
+    else {
+      rewriteScalarByteLoops(module, speedBuild);
+      if (process.env["AS_SIMD_SQRT_COMPARISONS"] === "1") {
+        const gates = new SqrtComparisons(module);
+        gates.run();
+        scalarSqrt = gates.rewrites;
+      }
+    }
     if (speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1") {
       const maps = new PackedByteMaps(module);
       maps.run();
@@ -931,7 +940,7 @@ export default class AsSimdTransform extends Transform {
       recordBatches = batches.rewrites;
       if (debug && recordBatches) console.error(`[as-simd] batched ${recordBatches} whole-record comparison loops`);
     }
-    return mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+    return scalarSqrt + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
       byteReductions + recordBatches +
       wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
   }
