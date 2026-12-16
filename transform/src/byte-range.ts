@@ -6,6 +6,7 @@ export function classifyByteRange(
   m: b.Module,
   set: boolean[],
   get: () => number,
+  nativeUnsigned = false,
 ): number {
   let mask = 255;
   for (let bit = 1; bit <= 128; bit <<= 1) {
@@ -32,6 +33,10 @@ export function classifyByteRange(
     start = rangeStart(members, size);
   }
   if (start < 0) return 0;
+  if (nativeUnsigned) {
+    if (start === 0) return m.i8x16.lt_u(input(), constant(size));
+    if (start + size === 256) return m.i8x16.ge_u(input(), constant(start));
+  }
   const bias = (128 - start) & 255;
   const shifted = bias ? m.i8x16.add(input(), constant(bias)) : input();
   return m.i8x16.lt_s(shifted, constant(size - 128));

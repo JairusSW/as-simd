@@ -4,6 +4,7 @@ export declare class ByteSetRewriter {
     private readonly module;
     private readonly compactRotated;
     private readonly rotated;
+    private readonly project;
     constructor(module: b.Module, compactRotated?: boolean);
     rewrite(expr: number): number;
     private compileSet;

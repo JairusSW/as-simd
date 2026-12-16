@@ -16,6 +16,12 @@ export const compareByte = new Map([
     [b.GtUVecI8x16, (a, b) => a > b],
     [b.LtUVecI8x16, (a, b) => a < b],
 ]);
+const projectByte = new Map([
+    [b.AndVec128, (a, b) => a & b], [b.OrVec128, (a, b) => a | b],
+    [b.XorVec128, (a, b) => a ^ b], [b.AndNotVec128, (a, b) => a & ~b],
+    [b.AddVecI8x16, (a, b) => a + b], [b.SubVecI8x16, (a, b) => a - b],
+]);
+const byteIdentity = Uint8Array.from({ length: 256 }, (_, i) => i);
 function operandWithConstant(expr, op, constant) {
     const n = b.getExpressionInfo(expr);
     if (n.id !== b.BinaryId || n.op !== op)
@@ -40,6 +46,7 @@ export class ByteSetRewriter {
     module;
     compactRotated;
     rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
+    project = process.env["AS_SIMD_PROJECT_BYTE_SETS"] === "1";
     constructor(module, compactRotated = false) {
         this.module = module;
         this.compactRotated = compactRotated;
@@ -48,18 +55,81 @@ export class ByteSetRewriter {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
             const root = b.getExpressionInfo(expr);
             if ([b.OrInt32, b.AndInt32, b.XorInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
-                const table = this.compileSet(root, expr);
+                const table = this.compileSet(root, expr, false) || (this.project && this.compileSet(root, expr, true));
                 if (table)
                     return table;
             }
         }
         return expr;
     }
-    compileSet(root, expr) {
+    compileSet(root, expr, projected) {
         let budget = 80;
         const aliases = new Set();
         const operands = [];
+        const projections = projected ? new Map() : undefined;
+        let raw = -1;
         let comparisons = 0;
+        let transforms = 0;
+        let assignments = 0;
+        const project = (input) => {
+            if (--budget < 0)
+                return;
+            const node = b.getExpressionInfo(input);
+            if (node.id === b.LocalGetId) {
+                const index = node.index;
+                const bound = projections.get(index);
+                if (bound)
+                    return bound;
+                if (raw >= 0)
+                    return;
+                raw = index;
+                projections.set(index, byteIdentity);
+                return byteIdentity;
+            }
+            if (node.id === b.LocalSetId) {
+                const tee = node;
+                if (!tee.isTee)
+                    return;
+                let value = project(tee.value);
+                if (!value && raw < 0 && b.getExpressionId(tee.value) === b.LoadId) {
+                    raw = tee.index;
+                    value = byteIdentity;
+                }
+                if (!value || (tee.index === raw && value !== byteIdentity))
+                    return;
+                projections.set(tee.index, value);
+                assignments++;
+                return value;
+            }
+            if (node.id === b.UnaryId && node.op === b.NotVec128) {
+                transforms++;
+                return project(node.value)?.map(byte => ~byte);
+            }
+            if (node.id === b.SIMDShiftId) {
+                const shift = node;
+                const count = b.getExpressionInfo(shift.shift);
+                if (count.id !== b.ConstId || typeof count.value !== "number")
+                    return;
+                const amount = count.value & 7;
+                if (shift.op === b.ShlVecI8x16 || shift.op === b.ShrUVecI8x16 || shift.op === b.ShrSVecI8x16) {
+                    transforms++;
+                    return project(shift.vec)?.map(byte => shift.op === b.ShlVecI8x16 ? byte << amount :
+                        shift.op === b.ShrUVecI8x16 ? byte >>> amount : (byte << 24 >> 24) >> amount);
+                }
+            }
+            if (node.id !== b.BinaryId)
+                return;
+            const { op, left, right } = node;
+            const operation = projectByte.get(op);
+            if (!operation)
+                return;
+            const rhs = integerSplat(this.module, right, 8);
+            const constant = rhs ?? integerSplat(this.module, left, 8);
+            if (constant === undefined)
+                return;
+            transforms++;
+            return project(rhs === undefined ? right : left)?.map(byte => rhs === undefined ? operation(constant, byte) : operation(byte, constant));
+        };
         const parse = (x) => {
             if (--budget < 0)
                 return;
@@ -82,6 +152,21 @@ export class ByteSetRewriter {
             const predicate = compareByte.get(p.op);
             if (!predicate)
                 return;
+            if (projected) {
+                const rhs = integerSplat(this.module, p.right, 8);
+                const constant = rhs ?? integerSplat(this.module, p.left, 8);
+                if (constant === undefined)
+                    return;
+                const input = rhs === undefined ? p.right : p.left;
+                const before = assignments;
+                const from = project(input);
+                if (!from)
+                    return;
+                if (assignments !== before)
+                    operands.push(input);
+                comparisons++;
+                return Array.from(from, byte => rhs === undefined ? predicate(constant, byte) : predicate(byte, constant));
+            }
             const k = integerSplat(this.module, p.right, 8);
             if (!predicate || k === undefined)
                 return;
@@ -112,10 +197,10 @@ export class ByteSetRewriter {
             : 0;
         const original = parse(inverse || expr);
         const set = inverse ? original?.map((on) => !on) : original;
-        if (!set || comparisons < 2 || !aliases.size)
+        if (!set || comparisons < 2 || (projected ? raw < 0 || !transforms : !aliases.size))
             return 0;
         const m = this.module;
-        const get = () => m.local.get(aliases.values().next().value, b.v128);
+        const get = () => m.local.get(projected ? raw : aliases.values().next().value, b.v128);
         const low = () => m.v128.and(get(), m.v128.const(Array(16).fill(15)));
         const table = Array.from({ length: 16 }, (_, i) => (i + 1) & 15);
         const members = set.flatMap((v, i) => (v ? [i] : []));
@@ -136,18 +221,18 @@ export class ByteSetRewriter {
             }
         }
         if (!classified)
-            classified = classifyByteRange(m, set, get);
-        if (!classified && comparisons >= 4 && (this.rotated === "1" ||
+            classified = classifyByteRange(m, set, get, projected && simdTarget() === "arm64");
+        const cost = comparisons + transforms;
+        if (!classified && cost >= 4 && (this.rotated === "1" ||
             this.rotated === undefined && this.compactRotated && members.length <= 5))
             classified = classifyRotatedByteSet(m, members, get);
         if (!classified &&
-            comparisons >= 4 &&
-            commonBytePredicates() &&
-            process.env["AS_SIMD_FOLDED_RANGES"] !== "0" &&
-            (simdTarget() !== "arm64" ||
-                process.env["AS_SIMD_FOLDED_RANGES"] === "1"))
+            cost >= 4 &&
+            (projected || (commonBytePredicates() &&
+                (simdTarget() !== "arm64" || process.env["AS_SIMD_FOLDED_RANGES"] === "1"))) &&
+            process.env["AS_SIMD_FOLDED_RANGES"] !== "0")
             classified = classifyFoldedRanges(m, set, get);
-        if (!classified && comparisons < 3)
+        if (!classified && cost < 3)
             return 0;
         if (!classified &&
             new Set(members.map((i) => i & 15)).size === members.length) {
@@ -156,13 +241,13 @@ export class ByteSetRewriter {
             classified = m.i8x16.eq(get(), m.i8x16.swizzle(m.v128.const(table), low()));
         }
         else if (!classified &&
-            comparisons >= 4 &&
+            cost >= 4 &&
             (simdTarget() === "x64" || commonBytePredicates()) &&
             process.env["AS_SIMD_ROW_THRESHOLDS"] !== "0") {
             classified = byteThresholdTable(m, set, get, root.type !== b.v128);
         }
         if (!classified &&
-            (comparisons >= 4 ||
+            (cost >= 4 ||
                 process.env["AS_SIMD_SPARSE_KEYS"] === "aggressive") &&
             members.length <= 16 &&
             (simdTarget() === "x64" || commonBytePredicates()) &&
@@ -174,7 +259,7 @@ export class ByteSetRewriter {
                 .slice(i * 16, i * 16 + 16)
                 .reduce((bits, on, j) => bits | (Number(on) << j), 0));
             const unique = [...new Set(rows.filter(Boolean))];
-            if (unique.length > 8 || comparisons < 5)
+            if (unique.length > 8 || cost < 5)
                 return 0;
             const hi = rows.map((row) => (row ? 1 << unique.indexOf(row) : 0));
             const lo = Array.from({ length: 16 }, (_, i) => unique.reduce((bits, row, j) => bits | (((row >> i) & 1) << j), 0));
