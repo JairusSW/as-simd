@@ -176,6 +176,31 @@ atock -t test -- env AS_SIMD_CAPTURE_PACKED_LIMITS=1 \
   sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
+## Exact halfword-to-f32 comparisons
+
+`AS_SIMD_WORD_PACKED_FLOAT_LIMITS=1` folds comparisons of converted
+halfwords against constant f32 bounds. The transform rounds each
+literal to f32, then uses the integer ceiling or floor appropriate
+to the comparison. Fractional equality limits become fixed lane
+results. The exactness guard requires signed conversions for
+sign-extended inputs because unsigned conversions can round their
+large 32-bit encodings.
+
+[`float-limits.ts`](float-limits.ts) covers signed PCM thresholds,
+unsigned channel keys, and splatted cutoffs. The oracle exercises
+every halfword at fractional bounds, range endpoints, signed zero,
+infinities, and NaN. It also checks the emitted Wasm and memory
+boundary behavior for the AssemblyScript fixtures.
+
+```sh
+arch=x64
+atock -t build -- env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: exact f32 cutoffs' -e 90s -- \
+  env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" float-limits
+```
+
 ## Reproduce the original comparison
 
 ```sh
