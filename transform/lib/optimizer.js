@@ -111,7 +111,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         const engine = process.env["AS_SIMD_ENGINE"];
         const blend = process.env["AS_SIMD_FLOAT_BLEND"];
         this.floatBlend = blend === "half-up" || blend === "ceil" ? blend : undefined;
-        if (blend === undefined && target === "arm64") {
+        if (blend === undefined && (target === "arm64" || target === "x64")) {
             if (engine === "v8" || engine === "jsc")
                 this.floatBlend = "ceil";
             if (engine === "wago")

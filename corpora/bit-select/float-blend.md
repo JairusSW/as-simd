@@ -49,6 +49,28 @@ are geometric means across 64 KiB and 1 MiB at both alignments.
 The `verify-selected` action checks the default output against the measured
 variants. [Paired timings and hashes](float-blend-results/12f8e74d/arm64).
 
+## Ryzen 9 5950X
+
+The AMD64 profiles use the same schedule choices as ARM64. Rates and
+ratios use the same sizes, alignments, and comparisons as the Apple run.
+
+| Runtime | Kernel | Selected MiB/s | vs. stock | vs. widened integer SIMD | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Dry/wet mix | 16,915 | 3.41× | 1.76× | 2.63× |
+| V8 | Luma blend | 20,678 | 3.83× | 1.94× | 2.14× |
+| V8 | Center channel | 22,761 | 3.85× | 2.31× | 2.33× |
+| V8 | Exposure mean | 22,859 | 5.08× | 2.60× | 1.59× |
+| JavaScriptCore | Dry/wet mix | 16,752 | 2.60× | 2.33× | 1.19× |
+| JavaScriptCore | Luma blend | 20,267 | 5.81× | 2.84× | 1.20× |
+| JavaScriptCore | Center channel | 21,210 | 3.48× | 3.12× | 1.22× |
+| JavaScriptCore | Exposure mean | 21,895 | 7.40× | 3.79× | 1.27× |
+| Wago | Dry/wet mix | 11,598 | 2.79× | 1.58× | 1.68× |
+| Wago | Luma blend | 13,688 | 4.42× | 1.63× | 1.85× |
+| Wago | Center channel | 15,562 | 3.28× | 1.91× | 1.77× |
+| Wago | Exposure mean | 17,096 | 5.47× | 2.03× | 1.90× |
+
+[Paired timings and hashes](float-blend-results/12f8e74d/x64).
+
 ## Reproduce
 
 ```sh

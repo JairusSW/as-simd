@@ -38,7 +38,6 @@ case "$action" in
     fi
     ;;
   verify-selected)
-    test "$arch" = arm64
     unset AS_SIMD_FLOAT_BLEND AS_SIMD_DYADIC_FLOAT
     for engine in v8 jsc wago; do
       dir="$out/$engine"
