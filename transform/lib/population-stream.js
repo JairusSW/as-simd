@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
-import { populationInput } from "./map-fusion.js";
+import { populationInput, populationLanes } from "./map-fusion.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { simdTarget } from "./target.js";
 const profiles = {
@@ -25,26 +25,60 @@ const wordOps = new Map([
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
-export function batchPopulationStream(m, func, body, counter, saved, label, schedule) {
-    if (body.length < 2 || body.length > 5 || !m.hasMemory() || m.getMemoryInfo().shared ||
+export function batchPopulationStream(m, func, body, counter, saved, label, schedule, storeSchedule) {
+    if (body.length < 2 || body.length > 6 || !m.hasMemory() || m.getMemoryInfo().shared ||
         (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything)))
         return 0;
-    const update = as(body[0], b.LocalSetId);
+    const capture = as(body[0], b.LocalSetId);
+    const storeFirst = as(body[0], b.StoreId);
+    const storeAfterCapture = capture && as(body[1], b.StoreId);
+    const store = storeFirst || storeAfterCapture;
+    const selected = store ? storeSchedule : schedule;
+    if (!selected)
+        return 0;
+    const updateIndex = store ? storeFirst ? 1 : 2 : 0;
+    const update = as(body[updateIndex], b.LocalSetId);
     if (!update || update.isTee || update.index === counter || update.index === saved)
         return 0;
     const add = binary(update.value, b.AddInt32);
     const delta = add && (local(add.left) === update.index ? add.right : local(add.right) === update.index ? add.left : 0);
     if (!delta)
         return 0;
-    const input = populationInput(delta, (_, reads) => {
-        const found = new LocalReadCounts(m);
-        found.scan(func);
-        return found.complete && [...reads].every(([index, count]) => found.counts.get(index) === count);
-    });
+    let useCounts;
+    const closed = (index, count) => {
+        if (!useCounts) {
+            useCounts = new LocalReadCounts(m);
+            useCounts.scan(func);
+        }
+        return useCounts.complete && useCounts.counts.get(index) === count;
+    };
+    let input;
+    let destination;
+    if (store) {
+        destination = local(store.ptr);
+        if (destination === undefined || store.isAtomic || store.bytes !== 16 ||
+            (store.offset >>> 0) > 0xffffffbf)
+            return 0;
+        const set = storeFirst ? as(store.value, b.LocalSetId) : capture;
+        const read = as(store.value, b.LocalGetId);
+        if (!set || b.getExpressionType(set.value) !== b.v128)
+            return 0;
+        if (storeFirst ? !set.isTee : set.isTee || read?.index !== set.index)
+            return 0;
+        const lanes = populationLanes(delta);
+        if (!lanes || !lanes.every(lane => as(lane.vec, b.LocalGetId)?.index === set.index) ||
+            !closed(set.index, storeFirst ? 2 : 3))
+            return 0;
+        input = set.value;
+    }
+    else
+        input = populationInput(delta, (_, reads) => {
+            return [...reads].every(([index, count]) => closed(index, count));
+        });
     if (!input)
         return 0;
     const cursors = new Map();
-    for (const expr of body.slice(1)) {
+    for (const expr of body.slice(updateIndex + 1)) {
         const step = as(expr, b.LocalSetId);
         if (!step || step.isTee || [update.index, counter, saved].includes(step.index) || cursors.has(step.index))
             return 0;
@@ -52,6 +86,11 @@ export function batchPopulationStream(m, func, body, counter, saved, label, sche
         if (!next || local(next.left) !== step.index || !constant(next.right, 16))
             return 0;
         cursors.set(step.index, -1);
+    }
+    if (store && destination !== undefined) {
+        if (!cursors.has(destination))
+            return 0;
+        cursors.set(destination, store.offset >>> 0);
     }
     let budget = 24;
     function read(expr) {
@@ -76,8 +115,8 @@ export function batchPopulationStream(m, func, body, counter, saved, label, sche
     if (!tree || [...cursors.values()].includes(-1))
         return 0;
     const single = "load" in tree;
-    const mode = schedule === "arm64-wago" ? (single ? "mixed" : "simd") :
-        schedule === "x64-v8" ? (single ? "gp" : "mixed") : schedule;
+    const mode = selected === "arm64-wago" ? (single ? "mixed" : "simd") :
+        selected === "x64-v8" ? (single ? "gp" : "mixed") : selected;
     const get = (index) => m.local.get(index, b.i32);
     const vec = (index) => m.local.get(index, b.v128);
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
@@ -101,15 +140,22 @@ export function batchPopulationStream(m, func, body, counter, saved, label, sche
     }
     const banks = Array.from({ length: vector ? mode === "mixed" ? 2 : 4 : 0 }, () => slot(b.v128));
     const totals = Array.from({ length: words ? 2 : 0 }, () => slot(b.i32));
+    const mapped = store ? slot(b.v128) : undefined;
     const steps = Array.from({ length: width }, (_, index) => {
+        const offset = index * 16;
+        const effects = store && destination !== undefined && mapped !== undefined
+            ? [m.v128.store((store.offset >>> 0) + offset, store.align, get(destination), m.local.tee(mapped, emit(tree, offset), b.v128))]
+            : [];
         if (vector && (!words || index % 2 === 0)) {
             const bank = banks[words ? index >>> 1 : index];
-            return m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(emit(tree, index * 16))));
+            const value = mapped === undefined ? emit(tree, offset) : vec(mapped);
+            return [...effects, m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(value)))];
         }
-        const word = (half) => m.i32.wrap(m.i64.popcnt(emit(tree, index * 16, half)));
+        const word = (half) => m.i32.wrap(m.i64.popcnt(mapped === undefined ?
+            emit(tree, offset, half) : m.i64x2.extract_lane(vec(mapped), half >>> 3)));
         const bank = totals[words && vector ? index >>> 1 : index & 1];
-        return m.local.set(bank, m.i32.add(get(bank), m.i32.add(word(0), word(8))));
-    });
+        return [...effects, m.local.set(bank, m.i32.add(get(bank), m.i32.add(word(0), word(8))))];
+    }).flat();
     const enough = () => m.i32.ge_u(get(counter), m.i32.const(blocks));
     const span = slot(b.i64), limit = slot(b.i64);
     const checks = [...cursors].map(([cursor, offset]) => m.i64.le_u(m.i64.add(m.i64.add(m.i64.extend_u(get(cursor)), m.i64.const(offset)), m.local.get(span, b.i64)), m.local.get(limit, b.i64)));

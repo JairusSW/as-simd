@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 type CloseTemporaries = (definitions: ReadonlySet<number>, reads: ReadonlyMap<number, number>) => boolean;
+export declare function populationLanes(delta: number): [b.SIMDExtractInfo, b.SIMDExtractInfo] | undefined;
 export declare function populationInput(delta: number, close: CloseTemporaries): number | undefined;
 export declare class VectorMapFusion extends ExpressionRewriter {
     rewrites: number;

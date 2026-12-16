@@ -183,7 +183,7 @@ function countPredicate(delta: number): b.UnaryInfo | undefined {
   return undefined;
 }
 
-export function populationInput(delta: number, close: CloseTemporaries): number | undefined {
+export function populationLanes(delta: number): [b.SIMDExtractInfo, b.SIMDExtractInfo] | undefined {
   const wrap = node<b.UnaryInfo>(delta, b.UnaryId);
   const sum = wrap?.op === b.WrapInt64 ? binary(wrap.value, b.AddInt64) : undefined;
   if (!sum) return;
@@ -194,6 +194,13 @@ export function populationInput(delta: number, close: CloseTemporaries): number 
   };
   const first = extract(sum.left), second = extract(sum.right);
   if (!first || !second || first.index === second.index) return;
+  return [first, second];
+}
+
+export function populationInput(delta: number, close: CloseTemporaries): number | undefined {
+  const lanes = populationLanes(delta);
+  if (!lanes) return;
+  const [first, second] = lanes;
   const write = node<b.LocalSetInfo>(first.vec, b.LocalSetId), read = node<b.LocalGetInfo>(second.vec, b.LocalGetId);
   if (write?.isTee && read?.index === write.index &&
       close(new Set([write.index]), new Map([[write.index, 1]]))) return write.value;

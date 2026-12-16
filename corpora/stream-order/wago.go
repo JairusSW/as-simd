@@ -214,7 +214,7 @@ func main() {
 	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar")
 	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
 	mixedSeeds := len(os.Args) == 6 && os.Args[5] == "mixed-seeds"
-	populationStream := len(os.Args) == 6 && os.Args[5] == "population-stream"
+	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores")
 	thresholdWindows := len(os.Args) == 6 && os.Args[5] == "threshold-windows"
 	windowFanout := len(os.Args) == 6 && os.Args[5] == "window-fanout"
 	mapJoin := mapDiamond || windowFanout || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
@@ -295,6 +295,9 @@ func main() {
 		case "population-stream":
 			profiles = []string{"plain", "control", "hand", "simd", "gp", "mixed"}
 			kernels = []string{"cardinalityTotal", "hammingTotal", "maskedIntersectionTotal"}
+		case "population-stores":
+			profiles = []string{"plain", "control", "hand", "simd", "gp", "mixed"}
+			kernels = []string{"markIntersection", "markChange", "markUnion"}
 		case "threshold-windows":
 			profiles = []string{"plain", "polyfill", "control", "auto"}
 			kernels = []string{"brightEdges", "shadowMask", "signedSignal", "lowResidual"}

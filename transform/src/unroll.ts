@@ -856,9 +856,12 @@ export class VectorLoopUnroller {
         loop.name + "-as-simd-delta-count", this.deltaCount);
       if (fast) return this.module.block(null, [fast, expr]);
     }
-    if (header && grouped && !tail && this.population) {
+    const storePopulation = this.speedBuild ? process.env["AS_SIMD_POPULATION_STORES"] : undefined;
+    const populationStores = storePopulation === "simd" || storePopulation === "gp" || storePopulation === "mixed"
+      ? storePopulation : undefined;
+    if (header && grouped && !tail && (this.population || populationStores)) {
       const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-population", this.population);
+        loop.name + "-as-simd-population", this.population, populationStores);
       if (fast) return this.module.block(null, [fast, expr]);
     }
     if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.shuffleSampledRecords)) {
