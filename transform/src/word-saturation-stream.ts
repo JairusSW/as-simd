@@ -1,8 +1,12 @@
 import { CallExpression, type Expression, type FunctionDeclaration, type Statement } from "assemblyscript/dist/assemblyscript.js";
-import { emitWordCursorLoop, wordCursorLayout, wordStreamLoops, wordStreamSetup, type WordStreamSetup } from "./word-stream-loop.js";
+import {
+  emitWordCursorLoop, indexedWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams,
+  wordStreamLoops, wordStreamSetup, type WordStreamSetup,
+} from "./word-stream-loop.js";
 
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive"] as const;
 export type SaturationSchedule = typeof saturationSchedules[number];
+export type IndexedSaturationSchedule = "bound" | "staged" | "ordered";
 type Schedule = SaturationSchedule;
 type LoopSchedule = Exclude<Schedule, "adaptive" | "wago-adaptive">;
 export type Saturation = { a: string; b: string; subtract: boolean; bits: number };
@@ -161,6 +165,50 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
     const helper = `${prefix}SatStream${definitions.length}`;
     definitions.push(wordSaturationBody(sat, helper, prefix, selected));
     result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
+  }
+  return result;
+}
+
+/** Use the same grouped saturation on counted indexed loops. The ordered
+ * continuation captures both loads before any store, including on overlap. */
+export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: string,
+  select: (sat: Saturation) => IndexedSaturationSchedule | undefined,
+  vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
+  definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
+  const result: WordStreamSetup[] = [];
+  for (const stream of wordIndexedStreams(fn, true, true, true)) {
+    if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
+    const resolve = indexedWordLocals(stream);
+    if (!resolve) continue;
+    const sat = matchWordSaturation(resolve(stream.call.args[1]), vector, lane, stream.pointer, resolve);
+    if (!sat) continue;
+    const schedule = select(sat);
+    if (!schedule) continue;
+    const helper = `${prefix}IndexedSatStream${definitions.length}`;
+    const ordered = `${helper}Ordered`;
+    const grouped = schedule !== "ordered";
+    if (grouped) definitions.push(wordSaturationBody(sat, helper, prefix, "bound", schedule === "staged"));
+    const type = `i${sat.bits}, ${sat.subtract ? "bool" : "i32"}`;
+    definitions.push(`
+      function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): void {
+        ${grouped ? `const done = ${helper}(dst, src, mix, blocks);
+          const span = usize(done) << 4;
+          dst += span;
+          src += span;
+          mix += span;
+          blocks -= done;` : ""}
+        while (blocks--) {
+          const a0 = load<u64>(src), a1 = load<u64>(src, 8);
+          const b0 = load<u64>(mix), b1 = load<u64>(mix, 8);
+          store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a1, b1), 8);
+          store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a0, b0));
+          dst += 16;
+          src += 16;
+          mix += 16;
+        }
+      }
+    `);
+    result.push(wordIndexedSetup(stream, [sat.a, sat.b], helper, statement, ordered));
   }
   return result;
 }

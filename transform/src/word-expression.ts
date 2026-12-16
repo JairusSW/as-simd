@@ -60,7 +60,7 @@ import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-c
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows,
   type RowWordWindow, type WordWindow } from "./word-window-stream.js";
-import { matchWordSaturation, saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
+import { matchWordSaturation, saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
@@ -1683,6 +1683,11 @@ export function lowerWordExpressions(
       return matchWordSaturation(call.args[1], operation,
         value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
     }, definitions, statement));
+    if (streamSaturation && statement && x64Saturation && !globalAliases?.has("usize") && indexedOption !== "0" &&
+        (indexedSaturation === "bound" || indexedSaturation === "staged" || indexedSaturation === "ordered")) {
+      streamLoops.push(...streamIndexedWordSaturation(fn, prefix, () => indexedSaturation, operation,
+        call => laneOperation(call, injected)?.[0], definitions, statement));
+    }
     if (extremaMode && extremaHelpers && statement)
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
     if (binaryMorphology && statement)
