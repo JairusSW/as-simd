@@ -384,6 +384,8 @@ export function mixedLaneStore(
   if (product) period = product === "gp" ? 1 : 2;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
+  const composeSeed = process.env["AS_SIMD_MIXED_WORD_SEED"] === "1" &&
+    loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
     (combineInputs ? "load" : armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
@@ -425,6 +427,22 @@ export function mixedLaneStore(
   };
   const loadVector = (load: b.LoadInfo): number =>
     m.v128.load(load.offset, load.align, scalar(load.ptr, false));
+  // Only cut a closed expression. It can move ahead of the first GP
+  // operation without moving a local write or changing load evaluation order.
+  function seedLoads(expr: number, depth = 4): number {
+    const node = b.getExpressionInfo(expr);
+    if (node.id === b.LoadId) return 1;
+    if (node.id === b.ConstId && node.type === b.v128) return 0;
+    if (node.id === b.UnaryId) {
+      const splat = node as b.UnaryInfo;
+      return splat.op === b.SplatVecI64x2 && b.getExpressionId(splat.value) === b.ConstId ? 0 : -1;
+    }
+    if (node.id !== b.BinaryId || !depth) return -1;
+    const pair = node as b.BinaryInfo;
+    if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI64x2, b.SubVecI64x2].includes(pair.op)) return -1;
+    const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
+    return left < 0 || right < 0 ? -1 : left + right;
+  }
   const isAverage = (op: number) => op === b.AvgrUVecI8x16 || op === b.AvgrUVecI16x8;
   function packedAverage(v: b.BinaryInfo, high: boolean, floor: boolean): number {
     const left = newLocal(), right = newLocal();
@@ -503,6 +521,8 @@ export function mixedLaneStore(
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
         if (averagePeriod && isAverage(v.op)) return packedAverage(v, high, false);
+        if (composeSeed && vectorLoad && seedLoads(expr) === 2)
+          return extractWord(high, () => m.copyExpression(expr));
         const rotate = rotates.get(expr);
         if (prepareInputs && [b.XorVec128, b.AndVec128, b.OrVec128, b.AddVecI64x2, b.SubVecI64x2].includes(v.op) &&
             b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId) {
