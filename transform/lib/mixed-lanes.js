@@ -33,6 +33,24 @@ function address(expr) {
             address(p.left) &&
             address(p.right)));
 }
+function seedLoads(expr, depth = 4) {
+    const node = b.getExpressionInfo(expr);
+    if (node.id === b.LoadId)
+        return 1;
+    if (node.id === b.ConstId && node.type === b.v128)
+        return 0;
+    if (node.id === b.UnaryId) {
+        const splat = node;
+        return splat.op === b.SplatVecI64x2 && b.getExpressionId(splat.value) === b.ConstId ? 0 : -1;
+    }
+    if (node.id !== b.BinaryId || !depth)
+        return -1;
+    const pair = node;
+    if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI64x2, b.SubVecI64x2].includes(pair.op))
+        return -1;
+    const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
+    return left < 0 || right < 0 ? -1 : left + right;
+}
 function rotateShifts(value) {
     const first = b.getExpressionInfo(value.left);
     const second = b.getExpressionInfo(value.right);
@@ -207,6 +225,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     };
     let shifts = 0, rightShifts = 0, multiplies = 0, masks = 0, loads = 0;
     let inputXor = false;
+    let compoundSeed = false;
+    const seedSetting = process.env["AS_SIMD_MIXED_WORD_SEED"];
+    const qualifySeed = tuneTwoInputs && seedSetting !== "0";
     const directInputs = new Set();
     let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false;
     const defined = new Set();
@@ -295,6 +316,10 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                 if (tuneTwoInputs && v.op === b.XorVec128 &&
                     b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
                     inputXor = true;
+                if (qualifySeed && !compoundSeed &&
+                    (b.getExpressionId(v.left) === b.BinaryId || b.getExpressionId(v.right) === b.BinaryId) &&
+                    seedLoads(expr) === 2)
+                    compoundSeed = true;
                 return gp.has(v.op) && supported(v.left) && supported(v.right);
             }
             case b.SIMDShiftId: {
@@ -322,8 +347,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return;
     if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))
         return;
-    if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
-        return;
+    if (tuneTwoInputs) {
+        const qualified = compoundSeed || target === "arm64" && inputXor;
+        if (!qualified || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3)
+            return;
+    }
     if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
         byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
         return;
@@ -366,10 +394,10 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     if (product)
         period = product === "gp" ? 1 : 2;
     const combineInputs = tuneTwoInputs && engine === "jsc";
-    const composeSeed = process.env["AS_SIMD_MIXED_WORD_SEED"] === "1" &&
+    const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
     const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
-        (combineInputs ? "load" : armVectorStore ? "store" : undefined);
+        (compoundSeed ? "both" : combineInputs ? "load" : armVectorStore ? "store" : undefined);
     const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
     const vectorStore = memorySchedule === "store" || memorySchedule === "both";
     const prepareInputs = vectorLoad && loads === 2 &&
@@ -407,24 +435,6 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return m.i64x2.extract_lane(m.local.tee(slot, vector(), b.v128), 0);
     };
     const loadVector = (load) => m.v128.load(load.offset, load.align, scalar(load.ptr, false));
-    function seedLoads(expr, depth = 4) {
-        const node = b.getExpressionInfo(expr);
-        if (node.id === b.LoadId)
-            return 1;
-        if (node.id === b.ConstId && node.type === b.v128)
-            return 0;
-        if (node.id === b.UnaryId) {
-            const splat = node;
-            return splat.op === b.SplatVecI64x2 && b.getExpressionId(splat.value) === b.ConstId ? 0 : -1;
-        }
-        if (node.id !== b.BinaryId || !depth)
-            return -1;
-        const pair = node;
-        if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI64x2, b.SubVecI64x2].includes(pair.op))
-            return -1;
-        const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
-        return left < 0 || right < 0 ? -1 : left + right;
-    }
     const isAverage = (op) => op === b.AvgrUVecI8x16 || op === b.AvgrUVecI16x8;
     function packedAverage(v, high, floor) {
         const left = newLocal(), right = newLocal();

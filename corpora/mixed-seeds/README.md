@@ -43,3 +43,43 @@ uses a separate paired comparison.
 | Wago | 13,385–13,818 | 1.42–1.44× | 1.10× | 1.07–1.08× |
 
 [Per-kernel results](results/arm64.md) · [Raw samples](results/arm64-samples.tar.gz).
+
+## Ryzen 9 5950X
+
+| Runtime | MiB/s at 1 MiB | vs. stock SIMD | vs. separate SIMD inputs | vs. handwritten |
+|---|---:|---:|---:|---:|
+| V8 | 9,208–9,482 | 1.66–1.88× | 1.02–1.05× | 1.26–1.44× |
+| JavaScriptCore | 6,081–6,122 | 1.36–1.37× | 1.08–1.12× | 0.99–1.00× |
+| Wago | 7,208–7,449 | 1.11–1.13× | 1.08–1.12× | 1.01–1.04× |
+
+[Per-kernel results](results/x64.md) · [Raw samples](results/x64-samples.tar.gz).
+
+## Previous default versus selected schedule
+
+The paired control uses the previous tuned transform with automatic
+seed composition disabled. The new defaults select the shared seed
+for ARM64 V8, JavaScriptCore, and Wago and for AMD64 JavaScriptCore.
+The verification command checks the chosen Wasm byte for byte and
+reruns the output and trap checks for every runtime. The AMD64 capture
+forced the shared seed on all three engines. To reproduce that capture,
+set `AS_SIMD_MIXED_WORD_SEED=1` on the `verify-selected` command.
+
+```sh
+atock -t test -- sh corpora/mixed-seeds/run.sh verify-selected "$arch"
+atock -t bench -d 'as-simd: selected SIMD seed comparisons' -e 2m -- \
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/mixed-seeds/run.sh measure-selected "$arch"
+out="build/mixed-seeds-selected/$arch"
+node corpora/mixed-seeds/report.mjs "$out/results" "$out" selected
+```
+
+On M4 at 1 MiB, the selected profiles reached 1.78–1.82× the previous
+default on V8, 1.46–1.49× on JavaScriptCore, and 1.43–1.44× on Wago.
+[M4 per-kernel results](results/arm64-selected.md) ·
+[Raw samples](results/arm64-selected-samples.tar.gz).
+
+On Ryzen at 1 MiB, JavaScriptCore reached 6,124–6,211 MiB/s and
+1.32–1.33× the prior default. The shared seed reached 0.94–0.97× the
+prior V8 default and 0.95–1.00× the prior Wago default. Those two AMD64
+profiles select their earlier schedules.
+[Ryzen per-kernel results](results/x64-selected.md) ·
+[Raw samples](results/x64-selected-samples.tar.gz).

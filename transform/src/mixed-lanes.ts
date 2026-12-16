@@ -48,6 +48,23 @@ function address(expr: number): boolean {
   );
 }
 
+// A closed seed can move ahead of the first GP operation without moving
+// a local write or changing load evaluation order.
+function seedLoads(expr: number, depth = 4): number {
+  const node = b.getExpressionInfo(expr);
+  if (node.id === b.LoadId) return 1;
+  if (node.id === b.ConstId && node.type === b.v128) return 0;
+  if (node.id === b.UnaryId) {
+    const splat = node as b.UnaryInfo;
+    return splat.op === b.SplatVecI64x2 && b.getExpressionId(splat.value) === b.ConstId ? 0 : -1;
+  }
+  if (node.id !== b.BinaryId || !depth) return -1;
+  const pair = node as b.BinaryInfo;
+  if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI64x2, b.SubVecI64x2].includes(pair.op)) return -1;
+  const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
+  return left < 0 || right < 0 ? -1 : left + right;
+}
+
 function rotateShifts(value: b.BinaryInfo): [b.SIMDShiftInfo, b.SIMDShiftInfo] | undefined {
   const first = b.getExpressionInfo(value.left) as b.SIMDShiftInfo;
   const second = b.getExpressionInfo(value.right) as b.SIMDShiftInfo;
@@ -233,6 +250,9 @@ export function mixedLaneStore(
     masks = 0,
     loads = 0;
   let inputXor = false;
+  let compoundSeed = false;
+  const seedSetting = process.env["AS_SIMD_MIXED_WORD_SEED"];
+  const qualifySeed = tuneTwoInputs && seedSetting !== "0";
   const directInputs = new Set<number>();
   let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false;
   const defined = new Set<number>();
@@ -319,6 +339,9 @@ export function mixedLaneStore(
         if (tuneTwoInputs && v.op === b.XorVec128 &&
             b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
           inputXor = true;
+        if (qualifySeed && !compoundSeed &&
+            (b.getExpressionId(v.left) === b.BinaryId || b.getExpressionId(v.right) === b.BinaryId) &&
+            seedLoads(expr) === 2) compoundSeed = true;
         return gp.has(v.op) && supported(v.left) && supported(v.right);
       }
       case b.SIMDShiftId: {
@@ -344,8 +367,10 @@ export function mixedLaneStore(
   if (productSchedule && !product) return;
   if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))
     return;
-  if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
-    return;
+  if (tuneTwoInputs) {
+    const qualified = compoundSeed || target === "arm64" && inputXor;
+    if (!qualified || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3) return;
+  }
   if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
       byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
   if (!averagePeriod && !productSchedule && multiplies < 2 && shifts < 8 && rotations < 2)
@@ -356,7 +381,7 @@ export function mixedLaneStore(
   if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
     return mixedLaneStore(m, func, expr, false);
   const twoLoads = averagePeriod || productSchedule || tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
-  // Only single-stream, unmasked word chains qualified on both architectures.
+  // ARM64 two-input word chains require an explicit or selected schedule.
   if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads)))) return;
   const jsc = target === "x64" && engine === "jsc";
   // The extra source stream reversed the JSC gain in parity recovery.
@@ -384,10 +409,10 @@ export function mixedLaneStore(
   if (product) period = product === "gp" ? 1 : 2;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
-  const composeSeed = process.env["AS_SIMD_MIXED_WORD_SEED"] === "1" &&
+  const composeSeed = (seedSetting === "1" || compoundSeed) &&
     loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
-    (combineInputs ? "load" : armVectorStore ? "store" : undefined);
+    (compoundSeed ? "both" : combineInputs ? "load" : armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
   const vectorStore = memorySchedule === "store" || memorySchedule === "both";
   const prepareInputs = vectorLoad && loads === 2 &&
@@ -427,22 +452,6 @@ export function mixedLaneStore(
   };
   const loadVector = (load: b.LoadInfo): number =>
     m.v128.load(load.offset, load.align, scalar(load.ptr, false));
-  // Only cut a closed expression. It can move ahead of the first GP
-  // operation without moving a local write or changing load evaluation order.
-  function seedLoads(expr: number, depth = 4): number {
-    const node = b.getExpressionInfo(expr);
-    if (node.id === b.LoadId) return 1;
-    if (node.id === b.ConstId && node.type === b.v128) return 0;
-    if (node.id === b.UnaryId) {
-      const splat = node as b.UnaryInfo;
-      return splat.op === b.SplatVecI64x2 && b.getExpressionId(splat.value) === b.ConstId ? 0 : -1;
-    }
-    if (node.id !== b.BinaryId || !depth) return -1;
-    const pair = node as b.BinaryInfo;
-    if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI64x2, b.SubVecI64x2].includes(pair.op)) return -1;
-    const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
-    return left < 0 || right < 0 ? -1 : left + right;
-  }
   const isAverage = (op: number) => op === b.AvgrUVecI8x16 || op === b.AvgrUVecI16x8;
   function packedAverage(v: b.BinaryInfo, high: boolean, floor: boolean): number {
     const left = newLocal(), right = newLocal();

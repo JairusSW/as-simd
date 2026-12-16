@@ -13,7 +13,7 @@ for length in 65536 1048576; do
       runtime=node
       if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
       for candidate; do
-        for baseline in plain control hand; do
+        for baseline in ${AS_SIMD_PAIRED_BASELINES:-plain control hand}; do
           first=$baseline
           second=$candidate
           if [ "$order" = reverse ]; then first=$candidate; second=$baseline; fi

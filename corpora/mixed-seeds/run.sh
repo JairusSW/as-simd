@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify or measure}
+action=${1:?build, verify, verify-selected, measure or measure-selected}
 arch=${2:?arm64 or x64}
 out=build/mixed-seeds/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
@@ -39,6 +39,41 @@ writeFileSync(process.argv[2], fixture);
 NODE
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
   exit
+fi
+if [ "$action" = verify-selected ]; then
+  selected="build/mixed-seeds-selected/$arch"
+  seedSetting=${AS_SIMD_MIXED_WORD_SEED:-default}
+  mkdir -p "$selected/runner"
+  cp "$out/input.bin" "$selected/input.bin"
+  cp "$out/runner/wago" "$selected/runner/wago"
+  for engine in v8 jsc wago; do
+    target="$selected/$engine"
+    mkdir -p "$target"
+    cp "$out/$engine/plain.wasm" "$out/$engine/hand.wasm" "$target"
+    for profile in control auto; do
+      unset AS_SIMD_MIXED_WORD_SEED
+      if [ "$profile" = control ]; then
+        export AS_SIMD_MIXED_WORD_SEED=0
+      elif [ "$seedSetting" != default ]; then
+        export AS_SIMD_MIXED_WORD_SEED="$seedSetting"
+      fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/mixed-seeds/index.ts --config none --enable simd \
+          --exportRuntime -O3 --transform ./transform -o "$target/$profile.wasm"
+    done
+    expected="$target/control.wasm"
+    if [ "$seedSetting" != 0 ] && { [ "$arch" = arm64 ] || [ "$engine" = jsc ] || [ "$seedSetting" = 1 ]; }; then
+      expected="$out/$engine/auto.wasm"
+    fi
+    cmp "$expected" "$target/auto.wasm"
+    node corpora/check.mjs "$target/plain.wasm" "$target/control.wasm" "$target/auto.wasm"
+    node corpora/stream-order/traps.mjs --large-groups "$target/plain.wasm" "$target/auto.wasm"
+  done
+  exit
+fi
+if [ "$action" = measure-selected ]; then
+  export AS_SIMD_PAIRED_BASELINES=control
+  exec sh corpora/measure-paired-streams.sh "build/mixed-seeds-selected/$arch" mixed-seeds "$revision" auto
 fi
 test "$action" = measure
 exec sh corpora/measure-paired-streams.sh "$out" mixed-seeds "$revision" auto

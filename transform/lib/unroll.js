@@ -1237,7 +1237,10 @@ export class VectorLoopUnroller {
         const groupedStreams = streamOption === "1" ||
             (streamOption !== "0" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
                 cursorOption !== "1") || wagoArm64Streams;
-        const canMixTwoInputs = target === "arm64" && multiStream && budget.loads === 2 && budget.vectorOps >= 8 &&
+        const tuneMixedSeeds = target === "arm64" || target === "x64" &&
+            (engine === "jsc" || process.env["AS_SIMD_MIXED_WORD_SEED"] === "1");
+        const canMixTwoInputs = tuneMixedSeeds &&
+            multiStream && budget.loads === 2 && budget.vectorOps >= 8 &&
             process.env["AS_SIMD_MIXED_LANES"] !== "0" &&
             process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
         const twoInputSetting = process.env["AS_SIMD_MIXED_TWO_LOADS"];
@@ -1253,7 +1256,8 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_ARM_SCHEDULE"] === undefined
             ? mixedLaneStore(this.module, func, body[0], true, true)
             : undefined;
-        const armMixedPair = canMixTwoInputs && (twoInputSetting === "1" || automaticMix !== undefined);
+        const armMixedPair = target === "arm64" && canMixTwoInputs &&
+            (twoInputSetting === "1" || automaticMix !== undefined);
         const compact = simdTarget() !== "x64" &&
             budget.stores > 0 &&
             budget.loads >= 2 &&
