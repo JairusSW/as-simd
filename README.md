@@ -633,6 +633,8 @@ The same profiles remove SIMD divisions by finite nonzero constants when the quo
 
 The native V8 and Wago profiles on ARM64 and the native V8, JavaScriptCore, and Wago profiles on x64 can propagate an exact cutoff through several rounded SIMD operations. This can reduce a gain, offset, and normalization chain to one comparison. Set `AS_SIMD_AFFINE_COMPARISONS=0` to disable the pass. [Calibration gate benchmarks and reproduction](corpora/affine-compare).
 
+The native speed profiles can use an integer range check for a scalar floating-point validity gate alongside SIMD arithmetic. Set `AS_SIMD_FLOAT_RANGES=1` to opt into vector ranges as well or `AS_SIMD_FLOAT_RANGES=0` to disable the pass. [Scalar and SIMD range benchmarks](corpora/float-range).
+
 The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
 
 Whole-record equality counts in the ARM64 speed profile pack each group's matches into SIMD lanes and reduce the counters after the loop. Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass. [Record count benchmarks](corpora/vector-equality/native.md).

@@ -183,12 +183,12 @@ function sharedRangeInput(first: number, second: number): boolean {
 
 type RangeBound = NonNullable<ReturnType<typeof rangeComparison>>;
 
-function lowerFloatRange(m: b.Module, expr: number, func: number): number {
+function lowerFloatRange(m: b.Module, expr: number, func: number, scalarOnly: boolean): number {
   const node = b.getExpressionInfo(expr);
   let first: number, second: number;
   if (node.id === b.BinaryId) {
     const { op, left, right } = node as b.BinaryInfo;
-    if (op !== b.AndVec128 && op !== b.AndInt32) return expr;
+    if (op !== b.AndInt32 && (scalarOnly || op !== b.AndVec128)) return expr;
     first = left;
     second = right;
   } else if (node.id === b.IfId || node.id === b.SelectId) {
@@ -392,7 +392,7 @@ export class FloatComparisons extends ExpressionRewriter {
     vectorDivisionsOnly?: boolean;
     affine?: boolean;
     vectorAffineOnly?: boolean;
-    ranges?: boolean;
+    ranges?: boolean | "scalar";
   } = {}) {
     super(module);
   }
@@ -528,7 +528,7 @@ export class FloatComparisons extends ExpressionRewriter {
 
   lower(expr: number, func: number): number {
     if (this.options.ranges) {
-      const range = lowerFloatRange(this.module, expr, func);
+      const range = lowerFloatRange(this.module, expr, func, this.options.ranges === "scalar");
       if (range !== expr || b.getExpressionId(expr) !== b.BinaryId) return range;
     }
     let result = this.lowerOne(expr, func);
@@ -541,7 +541,7 @@ export class FloatComparisons extends ExpressionRewriter {
         result = this.lowerOne(result, func);
       }
     }
-    return this.options.ranges ? lowerFloatRange(this.module, result, func) : result;
+    return this.options.ranges ? lowerFloatRange(this.module, result, func, this.options.ranges === "scalar") : result;
   }
 
   private lowerOne(expr: number, func: number): number {

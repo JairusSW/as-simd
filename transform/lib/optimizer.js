@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -98,7 +98,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     factorProducts;
     weightedSums;
     floatComparisons;
-    floatRanges = process.env["AS_SIMD_FLOAT_RANGES"] === "1";
+    floatRanges;
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
@@ -123,6 +123,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         const squareRoots = sqrtComparisonsEnabled(speedBuild);
         const divisions = divisionComparisonsEnabled(speedBuild);
         const affine = affineComparisonsEnabled(speedBuild);
+        this.floatRanges = floatRangeMode(speedBuild);
         if (squareRoots || divisions || affine || this.floatRanges)
             this.floatComparisons = new FloatComparisons(module, {
                 squareRoots, divisions, affine, ranges: this.floatRanges,

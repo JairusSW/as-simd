@@ -12,7 +12,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         vectorDivisionsOnly?: boolean;
         affine?: boolean;
         vectorAffineOnly?: boolean;
-        ranges?: boolean;
+        ranges?: boolean | "scalar";
     });
     protected rewrite(expr: number): number;
     lowerRangeBlock(block: number): number;

@@ -33,6 +33,12 @@ export function affineComparisonsEnabled(speedBuild) {
     return speedBuild && nativeFloatComparisons() &&
         !(simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");
 }
+export function floatRangeMode(speedBuild) {
+    const setting = process.env["AS_SIMD_FLOAT_RANGES"];
+    if (setting !== undefined)
+        return setting === "1";
+    return speedBuild && nativeFloatComparisons() ? "scalar" : false;
+}
 function nativeFloatComparisons() {
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];

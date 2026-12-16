@@ -172,12 +172,12 @@ function sharedRangeInput(first, second) {
     return (value.id === b.LocalGetId || (value.id === b.LocalSetId && value.isTee)) &&
         value.index === other.index;
 }
-function lowerFloatRange(m, expr, func) {
+function lowerFloatRange(m, expr, func, scalarOnly) {
     const node = b.getExpressionInfo(expr);
     let first, second;
     if (node.id === b.BinaryId) {
         const { op, left, right } = node;
-        if (op !== b.AndVec128 && op !== b.AndInt32)
+        if (op !== b.AndInt32 && (scalarOnly || op !== b.AndVec128))
             return expr;
         first = left;
         second = right;
@@ -527,7 +527,7 @@ export class FloatComparisons extends ExpressionRewriter {
     }
     lower(expr, func) {
         if (this.options.ranges) {
-            const range = lowerFloatRange(this.module, expr, func);
+            const range = lowerFloatRange(this.module, expr, func, this.options.ranges === "scalar");
             if (range !== expr || b.getExpressionId(expr) !== b.BinaryId)
                 return range;
         }
@@ -541,7 +541,7 @@ export class FloatComparisons extends ExpressionRewriter {
                 result = this.lowerOne(result, func);
             }
         }
-        return this.options.ranges ? lowerFloatRange(this.module, result, func) : result;
+        return this.options.ranges ? lowerFloatRange(this.module, result, func, this.options.ranges === "scalar") : result;
     }
     lowerOne(expr, func) {
         const pair = b.getExpressionInfo(expr);
