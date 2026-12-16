@@ -1,10 +1,18 @@
+@inline function pixelClamp(values: v128, limit: f32): v128 {
+  const zero = f32x4.splat(0);
+  const top = f32x4.splat(limit);
+  if (isDefined(AS_SIMD_QUANTIZE_PSEUDO) && AS_SIMD_QUANTIZE_PSEUDO != 0)
+    return f32x4.pmin(top, f32x4.pmax(zero, values));
+  return f32x4.min(f32x4.max(values, zero), top);
+}
+
 @inline function byteCodes(values: v128, affine: bool): v128 {
   const sample = affine
     ? f32x4.add(f32x4.mul(values, f32x4.splat(255.0)), f32x4.splat(0.125))
     : values;
   if (isDefined(AS_SIMD_QUANTIZE_HAND) && AS_SIMD_QUANTIZE_HAND != 0)
     return i32x4.trunc_sat_f32x4_s(f32x4.nearest(sample));
-  return i32x4.trunc_sat_f32x4_u(f32x4.nearest(f32x4.min(f32x4.max(sample, f32x4.splat(0)), f32x4.splat(255))));
+  return i32x4.trunc_sat_f32x4_u(f32x4.nearest(pixelClamp(sample, 255)));
 }
 
 @inline function bytePack(lo: v128, hi: v128): v128 {
@@ -36,7 +44,7 @@ export function normalizedBytes(dst: usize, src: usize, unused: usize, blocks: u
 @inline function depthCodes(values: v128): v128 {
   if (isDefined(AS_SIMD_QUANTIZE_HAND) && AS_SIMD_QUANTIZE_HAND != 0)
     return i32x4.trunc_sat_f32x4_s(values);
-  return i32x4.trunc_sat_f32x4_u(f32x4.min(f32x4.max(values, f32x4.splat(0)), f32x4.splat(65535)));
+  return i32x4.trunc_sat_f32x4_u(pixelClamp(values, 65535));
 }
 
 // Convert floating-point depth samples to unsigned 16-bit values.

@@ -22,10 +22,12 @@ function withBound(m: b.Module, value: b.BinaryInfo, valid: (bits: number) => bo
   return left !== undefined && valid(left) ? { input: value.right, bound: value.left } : undefined;
 }
 
-function removeBound(m: b.Module, expr: number, op: number, bits: number): number | undefined {
+function floatBound(m: b.Module, expr: number, strict: number, pseudo: number, bits: number):
+  { input: number; replacesNaN: boolean } | undefined {
   const node = b.getExpressionInfo(expr) as b.BinaryInfo;
-  return node.id === b.BinaryId && node.op === op
-    ? withBound(m, node, value => value === bits)?.input : undefined;
+  if (node.id !== b.BinaryId || (node.op !== strict && node.op !== pseudo)) return;
+  const operands = withBound(m, node, value => value === bits);
+  return operands && { input: operands.input, replacesNaN: node.op === pseudo && operands.bound === node.left };
 }
 
 const rounding = new Map([
@@ -33,7 +35,7 @@ const rounding = new Map([
   [b.CeilVecF32x4, "ceil"], [b.TruncVecF32x4, "trunc"],
 ] as const);
 
-export type FloatPackSchedule = "bits" | "relaxed";
+export type FloatPackSchedule = { kind: "bits" | "relaxed"; nearestBytesOnly?: true };
 
 const raw = b as unknown as { _BinaryenUnary(module: number, op: number, expr: number): number };
 
@@ -83,10 +85,19 @@ function clampedConversion(m: b.Module, expr: number, { upperBits, lowerBits }: 
       return m.i32x4.trunc_sat_f32x4_s(rounded);
     }
   }
-  const belowMax = removeBound(m, input, b.MaxVecF32x4, lowerBits) ?? input;
-  const upper = removeBound(m, belowMax, b.MinVecF32x4, upperBits);
-  if (!signed && upper === undefined) return expr;
-  const value = upper === undefined ? belowMax : removeBound(m, upper, b.MaxVecF32x4, lowerBits) ?? upper;
+  const lower = (value: number) => floatBound(m, value, b.MaxVecF32x4, b.PMaxVecF32x4, lowerBits);
+  const outerLower = lower(input);
+  const belowMax = outerLower && (!signed || !outerLower.replacesNaN) ? outerLower.input : input;
+  const upper = floatBound(m, belowMax, b.MinVecF32x4, b.PMinVecF32x4, upperBits);
+  const innerLower = upper && lower(upper.input);
+  // Pseudo min/max choose the first operand on NaN. A lower bound of
+  // zero agrees with conversion, but a nonzero bound needs to survive
+  // unless the other endpoint already replaced the NaN.
+  const omitUpper = upper && (!upper.replacesNaN || innerLower?.replacesNaN);
+  if (!signed && !omitUpper) return expr;
+  const value = omitUpper
+    ? innerLower && (!signed || !innerLower.replacesNaN) ? innerLower.input : upper.input
+    : belowMax;
   if (value === input) return expr;
   const rounded = op === undefined || op === "trunc" ? value : m.f32x4[op](value);
   // Unsigned integer narrow takes signed inputs. Signed conversion keeps
@@ -123,11 +134,12 @@ function boundedUnsignedCode(m: b.Module, expr: number, width: 8 | 16,
   const value = (b.getExpressionInfo(reduced) as b.UnaryInfo).value;
   const n1 = b.getExpressionInfo(value) as b.UnaryInfo;
   const round = n1.id === b.UnaryId ? rounding.get(n1.op) : undefined;
+  if (schedule.nearestBytesOnly && round !== "nearest") return 0;
   const input = round ? n1.value : value;
   const f = (x: number) => m.f32x4.splat(m.f32.const(x));
   // Keeping zero as the first operand also maps every NaN to zero.
   const bounded = m.f32x4.pmin(m.f32x4.pmax(f(0), input), f(width === 8 ? 255 : 65535));
-  if (schedule === "relaxed") {
+  if (schedule.kind === "relaxed") {
     const rounded = round === undefined || round === "trunc" ? bounded : m.f32x4[round](bounded);
     return raw._BinaryenUnary(m.ptr, b.RelaxedTruncSVecF32x4ToVecI32x4, rounded);
   }
@@ -139,12 +151,14 @@ function boundedUnsignedCode(m: b.Module, expr: number, width: 8 | 16,
 }
 
 function fuseUnsignedFloatPack(m: b.Module, narrow: b.BinaryInfo, schedule: FloatPackSchedule): number {
-  if (schedule === "relaxed" && !(m.getFeatures() & b.Features.RelaxedSIMD)) return 0;
+  const relaxed = schedule.kind === "relaxed";
+  if (relaxed && !(m.getFeatures() & b.Features.RelaxedSIMD)) return 0;
   if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) {
+    if (schedule.nearestBytesOnly) return 0;
     const a = boundedUnsignedCode(m, narrow.left, 16, false, schedule);
     const c = boundedUnsignedCode(m, narrow.right, 16, false, schedule);
     if (!a || !c) return 0;
-    return schedule === "relaxed" ? m.i16x8.narrow_i32x4_u(a, c) :
+    return relaxed ? m.i16x8.narrow_i32x4_u(a, c) :
       m.i8x16.shuffle(a, c, [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25, 28, 29]);
   }
   if (narrow.op !== b.NarrowUVecI16x8ToVecI8x16) return 0;
@@ -155,12 +169,12 @@ function fuseUnsignedFloatPack(m: b.Module, narrow: b.BinaryInfo, schedule: Floa
     const a = boundedUnsignedCode(m, n.left, 8, unsigned, schedule);
     const c = boundedUnsignedCode(m, n.right, 8, unsigned, schedule);
     if (!a || !c) return 0;
-    return schedule === "relaxed" ? m.i16x8.narrow_i32x4_s(a, c) :
+    return relaxed ? m.i16x8.narrow_i32x4_s(a, c) :
       m.i8x16.shuffle(a, c, [0, 4, 8, 12, 16, 20, 24, 28, 0, 4, 8, 12, 16, 20, 24, 28]);
   };
   const left = half(narrow.left), right = left && half(narrow.right);
   if (!right) return 0;
-  return schedule === "relaxed" ? m.i8x16.narrow_i16x8_u(left, right) :
+  return relaxed ? m.i8x16.narrow_i16x8_u(left, right) :
     m.i8x16.shuffle(left, right, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
 }
 

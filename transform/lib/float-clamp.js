@@ -22,10 +22,12 @@ function withBound(m, value, valid) {
     const left = floatSplatBits(m, value.left);
     return left !== undefined && valid(left) ? { input: value.right, bound: value.left } : undefined;
 }
-function removeBound(m, expr, op, bits) {
+function floatBound(m, expr, strict, pseudo, bits) {
     const node = b.getExpressionInfo(expr);
-    return node.id === b.BinaryId && node.op === op
-        ? withBound(m, node, value => value === bits)?.input : undefined;
+    if (node.id !== b.BinaryId || (node.op !== strict && node.op !== pseudo))
+        return;
+    const operands = withBound(m, node, value => value === bits);
+    return operands && { input: operands.input, replacesNaN: node.op === pseudo && operands.bound === node.left };
 }
 const rounding = new Map([
     [b.NearestVecF32x4, "nearest"], [b.FloorVecF32x4, "floor"],
@@ -76,11 +78,17 @@ function clampedConversion(m, expr, { upperBits, lowerBits }, unsignedHalf = fal
             return m.i32x4.trunc_sat_f32x4_s(rounded);
         }
     }
-    const belowMax = removeBound(m, input, b.MaxVecF32x4, lowerBits) ?? input;
-    const upper = removeBound(m, belowMax, b.MinVecF32x4, upperBits);
-    if (!signed && upper === undefined)
+    const lower = (value) => floatBound(m, value, b.MaxVecF32x4, b.PMaxVecF32x4, lowerBits);
+    const outerLower = lower(input);
+    const belowMax = outerLower && (!signed || !outerLower.replacesNaN) ? outerLower.input : input;
+    const upper = floatBound(m, belowMax, b.MinVecF32x4, b.PMinVecF32x4, upperBits);
+    const innerLower = upper && lower(upper.input);
+    const omitUpper = upper && (!upper.replacesNaN || innerLower?.replacesNaN);
+    if (!signed && !omitUpper)
         return expr;
-    const value = upper === undefined ? belowMax : removeBound(m, upper, b.MaxVecF32x4, lowerBits) ?? upper;
+    const value = omitUpper
+        ? innerLower && (!signed || !innerLower.replacesNaN) ? innerLower.input : upper.input
+        : belowMax;
     if (value === input)
         return expr;
     const rounded = op === undefined || op === "trunc" ? value : m.f32x4[op](value);
@@ -111,10 +119,12 @@ function boundedUnsignedCode(m, expr, width, unsignedHalf, schedule) {
     const value = b.getExpressionInfo(reduced).value;
     const n1 = b.getExpressionInfo(value);
     const round = n1.id === b.UnaryId ? rounding.get(n1.op) : undefined;
+    if (schedule.nearestBytesOnly && round !== "nearest")
+        return 0;
     const input = round ? n1.value : value;
     const f = (x) => m.f32x4.splat(m.f32.const(x));
     const bounded = m.f32x4.pmin(m.f32x4.pmax(f(0), input), f(width === 8 ? 255 : 65535));
-    if (schedule === "relaxed") {
+    if (schedule.kind === "relaxed") {
         const rounded = round === undefined || round === "trunc" ? bounded : m.f32x4[round](bounded);
         return raw._BinaryenUnary(m.ptr, b.RelaxedTruncSVecF32x4ToVecI32x4, rounded);
     }
@@ -122,14 +132,17 @@ function boundedUnsignedCode(m, expr, width, unsignedHalf, schedule) {
     return m.f32x4.add(f(2 ** 23), integral);
 }
 function fuseUnsignedFloatPack(m, narrow, schedule) {
-    if (schedule === "relaxed" && !(m.getFeatures() & b.Features.RelaxedSIMD))
+    const relaxed = schedule.kind === "relaxed";
+    if (relaxed && !(m.getFeatures() & b.Features.RelaxedSIMD))
         return 0;
     if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) {
+        if (schedule.nearestBytesOnly)
+            return 0;
         const a = boundedUnsignedCode(m, narrow.left, 16, false, schedule);
         const c = boundedUnsignedCode(m, narrow.right, 16, false, schedule);
         if (!a || !c)
             return 0;
-        return schedule === "relaxed" ? m.i16x8.narrow_i32x4_u(a, c) :
+        return relaxed ? m.i16x8.narrow_i32x4_u(a, c) :
             m.i8x16.shuffle(a, c, [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25, 28, 29]);
     }
     if (narrow.op !== b.NarrowUVecI16x8ToVecI8x16)
@@ -143,13 +156,13 @@ function fuseUnsignedFloatPack(m, narrow, schedule) {
         const c = boundedUnsignedCode(m, n.right, 8, unsigned, schedule);
         if (!a || !c)
             return 0;
-        return schedule === "relaxed" ? m.i16x8.narrow_i32x4_s(a, c) :
+        return relaxed ? m.i16x8.narrow_i32x4_s(a, c) :
             m.i8x16.shuffle(a, c, [0, 4, 8, 12, 16, 20, 24, 28, 0, 4, 8, 12, 16, 20, 24, 28]);
     };
     const left = half(narrow.left), right = left && half(narrow.right);
     if (!right)
         return 0;
-    return schedule === "relaxed" ? m.i8x16.narrow_i16x8_u(left, right) :
+    return relaxed ? m.i8x16.narrow_i16x8_u(left, right) :
         m.i8x16.shuffle(left, right, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
 }
 export function fuseFloatNarrow(m, expr, schedule) {

@@ -1,31 +1,39 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build or measure}
+action=${1:?build, measure, verify-profile or check-pseudo}
 arch=${2:?arm64 or x64}
 out=build/quantize-pack/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
-  build)
+  build|verify-profile)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain control hand bits relaxed core; do
+      profiles="plain control hand bits relaxed core"
+      if [ "$action" = verify-profile ]; then profiles="$profiles selected core-selected core-control"; fi
+      for profile in $profiles; do
         mode=0
         set -- --config none --enable simd --exportRuntime -O3
-        if [ "$profile" = core ]; then
-          set -- "$@" --disable relaxed-simd
-        else
-          set -- "$@" --enable relaxed-simd
-        fi
         case "$profile" in
-          control) set -- "$@" --transform ./transform ;;
+        core*)
+          set -- "$@" --disable relaxed-simd
+          ;;
+        *)
+          set -- "$@" --enable relaxed-simd
+          ;;
+        esac
+        case "$profile" in
+          control|selected|core-control|core-selected) set -- "$@" --transform ./transform ;;
           hand) set -- "$@" --use AS_SIMD_QUANTIZE_HAND=1 ;;
           bits|relaxed) set -- "$@" --transform ./transform; mode=$profile ;;
           core) set -- "$@" --transform ./transform; mode=bits ;;
         esac
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UNSIGNED_FLOAT_PACK="$mode" \
+        (
+          export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UNSIGNED_FLOAT_PACK="$mode"
+          case "$profile" in selected|core-selected) unset AS_SIMD_UNSIGNED_FLOAT_PACK ;; esac
           node_modules/.bin/asc corpora/pixels/quantize.ts "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        )
       done
       wasm-tools validate --features all,-relaxed-simd "$dir/core.wasm"
       if rg -q '\bi32x4\.(relaxed_trunc|trunc_sat)_f32x4' "$dir/bits.wat"; then
@@ -34,9 +42,15 @@ case "$action" in
       fi
       rg -q 'i32x4\.relaxed_trunc_f32x4_s' "$dir/relaxed.wat"
       set -- "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/bits.wasm" "$dir/relaxed.wasm" "$dir/core.wasm"
+      if [ "$action" = verify-profile ]; then
+        wasm-tools validate --features all,-relaxed-simd "$dir/core-selected.wasm"
+        node corpora/pixels/verify-quantize-profile.mjs "$dir" "$arch" "$engine"
+        set -- "$@" "$dir/selected.wasm" "$dir/core-selected.wasm"
+      fi
       node corpora/pixels/check-quantize.mjs "$out" --ties "$@"
       node corpora/stream-order/traps.mjs "$@"
     done
+    if [ "$action" = verify-profile ]; then exit; fi
     sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
     ;;
   measure)
@@ -47,6 +61,26 @@ case "$action" in
           AS_SIMD_PAIRED_RESULTS="$out/$fixture/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control hand" \
           sh corpora/measure-paired-streams.sh "$out" quantize-pack "$revision" bits relaxed
       done
+    done
+    ;;
+  check-pseudo)
+    out="build/quantize-pseudo/$arch"
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      mkdir -p "$dir"
+      for narrow in 0 1; do
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FLOAT_NARROW="$narrow" \
+          AS_SIMD_UNSIGNED_FLOAT_PACK=0 node_modules/.bin/asc corpora/pixels/quantize.ts \
+          --config none --enable simd --disable relaxed-simd --exportRuntime -O3 \
+          --use AS_SIMD_QUANTIZE_PSEUDO=1 --transform ./transform -o "$dir/$narrow.wasm" -t "$dir/$narrow.wat"
+      done
+      rg -q 'f32x4\.pmin' "$dir/0.wat"
+      if rg -q 'f32x4\.(pmin|pmax)' "$dir/1.wat"; then
+        echo "A pseudo clamp escaped the integer pack in $arch/$engine" >&2
+        exit 1
+      fi
+      node corpora/pixels/check-quantize.mjs "$out" --ties "$dir/0.wasm" "$dir/1.wasm"
+      node corpora/stream-order/traps.mjs "$dir/0.wasm" "$dir/1.wasm"
     done
     ;;
   *) exit 2 ;;

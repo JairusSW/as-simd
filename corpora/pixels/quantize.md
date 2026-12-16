@@ -6,8 +6,13 @@ explicit nearest-even, floor, or ceiling rounding before conversion.
 For byte output it uses signed conversion and a signed intermediate
 16-bit pack so that large positive values stay positive until the final
 unsigned narrow. Saturating conversion still maps NaNs to zero. The
-proof applies to strict min and max and leaves unproven unsigned
-intermediates in place. [WebAssembly numerical semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-trunc-sat-s)
+proof applies to strict min and max, and to pseudo min and max when
+their operand order preserves the converted NaN value. For example,
+`pmin(255, pmax(0, x))` converts NaNs to zero in the inner operation.
+`pmin(255, pmax(x, 0))` converts NaNs to 255, so its ceiling stays.
+Run `atock -t test -- sh corpora/pixels/quantize-pack.sh check-pseudo arm64`
+to check code generation and the byte and depth results through AssemblyScript.
+[WebAssembly numerical semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-trunc-sat-s)
 
 ## Apple M4 Max
 
@@ -40,8 +45,8 @@ activity during the batch.
 ## Reproduce
 
 ```sh
-sh corpora/pixels/quantize.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: native pixel quantization' -- sh corpora/pixels/quantize.sh measure
+atock -t build -- sh corpora/pixels/quantize.sh build
+atock -t bench -d 'as-simd: native pixel quantization' -- sh corpora/pixels/quantize.sh measure
 node corpora/pixels/quantize-report.mjs
 ```
 
@@ -78,13 +83,37 @@ The corpus compares stock SIMD, the existing transform, and the
 handwritten quantizer. Alongside normal image and depth inputs it
 uses exact half-integer ties, neighboring binary32 values, NaNs,
 and infinities. Both schedules are selectable with
-`AS_SIMD_UNSIGNED_FLOAT_PACK=bits` or `relaxed`.
+`AS_SIMD_UNSIGNED_FLOAT_PACK=bits` or `relaxed`. Set it to `0` to retain
+the original saturating-pack rewrite.
+
+On Ryzen 9 5950X, Wago selects mantissa packing for nearest-even byte
+output and V8 selects bounded conversion when Relaxed SIMD is enabled
+in the module. The ratios below are geometric means of the paired
+results over 64 KiB and 1 MiB, phases zero and one, and three input
+fixtures. Rates are input MiB/s for aligned 1 MiB on the normalized
+fixture in the comparison with stock SIMD. The profile check compares
+each default function body with the corresponding measured candidate.
+
+| Engine | Kernel | Stock MiB/s | Selected MiB/s | vs. stock | vs. previous transform | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wago | Image bytes | 5,955 | 29,686 | 4.64× | 1.45× | 1.46× |
+| Wago | Normalized image bytes | 5,280 | 23,247 | 4.07× | 1.44× | 1.47× |
+| V8 | Image bytes | 5,408 | 30,487 | 5.59× | 1.18× | 1.18× |
+| V8 | Normalized image bytes | 4,394 | 24,166 | 5.39× | 1.19× | 1.81× |
+
+Depth conversion keeps the previous schedule. JavaScriptCore also
+keeps it. On Ryzen the mantissa schedule reached 1.18× the prior
+transform for normalized bytes, but fell to 0.87× on some image-byte
+samples. On M4 Max both candidate schedules were slower than the
+existing saturating-pack rewrite on all three runtimes.
+[Apple and Ryzen receipts, reports, and module hashes](quantize-pack-results/bc9017d2).
 
 ```sh
 arch=arm64
 out="build/quantize-pack/$arch"
 atock -t build -- npm run build:transform
 atock -t test -- sh corpora/pixels/quantize-pack.sh build "$arch"
+atock -t test -- sh corpora/pixels/quantize-pack.sh verify-profile "$arch"
 atock -t bench -d 'as-simd: bounded unsigned quantization' -- \
   sh corpora/pixels/quantize-pack.sh measure "$arch"
 for fixture in special normalized depth; do

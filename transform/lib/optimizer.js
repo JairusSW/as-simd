@@ -103,7 +103,15 @@ export class VectorOptimizer extends ExpressionRewriter {
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         const floatPack = process.env["AS_SIMD_UNSIGNED_FLOAT_PACK"];
-        this.floatPack = floatPack === "bits" || floatPack === "relaxed" ? floatPack : undefined;
+        if (floatPack === "bits" || floatPack === "relaxed") {
+            this.floatPack = { kind: floatPack };
+        }
+        else if (floatPack === undefined && target === "x64") {
+            if (engine === "wago")
+                this.floatPack = { kind: "bits", nearestBytesOnly: true };
+            if (engine === "v8")
+                this.floatPack = { kind: "relaxed", nearestBytesOnly: true };
+        }
         const q15 = process.env["AS_SIMD_Q15_NATIVE"];
         const measuredQ15 = target !== "x64" ? undefined :
             engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;

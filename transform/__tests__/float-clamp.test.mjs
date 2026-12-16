@@ -133,12 +133,14 @@ assert.equal(b.getExpressionInfo(roundedCode.value).op, b.CeilVecF32x4);
 const unchecked = () => convert(vector());
 const mixed = bytes(half(upper(), unchecked()), half(unchecked(), unchecked()));
 assert.equal(fuseFloatNarrow(pack, mixed), mixed, "unclamped unsigned intermediate can set the i16 sign bit");
-assert.equal(fuseFloatNarrow(pack, mixed, "bits"), mixed, "bit packing needs the same signedness proof");
+assert.equal(fuseFloatNarrow(pack, mixed, { kind: "bits" }), mixed, "bit packing needs the same signedness proof");
 const unbounded = half(unchecked(), unchecked());
-assert.equal(fuseFloatNarrow(pack, unbounded, "bits"), unbounded);
-const gather = fuseFloatNarrow(pack, packed, "bits");
+assert.equal(fuseFloatNarrow(pack, unbounded, { kind: "bits" }), unbounded);
+const gather = fuseFloatNarrow(pack, packed, { kind: "bits" });
 assert.equal(b.getExpressionId(gather), b.SIMDShuffleId);
-const withoutRelaxed = b.getExpressionInfo(fuseFloatNarrow(pack, packed, "relaxed"));
+const ceilPack = b.getExpressionInfo(fuseFloatNarrow(pack, packed, { kind: "bits", nearestBytesOnly: true }));
+assert.equal(ceilPack.op, b.NarrowUVecI16x8ToVecI8x16, "the tuned profile only handles nearest-even byte packs");
+const withoutRelaxed = b.getExpressionInfo(fuseFloatNarrow(pack, packed, { kind: "relaxed" }));
 assert.equal(b.getExpressionInfo(b.getExpressionInfo(withoutRelaxed.left).left).op,
   b.TruncSatSVecF32x4ToVecI32x4, "the bounded conversion must respect the Wasm feature set");
 for (const invalidUpper of [254, 254.5, 4096]) {
@@ -191,6 +193,56 @@ const wideUnsigned = () => convert(pack.f32x4.mul(clamp(1), splat(2 ** 31)));
 const badDepth = half(wideUnsigned(), wideUnsigned());
 assert.equal(fuseFloatNarrow(pack, badDepth), badDepth, "unsigned i32 codes must stay in signed i32 range");
 
+pack.setMemory(1, 1, "memory");
+const cases = [
+  [false, false, false, true, 0],
+  [false, true, false, true, 0],
+  [false, false, true, false, 65535],
+  [false, true, true, true, 0],
+  [true, false, false, true, 0],
+  [true, false, true, false, 32767],
+  [true, true, true, true, -32768],
+];
+for (const [i, [signed, lowerFirst, upperFirst, changes]] of cases.entries()) {
+  const code = () => {
+    const low = splat(signed ? -32768 : 0);
+    const high = splat(signed ? 32767 : 65535);
+    const value = pack.v128.load(0, 1, pack.i32.const(0));
+    const boundedBelow = lowerFirst ? pack.f32x4.pmax(low, value) : pack.f32x4.pmax(value, low);
+    const clamped = upperFirst ? pack.f32x4.pmin(high, boundedBelow) : pack.f32x4.pmin(boundedBelow, high);
+    return signed ? signedCodes(clamped) : convert(clamped);
+  };
+  const pair = signed ? signedPair : half;
+  const original = pair(code(), code());
+  const before = pair(code(), code());
+  const rewritten = fuseFloatNarrow(pack, before);
+  assert.equal(rewritten !== before, changes, `pseudo clamp ${i}`);
+  const name = `pseudo${i}`;
+  pack.addFunction(name, b.none, b.none, [], pack.block(null, [
+    pack.v128.store(16, 1, pack.i32.const(0), original),
+    pack.v128.store(32, 1, pack.i32.const(0), rewritten),
+  ]));
+  pack.addFunctionExport(name, name);
+}
 assert.ok(pack.validate());
+const { instance: { exports: pseudo } } = await WebAssembly.instantiate(pack.emitBinary());
 pack.dispose();
+const samples = new DataView(pseudo.memory.buffer);
+for (const [i, [signed, , , , nanCode]] of cases.entries()) {
+  const read = signed ? "getInt16" : "getUint16";
+  for (let first = 0; first < 4096; first += 4) {
+    for (let lane = 0; lane < 4; ++lane) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      samples.setUint32(lane * 4, edges[first + lane] ?? state, true);
+    }
+    pseudo[`pseudo${i}`]();
+    for (let lane = 0; lane < 8; ++lane) {
+      const original = samples[read](16 + lane * 2, true);
+      assert.equal(samples[read](32 + lane * 2, true), original, `pseudo clamp ${i}, lane ${lane}`);
+      if (Number.isNaN(samples.getFloat32((lane % 4) * 4, true))) assert.equal(original, nanCode);
+    }
+  }
+}
 console.log("Float packing absorbs equivalent clamps and retains unproven unsigned narrowing.");
