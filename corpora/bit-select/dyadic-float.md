@@ -21,6 +21,28 @@ up for conservative depth testing. The test covers every 16-bit sample,
 all eight low-bit patterns of the wet channel for rounding ties, both
 alignments, overlapping buffers, and partial writes before traps.
 
+## Apple M4 Max
+
+Rates are input MiB/s at 1 MiB and phase zero against stock SIMD. Ratios
+are geometric means across 64 KiB and 1 MiB at both alignments.
+
+| Runtime | Kernel | Fixed-point MiB/s | vs. stock | vs. prior transform | vs. handwritten integer SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Dry/wet mix | 11,164 | 1.09× | 1.09× | 1.08× |
+| V8 | Sensor calibration | 15,333 | 1.00× | 0.75× | 1.37× |
+| V8 | Conservative depth | 15,287 | 1.12× | 0.87× | 1.24× |
+| JavaScriptCore | Dry/wet mix | 10,955 | 0.90× | 0.91× | 0.91× |
+| JavaScriptCore | Sensor calibration | 15,338 | 0.75× | 0.75× | 1.00× |
+| JavaScriptCore | Conservative depth | 15,329 | 0.87× | 0.87× | 0.88× |
+| Wago | Dry/wet mix | 11,004 | 1.01× | 0.91× | 1.00× |
+| Wago | Sensor calibration | 15,277 | 0.83× | 0.76× | 1.12× |
+| Wago | Conservative depth | 15,169 | 0.87× | 0.87× | 0.99× |
+
+The pass remains opt-in on ARM64 based on these results.
+[Paired timings and hashes](dyadic-float-results/2aa1b663/arm64).
+
+## Reproduce
+
 ```sh
 arch=arm64
 export AS_SIMD_DYADIC_CORPUS=1
