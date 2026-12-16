@@ -166,7 +166,7 @@ func main() {
 	swarByteCounts := len(os.Args) == 6 && (os.Args[5] == "swar-byte-counts" || os.Args[5] == "byte-reduction" || os.Args[5] == "byte-batches" || os.Args[5] == "byte-batches-compact" || os.Args[5] == "byte-batches-cursor" || os.Args[5] == "byte-batches-banks")
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
-	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
+	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto" || os.Args[5] == "utf16-threshold-counts")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	scanExtrema := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "scan-extrema")
@@ -570,6 +570,9 @@ func main() {
 			kernels = []string{"utf8_length_from_utf16"}
 		case "utf16-length-auto":
 			profiles = []string{"plain", "installed-control", "hand6", "auto", "swar"}
+			kernels = []string{"utf8_length_from_utf16"}
+		case "utf16-threshold-counts":
+			profiles = []string{"plain", "control", "hand", "narrow", "mixed", "default"}
 			kernels = []string{"utf8_length_from_utf16"}
 		case "affine-counts":
 			profiles = []string{"plain", "control", "hand", "auto2", "auto4", "auto8", "wide4"}

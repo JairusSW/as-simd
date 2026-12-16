@@ -48,7 +48,7 @@ import { signedSignThreshold, signThreshold } from "./sign-threshold.js";
 import { groupCompareScan } from "./compare-scan.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
-import { fuseMaskCounts, fuseWideSignCounts, packSignMasks, wideSignSchedule } from "./mask-count.js";
+import { fuseMaskCounts, fuseNarrowThresholdCounts, fuseWideSignCounts, packSignMasks, wideSignSchedule } from "./mask-count.js";
 import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -219,6 +219,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         const signTests = process.env["AS_SIMD_SIGNED_SIGN_MASKS"];
         this.signedSignMasks = speedBuild && (signTests === "1" || (signTests === undefined && tunedSignMasks));
         this.signedWordSignMasks = signTests === "1" || !x64Wago;
+        const thresholdCounts = process.env["AS_SIMD_NARROW_THRESHOLD_COUNTS"];
+        this.narrowThresholdCounts = speedBuild && (thresholdCounts === "narrow" || thresholdCounts === "mixed")
+            ? thresholdCounts : undefined;
         const tunedHorizontal = speedBuild && target === "arm64" &&
             process.env["AS_SIMD_LANE_POPCOUNT"] === undefined && process.env["AS_SIMD_POPCOUNT_LOADS"] === undefined;
         const horizontal = process.env["AS_SIMD_LANE_POPCOUNT_HORIZONTAL"] ??
@@ -344,6 +347,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedWordSignMasks;
     signedSignMasks;
     signedWordSignMasks;
+    narrowThresholdCounts;
     wordSignLoops;
     wordSignFallbacks = new Set();
     laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
@@ -395,6 +399,13 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
+        if (this.narrowThresholdCounts && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.i32) {
+            const count = fuseNarrowThresholdCounts(this.module, this.currentFunction, expr, this.narrowThresholdCounts === "mixed");
+            if (count !== expr) {
+                this.rewrites++;
+                return super.visit(count);
+            }
+        }
         if (this.packedSignMasks && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.i32) {
             const packed = packSignMasks(this.module, this.currentFunction, expr, this.packedSignMasks, this.packedWordSignMasks);
             if (packed !== expr) {

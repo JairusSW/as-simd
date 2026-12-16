@@ -6,4 +6,5 @@ export type PackedSignMasks = "narrow" | "shuffle" | "mixed";
 export declare function packSignMasks(m: b.Module, func: number, expr: number, schedule: PackedSignMasks, wordSchedule?: PackedSignMasks | false): number;
 export declare function fuseWideSignCounts(m: b.Module, expr: number, schedule: WideSignSchedule): number;
 export declare function fuseMaskCounts(m: b.Module, expr: number, func?: number): number;
+export declare function fuseNarrowThresholdCounts(m: b.Module, func: number, expr: number, mixed: boolean): number;
 export {};

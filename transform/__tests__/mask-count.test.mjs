@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseMaskCounts, fuseWideSignCounts, packSignMasks } from "../lib/mask-count.js";
+import { fuseMaskCounts, fuseNarrowThresholdCounts, fuseWideSignCounts, packSignMasks } from "../lib/mask-count.js";
 import { foldWordSignLoop } from "../lib/word-sign-loop.js";
 
 import { packedPredicate } from "../lib/packed-predicate.js";
@@ -69,6 +69,35 @@ console.log(
         values[i] = mask & (1 << i) ? ~magnitude : magnitude;
       }
       for (const schedule of ["narrow", "shuffle", "mixed"]) assert.equal(exports[schedule + width](), mask);
+    }
+  }
+  wasm.dispose();
+}
+
+{
+  const wasm = new b.Module();
+  wasm.setFeatures(b.Features.SIMD128);
+  const lane = wasm.i16x8;
+  const count = (relation, value, bound) => wasm.i32.popcnt(lane.bitmask(
+    lane[relation](lane.splat(wasm.local.get(value, b.i32)), lane.splat(wasm.i32.const(bound)))));
+  for (const mixed of [false, true]) for (const inverse of [false, true]) {
+    const name = `thresholds${Number(mixed)}${Number(inverse)}`;
+    const func = wasm.addFunction(name, b.createType([b.i32, b.i32]), b.i32, [], wasm.i32.const(0));
+    const expr = wasm.i32.add(wasm.i32.add(wasm.i32.const(17), count("ge_u", 0, 128)),
+      count(inverse ? "lt_u" : "gt_u", 1, inverse ? 32768 : 2047));
+    const folded = fuseNarrowThresholdCounts(wasm, func, expr, mixed);
+    assert.notEqual(folded, expr, name);
+    b._BinaryenFunctionSetBody(func, folded);
+    wasm.addFunctionExport(name, name);
+    const irregular = wasm.i32.add(count("ge_u", 0, 129), count("ge_u", 1, 2048));
+    assert.equal(fuseNarrowThresholdCounts(wasm, func, irregular, mixed), irregular);
+  }
+  const { instance: { exports } } = await WebAssembly.instantiate(wasm.emitBinary());
+  for (let a = 0; a < 65536; ++a) {
+    const b = a * 40503 & 65535;
+    for (const mixed of [0, 1]) {
+      assert.equal(exports[`thresholds${mixed}0`](a, b), 17 + 8 * (Number(a >= 128) + Number(b >= 2048)));
+      assert.equal(exports[`thresholds${mixed}1`](a, b), 17 + 8 * (Number(a >= 128) + Number(b < 32768)));
     }
   }
   wasm.dispose();

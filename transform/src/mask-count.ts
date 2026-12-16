@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 
 import { packedPredicate } from "./packed-predicate.js";
 import { signedSignInput } from "./sign-threshold.js";
+import { packedComparisonThreshold } from "./saturated-threshold.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -130,24 +131,63 @@ function countPackedVector(m: b.Module, a: number, c: number, d: number, e: numb
 
 /** Signed saturation preserves every sign bit. Concatenating two narrowed
  * vectors lets the GP side count sixteen lanes with a single popcount. */
-export function fuseMaskCounts(m: b.Module, expr: number, func = 0): number {
+function pairedMaskCounts(expr: number) {
   const sum = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (sum.op !== b.AddInt32) return expr;
+  if (sum.op !== b.AddInt32) return;
   const right = countedSigns(sum.right);
-  if (!right) return expr;
+  if (!right) return;
   let left = countedSigns(sum.left),
     accumulator = 0;
   if (!left) {
     const partial = b.getExpressionInfo(sum.left) as b.BinaryInfo;
-    if (partial.id !== b.BinaryId || partial.op !== b.AddInt32) return expr;
+    if (partial.id !== b.BinaryId || partial.op !== b.AddInt32) return;
     left = countedSigns(partial.right);
-    if (!left) return expr;
+    if (!left) return;
     accumulator = partial.left;
   }
+  return { left, right, accumulator };
+}
+
+export function fuseMaskCounts(m: b.Module, expr: number, func = 0): number {
+  const pair = pairedMaskCounts(expr);
+  if (!pair) return expr;
+  const { left, right, accumulator } = pair;
   const shared =
     process.env["AS_SIMD_PACK_PREDICATES"] !== "0" &&
     packedPredicate(m, func, left, right);
   const packed = shared || m.i8x16.narrow_i16x8_s(left, right);
   const count = m.i32.popcnt(m.i8x16.bitmask(packed));
   return accumulator ? m.i32.add(accumulator, count) : count;
+}
+
+/** Encode power-of-two unsigned thresholds directly as byte sign bits. */
+export function fuseNarrowThresholdCounts(m: b.Module, func: number, expr: number, mixed: boolean): number {
+  const pair = pairedMaskCounts(expr);
+  if (!pair || (mixed && !func)) return expr;
+  const plans = [pair.left, pair.right].map(value => packedComparisonThreshold(m, value));
+  const shifts = plans.map(plan => plan && !plan.signed && plan.bits === 16 ? Math.log2(plan.cutoff + 1) - 7 : NaN);
+  if (shifts.some(shift => !Number.isInteger(shift) || shift < 0 || shift > 8)) return expr;
+  const values = plans.map((plan, i) => {
+    const input = plan!.input;
+    // Wasm's unsigned narrow clamps negative signed inputs to zero.
+    // The unsigned minimum or logical shift first brings them into range.
+    return shifts[i] ? m.i16x8.shr_u(input, m.i32.const(shifts[i])) :
+      m.i16x8.min_u(input, m.i16x8.splat(m.i32.const(255)));
+  });
+  const packed = m.i8x16.narrow_i16x8_u(values[0], values[1]);
+  let count: number;
+  if (mixed) {
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    const lo = m.i64.and(m.i64x2.extract_lane(m.local.tee(slot, packed, b.v128), 0), m.i64.const(0x8080808080808080n));
+    const hi = m.i64.and(m.i64.shr_u(m.i64x2.extract_lane(m.local.get(slot, b.v128), 1), m.i64.const(1)),
+      m.i64.const(0x4040404040404040n));
+    const flip = (plans[0]!.greater ? 0n : 0x8080808080808080n) | (plans[1]!.greater ? 0n : 0x4040404040404040n);
+    const flags = m.i64.or(lo, hi);
+    count = m.i32.wrap(m.i64.popcnt(flip ? m.i64.xor(flags, m.i64.const(flip)) : flags));
+  } else {
+    const flip = (plans[0]!.greater ? 0 : 255) | (plans[1]!.greater ? 0 : 65280);
+    const mask = m.i8x16.bitmask(packed);
+    count = m.i32.popcnt(flip ? m.i32.xor(mask, m.i32.const(flip)) : mask);
+  }
+  return pair.accumulator ? m.i32.add(pair.accumulator, count) : count;
 }

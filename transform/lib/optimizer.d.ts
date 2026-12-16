@@ -101,6 +101,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly packedWordSignMasks?;
     private readonly signedSignMasks;
     private readonly signedWordSignMasks;
+    private readonly narrowThresholdCounts?;
     private readonly wordSignLoops;
     private readonly wordSignFallbacks;
     private readonly laneMagnitude;
