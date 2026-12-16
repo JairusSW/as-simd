@@ -59,6 +59,18 @@ The aligned UTF-8 scan reached about 66,200 MiB/s in V8, 58,400 MiB/s in
 JavaScriptCore, and 33,000 MiB/s in Wago when paired with plain SIMD.
 [All four kernels, samples, and module hashes](projected-byte-set-results/2eedc0ec/x64).
 
+## Application qualification
+
+The full projection profile passed the 24-program cohort's output,
+overlap, and tail checks, utf-as's validator checks, and typed json-as
+round trips for Canada, CITM Catalog, and Twitter. The 24-program and
+utf-as builds were byte-identical to the prior transform for all six
+architecture and engine combinations. Nine typed JSON builds changed,
+covering ARM64 Wago and AMD64 V8 and JavaScriptCore. In the Twitter
+builds inspected, the projected classifier replaced part of the
+structural scan with a byte lookup.
+[Qualification module hashes](projected-byte-set-results/2eedc0ec/qualification.sha256).
+
 ## Reproduce
 
 ```sh
