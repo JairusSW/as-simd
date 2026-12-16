@@ -54,6 +54,23 @@ byte-identical to their disabled controls.
 [Ryzen SWAR shifted](results/swar/x64-phase-1.md) ·
 [Raw samples and hashes](results).
 
+## SIMD-free captured shifts
+
+The SWAR transform can shift an operand directly when both of its words
+are already in locals. This lets the mixed-sign comparison loops retain
+their loaded operands as integer words throughout the loop. Both mixed
+kernels now emit allocation-free loops on the three Ryzen engine profiles.
+The `control` build uses `AS_SIMD_WORD_CAPTURED_SHIFTS=0` to reproduce
+the previous lowering. Both SWAR builds still use the packed mask fold.
+
+```sh
+arch=x64
+atock -t build -- sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: captured SWAR shifts' -e 2m -- \
+  sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" captured-shifts
+```
+
 ## Reproduce
 
 ```sh
