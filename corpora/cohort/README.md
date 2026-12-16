@@ -1104,6 +1104,55 @@ node corpora/cohort/build.mjs "$arch"
 
 ## M4 Max default profile confirmation
 
+### Full cohort at `1b3baa20`
+
+The 24-program cohort ran on M4 Max with AssemblyScript 0.28.20 and both
+buffer placements. Each timed build was compared against stock and handwritten
+SIMD in forward and reverse module order. The portable build used the
+transform with its default settings and ran at phase zero.
+
+These are geometric means at 1 MiB. Rates are MiB/s of input.
+
+| Runtime | Profile | Phase | as-simd MiB/s | vs. stock SIMD | vs. handwritten | ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | Tuned | 0 | 49,065 | 2.50× | 1.88× | 11/24 |
+| V8 | Tuned | 1 | 46,498 | 2.47× | 1.99× | 11/24 |
+| V8 | Portable | 0 | 29,760 | 1.52× | 1.14× | 11/24 |
+| JavaScriptCore | Tuned | 0 | 51,909 | 2.69× | 1.76× | 11/24 |
+| JavaScriptCore | Tuned | 1 | 48,775 | 2.70× | 1.79× | 11/24 |
+| JavaScriptCore | Portable | 0 | 29,742 | 1.56× | 1.05× | 10/24 |
+| Wago | Tuned | 0 | 43,803 | 3.16× | 1.55× | 23/24 |
+| Wago | Tuned | 1 | 40,762 | 2.94× | 1.44× | 22/24 |
+| Wago | Portable | 0 | 30,671 | 2.21× | 1.08× | 11/24 |
+
+At 1 MiB, tuned V8 and Wago met or exceeded handwritten SIMD on all 24
+programs in both placements. Tuned JavaScriptCore did so on 18 aligned
+programs and 20 unaligned programs. The kernels below 1.50× stock SIMD
+on M4 V8 and JavaScriptCore mostly use a single vector operation per block
+in streaming maps. The portable build's largest gains came from text scans.
+
+In a separate phase-zero capture with 1 MiB per round, optimized SWAR
+reached 16,761 MiB/s on V8, 17,544 on JavaScriptCore, and 11,285 on Wago.
+That was 146×, 125×, and 121× the respective direct polyfills, and 0.86×,
+0.93×, and 0.85× stock SIMD in those matched rounds. The native profile
+table used 8 MiB per round. The same archives include the 64 KiB results,
+per-kernel times, and timing samples.
+[M4 tuned capture](results/deployment/1b3baa20/arm64) ·
+[M4 portable capture](results/deployment/1b3baa20/arm64/portable).
+
+Rebuild and replay either capture with `corpora/cohort/verify-current.mjs`.
+The verifier checks the archived module hashes and recomputes the
+summaries from both process orders using the pinned Twitter payload.
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+root=corpora/cohort/results/deployment/1b3baa20/arm64
+for capture in "$root" "$root/portable"; do
+  atock -t test -- node corpora/cohort/verify-current.mjs --capture="$capture" build/twitter.min.json
+done
+```
+
 ### Current binaries at `cc9d0c48`
 
 The full 24-program cohort rebuilt successfully for ARM64 and AMD64.

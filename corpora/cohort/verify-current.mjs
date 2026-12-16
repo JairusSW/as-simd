@@ -9,11 +9,15 @@ const revisionOption = args.find(arg => arg.startsWith("--revision="));
 const revision = revisionOption?.slice("--revision=".length);
 const againstOption = args.find(arg => arg.startsWith("--against="));
 const against = againstOption?.slice("--against=".length);
+const captureOption = args.find(arg => arg.startsWith("--capture="));
+const captureDirectory = captureOption?.slice("--capture=".length);
 assert.ok(revision === undefined || /^[0-9a-f]{7,40}$/.test(revision));
 const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg =>
-  arg !== "--direct" && arg !== revisionOption && arg !== againstOption);
+  arg !== "--direct" && arg !== revisionOption && arg !== againstOption && arg !== captureOption);
 assert.ok(againstOption === undefined || (against && revision && !prebuilt),
   "--against requires --revision and a directory containing one build per architecture");
+assert.ok(captureOption === undefined || (captureDirectory && !args.includes("--direct")),
+  "--capture requires one deployment capture directory");
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const latest = join(archive, "deployment", "ba17993d", "arm64");
@@ -99,7 +103,7 @@ function groupCaptures(cases) {
       assert.equal(record.summary.swar !== undefined, swar);
     }
     const profile = portable ? "portable" : "tuned";
-    const key = directSwar ? join(commit, arch, profile) : join(commit, arch);
+    const key = directSwar && !captureDirectory ? join(commit, arch, profile) : join(commit, arch);
     if (!captures.has(key)) captures.set(key, []);
     captures.get(key).push({ arch, commit, phase, engine, receipts, saved, manifest,
       swar, roundBytes, swarRoundBytes, portable, directSwar, swarOnly });
@@ -204,7 +208,33 @@ function verifyCaptures(cases) {
   for (const capture of captures) verify(capture);
 }
 
-if (args.includes("--direct")) {
+if (captureDirectory) {
+  const summary = records(readFileSync(join(captureDirectory, "summary.jsonl"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(captureDirectory, "manifest.json"), "utf8"));
+  const groups = new Map();
+  for (const record of summary) {
+    const { arch, engine, bufferPhase: phase, directSwar, size } = record;
+    assert.equal(arch, manifest.arch);
+    assert.equal(record.commit, manifest.commit);
+    assert.ok(engines.includes(engine));
+    assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
+    const directory = directSwar ? "swar" : `phase-${phase}`;
+    const key = join(directory, engine);
+    if (!groups.has(key)) groups.set(key, { arch, engine, phase, directory, expected: [] });
+    const { expected } = groups.get(key);
+    assert.ok(!expected.some(prior => prior.size === size), `duplicate sample for ${key}/${size}`);
+    expected.push(record);
+  }
+  const temporary = mkdtempSync(join(tmpdir(), "as-simd-deployment-replay-"));
+  try {
+    execFileSync("tar", ["-xzf", join(captureDirectory, "samples.tar.gz"), "-C", temporary]);
+    verifyCaptures([...groups.values()].map(({ directory, ...capture }) => ({
+      ...capture, manifest, receipts: join(temporary, directory),
+    })));
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+} else if (args.includes("--direct")) {
   const directory = join(archive, "direct-swar-cd5c773b", "arm64");
   const saved = records(readFileSync(join(directory, "summary.jsonl"), "utf8"));
   assert.equal(saved.length, 12);
