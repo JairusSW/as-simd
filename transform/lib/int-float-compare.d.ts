@@ -12,4 +12,13 @@ export declare function readIntegerConversion(ref: number): (Conversion & {
 export declare function emitIntegerFloatComparison(m: b.Module, format: Format, conversion: Conversion & {
     input: number;
 }, constants: readonly bigint[], predicate: number): number;
+export declare function emitIntegerFloatIntersection(m: b.Module, format: Format, conversion: Conversion & {
+    input: number;
+}, left: {
+    values: readonly bigint[];
+    predicate: number;
+}, right: {
+    values: readonly bigint[];
+    predicate: number;
+}): number;
 export {};

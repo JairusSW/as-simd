@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit } from "./float-bits.js";
-import { emitIntegerFloatComparison, readIntegerConversion } from "./int-float-compare.js";
+import { emitIntegerFloatComparison, emitIntegerFloatIntersection, readIntegerConversion } from "./int-float-compare.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
         rounds: [b.FloorFloat32, b.CeilFloat32, b.TruncFloat32, b.NearestFloat32],
@@ -584,6 +584,11 @@ export class FloatComparisons extends ExpressionRewriter {
         return this.emitOrdered(family, predicate, input, func, cutoff);
     }
     lower(expr, func) {
+        if (this.options.integerIntervalPairs && b.getExpressionId(expr) === b.BinaryId) {
+            const range = this.lowerIntegerPair(expr, func, this.options.integerIntervalPairs);
+            if (range !== undefined)
+                return range;
+        }
         if (this.options.ranges) {
             const range = lowerFloatRange(this.module, expr, func, this.options.ranges === "scalar");
             if (range !== expr || b.getExpressionId(expr) !== b.BinaryId)
@@ -602,6 +607,34 @@ export class FloatComparisons extends ExpressionRewriter {
             }
         }
         return this.options.ranges ? lowerFloatRange(this.module, result, func, this.options.ranges === "scalar") : result;
+    }
+    lowerIntegerPair(expr, func, mode) {
+        const { op, left, right } = b.getExpressionInfo(expr);
+        if (op !== b.AndInt32 && (op !== b.AndVec128 || mode === "scalar"))
+            return;
+        const a = rangeComparison(this.module, left), c = rangeComparison(this.module, right);
+        if (!a || !c || a.family !== c.family || !sharedRangeInput(a.input, c.input))
+            return;
+        const save = b.getExpressionInfo(a.input);
+        if (save.id !== b.LocalSetId || !save.isTee)
+            return;
+        const conversion = readIntegerConversion(save.value);
+        if (!conversion || (mode === "no-signed-vector-f32" && a.family.vector && a.family.width === 32 && conversion.signed))
+            return;
+        const bound = ({ bound, lower, strict }) => ({
+            values: bound, predicate: lower ? strict ? 2 : 3 : strict ? 0 : 1,
+        });
+        if (!func)
+            return;
+        const m = this.module;
+        if (new FlagRead(m, save.index, c.input).isExclusive(b.getFunctionInfo(func).body))
+            return emitIntegerFloatIntersection(m, a.family, conversion, bound(a), bound(c));
+        const type = conversion.vector ? b.v128 : conversion.width === 32 ? b.i32 : b.i64;
+        const slot = raw._BinaryenFunctionAddVar(func, type);
+        const source = m.local.tee(slot, conversion.input, type);
+        const cast = raw._BinaryenUnary(m.ptr, b.getExpressionInfo(save.value).op, source);
+        const mask = emitIntegerFloatIntersection(m, a.family, { ...conversion, input: m.local.get(slot, type) }, bound(a), bound(c));
+        return m.block(null, [m.local.set(save.index, cast), mask], a.family.vector ? b.v128 : b.i32);
     }
     lowerOne(expr, func) {
         const pair = b.getExpressionInfo(expr);

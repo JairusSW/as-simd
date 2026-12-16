@@ -6,7 +6,7 @@ const mod = new b.Module();
 mod.setFeatures(b.Features.SIMD128);
 mod.setMemory(1, 1, "memory");
 mod.addFunctionImport("record", "env", "record", b.i32, b.i32);
-const transform = new FloatComparisons(mod, { squareRoots: false, integerConversions: true });
+const transform = new FloatComparisons(mod, { squareRoots: false, integerConversions: true, integerIntervalPairs: true });
 const cases = [];
 const scratch = new DataView(new ArrayBuffer(8));
 for (const [op, integer, float, vector, signed] of [
@@ -93,6 +93,31 @@ for (const [op, integer, float, vector, signed] of [
     }
   }
 }
+for (const reuse of [false, true]) {
+  const name = reuse ? "sharedCast" : "cachedCast";
+  const input = mod.v128.load(0, 1, mod.call("record", [mod.i32.const(0)], b.i32));
+  const loadCast = () => mod.local.get(0, b.v128);
+  const lower = mod.f64x2.ge(mod.local.tee(0, mod.f64x2.convert_low_i32x4_u(input), b.v128),
+    mod.f64x2.splat(mod.f64.const(0.5)));
+  const upper = mod.f64x2.lt(loadCast(), mod.f64x2.splat(mod.f64.const(4096.5)));
+  const pair = mod.v128.and(lower, upper);
+  const body = value => {
+    const store = mod.v128.store(0, 1, mod.i32.const(32), value);
+    return reuse ? mod.block(null, [store, mod.v128.store(0, 1, mod.i32.const(48), loadCast())]) : store;
+  };
+  const original = body(pair);
+  mod.addFunction(name + "Stock", b.none, b.none, [b.v128], mod.copyExpression(original));
+  const func = mod.addFunction(name, b.none, b.none, [b.v128], original);
+  const replacement = transform.lower(pair, func);
+  assert.notEqual(replacement, pair);
+  b._BinaryenFunctionSetBody(func, body(replacement));
+  mod.addFunctionExport(name, name);
+  mod.addFunctionExport(name + "Stock", name + "Stock");
+  cases.push({
+    name, integer: 32, lanes: 2, vector: true, bytes: reuse ? 32 : 16,
+    anchors: [[0n, 1n, 4096n, 4097n, 4294967295n], [0n, 1n, 4096n, 4097n, 4294967295n]],
+  });
+}
 assert.ok(mod.validate());
 b.setOptimizeLevel(3);
 mod.optimize();
@@ -108,9 +133,9 @@ function next() {
   state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
   return BigInt(state);
 }
-for (const { name, integer, lanes, vector, anchors } of cases) {
+for (const { name, integer, lanes, vector, bytes, anchors } of cases) {
   for (let sample = 0; sample < 40; sample++) {
-    const size = vector ? 16 : 4;
+    const size = bytes ?? (vector ? 16 : 4);
     for (let lane = 0; lane < (vector ? 4 : 1); lane++) {
       const anchor = anchors[lane % lanes][Math.floor(sample / 5)];
       const value = anchor !== undefined ? anchor + BigInt(sample % 5 - 2) : (next() << 32n) | next();

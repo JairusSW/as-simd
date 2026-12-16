@@ -18,6 +18,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         rounding?: boolean | "directed";
         vectorRoundingOnly?: boolean;
         integerConversions?: IntegerFloatComparisonMode;
+        integerIntervalPairs?: IntegerFloatComparisonMode;
     });
     protected rewrite(expr: number): number;
     lowerRangeBlock(block: number): number;
@@ -27,5 +28,6 @@ export declare class FloatComparisons extends ExpressionRewriter {
     private emitOrdered;
     private lowerArithmetic;
     lower(expr: number, func: number): number;
+    private lowerIntegerPair;
     private lowerOne;
 }

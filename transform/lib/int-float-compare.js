@@ -47,11 +47,24 @@ function interval(format, bits, predicate, domain) {
     return [lo < min ? min : lo, hi > max ? max : hi];
 }
 export function emitIntegerFloatComparison(m, format, conversion, constants, predicate) {
-    const { width, signed, vector, input } = conversion;
+    const domain = integerDomain(conversion);
+    return emitIntegerRanges(m, format, conversion, domain, constants.map(value => interval(format, value, predicate, domain)), predicate === 5);
+}
+function integerDomain({ width, signed }) {
     const sign = 1n << BigInt(width - 1);
-    const min = signed ? -sign : 0n, max = signed ? sign - 1n : 2n * sign - 1n;
-    const comparisons = constants.map(value => interval(format, value, predicate, [min, max]));
-    const invert = predicate === 5;
+    return signed ? [-sign, sign - 1n] : [0n, 2n * sign - 1n];
+}
+export function emitIntegerFloatIntersection(m, format, conversion, left, right) {
+    const domain = integerDomain(conversion);
+    const comparisons = left.values.map((value, lane) => {
+        const [a, b] = interval(format, value, left.predicate, domain);
+        const [c, d] = interval(format, right.values[lane], right.predicate, domain);
+        return [a > c ? a : c, b < d ? b : d];
+    });
+    return emitIntegerRanges(m, format, conversion, domain, comparisons, false);
+}
+function emitIntegerRanges(m, format, conversion, [min, max], comparisons, invert) {
+    const { width, signed, vector, input } = conversion;
     const vectorLiteral = (values) => {
         const bytes = new Uint8Array(16);
         const view = new DataView(bytes.buffer);

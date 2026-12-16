@@ -137,6 +137,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     if (squareRoots || divisions || affine || rounding || integerConversions || this.floatRanges)
       this.floatComparisons = new FloatComparisons(module, {
         squareRoots, divisions, affine, rounding, integerConversions, ranges: this.floatRanges,
+        integerIntervalPairs: this.laneIntervals ? integerConversions : false,
         vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
         vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
         vectorAffineOnly: process.env["AS_SIMD_AFFINE_COMPARISONS"] !== "1",

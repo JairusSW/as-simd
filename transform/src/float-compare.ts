@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit, type Format } from "./float-bits.js";
-import { emitIntegerFloatComparison, readIntegerConversion, type IntegerFloatComparisonMode } from "./int-float-compare.js";
+import { emitIntegerFloatComparison, emitIntegerFloatIntersection, readIntegerConversion, type IntegerFloatComparisonMode } from "./int-float-compare.js";
 
 const families = [
   { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
@@ -41,6 +41,7 @@ const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value: number) => 
 }];
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenUnary(module: number, op: number, value: number): number;
   _BinaryenBlockSetChildAt(block: number, index: number, child: number): void;
   _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
   SideEffects: { ReadsLocal: number };
@@ -412,6 +413,7 @@ export class FloatComparisons extends ExpressionRewriter {
     rounding?: boolean | "directed";
     vectorRoundingOnly?: boolean;
     integerConversions?: IntegerFloatComparisonMode;
+    integerIntervalPairs?: IntegerFloatComparisonMode;
   } = {}) {
     super(module);
   }
@@ -582,6 +584,10 @@ export class FloatComparisons extends ExpressionRewriter {
   }
 
   lower(expr: number, func: number): number {
+    if (this.options.integerIntervalPairs && b.getExpressionId(expr) === b.BinaryId) {
+      const range = this.lowerIntegerPair(expr, func, this.options.integerIntervalPairs);
+      if (range !== undefined) return range;
+    }
     if (this.options.ranges) {
       const range = lowerFloatRange(this.module, expr, func, this.options.ranges === "scalar");
       if (range !== expr || b.getExpressionId(expr) !== b.BinaryId) return range;
@@ -599,6 +605,32 @@ export class FloatComparisons extends ExpressionRewriter {
       }
     }
     return this.options.ranges ? lowerFloatRange(this.module, result, func, this.options.ranges === "scalar") : result;
+  }
+
+  private lowerIntegerPair(expr: number, func: number, mode: IntegerFloatComparisonMode): number | undefined {
+    const { op, left, right } = b.getExpressionInfo(expr) as b.BinaryInfo;
+    if (op !== b.AndInt32 && (op !== b.AndVec128 || mode === "scalar")) return;
+    const a = rangeComparison(this.module, left), c = rangeComparison(this.module, right);
+    if (!a || !c || a.family !== c.family || !sharedRangeInput(a.input, c.input)) return;
+    const save = b.getExpressionInfo(a.input) as b.LocalSetInfo;
+    if (save.id !== b.LocalSetId || !save.isTee) return;
+    const conversion = readIntegerConversion(save.value);
+    if (!conversion || (mode === "no-signed-vector-f32" && a.family.vector && a.family.width === 32 && conversion.signed)) return;
+    const bound = ({ bound, lower, strict }: RangeBound) => ({
+      values: bound, predicate: lower ? strict ? 2 : 3 : strict ? 0 : 1,
+    });
+    if (!func) return;
+    const m = this.module;
+    if (new FlagRead(m, save.index, c.input).isExclusive(b.getFunctionInfo(func).body))
+      return emitIntegerFloatIntersection(m, a.family, conversion, bound(a), bound(c));
+    // Keep the original local assignment when later reads may observe
+    // it. Both the assignment and the range share the original load.
+    const type = conversion.vector ? b.v128 : conversion.width === 32 ? b.i32 : b.i64;
+    const slot = raw._BinaryenFunctionAddVar(func, type);
+    const source = m.local.tee(slot, conversion.input, type);
+    const cast = raw._BinaryenUnary(m.ptr, (b.getExpressionInfo(save.value) as b.UnaryInfo).op, source);
+    const mask = emitIntegerFloatIntersection(m, a.family, { ...conversion, input: m.local.get(slot, type) }, bound(a), bound(c));
+    return m.block(null, [m.local.set(save.index, cast), mask], a.family.vector ? b.v128 : b.i32);
   }
 
   private lowerOne(expr: number, func: number): number {
