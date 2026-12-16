@@ -1778,8 +1778,19 @@ export class VectorLoopUnroller {
         ? this.rewriteLoop(expr, func, true)
         : expr;
     const capUnary = adaptiveUnary && strides.size > 0 && [...strides.values()].every(step => step === 16);
-    const enter = gateWideStream ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256))) :
+    let enter = gateWideStream ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256))) :
       capUnary ? m.i32.and(enough(), m.i32.le_u(getCount(), m.i32.const(16384))) : enough();
+    if (strides.size && (budget.loads || budget.stores) && m.hasMemory() &&
+        !(m.getFeatures() & b.Features.MultiMemory)) {
+      const memory = m.getMemoryInfo();
+      if (!memory.is64 && (memory.max === undefined || memory.max >= 65536)) {
+        // Later passes can turn a copied cursor add into a memory offset.
+        // At 4 GiB this can trap where the original loop wraps to zero.
+        // A shared memory could grow to that size during the loop.
+        enter = memory.shared ? m.i32.const(0) :
+          m.i32.and(enter, m.i32.lt_u(m.memory.size(), m.i32.const(65536)));
+      }
+    }
     return m.block(null, [
       ...(batchedCounts ? [batchedCounts] : []),
       ...(bulk ? [bulk.expression] : []),

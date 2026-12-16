@@ -49,7 +49,11 @@ const sha256 = Object.fromEntries(["plain", "hand", engine, "ordered", "compact"
 writeFileSync(join(directory, "manifest.json"), JSON.stringify({ arch, commit, asc, sha256 }, null, 2) + "\n");
 JS
     done
-    node corpora/buffer-addressing/check-ordered-wrap.mjs "$root/$arch/v8/plain.wasm" "$root/$arch/v8/compact.wasm"
+    for engine in v8 jsc wago; do
+      dir="$root/$arch/$engine"
+      node corpora/buffer-addressing/check-ordered-wrap.mjs "$dir/plain.wasm" \
+        "$dir/$engine.wasm" "$dir/ordered.wasm" "$dir/compact.wasm"
+    done
     ;;
   measure|report)
     export AS_SIMD_COHORT_ROUND_BYTES=8388608 AS_SIMD_COHORT_SWAR=0
