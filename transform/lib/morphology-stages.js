@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
+import { VectorInputs } from "./vector-inputs.js";
 const extrema = new Map();
 for (const [lane, pairS, pairU] of [
     ["i8x16", [b.MinSVecI8x16, b.MaxSVecI8x16], [b.MinUVecI8x16, b.MaxUVecI8x16]],
@@ -28,18 +29,6 @@ function splitThree(expr, op) {
     walk(expr, 0);
     return parts.length === 3 ? parts : undefined;
 }
-function stableInput(expr, memory) {
-    const info = b.getExpressionInfo(expr);
-    if (info.id === b.LocalGetId && info.type === b.v128)
-        return `v${info.index}`;
-    if (info.id !== b.LoadId || !memory)
-        return;
-    const load = info;
-    if (load.type !== b.v128 || load.bytes !== 16 || load.isAtomic ||
-        b.getExpressionId(load.ptr) !== b.LocalGetId)
-        return;
-    return `p${b.getExpressionInfo(load.ptr).index}+${load.offset >>> 0}`;
-}
 export function fuseMorphologyStages(m, func, expr, stableMemory) {
     const { op } = b.getExpressionInfo(expr);
     const kind = extrema.get(op);
@@ -48,10 +37,7 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
     const parts = splitThree(expr, op);
     if (!parts)
         return expr;
-    const inputs = new Map();
-    const reads = new Set();
-    const bindings = new Map();
-    const order = [];
+    const inputs = new VectorInputs(stableMemory);
     const groups = [];
     for (const part of parts) {
         const leaves = splitThree(part, kind.opposite);
@@ -59,33 +45,16 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
             return expr;
         const group = new Set();
         for (const leaf of leaves) {
-            const info = b.getExpressionInfo(leaf);
-            const tee = info.id === b.LocalSetId && info.type === b.v128 ? info : undefined;
-            if (tee && (!tee.isTee || bindings.has(tee.index)))
-                return expr;
-            const value = tee?.value ?? leaf;
-            const source = b.getExpressionInfo(value);
-            const local = source.id === b.LocalGetId ? source.index : undefined;
-            if (local !== undefined)
-                reads.add(local);
-            const key = (local === undefined ? undefined : bindings.get(local)) ?? stableInput(value, stableMemory);
+            const key = inputs.read(leaf);
             if (key === undefined)
                 return expr;
-            if (tee) {
-                if (reads.has(tee.index))
-                    return expr;
-                bindings.set(tee.index, key);
-            }
-            if (!inputs.has(key))
-                inputs.set(key, value);
-            order.push({ key, value, write: tee?.index });
             group.add(key);
         }
         if (group.size !== 3)
             return expr;
         groups.push(group);
     }
-    if (inputs.size !== 5)
+    if (inputs.values.size !== 5)
         return expr;
     const pattern = morphologyInputs(groups);
     if (!pattern)
@@ -96,29 +65,9 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
     const max = kind.signed ? lane.max_s : lane.max_u;
     const outer = kind.minimum ? min : max;
     const inner = kind.minimum ? max : min;
-    const prefix = [];
-    if (bindings.size) {
-        inputs.clear();
-        for (const { key, value, write } of order) {
-            const prior = inputs.get(key);
-            if (write !== undefined) {
-                prefix.push(m.local.set(write, prior ? m.copyExpression(prior) : value));
-                if (!prior)
-                    inputs.set(key, m.local.get(write, b.v128));
-            }
-            else if (!prior) {
-                if (b.getExpressionId(value) === b.LocalGetId) {
-                    inputs.set(key, value);
-                }
-                else {
-                    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-                    prefix.push(m.local.set(slot, value));
-                    inputs.set(key, m.local.get(slot, b.v128));
-                }
-            }
-        }
-    }
-    const ref = (key) => m.copyExpression(inputs.get(key));
+    const { prefix, values } = inputs.writesLocals
+        ? inputs.capture(m, func) : { prefix: [], values: inputs.values };
+    const ref = (key) => m.copyExpression(values.get(key));
     const dValue = ref(d);
     let pivot = dValue, repeated = m.copyExpression(dValue);
     if (b.getExpressionId(dValue) !== b.LocalGetId) {

@@ -1,0 +1,44 @@
+export function consensusMask(dst: usize, left: usize, right: usize, blocks: u32): void {
+  while (blocks--) {
+    const a = v128.load(left), b = v128.load(right), old = v128.load(dst);
+    const value = FAST_SELECT ? v128.bitselect(old, a, v128.xor(a, b)) :
+      v128.or(v128.and(a, b), v128.and(old, v128.or(a, b)));
+    v128.store(dst, value);
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+}
+
+export function disagreementMask(dst: usize, left: usize, right: usize, blocks: u32): void {
+  while (blocks--) {
+    const a = v128.load(left), b = v128.load(right), old = v128.load(dst);
+    const value = v128.or(v128.xor(a, b), v128.xor(b, old));
+    v128.store(dst, value);
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+}
+
+export function unanimousMask(dst: usize, left: usize, right: usize, blocks: u32): void {
+  while (blocks--) {
+    const a = v128.load(left), b = v128.load(right), old = v128.load(dst);
+    const value = v128.not(v128.or(v128.xor(a, b), v128.xor(b, old)));
+    v128.store(dst, value);
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+}
+
+export function maskedAgreement(dst: usize, left: usize, right: usize, blocks: u32): void {
+  while (blocks--) {
+    const a = v128.load(left), b = v128.load(right), old = v128.load(dst);
+    const value = v128.andnot(v128.xor(b, old), a);
+    v128.store(dst, value);
+    dst += 16;
+    left += 16;
+    right += 16;
+  }
+}

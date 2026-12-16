@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
+import { VectorInputs } from "./vector-inputs.js";
 
 type Lane = "i8x16" | "i16x8" | "i32x4";
 type Extrema = { lane: Lane; opposite: number; signed: boolean; minimum: boolean };
@@ -33,17 +34,6 @@ function splitThree(expr: number, op: number): number[] | undefined {
   return parts.length === 3 ? parts : undefined;
 }
 
-function stableInput(expr: number, memory: boolean): string | undefined {
-  const info = b.getExpressionInfo(expr);
-  if (info.id === b.LocalGetId && info.type === b.v128)
-    return `v${(info as b.LocalGetInfo).index}`;
-  if (info.id !== b.LoadId || !memory) return;
-  const load = info as b.LoadInfo;
-  if (load.type !== b.v128 || load.bytes !== 16 || load.isAtomic ||
-      b.getExpressionId(load.ptr) !== b.LocalGetId) return;
-  return `p${(b.getExpressionInfo(load.ptr) as b.LocalGetInfo).index}+${load.offset >>> 0}`;
-}
-
 /** Factor the common input of three opposite extrema, then distribute the
  * middle pair over its two neighbors. The five source values remain live. */
 export function fuseMorphologyStages(m: b.Module, func: number, expr: number, stableMemory: boolean): number {
@@ -52,37 +42,21 @@ export function fuseMorphologyStages(m: b.Module, func: number, expr: number, st
   if (!kind) return expr;
   const parts = splitThree(expr, op);
   if (!parts) return expr;
-  const inputs = new Map<string, number>();
-  const reads = new Set<number>();
-  const bindings = new Map<number, string>();
-  const order: { key: string; value: number; write?: number }[] = [];
+  const inputs = new VectorInputs(stableMemory);
   const groups: Set<string>[] = [];
   for (const part of parts) {
     const leaves = splitThree(part, kind.opposite);
     if (!leaves) return expr;
     const group = new Set<string>();
     for (const leaf of leaves) {
-      const info = b.getExpressionInfo(leaf);
-      const tee = info.id === b.LocalSetId && info.type === b.v128 ? info as b.LocalSetInfo : undefined;
-      if (tee && (!tee.isTee || bindings.has(tee.index))) return expr;
-      const value = tee?.value ?? leaf;
-      const source = b.getExpressionInfo(value);
-      const local = source.id === b.LocalGetId ? (source as b.LocalGetInfo).index : undefined;
-      if (local !== undefined) reads.add(local);
-      const key = (local === undefined ? undefined : bindings.get(local)) ?? stableInput(value, stableMemory);
+      const key = inputs.read(leaf);
       if (key === undefined) return expr;
-      if (tee) {
-        if (reads.has(tee.index)) return expr;
-        bindings.set(tee.index, key);
-      }
-      if (!inputs.has(key)) inputs.set(key, value);
-      order.push({ key, value, write: tee?.index });
       group.add(key);
     }
     if (group.size !== 3) return expr;
     groups.push(group);
   }
-  if (inputs.size !== 5) return expr;
+  if (inputs.values.size !== 5) return expr;
   const pattern = morphologyInputs(groups);
   if (!pattern) return expr;
   const [a, bKey, center, d, e] = pattern;
@@ -92,28 +66,9 @@ export function fuseMorphologyStages(m: b.Module, func: number, expr: number, st
   const max = kind.signed ? lane.max_s : lane.max_u;
   const outer = kind.minimum ? min : max;
   const inner = kind.minimum ? max : min;
-  const prefix: number[] = [];
-  if (bindings.size) {
-    // Binaryen may materialize shared inputs as tees. Retain each original
-    // assignment and capture the current input before changing tree order.
-    inputs.clear();
-    for (const { key, value, write } of order) {
-      const prior = inputs.get(key);
-      if (write !== undefined) {
-        prefix.push(m.local.set(write, prior ? m.copyExpression(prior) : value));
-        if (!prior) inputs.set(key, m.local.get(write, b.v128));
-      } else if (!prior) {
-        if (b.getExpressionId(value) === b.LocalGetId) {
-          inputs.set(key, value);
-        } else {
-          const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-          prefix.push(m.local.set(slot, value));
-          inputs.set(key, m.local.get(slot, b.v128));
-        }
-      }
-    }
-  }
-  const ref = (key: string) => m.copyExpression(inputs.get(key)!);
+  const { prefix, values } = inputs.writesLocals
+    ? inputs.capture(m, func) : { prefix: [], values: inputs.values };
+  const ref = (key: string) => m.copyExpression(values.get(key)!);
   const dValue = ref(d);
   let pivot = dValue, repeated = m.copyExpression(dValue);
   if (b.getExpressionId(dValue) !== b.LocalGetId) {

@@ -18,6 +18,7 @@ import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
+import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
@@ -92,6 +93,9 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
+  private readonly ternaryLogic = process.env["AS_SIMD_TERNARY_LOGIC"] === "1";
+  private readonly ternaryMemory: boolean;
+  private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
@@ -99,6 +103,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    this.selectCost = target === "arm64" ? 1 : 3;
+    this.ternaryMemory = this.ternaryLogic &&
+      !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) &&
+      module.hasMemory() && !module.getMemoryInfo().shared;
     const tunedMorphology = speedBuild && (target === "x64" || target === "arm64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     this.morphologyStages = (process.env["AS_SIMD_MORPHOLOGY_STAGES"] ?? (tunedMorphology ? "1" : "0")) === "1";
@@ -322,6 +330,13 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
+    if (this.ternaryLogic && expr && isVectorLogic(expr)) {
+      const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, this.selectCost);
+      if (fused !== expr) {
+        this.rewrites++;
+        return super.visit(fused);
+      }
+    }
     if (this.saturatedBias && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
       // A threshold can absorb a whole chain before it becomes clamp and add.
       const threshold = this.saturatedThreshold ? foldSaturatedThreshold(this.module, expr) : expr;

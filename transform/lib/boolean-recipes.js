@@ -1,0 +1,51 @@
+export const columns = [0xaa, 0xcc, 0xf0];
+export function logicValue(op, a, b = 0, mask = 0) {
+    switch (op) {
+        case "and": return a & b;
+        case "andnot": return a & (~b & 255);
+        case "or": return a | b;
+        case "xor": return a ^ b;
+        case "not": return a ^ 255;
+        case "select": return (a & mask) | (b & (~mask & 255));
+    }
+}
+const tables = new Map();
+export function booleanRecipes(selectCost) {
+    const saved = tables.get(selectCost);
+    if (saved)
+        return saved;
+    const layers = [[
+            ...columns.map((bits, index) => ({ kind: "input", index, bits, cost: 0 })),
+            { kind: "constant", bits: 0, cost: 0 }, { kind: "constant", bits: 255, cost: 0 },
+        ], [], [], [], []];
+    const best = new Map(layers[0].map(recipe => [recipe.bits, recipe]));
+    for (let cost = 1; cost < layers.length; cost++) {
+        const add = (op, args) => {
+            const bits = logicValue(op, args[0].bits, args[1]?.bits, args[2]?.bits);
+            if (best.has(bits))
+                return;
+            const recipe = { kind: "operator", op, args, bits, cost };
+            best.set(bits, recipe);
+            layers[cost].push(recipe);
+        };
+        for (const a of layers[cost - 1])
+            add("not", [a]);
+        for (let x = 0; x < cost; x++) {
+            const y = cost - 1 - x;
+            for (const a of layers[x])
+                for (const b of layers[y])
+                    for (const op of ["and", "andnot", "or", "xor"])
+                        add(op, [a, b]);
+        }
+        const operands = cost - selectCost;
+        for (let x = 0; x <= operands; x++)
+            for (let y = 0; x + y <= operands; y++) {
+                for (const a of layers[x])
+                    for (const b of layers[y])
+                        for (const mask of layers[operands - x - y])
+                            add("select", [a, b, mask]);
+            }
+    }
+    tables.set(selectCost, best);
+    return best;
+}

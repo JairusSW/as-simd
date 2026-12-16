@@ -125,23 +125,4 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
   exit
 fi
 test "$action" = measure || test "$action" = measure-packed
-export AS_SIMD_BUFFER_PHASE=0
-mkdir -p "$out/results"
-"$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
-for length in 65536 1048576; do
-  for order in forward reverse; do
-    for engine in v8 jsc; do
-      runtime=node
-      if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
-      for candidate in $candidates; do
-        for baseline in plain control hand; do
-          if [ "$order" = forward ]; then set -- "$baseline" "$candidate"; else set -- "$candidate" "$baseline"; fi
-          "$runtime" corpora/applications/run.mjs "$out/$engine/$1.wasm" "$out/$engine/$2.wasm" \
-            "$out/input.bin" "$length" 4194304 > "$out/results/$engine-$length-$baseline-$candidate-$order.jsonl"
-        done
-      done
-    done
-    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \
-      "$suite" > "$out/results/wago-$length-$order.jsonl"
-  done
-done
+sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
