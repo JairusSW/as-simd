@@ -21,6 +21,7 @@ const families = [
 ];
 const comparisons = new Map(families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }])));
 const reversed = [2, 3, 0, 1, 4, 5];
+const nearestRound = 3;
 const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value) => {
         if (!Number.isFinite(value))
             return value;
@@ -501,7 +502,9 @@ export class FloatComparisons extends ExpressionRewriter {
             if (node.id !== b.UnaryId)
                 return;
             const operation = family.rounds.indexOf(node.op);
-            return operation < 0 ? undefined : { operation, input: node.value };
+            if (operation < 0 || (operation === nearestRound && this.options.rounding === "directed"))
+                return;
+            return { operation, input: node.value };
         };
         const left = readRound(pair.left);
         const rounding = left ?? readRound(pair.right);

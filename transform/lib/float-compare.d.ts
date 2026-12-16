@@ -14,7 +14,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         affine?: boolean;
         vectorAffineOnly?: boolean;
         ranges?: boolean | "scalar";
-        rounding?: boolean;
+        rounding?: boolean | "directed";
         vectorRoundingOnly?: boolean;
     });
     protected rewrite(expr: number): number;

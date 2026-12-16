@@ -6,6 +6,7 @@ export declare function sqrtComparisonsEnabled(speedBuild: boolean): boolean;
 export declare function divisionComparisonsEnabled(speedBuild: boolean): boolean;
 export declare function affineComparisonsEnabled(speedBuild: boolean): boolean;
 export declare function floatRangeMode(speedBuild: boolean): boolean | "scalar";
+export declare function roundComparisonsMode(speedBuild: boolean): boolean | "directed";
 export declare function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined;
 export declare function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined;
 export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;

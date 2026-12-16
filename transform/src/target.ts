@@ -44,6 +44,13 @@ export function floatRangeMode(speedBuild: boolean): boolean | "scalar" {
   return speedBuild && nativeFloatComparisons() ? "scalar" : false;
 }
 
+export function roundComparisonsMode(speedBuild: boolean): boolean | "directed" {
+  const setting = process.env["AS_SIMD_ROUND_COMPARISONS"];
+  if (setting !== undefined) return setting === "1";
+  if (!speedBuild || !nativeFloatComparisons()) return false;
+  return simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" ? "directed" : true;
+}
+
 function nativeFloatComparisons(): boolean {
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];
