@@ -7,6 +7,7 @@ corpus=${3:-div-compare}
 case "$corpus" in
   div-compare) suite=div-gates ;;
   affine-compare) suite=affine-gates ;;
+  float-range) suite=float-ranges ;;
   *) exit 2 ;;
 esac
 out=build/$corpus/$arch
@@ -21,6 +22,7 @@ case "$action" in
         hand=0
         divisions=0
         affine=0
+        ranges=0
         if [ "$corpus" = affine-compare ]; then divisions=1; fi
         case "$profile" in
           plain) set -- ;;
@@ -28,21 +30,27 @@ case "$action" in
           auto)
             divisions=1
             if [ "$corpus" = affine-compare ]; then affine=1; fi
+            if [ "$corpus" = float-range ]; then ranges=1; fi
             ;;
         esac
-        AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate "$dir/$profile.wasm"
       done
-      if [ "$corpus" = affine-compare ]; then
-        expensive='\bf(32x4|64x2)\.(div|sqrt)\b'
-      else
-        expensive='\bf(32x4|64x2)\.div\b'
-      fi
+      case "$corpus" in
+        div-compare) expensive='\bf(32x4|64x2)\.div\b' ;;
+        affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
+        float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
+      esac
       rg -q "$expensive" "$dir/plain.wat"
       if rg -q "$expensive" "$dir/auto.wat"; then
-        echo "$dir/auto.wasm retained a division or square root" >&2
+        echo "$dir/auto.wasm retained an instruction matched by $expensive" >&2
+        exit 1
+      fi
+      if [ "$corpus" = float-range ] && rg -q '\bf32\.load\b' "$dir/auto.wat"; then
+        echo "$dir/auto.wasm retained a separate floating-point indicator load" >&2
         exit 1
       fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
@@ -66,7 +74,16 @@ case "$action" in
       fi
       node corpora/check.mjs "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
     fi
-    node --input-type=module - "$out/input.bin" <<'JS'
+    if [ "$corpus" = float-range ]; then
+      for ranges in 0 1; do
+        AS_SIMD_FLOAT_RANGES="$ranges" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
+          node_modules/.bin/asc corpora/float-range/index.ts --config none --disable simd --exportRuntime \
+          --use HAND=0 -O3 --transform ./transform -o "$out/swar-$ranges.wasm"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$ranges.wasm"
+      done
+      node corpora/check.mjs "$out/v8/plain.wasm" "$out/swar-0.wasm" "$out/swar-1.wasm"
+    fi
+    node --input-type=module - "$out/input.bin" "$corpus" <<'JS'
 import { writeFileSync } from "node:fs";
 const bytes = new Uint8Array(65536);
 const view = new DataView(bytes.buffer);
@@ -80,6 +97,15 @@ for (let offset = 0; offset < bytes.length; offset += 16) {
   view.setFloat32(offset + 4, next() * 8 - 4, true);
   view.setFloat64(offset + 8, next() * 1400 - 200, true);
 }
+if (process.argv[3] === "float-range") {
+  const edges32 = [0, -0, 0.25, 4, -2, 2, Infinity, -Infinity, NaN];
+  const edges64 = [-12, -1.5, -Infinity, -0, NaN, 0];
+  for (let i = 0; i < edges32.length; i++) {
+    view.setFloat32(16 * i, edges32[i], true);
+    view.setFloat32(16 * i + 4, -edges32[i], true);
+    view.setFloat64(16 * i + 8, edges64[i % edges64.length], true);
+  }
+}
 writeFileSync(process.argv[2], bytes);
 JS
     if [ "$action" = build ]; then
@@ -92,16 +118,21 @@ JS
   verify)
     unset AS_SIMD_DIV_COMPARISONS
     unset AS_SIMD_AFFINE_COMPARISONS
+    unset AS_SIMD_FLOAT_RANGES
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       measured=auto
       if [ "$corpus/$arch/$engine" = affine-compare/arm64/jsc ]; then measured=control; fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
         "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
-        --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
-      cmp "$dir/$measured.wasm" "$dir/default.wasm"
+        --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
+      if [ "$corpus" = float-range ]; then
+        node corpora/float-range/verify.mjs "$dir"
+      else
+        cmp "$dir/$measured.wasm" "$dir/default.wasm"
+      fi
     done
-    if [ "$corpus" = affine-compare ]; then exit; fi
+    if [ "$corpus" != div-compare ]; then exit; fi
     for simd in enable disable; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 node_modules/.bin/asc \
         corpora/div-compare/scalar.ts --config none "--$simd" simd --exportRuntime \

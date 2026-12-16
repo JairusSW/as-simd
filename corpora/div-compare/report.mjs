@@ -4,6 +4,7 @@ const [results, build, phase = "0", corpus = "div-compare"] = process.argv.slice
 const kernels = {
   "div-compare": ["audioGate", "sensorGate", "distanceGate64"],
   "affine-compare": ["calibratedMagnitude", "calibratedSensor", "calibratedDistance64"],
+  "float-range": ["validatedGain", "symmetricLimit", "depthWindow", "blockGain"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
 const baselines = ["plain", "control", "hand"];
