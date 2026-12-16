@@ -173,7 +173,9 @@ JS
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       measured=auto
-      if [ "$corpus/$arch/$engine" = affine-compare/arm64/jsc ]; then measured=control; fi
+      case "$corpus/$arch/$engine" in
+        affine-compare/arm64/jsc) measured=control ;;
+      esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
         "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
@@ -181,6 +183,10 @@ JS
         node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" validatedGain symmetricLimit depthWindow
       elif [ "$corpus/$arch/$engine" = round-compare/x64/jsc ]; then
         node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" quantizedGain
+      elif [ "$corpus/$arch/$engine" = int-float-compare/arm64/jsc ]; then
+        node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" counterDisplayGate signedGridGate positionBins
+      elif [ "$corpus/$arch/$engine" = int-float-compare/x64/wago ]; then
+        node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" signedGridGate
       else
         cmp "$dir/$measured.wasm" "$dir/default.wasm"
       fi
