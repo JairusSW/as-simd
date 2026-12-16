@@ -1093,7 +1093,7 @@ export class VectorLoopUnroller {
       if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, grouped, false, true, true, align)]);
     }
     if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
-        groupOption === undefined && process.env["AS_SIMD_ORDERED_BITWISE"] === "1" &&
+        groupOption === undefined && process.env["AS_SIMD_ORDERED_BITWISE"] !== "0" &&
         !this.orderedBitwiseFallbacks.has(expr)) {
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
         loop.name + "-as-simd-ordered-bitwise", 4, "ordered-bitwise",

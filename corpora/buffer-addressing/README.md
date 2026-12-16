@@ -489,6 +489,58 @@ extract `samples.tar.gz` into `build/ordered-compact/results/$arch`.
 The report verifies the hashes of the rebuilt modules and both run
 orders against the samples.
 
+### AMD64 Wago bitwise maps
+
+The AMD64 Wago profile selects compact ordering for two-input AND-NOT
+and three-input XOR updates that read the old destination. It applies
+when the buffers share a nonzero phase modulo 16 and process at least
+64 KiB. The same guards preserve traps, forward overlap, and remainders.
+Set `AS_SIMD_ORDERED_BITWISE=0` to select the prior Wago profile.
+
+At 1 MiB, the targeted build measured these input rates on Ryzen.
+The ratios compare with the prior Wago profile.
+
+| Shared phase | Bitmap difference | RAID parity |
+| ---: | ---: | ---: |
+| 1 | 20,681 MiB/s · 1.51× | 17,938 MiB/s · 1.47× |
+| 2 | 21,168 MiB/s · 1.52× | 18,313 MiB/s · 1.50× |
+| 4 | 21,792 MiB/s · 1.05× | 23,345 MiB/s · 1.08× |
+| 8 | 24,114 MiB/s · 1.09× | 23,409 MiB/s · 1.05× |
+| 15 | 21,467 MiB/s · 1.55× | 18,373 MiB/s · 1.46× |
+
+At phases 1, 2, and 15, bitmap difference reached 2.31–2.44× stock SIMD
+and 1.01–1.02× handwritten SIMD. RAID parity reached 2.18–2.25× stock
+SIMD and 1.14–1.17× handwritten SIMD. The archive includes 64 KiB and
+1 MiB, the aligned control, and both module orders. Exactly two exported
+function bodies changed in the 24-program corpus.
+[AMD64 bitwise profile capture](ordered-compact-results/487bfade/x64).
+
+For replay, build the `x64` cohort as above and use the same payload.
+Use AssemblyScript 0.28.20. The archived manifest pins the binaries,
+including the control and selected modules.
+
+```sh
+root=build/ordered-compact
+capture=corpora/buffer-addressing/ordered-compact-results/487bfade/x64
+export AS_SIMD_COHORT_DIR="$root/bitwise" AS_SIMD_COHORT_ALTERNATIVES=selected
+export AS_SIMD_COHORT_ROUND_BYTES=8388608 AS_SIMD_COHORT_SWAR=0
+mkdir -p "$AS_SIMD_COHORT_DIR"
+cp "$root/x64/wago/plain.wasm" "$root/x64/wago/hand.wasm" "$AS_SIMD_COHORT_DIR"
+for profile in wago selected; do
+  flag=0
+  if [ "$profile" = selected ]; then flag=1; fi
+  atock -t build -- env AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago AS_SIMD_ORDERED_BITWISE="$flag" \
+    node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 \
+    --exportRuntime --transform ./transform -o "$AS_SIMD_COHORT_DIR/$profile.wasm"
+done
+cp "$capture/manifest.json" "$AS_SIMD_COHORT_DIR/manifest.json"
+tar -xzf "$capture/samples.tar.gz" -C "$AS_SIMD_COHORT_DIR"
+for phase in 0 1 2 4 8 15; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs x64 \
+    "$root/input.json" "$AS_SIMD_COHORT_DIR/phase-$phase" wago
+done
+```
+
 ## Ordered stores with constant offsets
 
 An ordered group advances its cursors once per backedge. Each vector
