@@ -153,3 +153,22 @@ table use the direct stock SIMD pairs.
 
 [M4 per-kernel results](results/word-scratch/arm64.md) ·
 [Raw samples](results/word-scratch/arm64-samples.tar.gz).
+
+On Ryzen at 1 MiB, the same comparison produced the following rates.
+
+| Engine | Packed MiB/s | vs. stock SIMD | vs. SWAR with scratch globals |
+|---|---:|---:|---:|
+| V8 | 11,864–14,640 | 0.53–0.66× | 2.45–3.97× |
+| JavaScriptCore | 11,076–13,443 | 0.61–0.65× | 1.05–1.25× |
+| Wago | 6,401–8,126 | 0.60–0.67× | 1.23–1.67× |
+
+[Ryzen per-kernel results](results/word-scratch/x64.md) ·
+[Raw samples](results/word-scratch/x64-samples.tar.gz).
+
+With packed Boolean synthesis enabled in tuned builds, the transform
+tries private scratch automatically for ARM64 V8 and Wago and for all
+three AMD64 engines. An explicit
+`AS_SIMD_WORD_SCRATCH` value still selects the scratch policy.
+`AS_SIMD_TERNARY_VARIANT=word-scratch sh corpora/ternary-logic/run.sh
+verify-profile "$arch"` compares the selected binaries byte for byte
+with the measured profiles.

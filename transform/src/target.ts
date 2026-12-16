@@ -36,6 +36,16 @@ export function wordProfileEnabled(option: string): boolean {
   return (process.env[option] ?? process.env["AS_SIMD_WORD_ARITHMETIC"]) === "1";
 }
 
+export function wordScratchMode(speedBuild: boolean): string | undefined {
+  const setting = process.env["AS_SIMD_WORD_SCRATCH"];
+  if (setting !== undefined || !speedBuild || process.env["AS_SIMD_WORD_TERNARY_LOGIC"] !== "1") return setting;
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if ((target === "arm64" || target === "x64") && (engine === "v8" || engine === "wago" ||
+      (target === "x64" && engine === "jsc"))) return "private";
+  return undefined;
+}
+
 export function exactMapSchedule(target: string | undefined, engine: string | undefined): "fusion" | "staged" | undefined {
   if (target !== "arm64" && target !== "x64") return;
   if (engine === "jsc" || engine === "wago") return "staged";

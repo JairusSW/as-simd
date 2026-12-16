@@ -4,6 +4,7 @@ export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedu
 export declare function tunedI64ProductSchedule(loads: number): "gp" | "mixed" | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
 export declare function wordProfileEnabled(option: string): boolean;
+export declare function wordScratchMode(speedBuild: boolean): string | undefined;
 export declare function exactMapSchedule(target: string | undefined, engine: string | undefined): "fusion" | "staged" | undefined;
 export declare function sampledEqualityEnabled(speedBuild: boolean, native?: boolean): boolean;
 export declare function laneEqualityMode(speedBuild: boolean): "halfwords" | "all" | undefined;

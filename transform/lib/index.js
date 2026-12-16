@@ -28,7 +28,7 @@ import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { i64ProductProfile, maskedRecordSchedule, simdTarget, targetScheduleEnabled, wideIntrinsicsEnabled, wordProfileEnabled } from "./target.js";
+import { i64ProductProfile, maskedRecordSchedule, simdTarget, targetScheduleEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeI64ProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
@@ -419,7 +419,8 @@ export default class AsSimdTransform extends Transform {
             (scalarTarget === "arm64" || scalarTarget === "x64");
         const countWordMaps = injectV128 && privateMemory && speedProfile &&
             (process.env["AS_SIMD_WORD_MAP_BIT_COUNTS"] ?? (tunedWordBulk ? "1" : "0")) === "1";
-        const privateMapCountScratch = tunedWordBulk && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+        const scratchSetting = wordScratchMode(speedProfile);
+        const privateMapCountScratch = tunedWordBulk && scratchSetting === undefined;
         const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const patternWordFill = (process.env["AS_SIMD_PATTERN_WORD_FILL"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const forwardWordBulk = process.env["AS_SIMD_FORWARD_WORD_BULK"] === "1";
@@ -444,7 +445,7 @@ export default class AsSimdTransform extends Transform {
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum,
             equalInputs: scalarBulk && (equalWordInputs === undefined ? tunedWordBulk : equalWordInputs === "1") }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
-            process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
+            scratchSetting === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
             (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined, nativeIndexProfile, scalarMemory && speedProfile ? (wordPrefix === "shift" || wordPrefix === "multiply" || wordPrefix === "independent"
             ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined);
         this.fallbackSources = fallback.rewritten;
@@ -798,7 +799,7 @@ export default class AsSimdTransform extends Transform {
         let scratch = 0;
         const localScratch = this.wordScratchPreset !== undefined && module.hasMemory() && !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory));
-        const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"] ??
+        const scratchMode = wordScratchMode(speedBuild) ??
             (localScratch ? this.wordScratchPreset : undefined) ??
             (this.fallbackSources && wordProfileEnabled("AS_SIMD_WORD_SCRATCH") ? "1" : undefined);
         if (!(module.getFeatures() & binaryen.Features.SIMD128) &&

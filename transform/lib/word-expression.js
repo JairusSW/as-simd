@@ -1,5 +1,5 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-import { laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -696,6 +696,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let shadowed = false;
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const defaultScratch = wordScratchMode(speedBuild) === undefined;
     const fullMaskMode = process.env["AS_SIMD_FULL_MASKS"];
     const fullMasks = !observableScratch && fullMaskMode === "1";
     const sampledMasks = !observableScratch && fullMaskMode !== "0" && sampledEqualityEnabled(speedBuild);
@@ -704,7 +705,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (engine === "v8" || engine === "jsc" || engine === "wago");
     const lowerEqualityHelpers = !observableScratch && fullMaskMode !== "0" &&
         (helperEqualityMode === "1" || helperEqualityMode === undefined && tuneEqualityHelpers);
-    const privateRecordScratch = !observableScratch && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
+    const privateRecordScratch = !observableScratch && defaultScratch &&
         maskedRecordSchedule(speedBuild) !== undefined;
     const tunedWords = speedBuild && (target === "arm64" || target === "x64");
     const packedStateDefaults = speedBuild && (tunedWords || target === undefined) &&
@@ -1019,14 +1020,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const tunedByteRouting = speedBuild && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunePackedStores = tunedByteRouting && target === "arm64" &&
-        process.env["AS_SIMD_WORD_SCRATCH"] === undefined && process.env["AS_SIMD_PACKED_STORE_SCRATCH"] !== "0";
+        defaultScratch && process.env["AS_SIMD_PACKED_STORE_SCRATCH"] !== "0";
     let packedStoreScratch = false;
     const tunedMultiplyRouting = tunedByteRouting && (engine === "wago" || (target === "arm64" && engine === "jsc"));
     const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ??
         (tunedMultiplyRouting ? "mul" : tunedByteRouting ? "1" : "0");
     const byteRouting = speedBuild && (routingMode === "1" || routingMode === "mul")
         ? { prefix, multiply: routingMode === "mul" } : undefined;
-    const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+    const tuneRoutingScratch = tunedByteRouting && defaultScratch;
     const sharedShuffle = process.env["AS_SIMD_WORD_SHUFFLE_SHARE"];
     const shareLaneStores = sharedShuffle === undefined && speedBuild && target === "arm64" &&
         (engine === "v8" || engine === "jsc");
@@ -3077,18 +3078,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         }
     }
     const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
-        process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
+        defaultScratch &&
         definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
     const isBytePopcountHelper = (definition) => definition.includes(`${prefix}.lane.popcnt<i8>(`);
     const privateBytePopcount = speedBuild && !observableScratch &&
-        process.env["AS_SIMD_WORD_SCRATCH"] === undefined && definitions.some(isBytePopcountHelper);
+        defaultScratch && definitions.some(isBytePopcountHelper);
     const privateStereoScratch = (fusedStereoStores || fusedHalfwordStereoStores) &&
-        process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
-    const privateStateScratch = packedStateDefaults && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
+        defaultScratch;
+    const privateStateScratch = packedStateDefaults && defaultScratch &&
         definitions.some(def => def.includes(`${prefix}.lane.replace_lane<i64>`) ||
             def.includes(`${prefix}.lane.replace_lane<u64>`));
     const privateAverageScratch = tunedWordNarrowing && foldedWordAverages &&
-        process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+        defaultScratch;
     const privateWordScratch = privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
         privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
         [...privateScratchHelpers].some(key => helpers.has(key));

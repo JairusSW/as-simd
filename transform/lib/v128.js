@@ -1,5 +1,5 @@
 import { inlineVectorFields } from "./vector-fields.js";
-import { simdTarget, wordProfileEnabled } from "./target.js";
+import { simdTarget, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { CallExpression, ExportStatement, FieldDeclaration, FunctionDeclaration, FunctionPrototype, Global, IdentifierExpression, ImportStatement, Node, ReturnStatement, Source, Tokenizer, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
@@ -173,10 +173,10 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             let alias = "__as_simd_words";
             while (source.text.includes(alias))
                 alias += "_";
-            const mode = process.env["AS_SIMD_INLINE_WORDS"] ??
-                (process.env["AS_SIMD_WORD_SCRATCH"] === "private" ? "1" : undefined);
             const speedBuild = (parser.options?.optimizeLevelHint ?? 0) >= 3 &&
                 parser.options?.shrinkLevelHint === 0;
+            const mode = process.env["AS_SIMD_INLINE_WORDS"] ??
+                (wordScratchMode(speedBuild) === "private" ? "1" : undefined);
             const target = simdTarget();
             const engine = process.env["AS_SIMD_ENGINE"];
             const speedProfile = target === "x64" && speedBuild;
