@@ -31,7 +31,7 @@ fi
 if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = native-indexed ]; then
   root="$root-native-indexed"
   suite=packed-saturation-native-indexed
-  profiles="plain control cursor compact staged pipeline"
+  profiles="plain control cursor compact staged pipeline default"
   comparisons="plain cursor compact staged pipeline"
   export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
 fi
@@ -78,8 +78,9 @@ case "$action" in
         fi
         (
           if [ "$suite" = packed-saturation-native-indexed ]; then
-            unset AS_SIMD_NATIVE_INDEXED_STREAMS AS_SIMD_GROUPED_STORES AS_SIMD_ORDERED_COMPACT
+            unset AS_SIMD_NATIVE_INDEXED_STREAMS AS_SIMD_NATIVE_INDEXED_SATURATION AS_SIMD_GROUPED_STORES AS_SIMD_ORDERED_COMPACT
             case "$profile" in
+              control) export AS_SIMD_NATIVE_INDEXED_SATURATION=0 ;;
               cursor|compact|staged|pipeline) export AS_SIMD_NATIVE_INDEXED_STREAMS=saturation ;;
             esac
             case "$profile" in
@@ -174,12 +175,20 @@ case "$action" in
           echo "The saturation cursor profile did not change the $arch/$engine control" >&2
           exit 1
         fi
+        if [ "$engine" != wago ]; then
+          cmp "$out/control.wasm" "$out/default.wasm"
+        elif [ "$arch" = x64 ]; then
+          cmp "$out/cursor.wasm" "$out/default.wasm"
+          cmp "$out/range-cursor.wasm" "$out/range-default.wasm"
+        else
+          node corpora/saturating-mix/packed/check-schedule.mjs "$out" native-indexed
+        fi
         node corpora/saturating-mix/packed/check-indexed-range.mjs \
           "$out/range-plain.wasm" "$out/range-cursor.wasm" "$out/range-compact.wasm" \
-          "$out/range-staged.wasm" "$out/range-pipeline.wasm"
+          "$out/range-staged.wasm" "$out/range-pipeline.wasm" "$out/range-default.wasm"
         node corpora/saturating-mix/packed/check-indexed-range.mjs --full-memory \
           "$out/range-plain.wasm" "$out/range-cursor.wasm" "$out/range-compact.wasm" \
-          "$out/range-staged.wasm" "$out/range-pipeline.wasm"
+          "$out/range-staged.wasm" "$out/range-pipeline.wasm" "$out/range-default.wasm"
       fi
     done
     node corpora/saturating-mix/packed/pcm.mjs "$root/pcm"

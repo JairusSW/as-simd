@@ -427,13 +427,25 @@ placement, module hashes, and medians.
 ### Native SIMD cursor experiment
 
 The cursor profile rewrites eligible indexed loads and stores into advancing
-byte pointers. On Ryzen 5950X, Wago reached 1.41–1.51× the default as-simd
-native profile across the four signed add and subtract kernels. On M4 Max,
-Wago reached 1.33–1.34× for signed halfword subtraction and both signed
-byte operations. Signed halfword addition reached 1.00× on that host.
-These figures are geometric means across sizes, alignments, inputs, and
-process orders. V8 and JavaScriptCore results varied with the kernel and
-placement. The cursor and alternate schedules are opt-in.
+byte pointers. The Wago `-O3` profile selects it for direct signed
+saturating add and subtract of two inputs on AMD64. ARM64 selects it for
+both byte operations and halfword subtraction. Set
+`AS_SIMD_NATIVE_INDEXED_SATURATION=0` to restore the prior selection.
+V8 and JavaScriptCore results varied with the kernel and placement.
+
+| Operation | Ryzen 5950X Wago vs. stock SIMD | M4 Max Wago vs. stock SIMD |
+| --- | ---: | ---: |
+| Signed 16-bit add | 1.73× | 1.25× (experimental) |
+| Signed 16-bit subtract | 1.63× | 1.34× |
+| Signed 8-bit add | 1.78× | 1.34× |
+| Signed 8-bit subtract | 1.79× | 1.34× |
+
+These figures are geometric means of paired throughput ratios across
+sizes, alignments, inputs, and process orders. The ARM64 halfword add
+experiment averaged 1.00× the prior as-simd profile and regressed in some
+placements. The build checks that Wago's selected kernels match the
+measured schedules and verifies wraparound, aliases, and writes before
+a trap against plain SIMD.
 
 [Raw samples, fixture and module hashes, and input MiB/s reports](stream-results/native-indexed/3c76ea43).
 Build revision `3c76ea43` with AssemblyScript 0.28.20 and Wago

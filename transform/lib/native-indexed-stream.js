@@ -1,6 +1,6 @@
 import { BlockStatement, CallExpression, DeclarationStatement, FloatLiteralExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-import { wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
+import { indexedWordLocals, wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
@@ -48,13 +48,15 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
     let prefix = "__as_simd_indexed";
     while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`)))
         prefix += "_";
+    const wagoSaturation = profile === "arm64-wago" || profile === "x64-wago";
+    const saturationOnly = profile === "saturation" || profile === "x64-wago";
     const byteStrideMode = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"];
     const allowByteStride = byteStrideMode === "1" ||
-        byteStrideMode === undefined && (profile === "wago" || profile === "saturation");
+        byteStrideMode === undefined && (profile === "wago" || profile === "saturation" || wagoSaturation);
     for (const fn of source.statements) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
-        for (const stream of wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation")) {
+        for (const stream of wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation" || wagoSaturation)) {
             const { loop, call, dst, blocks, pointer, locals } = stream;
             const op = intrinsic(call);
             if (op?.[0] !== "v128" || op[1] !== "store")
@@ -105,12 +107,20 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
                 value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text);
             const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
-            if (profile === "saturation") {
-                const signedSaturation = /^(?:i8x16|i16x8)\.(?:add|sub)_sat_s$/.test(root ?? "");
-                if (!signedSaturation || reads.length !== 2 || reads[0].base === reads[1].base ||
-                    reads.some(({ offset }) => offset !== 0))
-                    continue;
-            }
+            const signedSaturation = /^(?:i8x16|i16x8)\.(?:add|sub)_sat_s$/.test(root ?? "") &&
+                reads.length === 2 && reads[0].base !== reads[1].base && reads.every(({ offset }) => offset === 0);
+            const resolve = wagoSaturation && signedSaturation &&
+                !(profile === "arm64-wago" && root === "i16x8.add_sat_s") && indexedWordLocals(stream);
+            const tunedSaturation = resolve && value instanceof CallExpression && value.args.length === 2 &&
+                value.args.every(arg => {
+                    const operand = resolve(arg);
+                    return operand instanceof CallExpression && loads.has(operand);
+                });
+            if ((profile === "saturation" && !signedSaturation) || (profile === "x64-wago" && !tunedSaturation))
+                continue;
+            if (!tunedSaturation && wagoSaturation && stream.type === "i32" &&
+                stream.first === undefined && !stream.byteStride)
+                continue;
             if (reads.some(({ offset }) => offset !== 0)) {
                 const window = process.env["AS_SIMD_NATIVE_INDEXED_WINDOWS"];
                 const taps = contiguousTaps(root ?? "", reads);
@@ -121,7 +131,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             }
             else if (loads.size > 3 || budget < 32)
                 continue;
-            else if (profile !== "all" && profile !== "saturation") {
+            else if (profile !== "all" && !saturationOnly && !tunedSaturation) {
                 const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
                     root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
                 const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s" ||
