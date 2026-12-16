@@ -305,6 +305,19 @@ percentage points of the combined ratio. The separate stock pair
 reached 0.978×.
 [M4 samples, rates and build hashes](results/arm64-owned-events.tar.gz).
 
+The Ryzen 9 5950X completed the same 16 layouts.
+
+| Runtime | Direct mask vs. stock / matched | Packed nibbles vs. stock / matched |
+| --- | ---: | ---: |
+| V8 | 1.005× / 1.005× | 0.983× / 0.992× |
+| JavaScriptCore | 1.012× / 1.006× | 1.003× / 0.987× |
+| Wago | 1.017× / 1.014× | 1.017× / 1.015× |
+
+Both Wago variants reached 362 MiB/s on minified CITM Catalog, 1.14×
+stock SIMD. The matched transform already reached 362 MiB/s on that
+input. Both schedules remain opt-in after the complete comparisons.
+[Ryzen samples, rates and build hashes](results/x64-owned-events.tar.gz).
+
 To build and compare complete Classic parses, use the following from the
 repository root. Set `arch=x64` when staging the modules, model runner,
 and fixtures for a Ryzen capture. Wago uses the alternate code generation
