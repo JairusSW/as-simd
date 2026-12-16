@@ -138,6 +138,25 @@ atock -t test -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
 
 ## Reproduce
 
+The SIMD-free cutoff experiment builds three additional kernels from
+[`packed-limits.ts`](packed-limits.ts). They cover signed PCM thresholds
+outside the input range, impossible pixel keys, and unsigned comparisons
+against bounds in the gap created by sign extension. The candidate
+uses `AS_SIMD_WORD_PACKED_LIMITS=1` to pack the cutoffs and any constant
+result masks before lowering comparisons to integer words.
+
+```sh
+arch=x64
+atock -t build -- env AS_SIMD_CAPTURE_PACKED_LIMITS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: packed cutoff masks' -e 90s -- \
+  env AS_SIMD_CAPTURE_PACKED_LIMITS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" packed-limits
+```
+
+The following commands rebuild and measure the original five-kernel
+comparison suite.
+
 ```sh
 arch=arm64
 out=build/extended-narrow-masks/$arch

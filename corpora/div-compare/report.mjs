@@ -11,10 +11,11 @@ const kernels = {
   "extended-narrow-masks": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags", "pcmMixedGate", "lumaMixedGate"],
   "captured-shifts": ["pcmMixedGate", "lumaMixedGate"],
   "repaired-compare": ["pcmMixedGate", "lumaMixedGate"],
+  "packed-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
-const twoControls = corpus === "captured-shifts" || corpus === "repaired-compare";
+const twoControls = ["captured-shifts", "repaired-compare", "packed-limits"].includes(corpus);
 const baselines = twoControls ? ["plain", "control"] : ["plain", "control", "hand"];
 reportStreams(results, {
   baselines,

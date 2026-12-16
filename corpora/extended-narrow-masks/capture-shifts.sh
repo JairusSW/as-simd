@@ -6,10 +6,14 @@ arch=${2:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 suite=captured-shifts
 if [ "${AS_SIMD_CAPTURE_REPAIRED_COMPARE:-0}" = 1 ]; then suite=repaired-compare; fi
+if [ "${AS_SIMD_CAPTURE_PACKED_LIMITS:-0}" = 1 ]; then suite=packed-limits; fi
 out="build/$suite/$arch"
+runner_suite=captured-shifts
+if [ "$suite" = packed-limits ]; then runner_suite=packed-limits; fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 kernel_bodies() {
-  awk '/^ \(func .*\/(pcm|luma)MixedGate / { body=1 } /^ \)/ { body=0 } body' "$1"
+  awk '/^ \(func .*\/((pcm|luma)MixedGate|pcmChannelLimits|pixelKeys|signedPixelFlags) / { body=1 }
+    /^ \)/ { body=0 } body' "$1"
 }
 compile() {
   simd=$1
@@ -25,14 +29,19 @@ case "$action" in
     mkdir -p "$out"
     # Preserve the source analysis context while limiting timing to the two
     # kernels that can use captured shift inputs.
-    sed -E 's/^export function (pcmChannelLimits|pixelKeys|signedPixelFlags)\(/function \1(/' \
-      corpora/extended-narrow-masks/index.ts > "$out/index.ts"
+    if [ "$suite" = packed-limits ]; then
+      cp corpora/extended-narrow-masks/packed-limits.ts "$out/index.ts"
+    else
+      sed -E 's/^export function (pcmChannelLimits|pixelKeys|signedPixelFlags)\(/function \1(/' \
+        corpora/extended-narrow-masks/index.ts > "$out/index.ts"
+    fi
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
       for profile in plain control auto; do
         shifts=1
         repaired=0
+        limits=0
         simd=disable
         set -- --transform ./transform
         if [ "$profile" = plain ]; then
@@ -40,11 +49,16 @@ case "$action" in
           set --
         elif [ "$suite" = repaired-compare ]; then
           if [ "$profile" = auto ]; then repaired=1; fi
+        elif [ "$suite" = packed-limits ]; then
+          if [ "$profile" = auto ]; then limits=1; fi
         elif [ "$profile" = control ]; then
           shifts=0
         fi
-        AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired" AS_SIMD_EXTENDED_NARROW_MASKS=1 \
+        (
+          export AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired"
+          export AS_SIMD_WORD_PACKED_LIMITS="$limits" AS_SIMD_EXTENDED_NARROW_MASKS=1
           compile "$simd" "$dir/$profile" "$@"
+        )
       done
       for profile in control auto; do
         if grep -Eq '^[[:space:]]+(v128|[if][0-9]+x[0-9]+)\.' "$dir/$profile.wat"; then
@@ -55,7 +69,7 @@ case "$action" in
       if [ "$suite" = captured-shifts ]; then
         kernel_bodies "$dir/control.wat" | grep -Eq 'call .*/__new'
       elif cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
-        echo "$dir/auto.wasm did not fuse a sign repair" >&2
+        echo "$dir/auto.wasm did not change under $suite" >&2
         exit 1
       fi
       if kernel_bodies "$dir/auto.wat" | grep -Eq 'call .*/__new'; then
@@ -81,7 +95,7 @@ JS
   measure)
     for phase in 0 1; do
       AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control" \
-        sh corpora/measure-paired-streams.sh "$out" captured-shifts "$revision" auto
+        sh corpora/measure-paired-streams.sh "$out" "$runner_suite" "$revision" auto
     done
     ;;
   verify)

@@ -4,14 +4,16 @@ cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 corpus=${2:-div-compare}
-case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|captured-shifts|repaired-compare|lane-intervals) ;; *) exit 2 ;; esac
+case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|captured-shifts|repaired-compare|packed-limits|lane-intervals) ;; *) exit 2 ;; esac
 build="build/$corpus/$arch"
 results="corpora/$corpus/results"
 profiles="plain control hand auto"
-if [ "$corpus" = captured-shifts ] || [ "$corpus" = repaired-compare ]; then
-  profiles="plain control auto"
-  results="corpora/extended-narrow-masks/results/$corpus"
-fi
+case "$corpus" in
+  captured-shifts|repaired-compare|packed-limits)
+    profiles="plain control auto"
+    results="corpora/extended-narrow-masks/results/$corpus"
+    ;;
+esac
 if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
   build="$build/swar"
   results="$results/swar"
