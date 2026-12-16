@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { booleanRecipes, columns, logicValue } from "./boolean-recipes.js";
 import { BitInputs } from "./bit-inputs.js";
+import { fourColumns, fourInputRecipe } from "./four-input-logic.js";
 const binary = new Map([
     [b.AndVec128, "and"], [b.AndNotVec128, "andnot"], [b.OrVec128, "or"], [b.XorVec128, "xor"],
 ]);
@@ -19,13 +20,15 @@ export function isVectorLogic(expr) {
         default: return false;
     }
 }
-export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
+export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourInputs = false) {
     const type = b.getExpressionType(root);
     const vector = type === b.v128;
     const inputs = new BitInputs(memory, type);
     const keys = [];
     let cost = 0;
-    let budget = 32;
+    const patterns = fourInputs ? fourColumns : columns;
+    const full = fourInputs ? 0xffff : 255;
+    let budget = fourInputs ? 48 : 32;
     function read(expr) {
         if (--budget < 0)
             return;
@@ -60,23 +63,23 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
                     return;
                 args.push(value);
             }
-            return logicValue(op, args[0], args[1], args[2]);
+            return logicValue(op, args[0], args[1], args[2], full);
         }
         if (id === b.ConstId && b.getExpressionType(expr) === type) {
             const constant = b.getExpressionInfo(expr).value;
             if (Array.isArray(constant) && (constant[0] === 0 || constant[0] === 255) &&
                 constant.every(byte => byte === constant[0]))
-                return constant[0];
+                return constant[0] ? full : 0;
             if (constant === 0 || constant === 0n)
                 return 0;
             if (constant === -1 || constant === -1n)
-                return 255;
+                return full;
             if (type === b.i64 && constant && typeof constant === "object" &&
                 "low" in constant && "high" in constant && constant.low === constant.high) {
                 if (constant.low === 0)
                     return 0;
                 if (constant.low === -1)
-                    return 255;
+                    return full;
             }
             return;
         }
@@ -84,14 +87,14 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
         if (key === undefined)
             return;
         const prior = keys.indexOf(key);
-        if (prior < 0 && keys.length === columns.length)
+        if (prior < 0 && keys.length === patterns.length)
             return;
-        return columns[prior < 0 ? keys.push(key) - 1 : prior];
+        return patterns[prior < 0 ? keys.push(key) - 1 : prior];
     }
     const bits = read(root);
-    if (bits === undefined || keys.length !== 3)
+    if (bits === undefined || keys.length < 3)
         return root;
-    const recipe = booleanRecipes(selectCost).get(bits);
+    const recipe = keys.length === 4 ? fourInputRecipe(bits, selectCost) : booleanRecipes(selectCost).get(bits & 255);
     if (!recipe || recipe.cost >= cost)
         return root;
     const { prefix, values } = inputs.capture(m, func);
@@ -102,7 +105,7 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
             return m.copyExpression(values.get(keys[term.index]));
         if (term.kind === "constant") {
             if (vector)
-                return m.v128.const(Array(16).fill(term.bits));
+                return m.v128.const(Array(16).fill(term.bits ? 255 : 0));
             if (term.bits)
                 return all();
             return type === b.i32 ? m.i32.const(0) : m.i64.const(0n);

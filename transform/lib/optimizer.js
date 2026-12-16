@@ -88,6 +88,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     morphologyStages;
     morphologyMemory;
     ternaryLogic;
+    fourInputs = process.env["AS_SIMD_FOUR_INPUT_LOGIC"] === "1";
     ternaryMemory;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
@@ -317,7 +318,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     };
     visit(expr) {
         if (this.ternaryLogic && expr && isVectorLogic(expr)) {
-            const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, this.selectCost);
+            const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, this.selectCost, this.fourInputs);
             if (fused !== expr) {
                 this.rewrites++;
                 return super.visit(fused);

@@ -16,5 +16,5 @@ export type LogicRecipe = {
     bits: number;
     cost: number;
 };
-export declare function logicValue(op: LogicOp, a: number, b?: number, mask?: number): number;
+export declare function logicValue(op: LogicOp, a: number, b?: number, mask?: number, full?: number): number;
 export declare function booleanRecipes(selectCost: 0 | 1 | 3): ReadonlyMap<number, LogicRecipe>;

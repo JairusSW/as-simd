@@ -37,6 +37,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly morphologyStages;
     private readonly morphologyMemory;
     private readonly ternaryLogic;
+    private readonly fourInputs;
     private readonly ternaryMemory;
     private readonly selectCost;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);

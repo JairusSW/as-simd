@@ -5,14 +5,14 @@ export type LogicRecipe =
   | { kind: "constant"; bits: number; cost: 0 }
   | { kind: "operator"; op: LogicOp; args: LogicRecipe[]; bits: number; cost: number };
 
-export function logicValue(op: LogicOp, a: number, b = 0, mask = 0): number {
+export function logicValue(op: LogicOp, a: number, b = 0, mask = 0, full = 255): number {
   switch (op) {
     case "and": return a & b;
-    case "andnot": return a & (~b & 255);
+    case "andnot": return a & (~b & full);
     case "or": return a | b;
     case "xor": return a ^ b;
-    case "not": return a ^ 255;
-    case "select": return (a & mask) | (b & (~mask & 255));
+    case "not": return a ^ full;
+    case "select": return (a & mask) | (b & (~mask & full));
   }
 }
 

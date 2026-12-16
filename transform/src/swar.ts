@@ -49,6 +49,7 @@ class SwarRewriter extends ExpressionRewriter {
   private readonly wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
   private readonly flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
   private readonly ternaryLogic = process.env["AS_SIMD_WORD_TERNARY_LOGIC"] === "1";
+  private readonly fourInputs = process.env["AS_SIMD_FOUR_INPUT_LOGIC"] === "1";
   private readonly ternaryMemory = this.ternaryLogic && this.module.hasMemory() &&
     !(this.module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything)) &&
     !this.module.getMemoryInfo().shared;
@@ -62,7 +63,7 @@ class SwarRewriter extends ExpressionRewriter {
 
   protected visit(expr: ExpressionRef): ExpressionRef {
     if (this.ternaryLogic && expr && isWordLogic(expr)) {
-      const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, 0);
+      const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, 0, this.fourInputs);
       if (fused !== expr) return super.visit(this.changed(fused));
     }
     return super.visit(expr);

@@ -103,8 +103,9 @@ func main() {
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
-	fourMaskInputs := len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
-	equalInputMaps := fourMaskInputs || len(os.Args) == 6 && (os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
+	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
+	fourMaskInputs := fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
+	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
 	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
 	if inputAlias != "" && (!equalInputMaps || inputAlias != "equal") {
@@ -283,6 +284,9 @@ func main() {
 		case "ternary-logic":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"consensusMask", "disagreementMask", "unanimousMask", "maskedAgreement"}
+		case "four-input-logic":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"priorityOverlay", "gatedDifference", "blockedUnion"}
 		case "threshold-windows":
 			profiles = []string{"plain", "polyfill", "control", "auto"}
 			kernels = []string{"brightEdges", "shadowMask", "signedSignal", "lowResidual"}
@@ -1337,13 +1341,13 @@ func main() {
 		}
 		calls = roundBytes / length
 	}
-	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts || windowFanout || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic {
+	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts || windowFanout || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic || fourInputLogic {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}
-	if fourMaskInputs || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
+	if fourMaskInputs && !fourInputLogic || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {

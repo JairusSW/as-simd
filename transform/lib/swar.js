@@ -11,6 +11,7 @@ class SwarRewriter extends ExpressionRewriter {
     wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
     ternaryLogic = process.env["AS_SIMD_WORD_TERNARY_LOGIC"] === "1";
+    fourInputs = process.env["AS_SIMD_FOUR_INPUT_LOGIC"] === "1";
     ternaryMemory = this.ternaryLogic && this.module.hasMemory() &&
         !(this.module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything)) &&
         !this.module.getMemoryInfo().shared;
@@ -23,7 +24,7 @@ class SwarRewriter extends ExpressionRewriter {
     }
     visit(expr) {
         if (this.ternaryLogic && expr && isWordLogic(expr)) {
-            const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, 0);
+            const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, 0, this.fourInputs);
             if (fused !== expr)
                 return super.visit(this.changed(fused));
         }

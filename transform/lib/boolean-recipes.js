@@ -1,12 +1,12 @@
 export const columns = [0xaa, 0xcc, 0xf0];
-export function logicValue(op, a, b = 0, mask = 0) {
+export function logicValue(op, a, b = 0, mask = 0, full = 255) {
     switch (op) {
         case "and": return a & b;
-        case "andnot": return a & (~b & 255);
+        case "andnot": return a & (~b & full);
         case "or": return a | b;
         case "xor": return a ^ b;
-        case "not": return a ^ 255;
-        case "select": return (a & mask) | (b & (~mask & 255));
+        case "not": return a ^ full;
+        case "select": return (a & mask) | (b & (~mask & full));
     }
 }
 const tables = new Map();
