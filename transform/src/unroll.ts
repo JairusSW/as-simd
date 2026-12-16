@@ -540,7 +540,7 @@ export class VectorLoopUnroller {
   private readonly wideLaneCounts: ReturnType<typeof wideLaneCountSchedule>;
   private readonly resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
   private readonly resultPipelineFallbacks = new Set<number>();
-  private readonly orderedBitwiseFallbacks = new Set<number>();
+  private readonly orderedMapFallbacks = new Set<number>();
 
   constructor(private readonly module: b.Module, private readonly speedBuild = false,
     private readonly boxWindow?: { inputs: ReadonlyMap<number, BoxAverageInputs>; width: number; minimum: number }) {
@@ -989,6 +989,26 @@ export class VectorLoopUnroller {
         fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
       ]);
     }
+    const orderedMap = (kind: "ordered-relative" | "ordered-bitwise") => {
+      if (!this.speedBuild || !header || !grouped || tail || groupOption !== undefined ||
+          this.orderedMapFallbacks.has(expr)) return 0;
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-" + kind, 4, kind,
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        undefined, undefined, 4096);
+      if (!fast) return 0;
+      this.orderedMapFallbacks.add(expr);
+      try {
+        const fallback = this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, align);
+        return this.module.block(null, [fast, fallback]);
+      } finally {
+        this.orderedMapFallbacks.delete(expr);
+      }
+    };
+    if (target === "arm64" && engine === "wago" && process.env["AS_SIMD_ORDERED_RELATIVE_MAPS"] === "1") {
+      const fast = orderedMap("ordered-relative");
+      if (fast) return fast;
+    }
     const unaryPreset = target === "arm64" && engine === "wago" &&
       process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_END_INDEX"] !== "0" &&
       process.env["AS_SIMD_END_PIPELINE"] !== "0" && process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
@@ -1092,22 +1112,9 @@ export class VectorLoopUnroller {
       const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
       if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, grouped, false, true, true, align)]);
     }
-    if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
-        groupOption === undefined && process.env["AS_SIMD_ORDERED_BITWISE"] !== "0" &&
-        !this.orderedBitwiseFallbacks.has(expr)) {
-      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-ordered-bitwise", 4, "ordered-bitwise",
-        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        undefined, undefined, 4096);
-      if (fast) {
-        this.orderedBitwiseFallbacks.add(expr);
-        try {
-          const fallback = this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, align);
-          return this.module.block(null, [fast, fallback]);
-        } finally {
-          this.orderedBitwiseFallbacks.delete(expr);
-        }
-      }
+    if (target === "x64" && engine === "wago" && process.env["AS_SIMD_ORDERED_BITWISE"] !== "0") {
+      const fast = orderedMap("ordered-bitwise");
+      if (fast) return fast;
     }
     const sparseOption = process.env["AS_SIMD_SPARSE_UPDATES"];
     const neutralUpdateBlocks = sparseOption === undefined

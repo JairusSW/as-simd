@@ -126,7 +126,7 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number | "auto",
-  kind: "all" | "ordered" | "ordered-bitwise" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
+  kind: "all" | "ordered" | "ordered-bitwise" | "ordered-relative" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" | "locals" | "locals-desc" | "locals-end-desc" |
     "end-index" | "end-pairs" | "end-pairs-desc" | "end-tiles-desc" | "end-pipeline" | "end-result-pipeline" |
@@ -355,7 +355,8 @@ export function groupVectorStores(
   const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
   const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
   const misalignedBitwise = kind === "ordered-bitwise";
-  const ordered = kind === "ordered" || misalignedBitwise;
+  const misalignedRelative = kind === "ordered-relative";
+  const ordered = kind === "ordered" || misalignedBitwise || misalignedRelative;
   if (locals.some(expr => !independent(vectorSet(expr)!.value))) return 0;
   if (interleaveInputs !== undefined) for (const input of interleaveInputs) reads.set(input, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
@@ -404,12 +405,20 @@ export function groupVectorStores(
   const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
   if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad)) return 0;
   const compactOrder = process.env["AS_SIMD_ORDERED_COMPACT"];
-  const relativeOrder = ordered && compactOrder === "relative";
+  const relativeOrder = misalignedRelative || ordered && compactOrder === "relative";
   if (misalignedBitwise || ordered && (compactOrder === "1" || relativeOrder)) {
     if (misalignedBitwise) {
       const andNot = value.id === b.BinaryId && value.op === b.AndNotVec128 && bitwiseLoads(store.value) === 2;
       const parity = loadCount === 3 && reads.has(dst) && bitwiseLoads(store.value, true) === 3;
       if ((!andNot && !parity) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0)) return 0;
+    }
+    if (misalignedRelative) {
+      const load = (expr: number) => b.getExpressionId(expr) === b.LoadId;
+      const unary = b.getExpressionInfo(store.value) as b.UnaryInfo;
+      const magnitude = unary.id === b.UnaryId && unary.op === b.AbsVecI16x8 && load(unary.value);
+      const residual = value.id === b.BinaryId && value.op === b.SubVecI16x8 && load(value.left) && load(value.right);
+      const xor = value.id === b.BinaryId && value.op === b.XorVec128 && loadCount === 1 && operations === 1;
+      if ((!magnitude && !residual && !xor) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0)) return 0;
     }
     const i = m.i32;
     const get = (index: number) => m.local.get(index, b.i32);
@@ -420,14 +429,16 @@ export function groupVectorStores(
     if (minimum > limit) return 0;
     let valid = i.and(i.ge_u(get(count), i.const(minimum)), i.le_u(get(count), i.const(limit)));
     if (alignedStore) valid = i.and(valid, i.eqz(i.and(get(dst), i.const(15))));
-    if (misalignedBitwise) {
+    if (misalignedBitwise || misalignedRelative) {
       const lowBits = (index: number) => i.and(get(index), i.const(15));
       valid = i.and(valid, i.ne(lowBits(dst), i.const(0)));
       for (const source of reads.keys())
         if (source !== dst) valid = i.and(valid, i.eq(lowBits(dst), lowBits(source)));
     }
     const maxPages = m.getMemoryInfo().max;
-    if (!(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
+    // The shared nonzero phase also rules out wrap at a full 4 GiB:
+    // the last vector in each stream crosses the limit and traps first.
+    if (!misalignedRelative && !(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
       // With less than 4 GiB, every access reaching the last 16 bytes of
       // the address space traps before a +16 cursor can wrap. Keeping
       // memory operations in order lets us use offsets without checking
@@ -435,7 +446,7 @@ export function groupVectorStores(
       valid = i.and(valid, i.lt_u(m.memory.size(), i.const(65536)));
     }
     const address = relativeOrder ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
-    const operations = Array.from({ length: width }, (_, index) => {
+    const orderedStores = Array.from({ length: width }, (_, index) => {
       const operation = new StreamOffsets(m, index * 16).copy(body[0]);
       return address ? address.rewriteStore(operation) : operation;
     });
@@ -449,7 +460,7 @@ export function groupVectorStores(
       return m.if(valid, m.block(null, [
         m.local.set(savedCount, i.sub(i.const(0), groupedBytes)), ...cursorEnd, tail,
         m.loop(label, m.block(null, [
-          ...operations,
+          ...orderedStores,
           m.br(label, m.local.tee(savedCount, i.add(get(savedCount), i.const(step)), b.i32)),
         ])),
       ]));
@@ -459,7 +470,7 @@ export function groupVectorStores(
       m.local.set(savedCount, i.add(get(dst), groupedBytes)),
       tail,
       m.loop(label, m.block(null, [
-        ...operations, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
+        ...orderedStores, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
       ])),
     ]));
   }

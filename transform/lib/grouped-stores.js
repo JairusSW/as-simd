@@ -332,7 +332,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
     const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
     const misalignedBitwise = kind === "ordered-bitwise";
-    const ordered = kind === "ordered" || misalignedBitwise;
+    const misalignedRelative = kind === "ordered-relative";
+    const ordered = kind === "ordered" || misalignedBitwise || misalignedRelative;
     if (locals.some(expr => !independent(vectorSet(expr).value)))
         return 0;
     if (interleaveInputs !== undefined)
@@ -398,12 +399,21 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
         return 0;
     const compactOrder = process.env["AS_SIMD_ORDERED_COMPACT"];
-    const relativeOrder = ordered && compactOrder === "relative";
+    const relativeOrder = misalignedRelative || ordered && compactOrder === "relative";
     if (misalignedBitwise || ordered && (compactOrder === "1" || relativeOrder)) {
         if (misalignedBitwise) {
             const andNot = value.id === b.BinaryId && value.op === b.AndNotVec128 && bitwiseLoads(store.value) === 2;
             const parity = loadCount === 3 && reads.has(dst) && bitwiseLoads(store.value, true) === 3;
             if ((!andNot && !parity) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0))
+                return 0;
+        }
+        if (misalignedRelative) {
+            const load = (expr) => b.getExpressionId(expr) === b.LoadId;
+            const unary = b.getExpressionInfo(store.value);
+            const magnitude = unary.id === b.UnaryId && unary.op === b.AbsVecI16x8 && load(unary.value);
+            const residual = value.id === b.BinaryId && value.op === b.SubVecI16x8 && load(value.left) && load(value.right);
+            const xor = value.id === b.BinaryId && value.op === b.XorVec128 && loadCount === 1 && operations === 1;
+            if ((!magnitude && !residual && !xor) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0))
                 return 0;
         }
         const i = m.i32;
@@ -416,7 +426,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         let valid = i.and(i.ge_u(get(count), i.const(minimum)), i.le_u(get(count), i.const(limit)));
         if (alignedStore)
             valid = i.and(valid, i.eqz(i.and(get(dst), i.const(15))));
-        if (misalignedBitwise) {
+        if (misalignedBitwise || misalignedRelative) {
             const lowBits = (index) => i.and(get(index), i.const(15));
             valid = i.and(valid, i.ne(lowBits(dst), i.const(0)));
             for (const source of reads.keys())
@@ -424,11 +434,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                     valid = i.and(valid, i.eq(lowBits(dst), lowBits(source)));
         }
         const maxPages = m.getMemoryInfo().max;
-        if (!(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
+        if (!misalignedRelative && !(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
             valid = i.and(valid, i.lt_u(m.memory.size(), i.const(65536)));
         }
         const address = relativeOrder ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
-        const operations = Array.from({ length: width }, (_, index) => {
+        const orderedStores = Array.from({ length: width }, (_, index) => {
             const operation = new StreamOffsets(m, index * 16).copy(body[0]);
             return address ? address.rewriteStore(operation) : operation;
         });
@@ -439,7 +449,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             return m.if(valid, m.block(null, [
                 m.local.set(savedCount, i.sub(i.const(0), groupedBytes)), ...cursorEnd, tail,
                 m.loop(label, m.block(null, [
-                    ...operations,
+                    ...orderedStores,
                     m.br(label, m.local.tee(savedCount, i.add(get(savedCount), i.const(step)), b.i32)),
                 ])),
             ]));
@@ -449,7 +459,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             m.local.set(savedCount, i.add(get(dst), groupedBytes)),
             tail,
             m.loop(label, m.block(null, [
-                ...operations, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
+                ...orderedStores, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
             ])),
         ]));
     }
