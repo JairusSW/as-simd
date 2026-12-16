@@ -1,4 +1,4 @@
-# Signed and unsigned rounded midpoints
+# Frame blending and PCM mixing
 
 ## Thresholded blends and mixes
 
@@ -32,6 +32,30 @@ node corpora/frame-blend/report-sum-thresholds.mjs "$out"
 `AS_SIMD_WORD_SUM_THRESHOLDS=1` enables the experimental lowering in
 SIMD-free speed builds. The reproduction script sets it for the
 automatic profile.
+
+At 1 MiB per input span, the geometric mean across all eight kernels
+was 1.33–1.43× the previous SWAR optimizer. The *PCM mix activity*
+column uses MiB/s and a speedup from the same paired SWAR comparison.
+The other speedup columns are eight-kernel geometric means.
+
+| Host | Engine | PCM mix activity | vs. prior SWAR | vs. handwritten SWAR | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 9,328 MiB/s (2.14×) | 1.37× | 0.97× | 0.35× |
+| M4 Max | JavaScriptCore | 10,171 MiB/s (2.16×) | 1.41× | 0.96× | 0.43× |
+| M4 Max | Wago | 7,896 MiB/s (2.26×) | 1.43× | 0.97× | 0.48× |
+| Ryzen 5950X | V8 | 4,475 MiB/s (2.37×) | 1.36× | 0.89× | 0.20× |
+| Ryzen 5950X | JavaScriptCore | 3,905 MiB/s (1.99×) | 1.33× | 0.93× | 0.18× |
+| Ryzen 5950X | Wago | 3,063 MiB/s (2.24×) | 1.41× | 0.88× | 0.28× |
+
+The M4 capture uses `bc8ee63e`, which applies the existing whole-module
+scratch proof. Its generated SWAR kernels have zero accesses to the scratch
+globals. The Ryzen capture uses `e40c4561`, before scratch localization.
+For each target, the scratch edit preserved all four baseline module hashes.
+The negative signed residual is a control for the earlier sign-preserving
+subtraction rule. That rule consumed the predicate before the new
+arithmetic fusion could match it.
+[M4 samples and manifest](results/sum-thresholds/arm64.tar.gz),
+[Ryzen samples and manifest](results/sum-thresholds/x64.tar.gz).
 
 ## Signed rounded midpoints
 
