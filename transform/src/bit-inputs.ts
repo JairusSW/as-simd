@@ -2,34 +2,38 @@ import b from "assemblyscript/binaryen";
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
-/** Track stable vector inputs and the order of any trapping loads or local
+/** Track stable inputs and the order of any trapping loads or local
  * assignments. Rewriting arithmetic must preserve those effects. */
-export class VectorInputs {
+export class BitInputs {
   readonly values = new Map<string, number>();
   private readonly reads = new Set<number>();
   private readonly bindings = new Map<number, string>();
   private readonly order: { key: string; value: number; write?: number }[] = [];
 
-  constructor(private readonly memory: boolean) {}
+  constructor(private readonly memory: boolean, private readonly type = b.v128) {}
 
   get writesLocals(): boolean { return this.bindings.size !== 0; }
 
   read(expr: number): string | undefined {
-    const info = b.getExpressionInfo(expr);
-    const tee = info.id === b.LocalSetId && info.type === b.v128 ? info as b.LocalSetInfo : undefined;
+    if (b.getExpressionType(expr) !== this.type) return;
+    const tee = b.getExpressionId(expr) === b.LocalSetId ? b.getExpressionInfo(expr) as b.LocalSetInfo : undefined;
     if (tee && (!tee.isTee || this.bindings.has(tee.index))) return;
     const value = tee?.value ?? expr;
-    const source = b.getExpressionInfo(value);
+    const source = b.getExpressionId(value);
     let key: string;
-    if (source.id === b.LocalGetId && source.type === b.v128) {
-      const index = (source as b.LocalGetInfo).index;
+    if (source === b.LocalGetId) {
+      const index = (b.getExpressionInfo(value) as b.LocalGetInfo).index;
       this.reads.add(index);
       key = this.bindings.get(index) ?? `v${index}`;
-    } else if (source.id === b.LoadId && this.memory) {
-      const load = source as b.LoadInfo;
-      if (load.type !== b.v128 || load.bytes !== 16 || load.isAtomic ||
+    } else if (source === b.LoadId && this.memory) {
+      const load = b.getExpressionInfo(value) as b.LoadInfo;
+      const bytes = this.type === b.v128 ? 16 : this.type === b.i64 ? 8 : 4;
+      if (load.type !== this.type || load.bytes !== bytes || load.isAtomic ||
           b.getExpressionId(load.ptr) !== b.LocalGetId) return;
-      key = `p${(b.getExpressionInfo(load.ptr) as b.LocalGetInfo).index}+${load.offset >>> 0}`;
+      const pointer = (b.getExpressionInfo(load.ptr) as b.LocalGetInfo).index;
+      if (this.bindings.has(pointer)) return;
+      this.reads.add(pointer);
+      key = `p${pointer}+${load.offset >>> 0}`;
     } else return;
     if (tee) {
       if (this.reads.has(tee.index)) return;
@@ -47,14 +51,14 @@ export class VectorInputs {
       const prior = values.get(key);
       if (write !== undefined) {
         prefix.push(m.local.set(write, prior ? m.copyExpression(prior) : value));
-        if (!prior) values.set(key, m.local.get(write, b.v128));
+        if (!prior) values.set(key, m.local.get(write, this.type));
       } else if (!prior) {
         if (b.getExpressionId(value) === b.LocalGetId) {
           values.set(key, value);
         } else {
-          const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+          const slot = raw._BinaryenFunctionAddVar(func, this.type);
           prefix.push(m.local.set(slot, value));
-          values.set(key, m.local.get(slot, b.v128));
+          values.set(key, m.local.get(slot, this.type));
         }
       }
     }

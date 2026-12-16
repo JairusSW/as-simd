@@ -2,6 +2,7 @@ import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { simdTarget } from "./target.js";
 import { inlineCtz } from "./word-ctz.js";
+import { isWordLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
 const raw = binaryen;
 class SwarRewriter extends ExpressionRewriter {
     inlineCtz32;
@@ -9,12 +10,24 @@ class SwarRewriter extends ExpressionRewriter {
     rewrites = 0;
     wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
+    ternaryLogic = process.env["AS_SIMD_WORD_TERNARY_LOGIC"] === "1";
+    ternaryMemory = this.ternaryLogic && this.module.hasMemory() &&
+        !(this.module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything)) &&
+        !this.module.getMemoryInfo().shared;
     booleanZeroMasks = (process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] ??
         (simdTarget() === "arm64" || simdTarget() === "x64" ? "1" : "0")) === "1";
     constructor(module, inlineCtz32, inlineCtz64) {
         super(module);
         this.inlineCtz32 = inlineCtz32;
         this.inlineCtz64 = inlineCtz64;
+    }
+    visit(expr) {
+        if (this.ternaryLogic && expr && isWordLogic(expr)) {
+            const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, 0);
+            if (fused !== expr)
+                return super.visit(this.changed(fused));
+        }
+        return super.visit(expr);
     }
     rewrite(expr) {
         const nodeInfo = info(expr);

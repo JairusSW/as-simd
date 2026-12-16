@@ -4,7 +4,7 @@ import b from "assemblyscript/binaryen";
 import { booleanRecipes } from "../../transform/lib/boolean-recipes.js";
 import { synthesizeTernaryLogic } from "../../transform/lib/ternary-logic.js";
 
-const [dir, fastSelect] = process.argv.slice(2);
+const [dir, fastSelect, variant] = process.argv.slice(2);
 const selectCost = fastSelect === "1" ? 1 : 3;
 const kernels = {
   consensusMask: (a, b, c) => a + b + c >= 2,
@@ -25,7 +25,7 @@ function evaluate(recipe, assignment) {
     case "select": return mask ? a : b;
   }
 }
-for (const cost of [1, 3]) {
+for (const cost of [0, 1, 3]) {
   const recipes = booleanRecipes(cost);
   for (const [bits, recipe] of recipes)
     for (let i = 0; i < 8; i++)
@@ -61,6 +61,40 @@ assert.deepEqual([...trapData.subarray(100, 116)], Array(16).fill(13));
 trapExports.write(200, 400, 512);
 assert.deepEqual([...trapData.subarray(100, 116)], Array(16).fill(41));
 
+// Dropping a packed word from the result must preserve both trapping
+// reads and local.tee writes visible after the rewritten tree.
+for (const [type, width] of [["i32", 4], ["i64", 8]]) {
+  const words = b.parseText(`(module
+    (memory $0 1)
+    (func $write (export "write") (param $a i32) (param $b i32) (param $c i32) (result ${type})
+      (local $dead ${type})
+      (${type}.store (i32.const 100)
+        (${type}.or
+          (${type}.or (${type}.and (${type}.load (local.get $a)) (${type}.load (local.get $b)))
+            (${type}.and (${type}.load (local.get $a))
+              (${type}.xor (${type}.load (local.get $b)) (${type}.const -1))))
+          (${type}.xor (local.tee $dead (${type}.load (local.get $c))) (local.get $dead))))
+      (local.get $dead))
+    (export "memory" (memory $0)))`);
+  const fn = words.getFunction("write");
+  const { children: [store] } = b.getExpressionInfo(b.getFunctionInfo(fn).body);
+  const original = b.getExpressionInfo(store).value;
+  const fused = synthesizeTernaryLogic(words, fn, original, true, 0);
+  assert.notEqual(fused, original);
+  b._BinaryenStoreSetValue(store, fused);
+  assert.ok(words.validate());
+  const { instance: { exports } } = await WebAssembly.instantiate(words.emitBinary());
+  words.dispose();
+  const bytes = new Uint8Array(exports.memory.buffer);
+  bytes.fill(13, 100, 100 + width);
+  bytes.fill(41, 200, 200 + width);
+  bytes[512] = 7;
+  assert.throws(() => exports.write(200, 401, 65536 - width + 1), WebAssembly.RuntimeError);
+  assert.deepEqual([...bytes.subarray(100, 100 + width)], Array(width).fill(13));
+  assert.equal(exports.write(200, 401, 512), type === "i64" ? 7n : 7);
+  assert.deepEqual([...bytes.subarray(100, 100 + width)], Array(width).fill(41));
+}
+
 const size = 4096;
 let seed = 0xda425c23;
 const input = Uint8Array.from({ length: size }, () => {
@@ -71,12 +105,23 @@ const input = Uint8Array.from({ length: size }, () => {
 });
 const logic = /v128\.(?:andnot|and|or|xor|not|bitselect)\b/g;
 const reference = {};
+let wordImprovements = 0;
 for (const profile of ["plain", "control", "hand", "auto"]) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
   const module = b.readBinary(bytes);
   for (const name of Object.keys(kernels)) {
     const { value } = b.getExportInfo(module.getExport(name));
     const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
+    if (variant === "word" && (profile === "control" || profile === "auto")) {
+      const ops = body.match(/i(?:32|64)\.(?:and|or|xor)\b/g)?.length ?? 0;
+      assert.doesNotMatch(body, /v128\./);
+      if (profile === "control") reference[name] = ops;
+      else {
+        console.log(`${name}: ${reference[name]} → ${ops} packed Boolean instruction sites`);
+        if (ops < reference[name]) wordImprovements++;
+      }
+      continue;
+    }
     const operations = body.match(logic)?.length ?? 0;
     const selects = body.match(/v128\.bitselect\b/g)?.length ?? 0;
     const stores = body.match(/v128\.store\b/g)?.length ?? 0;
@@ -89,6 +134,9 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("unexpected abort"); } },
   });
+  // Initialize AssemblyScript's allocator before reserving the raw page used
+  // for the trap cases. Its first allocation writes at the current memory end.
+  if (variant === "word" && (profile === "control" || profile === "auto")) exports.__new(16, 1);
   const base = (exports.memory.grow(1) + 1) * 65536 - size;
   const observed = new Uint8Array(exports.memory.buffer, base, size);
   for (const [name, evaluateBit] of Object.entries(kernels)) {
@@ -120,4 +168,5 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
     }
   }
 }
+if (variant === "word") assert.ok(wordImprovements, "the packed optimizer must shorten at least one loop");
 console.log("Boolean synthesis matched the truth tables, memory oracle, and trap prefixes.");

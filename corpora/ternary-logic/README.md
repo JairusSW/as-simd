@@ -72,3 +72,22 @@ automatically. On V8 and JavaScriptCore, enable it with
 `AS_SIMD_TERNARY_LOGIC=1`. Set it to `0` to isolate the rewrite
 from the surrounding loop scheduler.
 [Ryzen report](results/x64.md) · [Ryzen raw samples](results/x64-samples.tar.gz).
+
+## Packed integer synthesis
+
+`AS_SIMD_WORD_TERNARY_LOGIC=1` enables the same truth-table search for
+32-bit and 64-bit integers, including scalar expressions in SIMD builds.
+The packed integer search counts AND and complement separately and
+doesn't use SIMD bit selection. With the word corpus variant, the
+matched control and automatic builds compile the original AssemblyScript
+with SIMD disabled and packed locals enabled in both profiles.
+The plain and handwritten SIMD modules serve as hardware baselines.
+
+```sh
+export AS_SIMD_TERNARY_VARIANT=word
+arch=arm64
+atock -t build -- sh corpora/ternary-logic/run.sh build "$arch"
+atock -t bench -d 'as-simd: packed ternary Boolean synthesis' -e 3m -- \
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/ternary-logic/run.sh measure "$arch"
+node corpora/ternary-logic/report.mjs "build/ternary-logic-word/$arch/results"
+```

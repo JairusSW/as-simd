@@ -101,7 +101,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.ternaryLogic = (process.env["AS_SIMD_TERNARY_LOGIC"] ?? (tunedLogic ? "1" : "0")) === "1";
         this.selectCost = target === "arm64" ? 1 : 3;
         this.ternaryMemory = this.ternaryLogic &&
-            !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) &&
+            !(module.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything)) &&
             module.hasMemory() && !module.getMemoryInfo().shared;
         const tunedMorphology = speedBuild && (target === "x64" || target === "arm64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago");

@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
-import { VectorInputs } from "./vector-inputs.js";
+import { BitInputs } from "./bit-inputs.js";
 const extrema = new Map();
 for (const [lane, pairS, pairU] of [
     ["i8x16", [b.MinSVecI8x16, b.MaxSVecI8x16], [b.MinUVecI8x16, b.MaxUVecI8x16]],
@@ -37,7 +37,7 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
     const parts = splitThree(expr, op);
     if (!parts)
         return expr;
-    const inputs = new VectorInputs(stableMemory);
+    const inputs = new BitInputs(stableMemory);
     const groups = [];
     for (const part of parts) {
         const leaves = splitThree(part, kind.opposite);

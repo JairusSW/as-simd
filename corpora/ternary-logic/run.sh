@@ -4,8 +4,11 @@ cd "$(dirname "$0")/../.."
 action=${1:?build, verify, verify-default or measure}
 arch=${2:?arm64 or x64}
 out=build/ternary-logic/$arch
+variant=${AS_SIMD_TERNARY_VARIANT:-native}
+if [ "$variant" = word ]; then out=build/ternary-logic-word/$arch; fi
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 if [ "$action" = verify-default ]; then
+  test "$variant" = native
   unset AS_SIMD_TERNARY_LOGIC
   for engine in v8 jsc wago; do
     dir="$out/$engine"
@@ -27,17 +30,28 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
     for profile in plain control hand auto; do
       source=index
       fusion=0
+      wordFusion=0
+      wordLocals=0
+      simd=--enable
       set -- --transform ./transform
       case "$profile" in
         plain) set -- ;;
         hand) source=hand; set -- ;;
         auto) fusion=1 ;;
       esac
+      if [ "$variant" = word ] && { [ "$profile" = control ] || [ "$profile" = auto ]; }; then
+        simd=--disable
+        wordFusion=$fusion
+        wordLocals=1
+        fusion=0
+      fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_TERNARY_LOGIC="$fusion" WAGO_PLUGINS= \
-        node_modules/.bin/asc "corpora/ternary-logic/$source.ts" --config none --enable simd \
+        AS_SIMD_WORD_TERNARY_LOGIC="$wordFusion" \
+        AS_SIMD_WORD_LOCALS="$wordLocals" AS_SIMD_WORD_VALUES="$wordLocals" \
+        node_modules/.bin/asc "corpora/ternary-logic/$source.ts" --config none "$simd" simd \
         --use "FAST_SELECT=$fastSelect" --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
-    node corpora/ternary-logic/check.mjs "$dir" "$fastSelect"
+    node corpora/ternary-logic/check.mjs "$dir" "$fastSelect" "$variant"
   done
   if [ "$action" = verify ]; then exit; fi
   node --input-type=module - "$out/input.bin" <<'NODE'

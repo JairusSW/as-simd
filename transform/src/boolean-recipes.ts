@@ -20,7 +20,7 @@ const tables = new Map<number, ReadonlyMap<number, LogicRecipe>>();
 
 /** Search small expression trees once per target cost model. Each byte
  * encodes the result over all eight assignments of three Boolean inputs. */
-export function booleanRecipes(selectCost: 1 | 3): ReadonlyMap<number, LogicRecipe> {
+export function booleanRecipes(selectCost: 0 | 1 | 3): ReadonlyMap<number, LogicRecipe> {
   const saved = tables.get(selectCost);
   if (saved) return saved;
   const layers: LogicRecipe[][] = [[
@@ -39,9 +39,15 @@ export function booleanRecipes(selectCost: 1 | 3): ReadonlyMap<number, LogicReci
     for (const a of layers[cost - 1]) add("not", [a]);
     for (let x = 0; x < cost; x++) {
       const y = cost - 1 - x;
-      for (const a of layers[x]) for (const b of layers[y])
-        for (const op of ["and", "andnot", "or", "xor"] as const) add(op, [a, b]);
+      // Packed integers express and-not as separate complement and AND.
+      for (const a of layers[x]) for (const b of layers[y]) {
+        add("and", [a, b]);
+        if (selectCost) add("andnot", [a, b]);
+        add("or", [a, b]);
+        add("xor", [a, b]);
+      }
     }
+    if (!selectCost) continue;
     const operands = cost - selectCost;
     for (let x = 0; x <= operands; x++) for (let y = 0; x + y <= operands; y++) {
       for (const a of layers[x]) for (const b of layers[y]) for (const mask of layers[operands - x - y])

@@ -33,10 +33,16 @@ export function booleanRecipes(selectCost) {
         for (let x = 0; x < cost; x++) {
             const y = cost - 1 - x;
             for (const a of layers[x])
-                for (const b of layers[y])
-                    for (const op of ["and", "andnot", "or", "xor"])
-                        add(op, [a, b]);
+                for (const b of layers[y]) {
+                    add("and", [a, b]);
+                    if (selectCost)
+                        add("andnot", [a, b]);
+                    add("or", [a, b]);
+                    add("xor", [a, b]);
+                }
         }
+        if (!selectCost)
+            continue;
         const operands = cost - selectCost;
         for (let x = 0; x <= operands; x++)
             for (let y = 0; x + y <= operands; y++) {

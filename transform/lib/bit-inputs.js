@@ -1,34 +1,42 @@
 import b from "assemblyscript/binaryen";
 const raw = b;
-export class VectorInputs {
+export class BitInputs {
     memory;
+    type;
     values = new Map();
     reads = new Set();
     bindings = new Map();
     order = [];
-    constructor(memory) {
+    constructor(memory, type = b.v128) {
         this.memory = memory;
+        this.type = type;
     }
     get writesLocals() { return this.bindings.size !== 0; }
     read(expr) {
-        const info = b.getExpressionInfo(expr);
-        const tee = info.id === b.LocalSetId && info.type === b.v128 ? info : undefined;
+        if (b.getExpressionType(expr) !== this.type)
+            return;
+        const tee = b.getExpressionId(expr) === b.LocalSetId ? b.getExpressionInfo(expr) : undefined;
         if (tee && (!tee.isTee || this.bindings.has(tee.index)))
             return;
         const value = tee?.value ?? expr;
-        const source = b.getExpressionInfo(value);
+        const source = b.getExpressionId(value);
         let key;
-        if (source.id === b.LocalGetId && source.type === b.v128) {
-            const index = source.index;
+        if (source === b.LocalGetId) {
+            const index = b.getExpressionInfo(value).index;
             this.reads.add(index);
             key = this.bindings.get(index) ?? `v${index}`;
         }
-        else if (source.id === b.LoadId && this.memory) {
-            const load = source;
-            if (load.type !== b.v128 || load.bytes !== 16 || load.isAtomic ||
+        else if (source === b.LoadId && this.memory) {
+            const load = b.getExpressionInfo(value);
+            const bytes = this.type === b.v128 ? 16 : this.type === b.i64 ? 8 : 4;
+            if (load.type !== this.type || load.bytes !== bytes || load.isAtomic ||
                 b.getExpressionId(load.ptr) !== b.LocalGetId)
                 return;
-            key = `p${b.getExpressionInfo(load.ptr).index}+${load.offset >>> 0}`;
+            const pointer = b.getExpressionInfo(load.ptr).index;
+            if (this.bindings.has(pointer))
+                return;
+            this.reads.add(pointer);
+            key = `p${pointer}+${load.offset >>> 0}`;
         }
         else
             return;
@@ -50,16 +58,16 @@ export class VectorInputs {
             if (write !== undefined) {
                 prefix.push(m.local.set(write, prior ? m.copyExpression(prior) : value));
                 if (!prior)
-                    values.set(key, m.local.get(write, b.v128));
+                    values.set(key, m.local.get(write, this.type));
             }
             else if (!prior) {
                 if (b.getExpressionId(value) === b.LocalGetId) {
                     values.set(key, value);
                 }
                 else {
-                    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+                    const slot = raw._BinaryenFunctionAddVar(func, this.type);
                     prefix.push(m.local.set(slot, value));
-                    values.set(key, m.local.get(slot, b.v128));
+                    values.set(key, m.local.get(slot, this.type));
                 }
             }
         }

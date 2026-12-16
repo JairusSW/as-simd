@@ -1,9 +1,16 @@
 import b from "assemblyscript/binaryen";
 import { booleanRecipes, columns, logicValue } from "./boolean-recipes.js";
-import { VectorInputs } from "./vector-inputs.js";
+import { BitInputs } from "./bit-inputs.js";
 const binary = new Map([
     [b.AndVec128, "and"], [b.AndNotVec128, "andnot"], [b.OrVec128, "or"], [b.XorVec128, "xor"],
 ]);
+const wordBinary = new Map([
+    [b.AndInt32, "and"], [b.OrInt32, "or"], [b.XorInt32, "xor"],
+    [b.AndInt64, "and"], [b.OrInt64, "or"], [b.XorInt64, "xor"],
+]);
+export function isWordLogic(expr) {
+    return b.getExpressionId(expr) === b.BinaryId && wordBinary.has(b.getExpressionInfo(expr).op);
+}
 export function isVectorLogic(expr) {
     switch (b.getExpressionId(expr)) {
         case b.BinaryId: return binary.has(b.getExpressionInfo(expr).op);
@@ -13,29 +20,36 @@ export function isVectorLogic(expr) {
     }
 }
 export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
-    const inputs = new VectorInputs(memory);
+    const type = b.getExpressionType(root);
+    const vector = type === b.v128;
+    const inputs = new BitInputs(memory, type);
     const keys = [];
     let cost = 0;
     let budget = 32;
     function read(expr) {
         if (--budget < 0)
             return;
-        const info = b.getExpressionInfo(expr);
+        const id = b.getExpressionId(expr);
         let op;
         let children = [];
-        if (info.id === b.BinaryId) {
-            const pair = info;
-            op = binary.get(pair.op);
+        if (id === b.BinaryId) {
+            const pair = b.getExpressionInfo(expr);
+            op = (vector ? binary : wordBinary).get(pair.op);
             children = [pair.left, pair.right];
         }
-        else if (info.id === b.UnaryId && info.op === b.NotVec128) {
-            op = "not";
-            children = [info.value];
+        else if (vector && id === b.UnaryId) {
+            const unary = b.getExpressionInfo(expr);
+            if (unary.op === b.NotVec128) {
+                op = "not";
+                children = [unary.value];
+            }
         }
-        else if (info.id === b.SIMDTernaryId && info.op === b.BitselectVec128) {
-            const select = info;
-            op = "select";
-            children = [select.a, select.b, select.c];
+        else if (vector && id === b.SIMDTernaryId) {
+            const select = b.getExpressionInfo(expr);
+            if (select.op === b.BitselectVec128) {
+                op = "select";
+                children = [select.a, select.b, select.c];
+            }
         }
         if (op) {
             cost += op === "select" ? selectCost : 1;
@@ -48,10 +62,22 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
             }
             return logicValue(op, args[0], args[1], args[2]);
         }
-        if (info.id === b.ConstId && info.type === b.v128) {
-            const bytes = info.value;
-            if (Array.isArray(bytes) && (bytes[0] === 0 || bytes[0] === 255) && bytes.every(byte => byte === bytes[0]))
-                return bytes[0];
+        if (id === b.ConstId && b.getExpressionType(expr) === type) {
+            const constant = b.getExpressionInfo(expr).value;
+            if (Array.isArray(constant) && (constant[0] === 0 || constant[0] === 255) &&
+                constant.every(byte => byte === constant[0]))
+                return constant[0];
+            if (constant === 0 || constant === 0n)
+                return 0;
+            if (constant === -1 || constant === -1n)
+                return 255;
+            if (type === b.i64 && constant && typeof constant === "object" &&
+                "low" in constant && "high" in constant && constant.low === constant.high) {
+                if (constant.low === 0)
+                    return 0;
+                if (constant.low === -1)
+                    return 255;
+            }
             return;
         }
         const key = inputs.read(expr);
@@ -69,21 +95,28 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost) {
     if (!recipe || recipe.cost >= cost)
         return root;
     const { prefix, values } = inputs.capture(m, func);
+    const word = type === b.i32 ? m.i32 : m.i64;
+    const all = () => type === b.i32 ? m.i32.const(-1) : m.i64.const(-1n);
     function emit(term) {
         if (term.kind === "input")
             return m.copyExpression(values.get(keys[term.index]));
-        if (term.kind === "constant")
-            return m.v128.const(Array(16).fill(term.bits));
+        if (term.kind === "constant") {
+            if (vector)
+                return m.v128.const(Array(16).fill(term.bits));
+            if (term.bits)
+                return all();
+            return type === b.i32 ? m.i32.const(0) : m.i64.const(0n);
+        }
         const [a, d, mask] = term.args.map(emit);
         switch (term.op) {
-            case "and": return m.v128.and(a, d);
+            case "and": return vector ? m.v128.and(a, d) : word.and(a, d);
             case "andnot": return m.v128.andnot(a, d);
-            case "or": return m.v128.or(a, d);
-            case "xor": return m.v128.xor(a, d);
-            case "not": return m.v128.not(a);
+            case "or": return vector ? m.v128.or(a, d) : word.or(a, d);
+            case "xor": return vector ? m.v128.xor(a, d) : word.xor(a, d);
+            case "not": return vector ? m.v128.not(a) : word.xor(a, all());
             case "select": return m.v128.bitselect(a, d, mask);
         }
     }
     const result = emit(recipe);
-    return prefix.length ? m.block(null, [...prefix, result], b.v128) : result;
+    return prefix.length ? m.block(null, [...prefix, result], type) : result;
 }

@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
-import { VectorInputs } from "./vector-inputs.js";
+import { BitInputs } from "./bit-inputs.js";
 
 type Lane = "i8x16" | "i16x8" | "i32x4";
 type Extrema = { lane: Lane; opposite: number; signed: boolean; minimum: boolean };
@@ -42,7 +42,7 @@ export function fuseMorphologyStages(m: b.Module, func: number, expr: number, st
   if (!kind) return expr;
   const parts = splitThree(expr, op);
   if (!parts) return expr;
-  const inputs = new VectorInputs(stableMemory);
+  const inputs = new BitInputs(stableMemory);
   const groups: Set<string>[] = [];
   for (const part of parts) {
     const leaves = splitThree(part, kind.opposite);
