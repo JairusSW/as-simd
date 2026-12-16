@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerProductFactoring, laneEqualityMode, laneIntervalsEnabled, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -128,7 +128,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.floatRanges = floatRangeMode(speedBuild);
         const rounding = roundComparisonsMode(speedBuild);
         const integerConversions = integerFloatComparisonsMode(speedBuild);
-        this.laneIntervals = laneIntervalsEnabled(speedBuild);
+        this.laneIntervals = laneIntervalMode(speedBuild);
         if (squareRoots || divisions || affine || rounding || integerConversions || this.floatRanges)
             this.floatComparisons = new FloatComparisons(module, {
                 squareRoots, divisions, affine, rounding, integerConversions, ranges: this.floatRanges,
@@ -659,7 +659,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             case b.IfId:
             case b.SelectId:
                 if (this.laneIntervals) {
-                    rewritten = fuseLaneIntervals(this.module, expr);
+                    rewritten = fuseLaneIntervals(this.module, expr, this.laneIntervals !== "no-i32-scalar");
                     if (rewritten !== expr)
                         break;
                 }
@@ -789,7 +789,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten !== expr)
                     break;
                 if (this.laneIntervals) {
-                    rewritten = fuseLaneIntervals(this.module, expr);
+                    rewritten = fuseLaneIntervals(this.module, expr, this.laneIntervals !== "no-i32-scalar");
                     if (rewritten !== expr)
                         break;
                 }

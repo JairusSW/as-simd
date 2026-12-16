@@ -124,7 +124,7 @@ function interval(a, c, outside, end) {
         return { start: merged[1][0], length: end - merged[1][0] + last + 2n };
     return;
 }
-export function fuseLaneIntervals(m, expr) {
+export function fuseLaneIntervals(m, expr, allowScalarI32 = true) {
     const node = b.getExpressionInfo(expr);
     let left, right, outside, vector = false, eagerCondition = false;
     if (node.id === b.BinaryId) {
@@ -170,6 +170,8 @@ export function fuseLaneIntervals(m, expr) {
         a.index !== c.index || !c.direct || (eagerCondition && !a.direct))
         return expr;
     const { width } = a.family;
+    if (!vector && width === 32 && !allowScalarI32)
+        return expr;
     if (extend !== undefined && width !== 32)
         return expr;
     const size = 1n << BigInt(width), sign = size >> 1n;
@@ -213,9 +215,14 @@ export function fuseLaneIntervals(m, expr) {
     return m.i64x2.extend_high_i32x4_u(mask);
 }
 export class LaneIntervalFusion extends ExpressionRewriter {
+    allowScalarI32;
     rewrites = 0;
+    constructor(module, allowScalarI32) {
+        super(module);
+        this.allowScalarI32 = allowScalarI32;
+    }
     rewrite(expr) {
-        const out = fuseLaneIntervals(this.module, expr);
+        const out = fuseLaneIntervals(this.module, expr, this.allowScalarI32);
         if (out !== expr)
             this.rewrites++;
         return out;
@@ -223,10 +230,12 @@ export class LaneIntervalFusion extends ExpressionRewriter {
 }
 class IntervalCandidates extends ExpressionRewriter {
     convertedBounds;
+    allowScalarI32;
     boundCount = 0;
-    constructor(module, convertedBounds) {
+    constructor(module, convertedBounds, allowScalarI32) {
         super(module);
         this.convertedBounds = convertedBounds;
+        this.allowScalarI32 = allowScalarI32;
     }
     hasBounds(func) {
         this.boundCount = 0;
@@ -238,7 +247,9 @@ class IntervalCandidates extends ExpressionRewriter {
             return expr;
         if (b.getExpressionId(expr) === b.BinaryId) {
             const { op } = b.getExpressionInfo(expr);
-            if (comparisons.has(op) || (this.convertedBounds && isOrderedFloatComparison(op)))
+            const comparison = comparisons.get(op);
+            if (comparison && (this.allowScalarI32 || comparison.family.vector || comparison.family.width === 64) ||
+                this.convertedBounds && isOrderedFloatComparison(op))
                 this.boundCount++;
         }
         return super.visit(expr);
@@ -247,10 +258,10 @@ class IntervalCandidates extends ExpressionRewriter {
         return expr;
     }
 }
-export function fuseExposedIntervals(module, integerIntervalPairs, cleanup) {
-    const candidates = new IntervalCandidates(module, !!integerIntervalPairs);
+export function fuseExposedIntervals(module, integerIntervalPairs, cleanup, allowScalarI32 = true) {
+    const candidates = new IntervalCandidates(module, !!integerIntervalPairs, allowScalarI32);
     const converted = integerIntervalPairs && new FloatComparisons(module, { squareRoots: false, integerIntervalPairs });
-    const intervals = new LaneIntervalFusion(module);
+    const intervals = new LaneIntervalFusion(module, allowScalarI32);
     const total = () => intervals.rewrites + (converted ? converted.rewrites : 0);
     const exposeAndFuse = (func) => {
         const before = total();

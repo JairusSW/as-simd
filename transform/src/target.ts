@@ -63,10 +63,15 @@ export function integerFloatComparisonsMode(speedBuild: boolean): IntegerFloatCo
   return true;
 }
 
-export function laneIntervalsEnabled(nativeSpeedBuild: boolean): boolean {
+export type LaneIntervalMode = boolean | "no-i32-scalar";
+
+export function laneIntervalMode(nativeSpeedBuild: boolean): LaneIntervalMode {
   const setting = process.env["AS_SIMD_LANE_INTERVALS"];
   if (setting !== undefined) return setting === "1";
-  return nativeSpeedBuild && simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc";
+  if (!nativeSpeedBuild || simdTarget() !== "x64") return false;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (engine === "wago") return "no-i32-scalar";
+  return engine === "jsc";
 }
 
 function nativeFloatComparisons(): boolean {

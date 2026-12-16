@@ -60,11 +60,16 @@ export function integerFloatComparisonsMode(speedBuild) {
         return "no-signed-vector-f32";
     return true;
 }
-export function laneIntervalsEnabled(nativeSpeedBuild) {
+export function laneIntervalMode(nativeSpeedBuild) {
     const setting = process.env["AS_SIMD_LANE_INTERVALS"];
     if (setting !== undefined)
         return setting === "1";
-    return nativeSpeedBuild && simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc";
+    if (!nativeSpeedBuild || simdTarget() !== "x64")
+        return false;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (engine === "wago")
+        return "no-i32-scalar";
+    return engine === "jsc";
 }
 function nativeFloatComparisons() {
     const target = simdTarget();

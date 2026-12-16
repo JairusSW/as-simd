@@ -1,9 +1,10 @@
 # Per-lane integer interval fusion
 
-The x64 JavaScriptCore speed profile combines two comparisons of the
-same integer into an interval test. Set `AS_SIMD_LANE_INTERVALS=1`
-to try the pass on other profiles or `AS_SIMD_LANE_INTERVALS=0`
-to disable it. The rule supports signed and unsigned
+The x64 JavaScriptCore and Wago speed profiles combine two comparisons
+of the same integer into an interval test. The Wago default applies
+integer interval fusion to vectors and scalar `i64` values. Set
+`AS_SIMD_LANE_INTERVALS=1` for the full pass on any profile or
+`AS_SIMD_LANE_INTERVALS=0` to disable it. The rule supports signed and unsigned
 bounds, separate endpoints per lane, and windows that wrap through
 zero. It compares a biased input against one cutoff when the accepted
 values form a single interval in modular order. It preserves separate
@@ -48,7 +49,7 @@ Ryzen Wago reached 2.77× stock SIMD on the shifted 1 MiB
 `channelWindow` run, rising from 9,052 to 25,427 MiB/s.
 That was 1.53× the matched control and 2.58× handwritten SIMD.
 At the same size, Ryzen JavaScriptCore's `positionBand` reached
-1.68–2.15× stock SIMD and 1.53–1.58× the matched control.
+1.68–2.15× stock SIMD and 1.53–1.59× the matched control.
 
 On the 1 MiB mixed scalar/SIMD `timestampWindow`, V8 ran at
 24,900 MiB/s with stock SIMD and 34,815 MiB/s with the automatic
@@ -66,10 +67,15 @@ at 1 MiB on the M4 Max.
 The 24-program correctness checks passed across all six tuned native
 and SIMD-free profiles on both target architectures. Function-local
 exposure reduced the Ryzen Wago cohort changes to four function bodies.
-All four were scalar `i32` range tests in loop dispatch guards.
+Each changed function fused a scalar `i32` range test in a loop
+dispatch guard.
 With all interval fusion enabled, the Wago cohort's geometric mean
 was 0.997–0.999× its matched control at 1 MiB, while the shifted
 64 KiB luma blend reached 0.965× in the paired comparison.
+The selected Wago and JavaScriptCore defaults emit the exact timed
+automatic binaries for the five interval kernels. All nine x64
+cohort modules are byte-for-byte identical to their controls with
+the selected defaults.
 [Full Ryzen Wago cohort samples and manifest](results/x64-wago-cohort-samples.tar.gz).
 
 [Aligned Mac](results/arm64-phase-0.md) ·
@@ -107,3 +113,14 @@ with `GOOS=linux GOARCH=amd64` using
 `corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go`.
 Transfer the modules, input fixture, and runner to the AMD64 machine
 before running `measure` there under `atock`.
+
+For the wider Wago comparison, build the
+[24-program cohort](../cohort/README.md) twice with
+`AS_SIMD_LANE_INTERVALS=0` and `AS_SIMD_LANE_INTERVALS=1`. Use
+the first `wago.wasm` as control. Name the second `intervals.wasm`
+and add its hash to the control manifest under `intervals`. Run the
+cohort measurement and report commands with
+`AS_SIMD_COHORT_ALTERNATIVES=intervals`,
+`AS_SIMD_COHORT_ROUND_BYTES=8388608`, and `AS_SIMD_COHORT_SWAR=0`
+for each `AS_SIMD_BUFFER_PHASE`. The archive includes the fixture
+and module digests, both execution orders, and the replayed reports.

@@ -20,6 +20,8 @@ import { fuseExposedIntervals, fuseLaneIntervals } from "../../transform/lib/lan
   const body = func => b.getFunctionInfo(func).body;
   const before = body(separate);
   const stock = scope.emitBinary();
+  assert.equal(fuseExposedIntervals(scope, false, ["vacuum"], false), 0);
+  assert.deepEqual(scope.emitBinary(), stock);
   assert.equal(fuseExposedIntervals(scope, false, ["vacuum"]), 1);
   assert.equal(body(separate), before, "a function without fusion retains its original body");
   assert.doesNotMatch(scope.emitText(), /as-simd\.interval-probe/);

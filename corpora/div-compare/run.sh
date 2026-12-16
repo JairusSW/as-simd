@@ -206,7 +206,7 @@ JS
       dir="$out/$engine"
       measured=auto
       case "$corpus/$arch/$engine" in
-        lane-intervals/x64/jsc) ;;
+        lane-intervals/x64/jsc|lane-intervals/x64/wago) ;;
         lane-intervals/*/*) measured=control ;;
         affine-compare/arm64/jsc) measured=control ;;
       esac

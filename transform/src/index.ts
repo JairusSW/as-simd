@@ -28,7 +28,7 @@ import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalsEnabled, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
@@ -949,10 +949,11 @@ export default class AsSimdTransform extends Transform {
       recordBatches = batches.rewrites;
       if (debug && recordBatches) console.error(`[as-simd] batched ${recordBatches} whole-record comparison loops`);
     }
-    if (laneIntervalsEnabled(nativeSimd && speedBuild)) {
+    const intervalMode = laneIntervalMode(nativeSimd && speedBuild);
+    if (intervalMode) {
       const integerIntervalPairs = nativeSimd ? integerFloatComparisonsMode(speedBuild) :
         process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
-      laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES);
+      laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES, intervalMode !== "no-i32-scalar");
     }
     return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
       byteReductions + recordBatches +
