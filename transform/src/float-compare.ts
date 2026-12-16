@@ -179,6 +179,7 @@ export class FloatComparisons extends ExpressionRewriter {
     divisions?: boolean;
     vectorDivisionsOnly?: boolean;
     affine?: boolean;
+    vectorAffineOnly?: boolean;
   } = {}) {
     super(module);
   }
@@ -223,13 +224,14 @@ export class FloatComparisons extends ExpressionRewriter {
     });
   }
 
-  private lowerArithmetic(pair: b.BinaryInfo, family: Family, comparison: number, func: number, divisions: boolean): number | undefined {
+  private lowerArithmetic(pair: b.BinaryInfo, family: Family, comparison: number, func: number,
+    divisions: boolean, affine: boolean): number | undefined {
     const m = this.module;
     const operation = (info: b.ExpressionInfo): Arithmetic | undefined => {
       if (info.id !== b.BinaryId) return;
       const { op } = info as b.BinaryInfo;
       if (divisions && op === family.div) return "divide";
-      if (!this.options.affine) return;
+      if (!affine) return;
       if (op === family.mul) return "multiply";
       if (op === family.add || op === family.sub) return "add";
       return;
@@ -260,7 +262,7 @@ export class FloatComparisons extends ExpressionRewriter {
     const allNegative = negative.every(value => value === sign);
     // A homogeneous sign reversal can move through the comparison. That
     // leaves the input available for another round of boundary propagation.
-    if (allNegative && this.options.affine && predicate < 4) {
+    if (allNegative && affine && predicate < 4) {
       const less = predicate < 2;
       const bits = this.arithmeticCutoff(family, thresholds, signedConstants, arithmetic, predicate === 1 || predicate === 2, less)
         .map(value => value ^ sign);
@@ -286,7 +288,8 @@ export class FloatComparisons extends ExpressionRewriter {
 
   lower(expr: number, func: number): number {
     let result = this.lowerOne(expr, func);
-    if (!this.options.affine) return result;
+    if (result === expr || !this.options.affine ||
+        (this.options.vectorAffineOnly && b.getExpressionType(expr) !== b.v128)) return result;
     // Each rewritten comparison is the next operation's exact predicate.
     for (let depth = 1; depth < 8 && result !== expr && b.getExpressionId(result) === b.BinaryId; depth++) {
       expr = result;
@@ -301,8 +304,9 @@ export class FloatComparisons extends ExpressionRewriter {
     if (!match) return expr;
     const { family } = match;
     const divisions = !!this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector);
-    if (divisions || this.options.affine) {
-      const arithmetic = this.lowerArithmetic(pair, family, match.predicate, func, divisions);
+    const affine = !!this.options.affine && (!this.options.vectorAffineOnly || family.vector);
+    if (divisions || affine) {
+      const arithmetic = this.lowerArithmetic(pair, family, match.predicate, func, divisions, affine);
       if (arithmetic !== undefined) return arithmetic;
     }
     if (this.options.squareRoots === false || (this.options.vectorRootsOnly && !family.vector)) return expr;

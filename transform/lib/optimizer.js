@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { divisionComparisonsEnabled, integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -121,12 +121,13 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.weightedSums = weightedSumsEnabled(speedBuild);
         const squareRoots = sqrtComparisonsEnabled(speedBuild);
         const divisions = divisionComparisonsEnabled(speedBuild);
-        const affine = process.env["AS_SIMD_AFFINE_COMPARISONS"] === "1";
+        const affine = affineComparisonsEnabled(speedBuild);
         if (squareRoots || divisions || affine)
             this.floatComparisons = new FloatComparisons(module, {
                 squareRoots, divisions, affine,
                 vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
                 vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
+                vectorAffineOnly: process.env["AS_SIMD_AFFINE_COMPARISONS"] !== "1",
             });
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];

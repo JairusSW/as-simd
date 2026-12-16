@@ -31,6 +31,13 @@ export function divisionComparisonsEnabled(speedBuild: boolean): boolean {
   return setting === undefined ? speedBuild && nativeFloatComparisons() : setting === "1";
 }
 
+export function affineComparisonsEnabled(speedBuild: boolean): boolean {
+  const setting = process.env["AS_SIMD_AFFINE_COMPARISONS"];
+  if (setting !== undefined) return setting === "1";
+  return speedBuild && nativeFloatComparisons() &&
+    !(simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");
+}
+
 function nativeFloatComparisons(): boolean {
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];

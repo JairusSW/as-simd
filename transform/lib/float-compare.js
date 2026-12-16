@@ -215,7 +215,7 @@ export class FloatComparisons extends ExpressionRewriter {
             return rank < 0n ? sign | -rank : rank;
         });
     }
-    lowerArithmetic(pair, family, comparison, func, divisions) {
+    lowerArithmetic(pair, family, comparison, func, divisions, affine) {
         const m = this.module;
         const operation = (info) => {
             if (info.id !== b.BinaryId)
@@ -223,7 +223,7 @@ export class FloatComparisons extends ExpressionRewriter {
             const { op } = info;
             if (divisions && op === family.div)
                 return "divide";
-            if (!this.options.affine)
+            if (!affine)
                 return;
             if (op === family.mul)
                 return "multiply";
@@ -259,7 +259,7 @@ export class FloatComparisons extends ExpressionRewriter {
             constants.map(value => node.op === family.sub && rightConstant ? value ^ sign : value) :
             constants.map(value => value & (sign - 1n));
         const allNegative = negative.every(value => value === sign);
-        if (allNegative && this.options.affine && predicate < 4) {
+        if (allNegative && affine && predicate < 4) {
             const less = predicate < 2;
             const bits = this.arithmeticCutoff(family, thresholds, signedConstants, arithmetic, predicate === 1 || predicate === 2, less)
                 .map(value => value ^ sign);
@@ -287,7 +287,8 @@ export class FloatComparisons extends ExpressionRewriter {
     }
     lower(expr, func) {
         let result = this.lowerOne(expr, func);
-        if (!this.options.affine)
+        if (result === expr || !this.options.affine ||
+            (this.options.vectorAffineOnly && b.getExpressionType(expr) !== b.v128))
             return result;
         for (let depth = 1; depth < 8 && result !== expr && b.getExpressionId(result) === b.BinaryId; depth++) {
             expr = result;
@@ -302,8 +303,9 @@ export class FloatComparisons extends ExpressionRewriter {
             return expr;
         const { family } = match;
         const divisions = !!this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector);
-        if (divisions || this.options.affine) {
-            const arithmetic = this.lowerArithmetic(pair, family, match.predicate, func, divisions);
+        const affine = !!this.options.affine && (!this.options.vectorAffineOnly || family.vector);
+        if (divisions || affine) {
+            const arithmetic = this.lowerArithmetic(pair, family, match.predicate, func, divisions, affine);
             if (arithmetic !== undefined)
                 return arithmetic;
         }
