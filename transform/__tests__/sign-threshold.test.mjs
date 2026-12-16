@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { signThreshold } from "../lib/sign-threshold.js";
+import { recoverSignThreshold, signThreshold } from "../lib/sign-threshold.js";
 import { foldHighLaneMask } from "../lib/vector-range.js";
 
 const m = new b.Module();
@@ -27,9 +27,14 @@ for (const width of [8, 16]) {
         lane[op](lane.splat(m.local.get(0, b.i32)), lane.splat(m.i32.const(k))),
       );
       const name = "c" + cases.length;
-      m.addFunction(name, b.i32, b.i32, [], signThreshold(m, n));
+      const lowered = signThreshold(m, n);
+      const recovered = recoverSignThreshold(m, b.getExpressionInfo(lowered));
+      const result = recovered
+        ? m.i32.or(lowered, m.i32.shl(lane.bitmask(recovered), m.i32.const(16)))
+        : lowered;
+      m.addFunction(name, b.i32, b.i32, [], result);
       m.addFunctionExport(name, name);
-      cases.push({ name, width, all, expected });
+      cases.push({ name, width, all, expected, recovered: !!recovered });
     }
   }
 }
@@ -57,10 +62,13 @@ assert.equal(foldHighLaneMask(m, partialPrefix, "compare"), partialPrefix);
 const {
   instance: { exports: api },
 } = await WebAssembly.instantiate(m.emitBinary());
-for (const { name, width, all, expected } of cases) {
+assert.ok(cases.some(({ width, recovered }) => width === 8 && recovered));
+assert.ok(cases.some(({ width, recovered }) => width === 16 && recovered));
+for (const { name, width, all, expected, recovered } of cases) {
   const f = api[name];
+  const bits = recovered ? all | (all << 16) : all;
   for (let x = 0; x < 2 ** width; x++)
-    assert.equal(f(x), expected(x) ? all : 0);
+    assert.equal(f(x), expected(x) ? bits : 0);
 }
 for (const { name, width, mask, op, expected, threshold } of rangeCases) {
   const f = api[name];

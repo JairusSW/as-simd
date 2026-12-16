@@ -88,6 +88,56 @@ function sameThreshold(a: number, c: number): boolean {
   );
 }
 
+/** Reduce a union of identical ordered predicates before comparing. Grouped
+ * scans can supply expressions as inputs when the shared bound is immutable. */
+export function foldThresholdUnion(m: b.Module, union: number, writes?: ReadonlySet<number>): number {
+  let predicate: b.BinaryInfo | undefined;
+  let bound = 0;
+  let constant: number | undefined;
+  let op = 0;
+  let reversed = false;
+  const combine = (opcode: number, a: number, c: number) => raw._BinaryenBinary(m.ptr, opcode, a, c);
+  const stable = (expr: number) => {
+    const info = b.getExpressionInfo(expr);
+    return info.id === b.ConstId || info.id === b.LocalGetId && !writes?.has((info as b.LocalGetInfo).index) ||
+      info.id === b.GlobalGetId &&
+      !b.getGlobalInfo(m.getGlobal((info as b.GlobalGetInfo).name)).mutable;
+  };
+  const reduce = (expr: number): number => {
+    const pair = b.getExpressionInfo(expr) as b.BinaryInfo;
+    if (pair.id !== b.BinaryId) return 0;
+    if (pair.op === b.OrVec128) {
+      const left = reduce(pair.left);
+      if (!left) return 0;
+      const right = reduce(pair.right);
+      return right ? combine(op, left, right) : 0;
+    }
+    if (!extremum.has(pair.op)) return 0;
+    if (!predicate) {
+      if (writes) {
+        const order = integerComparisons.get(pair.op);
+        if (!order) return 0;
+        constant = integerSplat(m, pair.right, order.bits);
+        reversed = constant === undefined && !stable(pair.right);
+        if (reversed) constant = integerSplat(m, pair.left, order.bits);
+        if (constant === undefined && !stable(reversed ? pair.left : pair.right)) return 0;
+      }
+      predicate = pair;
+      bound = reversed ? pair.left : pair.right;
+      op = (reversed ? reversedExtremum : extremum).get(pair.op)!;
+    }
+    const input = reversed ? pair.right : pair.left;
+    if (!writes && b.getExpressionId(input) !== b.LocalGetId) return 0;
+    if (pair.op !== predicate.op) return 0;
+    const other = reversed ? pair.left : pair.right;
+    const equal = constant === undefined ? sameThreshold(other, bound) :
+      integerSplat(m, other, integerComparisons.get(pair.op)!.bits) === constant;
+    return equal ? input : 0;
+  };
+  const value = reduce(union);
+  return value && predicate ? (reversed ? combine(predicate.op, bound, value) : combine(predicate.op, value, bound)) : 0;
+}
+
 // Check whether evaluating the second arm can change the first arm's
 // saved value before the comparison reads it again.
 export function preserves(expr: number, read: number): boolean {
@@ -315,36 +365,7 @@ export class VectorReductionRewriter {
         : expr;
     const root = b.getExpressionInfo(test.value) as b.BinaryInfo;
     if (root.id !== b.BinaryId || root.op !== b.OrVec128) return expr;
-    let predicate: b.BinaryInfo | undefined;
-    const combine = (op: number, a: number, c: number) =>
-      raw._BinaryenBinary(this.module.ptr, op, a, c);
-    const reduce = (x: number): number => {
-      const pair = b.getExpressionInfo(x) as b.BinaryInfo;
-      if (pair.id !== b.BinaryId) return 0;
-      if (pair.op === b.OrVec128) {
-        const left = reduce(pair.left);
-        if (!left) return 0;
-        const right = reduce(pair.right);
-        return right ? combine(extremum.get(predicate!.op)!, left, right) : 0;
-      }
-      // Reading locals cannot change the threshold between its original uses.
-      if (
-        !extremum.has(pair.op) ||
-        b.getExpressionId(pair.left) !== b.LocalGetId
-      )
-        return 0;
-      if (
-        predicate &&
-        (pair.op !== predicate.op ||
-          !sameThreshold(pair.right, predicate.right))
-      )
-        return 0;
-      predicate = pair;
-      return pair.left;
-    };
-    const value = reduce(test.value);
-    return value && predicate
-      ? this.module.v128.any_true(combine(predicate.op, value, predicate.right))
-      : expr;
+    const value = foldThresholdUnion(this.module, test.value);
+    return value ? this.module.v128.any_true(value) : expr;
   }
 }

@@ -78,6 +78,61 @@ function sameThreshold(a, c) {
         Array.isArray(right) &&
         left.every((v, i) => v === right[i]));
 }
+export function foldThresholdUnion(m, union, writes) {
+    let predicate;
+    let bound = 0;
+    let constant;
+    let op = 0;
+    let reversed = false;
+    const combine = (opcode, a, c) => raw._BinaryenBinary(m.ptr, opcode, a, c);
+    const stable = (expr) => {
+        const info = b.getExpressionInfo(expr);
+        return info.id === b.ConstId || info.id === b.LocalGetId && !writes?.has(info.index) ||
+            info.id === b.GlobalGetId &&
+                !b.getGlobalInfo(m.getGlobal(info.name)).mutable;
+    };
+    const reduce = (expr) => {
+        const pair = b.getExpressionInfo(expr);
+        if (pair.id !== b.BinaryId)
+            return 0;
+        if (pair.op === b.OrVec128) {
+            const left = reduce(pair.left);
+            if (!left)
+                return 0;
+            const right = reduce(pair.right);
+            return right ? combine(op, left, right) : 0;
+        }
+        if (!extremum.has(pair.op))
+            return 0;
+        if (!predicate) {
+            if (writes) {
+                const order = integerComparisons.get(pair.op);
+                if (!order)
+                    return 0;
+                constant = integerSplat(m, pair.right, order.bits);
+                reversed = constant === undefined && !stable(pair.right);
+                if (reversed)
+                    constant = integerSplat(m, pair.left, order.bits);
+                if (constant === undefined && !stable(reversed ? pair.left : pair.right))
+                    return 0;
+            }
+            predicate = pair;
+            bound = reversed ? pair.left : pair.right;
+            op = (reversed ? reversedExtremum : extremum).get(pair.op);
+        }
+        const input = reversed ? pair.right : pair.left;
+        if (!writes && b.getExpressionId(input) !== b.LocalGetId)
+            return 0;
+        if (pair.op !== predicate.op)
+            return 0;
+        const other = reversed ? pair.left : pair.right;
+        const equal = constant === undefined ? sameThreshold(other, bound) :
+            integerSplat(m, other, integerComparisons.get(pair.op).bits) === constant;
+        return equal ? input : 0;
+    };
+    const value = reduce(union);
+    return value && predicate ? (reversed ? combine(predicate.op, bound, value) : combine(predicate.op, value, bound)) : 0;
+}
 export function preserves(expr, read) {
     const node = b.getExpressionInfo(expr);
     const saved = b.getExpressionInfo(read);
@@ -302,32 +357,7 @@ export class VectorReductionRewriter {
         const root = b.getExpressionInfo(test.value);
         if (root.id !== b.BinaryId || root.op !== b.OrVec128)
             return expr;
-        let predicate;
-        const combine = (op, a, c) => raw._BinaryenBinary(this.module.ptr, op, a, c);
-        const reduce = (x) => {
-            const pair = b.getExpressionInfo(x);
-            if (pair.id !== b.BinaryId)
-                return 0;
-            if (pair.op === b.OrVec128) {
-                const left = reduce(pair.left);
-                if (!left)
-                    return 0;
-                const right = reduce(pair.right);
-                return right ? combine(extremum.get(predicate.op), left, right) : 0;
-            }
-            if (!extremum.has(pair.op) ||
-                b.getExpressionId(pair.left) !== b.LocalGetId)
-                return 0;
-            if (predicate &&
-                (pair.op !== predicate.op ||
-                    !sameThreshold(pair.right, predicate.right)))
-                return 0;
-            predicate = pair;
-            return pair.left;
-        };
-        const value = reduce(test.value);
-        return value && predicate
-            ? this.module.v128.any_true(combine(predicate.op, value, predicate.right))
-            : expr;
+        const value = foldThresholdUnion(this.module, test.value);
+        return value ? this.module.v128.any_true(value) : expr;
     }
 }

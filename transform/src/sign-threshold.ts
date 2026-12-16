@@ -37,3 +37,30 @@ export function signThreshold(m: b.Module, expr: number): number {
   }
   return lane.bitmask(bits);
 }
+
+// Inside a grouped scan the reduced input can already represent four
+// vectors. Recover the full-lane predicate from a sign-bit-only encoding
+// while leaving the original per-vector hit path alone.
+export function recoverSignThreshold(m: b.Module, mask: b.UnaryInfo): number {
+  const width = mask.op === b.BitmaskVecI8x16 ? 8 : mask.op === b.BitmaskVecI16x8 ? 16 : 0;
+  if (!width) return 0;
+  const op = b.getExpressionInfo(mask.value) as b.BinaryInfo;
+  if (op.id !== b.BinaryId) return 0;
+  const lane = width === 8 ? m.i8x16 : m.i16x8;
+  const add = width === 8 ? b.AddSatUVecI8x16 : b.AddSatUVecI16x8;
+  const sub = width === 8 ? b.SubSatUVecI8x16 : b.SubSatUVecI16x8;
+  const sign = 1 << (width - 1);
+  const splat = (k: number) => lane.splat(m.i32.const(k));
+  if (op.op === add) {
+    const right = integerSplat(m, op.right, width);
+    const k = right ?? integerSplat(m, op.left, width);
+    return k !== undefined && k < sign ? lane.ge_u(right === undefined ? op.right : op.left, splat(sign - k)) : 0;
+  }
+  if (op.op === sub) {
+    const right = integerSplat(m, op.right, width);
+    if (right !== undefined && right < sign) return lane.ge_u(op.left, splat(sign + right));
+    const left = integerSplat(m, op.left, width);
+    if (left !== undefined && left >= sign) return lane.le_u(op.right, splat(left - sign));
+  }
+  return 0;
+}

@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+export declare function foldThresholdUnion(m: b.Module, union: number, writes?: ReadonlySet<number>): number;
 export declare function preserves(expr: number, read: number): boolean;
 export declare function maskedExtremum(m: b.Module, expr: number): number;
 export declare function armBitselect(m: b.Module, expr: number): number;
