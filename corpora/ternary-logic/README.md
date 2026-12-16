@@ -114,6 +114,20 @@ control. These four kernels favor hardware SIMD at both sizes.
 [Per-kernel results](results/word/arm64.md) ·
 [Raw samples](results/word/arm64-samples.tar.gz).
 
+### Ryzen 9 5950X packed results
+
+At 1 MiB, JavaScriptCore's disagreement loop had the largest gain
+over the matched SWAR control, from 7,609 to 9,317 MiB/s.
+
+| Engine | Packed MiB/s | vs. stock SIMD | vs. matched SWAR |
+|---|---:|---:|---:|
+| V8 | 5,314–8,051 | 0.22–0.33× | 0.92–1.02× |
+| JavaScriptCore | 9,100–11,652 | 0.51–0.63× | 0.95–1.23× |
+| Wago | 5,085–5,946 | 0.43–0.48× | 0.97–1.12× |
+
+[Per-kernel results](results/word/x64.md) ·
+[Raw samples](results/word/x64-samples.tar.gz).
+
 ### Scratch localization control
 
 `AS_SIMD_TERNARY_VARIANT=word-scratch` enables Boolean synthesis in
@@ -126,3 +140,16 @@ and trap cases as the other profiles.
 
 Run the packed commands above with `word-scratch` in place of `word`
 and set `out="build/ternary-logic-word-scratch/$arch"` for the report.
+
+On M4 at 1 MiB, the private profile ran 1.80–2.08× as fast as the
+matched V8 SWAR path and 1.18–1.24× as fast on Wago. The rates in the
+table use the direct stock SIMD pairs.
+
+| Engine | Packed MiB/s | vs. stock SIMD | vs. SWAR with scratch globals |
+|---|---:|---:|---:|
+| V8 | 14,708–15,675 | 0.57–0.61× | 1.80–2.08× |
+| JavaScriptCore | 14,770–15,762 | 0.56–0.59× | 1.00–1.03× |
+| Wago | 12,642–14,719 | 0.74–0.79× | 1.18–1.24× |
+
+[M4 per-kernel results](results/word-scratch/arm64.md) ·
+[Raw samples](results/word-scratch/arm64-samples.tar.gz).
