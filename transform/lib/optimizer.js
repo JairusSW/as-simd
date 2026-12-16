@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -120,7 +120,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
-        if (speedBuild && this.extendedNarrowMasks)
+        this.extendedNarrowMasks = extendedNarrowMasksEnabled(speedBuild);
+        if (this.extendedNarrowMasks)
             this.packedFloatComparisons = new FloatComparisons(module, {
                 squareRoots: false, integerConversions: true, integerOperandPairs: true,
             });
@@ -409,7 +410,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
     narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
-    extendedNarrowMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
+    extendedNarrowMasks;
     packedFloatComparisons;
     packNarrowMasks(expr) {
         const func = this.narrowMaskLocals ? this.currentFunction : undefined;

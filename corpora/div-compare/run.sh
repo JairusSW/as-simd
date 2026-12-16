@@ -255,7 +255,11 @@ JS
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
           "corpora/$corpus/index.ts" --config none "--$simd" simd --initialMemory 8 --exportRuntime \
           --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
-        node corpora/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+        if [ "$simd" = enable ]; then
+          cmp "$dir/auto.wasm" "$dir/default.wasm"
+        else
+          node corpora/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+        fi
         continue
       fi
       measured=auto

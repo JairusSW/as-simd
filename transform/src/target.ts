@@ -79,6 +79,11 @@ export function integerOperandPairsEnabled(speedBuild: boolean): boolean {
   return speedBuild && (setting === undefined ? nativeFloatComparisons() : setting === "1");
 }
 
+export function extendedNarrowMasksEnabled(speedBuild: boolean): boolean {
+  const setting = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"];
+  return speedBuild && (setting === undefined ? nativeFloatComparisons() : setting === "1");
+}
+
 function nativeFloatComparisons(): boolean {
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];

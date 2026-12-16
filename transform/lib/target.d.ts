@@ -12,6 +12,7 @@ export declare function integerFloatComparisonsMode(speedBuild: boolean): Intege
 export type LaneIntervalMode = boolean | "no-i32-scalar";
 export declare function laneIntervalMode(nativeSpeedBuild: boolean): LaneIntervalMode;
 export declare function integerOperandPairsEnabled(speedBuild: boolean): boolean;
+export declare function extendedNarrowMasksEnabled(speedBuild: boolean): boolean;
 export declare function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined;
 export declare function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined;
 export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;

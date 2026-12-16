@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -126,7 +126,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     private readonly popcountLoads?: "all" | "single" | "expose",
     private readonly interleaved?: Set<number>) {
     super(module);
-    if (speedBuild && this.extendedNarrowMasks) this.packedFloatComparisons = new FloatComparisons(module, {
+    this.extendedNarrowMasks = extendedNarrowMasksEnabled(speedBuild);
+    if (this.extendedNarrowMasks) this.packedFloatComparisons = new FloatComparisons(module, {
       squareRoots: false, integerConversions: true, integerOperandPairs: true,
     });
     this.factorProducts = integerProductFactoring(speedBuild);
@@ -417,7 +418,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
   private readonly narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
-  private readonly extendedNarrowMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
+  private readonly extendedNarrowMasks: boolean;
   private readonly packedFloatComparisons?: FloatComparisons;
 
   private packNarrowMasks(expr: number): number {

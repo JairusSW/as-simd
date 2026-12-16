@@ -6,8 +6,10 @@ limits, per-channel pixel keys, unsigned tests of sign-extended pixel
 flags, and comparisons between a signed adjustment and an unsigned
 reference.
 
-Set `AS_SIMD_EXTENDED_NARROW_MASKS=1` on an optimized as-simd build.
-The native pass combines the two comparisons at the original lane
+The tuned native SIMD profiles for V8, JavaScriptCore, and Wago on ARM64
+and x64 enable the packed mask fold by default. Set
+`AS_SIMD_EXTENDED_NARROW_MASKS=0` to disable it, or set it to `1` to
+enable it in other optimized builds. The native pass combines the two comparisons at the original lane
 width. It packs per-lane constants and handles thresholds outside the
 input range. It can also remove an exact integer-to-float conversion as
 part of the same rewrite. The SIMD-free transform folds mixed signed
@@ -37,6 +39,7 @@ MiB/s and 4.15× in the paired comparison. The timed SWAR modules box
 both loaded vectors in the mixed-sign kernels. Their rates ranged from
 231 to 349 MiB/s on M4 and from 96 to 205 MiB/s on Ryzen.
 
+The six tuned native defaults reproduce the measured Wasm byte for byte.
 Enabling the rule left all 18 builds of the existing 24-program cohort
 byte-identical to their disabled controls.
 
@@ -60,7 +63,9 @@ atock -t test -- sh -ec '
   npm run build:transform
   node corpora/extended-narrow-masks/check-rule.mjs
   bun corpora/extended-narrow-masks/check-rule.mjs
+  node corpora/extended-narrow-masks/check-word.mjs
   sh corpora/div-compare/run.sh build "$1" extended-narrow-masks
+  sh corpora/div-compare/run.sh verify "$1" extended-narrow-masks
   AS_SIMD_MASK_SWAR_CAPTURE=1 sh corpora/div-compare/run.sh modules "$1" extended-narrow-masks
   mkdir -p "$2/swar/runner"
   cp "$2/runner/wago" "$2/swar/runner/wago"
@@ -73,8 +78,10 @@ AS_SIMD_MASK_SWAR_CAPTURE=1 sh corpora/div-compare/archive.sh "$arch" extended-n
 
 Use `arch=x64` on AMD64. The build needs the AssemblyScript dependencies,
 Node, Bun, Go, wasm-tools, and the Wago checkout selected by `WAGO_DIR`.
-The oracle checks 80 instruction shapes and covers all byte pairs,
-representative halfwords, live operands, and trapping loads. The build
+The native oracle checks 80 instruction shapes and covers all byte pairs,
+representative halfwords, live operands, and trapping loads. The SWAR
+oracle checks stock SIMD parity and emitted rewrites for 40 mixed-sign
+shapes. The build
 also checks overlap, unaligned accesses, and memory boundaries.
 
 Each capture uses V8, JavaScriptCore, and Wago with buffers of 64 KiB and

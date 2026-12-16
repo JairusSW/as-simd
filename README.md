@@ -641,6 +641,8 @@ The native speed profiles can replace a floating-point comparison after integer 
 
 The tuned SIMD speed profiles also remove both conversions in a comparison between two dynamic integer values when each conversion is exact. The five-kernel Ryzen capture reached 1.54–1.95× plain SIMD at 1 MiB across V8, JavaScriptCore, and Wago. Set `AS_SIMD_INT_FLOAT_PAIRS=0` to disable the pair rule. [Dynamic gate benchmarks and reproduction](corpora/int-float-pairs).
 
+The same profiles fuse widened comparisons and mask packing for per-lane cutoffs and mixed-sign inputs. The five-kernel Ryzen capture reached 2.37–2.41× plain SIMD on V8 and 2.31–2.35× on Wago at 1 MiB. [Packed comparison benchmarks and reproduction](corpora/extended-narrow-masks).
+
 The x64 JavaScriptCore and Wago speed profiles fuse signed, unsigned, and wrapping integer bounds into a single interval test. At 1 MiB across five kernels, JavaScriptCore reached 1.41–1.65× plain SIMD and Wago reached 1.98–2.19×. Set `AS_SIMD_LANE_INTERVALS=0` to disable the pass. [Per-lane and scalar interval benchmarks](corpora/lane-intervals).
 
 The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
