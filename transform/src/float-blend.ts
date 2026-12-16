@@ -22,7 +22,7 @@ export function floatBlendSchedule(): FloatBlendSchedule | undefined {
 
 export function byteFloatBlendEnabled(): boolean {
   const setting = process.env["AS_SIMD_BYTE_FLOAT_BLEND"];
-  return setting === undefined ? simdTarget() === "arm64" && measuredBlend() !== undefined : setting === "1";
+  return setting === undefined ? measuredBlend() !== undefined : setting === "1";
 }
 
 function unary(expr: number, op: number): number {

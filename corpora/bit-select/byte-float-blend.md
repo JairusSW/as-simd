@@ -45,6 +45,29 @@ halfword lowering.
 
 [Paired timings and hashes](byte-float-blend-results/d5221691/arm64).
 
+## Ryzen 9 5950X
+
+The AMD64 profiles select the same byte schedules as ARM64. Rates
+and ratios use the same alignments and comparisons as the Apple
+capture.
+
+| Runtime | Kernel | Selected MiB/s | vs. stock | vs. halfword pass | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Luma quarter blend | 21,994 | 8.17× | 2.13× | 2.21× |
+| V8 | Exposure mean | 23,977 | 10.75× | 1.89× | 1.63× |
+| V8 | Signed feature quarter blend | 18,384 | 7.43× | 2.32× | 2.72× |
+| V8 | Signed feature mean | 24,291 | 10.36× | 2.33× | 2.36× |
+| JavaScriptCore | Luma quarter blend | 19,894 | 12.22× | 2.37× | 1.22× |
+| JavaScriptCore | Exposure mean | 23,378 | 14.63× | 2.13× | 1.31× |
+| JavaScriptCore | Signed feature quarter blend | 18,008 | 5.97× | 2.38× | 1.22× |
+| JavaScriptCore | Signed feature mean | 24,624 | 8.23× | 2.42× | 1.26× |
+| Wago | Luma quarter blend | 13,848 | 8.87× | 1.98× | 1.80× |
+| Wago | Exposure mean | 17,748 | 11.14× | 1.96× | 1.88× |
+| Wago | Signed feature quarter blend | 12,540 | 5.86× | 2.09× | 1.68× |
+| Wago | Signed feature mean | 15,492 | 7.55× | 2.02× | 1.76× |
+
+[Paired timings and hashes](byte-float-blend-results/d5221691/x64).
+
 ## Reproduce
 
 ```sh
