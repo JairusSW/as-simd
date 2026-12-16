@@ -40,7 +40,7 @@ the previous transform across the three engines.
 ARM64 Wago selects the bitwise schedule for halfword opening and closing
 over five adjacent lanes. Set `AS_SIMD_STENCIL_MASKS=0` to recover the
 previous schedule. The default emits the measured body for the halfword
-case. The other three benchmark kernels retain their control bodies.
+case.
 
 ## Ryzen 9 5950X
 
@@ -77,6 +77,11 @@ The Wago byte opening also reached 1.10× the matched transform at
 schedule by 1.05× on Wago, 1.22× on V8, and 1.48× on JavaScriptCore at
 1 MiB, while trailing the matched transform on all three runtimes.
 [M4 scalar-tail samples and build hashes](mask-results/arm64-mixed.tar.gz).
+
+ARM64 Wago selects the scalar tail for a five-lane unsigned byte opening
+with a greater-than threshold below 127. The default emits the timed
+byte-opening body, keeps the bitwise halfword schedule, and preserves the
+control bodies for interleaved closing and the three-neighbor test.
 
 ## Reproduce
 

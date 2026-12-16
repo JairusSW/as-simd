@@ -79,7 +79,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     quadChannels;
     cleanMagnitude;
     stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
-        (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "halfword-morphology" : undefined);
+        (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "arm64-wago" : undefined);
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
     packedSentinel;
@@ -404,7 +404,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     visit(expr) {
         const maskSchedule = this.stencilMasks === "halfword-morphology" ? "bits" : this.stencilMasks;
         if (this.speedBuild && expr &&
-            (maskSchedule === "bits" || maskSchedule === "packed" || maskSchedule === "mixed") &&
+            (maskSchedule === "bits" || maskSchedule === "packed" || maskSchedule === "mixed" || maskSchedule === "arm64-wago") &&
             b.getExpressionId(expr) === b.UnaryId) {
             const stencil = foldStencilMask(this.module, this.currentFunction, expr, maskSchedule, this.stencilMasks === "halfword-morphology");
             if (stencil !== expr) {

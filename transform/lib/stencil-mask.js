@@ -91,13 +91,24 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
     if (stencil === undefined || addresses.size < 3)
         return expr;
     const factored = factor(stencil);
-    if (halfwordMorphologyOnly && factored === stencil)
-        return expr;
     const start = Math.min(...addresses);
     const last = Math.max(...addresses);
     const span = last - start;
-    if (halfwordMorphologyOnly && span !== 8)
-        return expr;
+    if (halfwordMorphologyOnly || schedule === "arm64-wago") {
+        if (factored === stencil)
+            return expr;
+        if (byte) {
+            if (span !== 4 || plan.signed || !plan.greater || plan.cutoff >= 127 ||
+                typeof stencil === "number" || stencil.all)
+                return expr;
+            schedule = "mixed";
+        }
+        else {
+            if (span !== 8)
+                return expr;
+            schedule = "bits";
+        }
+    }
     if (schedule === "mixed" && span > 8)
         return expr;
     const laneBytes = width / 8;

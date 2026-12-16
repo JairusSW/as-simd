@@ -3,7 +3,7 @@ import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
 import { packedComparisonThreshold, wordThresholdFlags } from "./saturated-threshold.js";
 
 type Stencil = number | { all: boolean; left: Stencil; right: Stencil };
-type Schedule = "bits" | "packed" | "mixed";
+type Schedule = "bits" | "packed" | "mixed" | "arm64-wago";
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 function factor(root: Stencil): Stencil {
@@ -87,11 +87,20 @@ export function foldStencilMask(
   const stencil = read(plan.input);
   if (stencil === undefined || addresses.size < 3) return expr;
   const factored = factor(stencil);
-  if (halfwordMorphologyOnly && factored === stencil) return expr;
   const start = Math.min(...addresses);
   const last = Math.max(...addresses);
   const span = last - start;
-  if (halfwordMorphologyOnly && span !== 8) return expr;
+  if (halfwordMorphologyOnly || schedule === "arm64-wago") {
+    if (factored === stencil) return expr;
+    if (byte) {
+      if (span !== 4 || plan.signed || !plan.greater || plan.cutoff >= 127 ||
+          typeof stencil === "number" || stencil.all) return expr;
+      schedule = "mixed";
+    } else {
+      if (span !== 8) return expr;
+      schedule = "bits";
+    }
+  }
   if (schedule === "mixed" && span > 8) return expr;
   const laneBytes = width / 8;
   if (![2, 4, 8, 16].includes(span) || last > 0xffffffff - 16 ||
