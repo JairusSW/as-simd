@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { Parser, PropertyAccessExpression } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 import { fuseIntegerAffine } from "../../transform/lib/native-integer-affine.js";
+import { wordIntegerProductSum } from "../../transform/lib/word-integer-affine.js";
 
 const [dir, fixture, layout, arch, engine] = process.argv.slice(2);
 const unboxed = layout === "unboxed";
@@ -127,6 +129,19 @@ if (portable) {
     if (unboxed) assert.equal(allocatorCalls["word-factored"][name], 0, `${name} must keep boxed values out of the loop`);
   }
   if (unboxed) assert.ok(Object.values(allocatorCalls["word-boxed"]).some(count => count > 0));
+  const parser = new Parser();
+  parser.parseFile(`
+    const unequal = i64x2.add(i64x2.mul(a, i64x2(11, -13)), i64x2.mul(b, i64x2(11, -14)));
+    const effectful = i64x2.add(i64x2.mul(a, i64x2(11, load<i64>(p))), i64x2.mul(b, i64x2(11, -13)));
+    const equal = i64x2.add(i64x2.mul(a, i64x2(11, -13)), i64x2.mul(b, i64x2(11, -13)));
+  `, "product-scales.ts", true);
+  const [unequal, effectful, equal] = parser.sources[0].statements.map(statement => statement.declarations[0].initializer);
+  const lane = call => call.expression instanceof PropertyAccessExpression ? `${call.expression.property.text}<i64>` : undefined;
+  const constructor = call => call.expression.text === "i64x2" ? 64 : undefined;
+  const match = expr => wordIntegerProductSum(expr, lane, constructor, value => value);
+  assert.equal(match(unequal), undefined);
+  assert.equal(match(effectful), undefined);
+  assert.deepEqual(match(equal)?.multipliers, [11n, (1n << 64n) - 13n]);
 }
 
 const m = new b.Module();

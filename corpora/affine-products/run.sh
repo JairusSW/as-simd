@@ -69,6 +69,18 @@ case "$action" in
       node corpora/affine-products/check.mjs "$dir" "$out/input.bin" selected "$arch" "$engine"
     done
     ;;
+  verify-unboxed-default)
+    unset AS_SIMD_OPTIMIZE AS_SIMD_FACTOR_INTEGER_PRODUCTS AS_SIMD_PACKED_PRODUCT_CONSTANTS
+    out=${AS_SIMD_AFFINE_PRODUCTS_DIR:-build/affine-products/unboxed-$arch}
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/affine-products/kernels.ts --config none --disable simd \
+        --disable relaxed-simd -O3 --exportRuntime --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/default.wasm" "$dir/word-factored.wasm"
+      echo "$arch/$engine: portable default matches the measured allocation-free module."
+    done
+    ;;
   verify-cohort)
     unset AS_SIMD_FACTOR_INTEGER_PRODUCTS AS_SIMD_I64_PRODUCT AS_SIMD_MIXED_LANES
     for engine in v8 jsc wago; do

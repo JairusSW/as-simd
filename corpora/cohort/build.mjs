@@ -18,6 +18,7 @@ const peeledBinary = process.env.AS_SIMD_BINARY_PEEL;
 const parityStream = process.env.AS_SIMD_TERNARY_PARITY_STREAM;
 const laneEquality = process.env.AS_SIMD_LANE_EQUALITY;
 const integerAffine = process.env.AS_SIMD_INTEGER_AFFINE;
+const productFactoring = process.env.AS_SIMD_FACTOR_INTEGER_PRODUCTS;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...optimized];
@@ -40,6 +41,7 @@ for (const profile of profiles) {
     ...(parityStream === undefined ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: parityStream }),
     ...(laneEquality === undefined ? {} : { AS_SIMD_LANE_EQUALITY: laneEquality }),
     ...(integerAffine === undefined ? {} : { AS_SIMD_INTEGER_AFFINE: integerAffine }),
+    ...(productFactoring === undefined ? {} : { AS_SIMD_FACTOR_INTEGER_PRODUCTS: productFactoring }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {

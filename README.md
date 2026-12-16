@@ -677,7 +677,7 @@ For AMD64 deployments on Bun/JavaScriptCore, set `AS_SIMD_TARGET=x64 AS_SIMD_ENG
 
 The ARM64 and x64 V8 and JavaScriptCore profiles tune eligible `i64x2.mul` buffer loops at `-O3`. V8 alternates independent GP and SIMD blocks for one-input streams. JavaScriptCore uses GP arithmetic for one-input streams and the mixed schedule for two-input streams on x64. Set `AS_SIMD_I64_PRODUCT=0` to disable this pass. [Qword product benchmarks and reproduction](corpora/qword-products/README.md).
 
-The ARM64 and AMD64 speed profiles also factor equal wrapping `i64x2` scales across two independent inputs. V8 on ARM64 and JavaScriptCore on AMD64 use mixed GP and SIMD arithmetic for eligible two-input loops. [Factored SIMD, mixed scheduling, and handwritten comparisons](corpora/affine-products/README.md).
+The ARM64 and AMD64 speed profiles also factor equal wrapping `i64x2` scales across two independent inputs. V8 on ARM64 and JavaScriptCore on AMD64 use mixed GP and SIMD arithmetic for eligible two-input loops. With SIMD disabled, the transform keeps eligible literal coefficients and input locals in GP words through the factored product. [Factored SIMD, allocation-free SWAR, and handwritten comparisons](corpora/affine-products/README.md).
 
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 

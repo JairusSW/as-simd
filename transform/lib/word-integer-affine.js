@@ -113,7 +113,7 @@ export function wordIntegerProductSum(expression, lane, constructor, resolve) {
         for (const i of [1, 0]) {
             const scale = wordProductScale(resolve(value.args[i]), lane, constructor);
             if (scale?.width === width)
-                return { input: value.args[1 - i], lanes: scale.lanes };
+                return { input: value.args[1 - i], coefficient: value.args[i], lanes: scale.lanes };
         }
         return undefined;
     }
@@ -123,7 +123,8 @@ export function wordIntegerProductSum(expression, lane, constructor, resolve) {
     const multipliers = Array.from({ length: 128 / width }, (_, i) => left.lanes[i % left.lanes.length]);
     if (!multipliers.every((value, i) => value === right.lanes[i % right.lanes.length]))
         return;
-    return { left: left.input, right: right.input, op: operation[1], width, multipliers };
+    return { left: left.input, right: right.input, coefficients: [left.coefficient, right.coefficient],
+        op: operation[1], width, multipliers };
 }
 export function emitWordIntegerProduct(plan, prefix, input, output) {
     const { width, multipliers } = plan;

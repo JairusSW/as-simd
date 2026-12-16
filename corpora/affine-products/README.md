@@ -38,13 +38,18 @@ the selected kernel bodies with the measured profiles via
 `atock -t test -- sh corpora/affine-products/run.sh verify-default "$arch"`.
 The 24-program cohort remained byte-identical across the six target and
 engine profiles, and the existing qword product regression suite passed.
+The same six speed profiles enable portable source factoring for 16-,
+32-, and 64-bit lanes. The portable pass handles literal splats and lane
+constructors, including constants reused through local variables. It can
+carry a factored result in two words into a later vector operation. The
+default SIMD-free modules match the measured allocation-free modules
+byte for byte. Turning on this portable rule also left the 24-program
+cohort byte-identical on all six profiles.
+
 Use `AS_SIMD_FACTOR_INTEGER_PRODUCTS=0` to compare with the prior
-compiler. Use `1` to try factoring narrower SIMD products or lane-specific
-scales in portable source. The portable pass handles literal splats and
-lane constructors, including constants reused through local variables.
-It can carry a factored result in two words into a later vector operation.
-The same setting also factors wrapping 32- and 64-bit scalar products
-after lowering. Run
+compiler. Use `1` to try narrower native SIMD products or portable
+factoring on a generic target. This setting also factors wrapping 32- and
+64-bit scalar products after lowering. Run
 `atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
 to compare the portable SIMD polyfill with and without factoring. This
 check also validates that the Wasm contains no SIMD instructions. It
@@ -113,16 +118,23 @@ loops. The previous factored modules rebuilt byte for byte with coefficient
 packing disabled. The new benchmark uses those exact modules as the
 `word-boxed` control.
 
-| M4 Max runtime | Counter merge, MiB/s at aligned 1 MiB | vs. stock SIMD | vs. boxed factoring |
+| Host and runtime | Counter merge, MiB/s at aligned 1 MiB | vs. stock SIMD | vs. boxed factoring |
 | --- | ---: | ---: | ---: |
-| V8 | 10,685 | 0.80× | 36.53× |
-| JavaScriptCore | 17,942 | 1.30× | 53.19× |
-| Wago | 13,418 | 1.01× | 56.25× |
+| M4 Max V8 | 10,685 | 0.80× | 36.53× |
+| M4 Max JavaScriptCore | 17,942 | 1.30× | 53.19× |
+| M4 Max Wago | 13,418 | 1.01× | 56.25× |
+| Ryzen 5950X V8 | 9,977 | 1.28× | 59.96× |
+| Ryzen 5950X JavaScriptCore | 13,236 | 2.18× | 56.78× |
+| Ryzen 5950X Wago | 6,467 | 0.90× | 42.74× |
 
 Rates are from the stock-SIMD pairs. The speedup over boxed factoring
-uses the independent matched pairs. At 1 MiB, the sensor sum reached
-24.16–26.27× boxed factoring across the M4 engines and placements.
-[Paired M4 results and module hashes](results/cb46a73d/arm64).
+uses the independent matched pairs. At 1 MiB, the four kernels reached
+20.86–68.19× boxed factoring and 0.21–2.22× stock SIMD on Ryzen across
+both buffer placements. The portable defaults match these measured
+modules. Set `AS_SIMD_PACKED_PRODUCT_CONSTANTS=0` to retain boxed inputs
+while factoring their products.
+[Paired M4 results and module hashes](results/cb46a73d/arm64) and
+[paired Ryzen results and module hashes](results/cb46a73d/x64).
 
 ```sh
 arch=arm64

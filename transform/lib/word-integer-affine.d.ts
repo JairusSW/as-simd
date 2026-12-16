@@ -20,6 +20,7 @@ export declare function wordProductScale(value: Expression, lane: LaneSelector, 
 export declare function wordIntegerProductSum(expression: CallExpression, lane: LaneSelector, constructor: WordConstructor, resolve: (value: Expression) => Expression): {
     left: Expression;
     right: Expression;
+    coefficients: Expression[];
     op: string;
     width: AffineWidth;
     multipliers: bigint[];

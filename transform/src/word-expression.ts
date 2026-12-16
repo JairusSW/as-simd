@@ -27,7 +27,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -1170,7 +1170,7 @@ export function lowerWordExpressions(
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
   const integerAffine = speedBuild && !observableScratch &&
     targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
-  const factorProducts = integerAffine && process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "1";
+  const factorProducts = integerAffine && !!integerProductFactoring(speedBuild);
   const affineLane = (call: CallExpression) => laneCall(call)?.[0];
   const affineShift = (call: CallExpression) => wordShift(call, injected);
   const productConstructor = (call: CallExpression): 16 | 32 | 64 | undefined => {
@@ -1505,10 +1505,6 @@ export function lowerWordExpressions(
         if (factorProducts && scope && (n.flags & CommonFlags.Const) && init instanceof CallExpression &&
             (!n.type || simpleType(n.type, "v128")) && wordProductScale(init, affineLane, productConstructor)) {
           productScales.set(name, { declaration: n, scope, initializer: init });
-          if (packedProductConstants) {
-            declarations?.set(name, n);
-            vectors.add(name);
-          }
         }
         if (boundedDots && n.flags & CommonFlags.Const) {
           const bound = unsignedHalfwordBound(n.initializer ?? undefined);
@@ -1548,15 +1544,29 @@ export function lowerWordExpressions(
       return binding && value.range.start >= binding.declaration.range.end && value.range.end <= binding.scope.range.end
         ? binding.initializer : value;
     };
-    const productInitializers = new WeakSet([...productScales.values()].map(binding => binding.initializer));
     const findProductSum = (expr: CallExpression) => wordIntegerProductSum(expr, affineLane, productConstructor, resolveProductScale);
-    if (affineSafe && packedProducts && declarations) walk(fn.body!, node => {
-      if (!(node instanceof VariableDeclaration) || !(node.flags & CommonFlags.Const) ||
-          (node.type && !simpleType(node.type, "v128")) || !(node.initializer instanceof CallExpression) ||
-          ambiguous.has(node.name.text) || !findProductSum(node.initializer)) return;
-      declarations.set(node.name.text, node);
-      vectors.add(node.name.text);
+    const packedScales = new Set<string>();
+    if (affineSafe && packedProducts && declarations) walk(fn.body!, (node, parent) => {
+      if (!(node instanceof CallExpression)) return;
+      const product = findProductSum(node);
+      if (!product) return;
+      for (const value of product.coefficients) {
+        if (packedProductConstants && value instanceof IdentifierExpression && resolveProductScale(value) !== value)
+          packedScales.add(value.text);
+      }
+      if (parent instanceof VariableDeclaration && parent.initializer === node && (parent.flags & CommonFlags.Const) &&
+          (!parent.type || simpleType(parent.type, "v128")) && !ambiguous.has(parent.name.text)) {
+        declarations.set(parent.name.text, parent);
+        vectors.add(parent.name.text);
+      }
     });
+    const productInitializers = new WeakSet<CallExpression>();
+    for (const name of packedScales) {
+      const { declaration, initializer } = productScales.get(name)!;
+      declarations?.set(name, declaration);
+      vectors.add(name);
+      productInitializers.add(initializer);
+    }
     const laneStoreBytes = new Map<Expression, number>();
     if (laneLocals && (sharedShuffle === "1" || shareLaneStores) && declarations) {
       const outputs = new Map<string, number>();
@@ -2005,7 +2015,8 @@ export function lowerWordExpressions(
         if (bindings && expr instanceof IdentifierExpression) return bindings.get(expr.text);
         if (!bindings && affineSafe && packedProductConstants) {
           const value = resolveProductScale(expr);
-          const literal = (value !== expr || expr === pairInput && expr instanceof CallExpression && productInitializers.has(expr)) &&
+          const literal = (expr instanceof IdentifierExpression && packedScales.has(expr.text) && value !== expr ||
+            expr === pairInput && expr instanceof CallExpression && productInitializers.has(expr)) &&
             wordProductScale(value, affineLane, productConstructor);
           if (literal) {
             const [lo, hi] = packedProductScale(literal.width, literal.lanes);
