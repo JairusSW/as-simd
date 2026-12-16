@@ -97,6 +97,24 @@ For this capture, the JavaScript runs used stock and both four-vector
 schedules. Set `AS_SIMD_PAIRED_BASELINES="plain simd gp"` when replaying
 these samples.
 
+On Ryzen 9 5950X, packed popcount matched the existing transform within
+1% in the geometric mean for each f32 kernel on all three runtimes. The
+1 MiB geometric means for this profile were 22,077 MiB/s on V8, 22,322
+on JavaScriptCore, and 19,263 on Wago across the four kernels. It uses
+the ordinary GP count for f64.
+
+Extracting GP words from loaded SIMD vectors slowed f32 correlation
+by 15% on V8, 14% on JavaScriptCore, and 32% on Wago versus the existing
+transform. The eight-vector GP group also lost 12% on JavaScriptCore
+correlation. On Wago the strongest new stock comparison was the
+separate-polarity eight-vector loop at 1.34×, which matched the existing
+transform within 1%. All three schedules remain experimental.
+
+[Ryzen samples, module hashes, and throughput reports](results/schedules/c13b8ce4/x64).
+Both captures use the transform built at `c13b8ce4`, AssemblyScript
+0.28.20, Node 26.4.0, Bun 1.4.0, and Wago `227dfd64`. The Ryzen
+capture uses the expanded baseline pairs from `77865dd6`.
+
 ```sh
 arch=arm64
 export AS_SIMD_FLOAT_SIGN_EXPERIMENT=1
