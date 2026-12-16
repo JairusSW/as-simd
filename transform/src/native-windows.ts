@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { boxSumResult, boxSumWidth, scheduleBoxSum } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 
@@ -87,6 +88,15 @@ export function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<type
   return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide,
     laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 8,
     binaryExtremaOnly: option === undefined && x64Extrema };
+}
+
+export function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nativeWindowSchedule> {
+  const width = speedBuild && boxSumWidth();
+  if (!width) return;
+  return {
+    layout: "rows-sum" + width, minimum: 64, adaptive: false, wide: undefined,
+    laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 64, binaryExtremaOnly: false,
+  };
 }
 
 function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
@@ -240,7 +250,8 @@ export function reuseNativeWindows(
   }
   const rows = schedule.layout.startsWith("rows-");
   const binary = schedule.layout.startsWith("binary-");
-  const rectangular = schedule.layout.startsWith("rows-tree");
+  const sum = schedule.layout.startsWith("rows-sum");
+  const rectangular = sum || schedule.layout.startsWith("rows-tree");
   const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
   const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -249,7 +260,10 @@ export function reuseNativeWindows(
   const store = as<b.StoreInfo>(body[0], b.StoreId);
   if (!store || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
   const dst = local(store.ptr);
-  const outer = as<b.BinaryInfo>(store.value, b.BinaryId);
+  const sumResult = sum ? boxSumResult(m, store.value) : undefined;
+  if (sum && !sumResult) return 0;
+  const input = sumResult?.input ?? store.value;
+  const outer = as<b.BinaryInfo>(input, b.BinaryId);
   if (dst === undefined || !outer) return 0;
   const mask = binary ? binaryWindow(m, store.value, outer) : undefined;
   if (binary && (!mask || (schedule.binaryExtremaOnly && mask.leaves))) return 0;
@@ -258,13 +272,14 @@ export function reuseNativeWindows(
     as<b.BinaryInfo>(outer.right, b.BinaryId)?.op === minimum) : undefined;
   if (gradient && !extrema) return 0;
   const operation = extrema?.[0] ?? mask?.combine ?? outer.op;
-  if (rows && !extremaWidth.has(operation)) return 0;
+  if (rows && !sum && !extremaWidth.has(operation)) return 0;
   let { layout, minimum } = schedule;
   if (rows) layout = layout.slice("rows-".length);
   if (binary) layout = layout.slice("binary-".length);
 
   const maxTaps = rectangular ? 45 : rows ? 12 : binary ? 5 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
   const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
+  let sumBias = 0;
   function read(expr: number, kind: number, depth: number, inputs: WindowLoad[]): boolean {
     const load = readLoad(expr);
     if (load) {
@@ -273,6 +288,12 @@ export function reuseNativeWindows(
       return true;
     }
     const op = as<b.BinaryInfo>(expr, b.BinaryId);
+    if (!op && sumResult) {
+      const bias = integerSplat(m, expr, sumResult.bits);
+      if (bias === undefined) return false;
+      sumBias = (sumBias + bias) >>> 0;
+      return true;
+    }
     return !!op && op.op === kind && depth < maxTaps - 1 &&
       read(op.left, kind, depth + 1, inputs) && read(op.right, kind, depth + 1, inputs);
   }
@@ -289,7 +310,7 @@ export function reuseNativeWindows(
     }
     if (inputs.length < 3) return 0;
     if (inputs.length > 3 && !schedule.wide && !layout.startsWith("tree") && !layout.startsWith("mask")) return 0;
-  } else if (!read(gradient ? outer.left : store.value, operation, 0, inputs) || inputs.length < 3) return 0;
+  } else if (!read(gradient ? outer.left : input, operation, 0, inputs) || inputs.length < 3) return 0;
   if (extrema) {
     const lower: WindowLoad[] = [];
     if (!read(outer.right, extrema[1], 0, lower) || lower.length !== inputs.length) return 0;
@@ -308,7 +329,7 @@ export function reuseNativeWindows(
   const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
   const tapStride = firstRow[1] - firstRow[0];
   const tapBytes = tapStride * (taps - 1);
-  const widthOfLane = extremaWidth.get(operation);
+  const widthOfLane = sumResult?.bytes ?? extremaWidth.get(operation);
   const tunedStrided = schedule.stridedEngine && !rows && !binary && !gradient && sources.length === 1 &&
     widthOfLane && tapStride > widthOfLane && (taps === 3 || taps === 5);
   if (tunedStrided) {
@@ -342,10 +363,10 @@ export function reuseNativeWindows(
   // Interleaved channels widen the distance between taps without changing
   // the vector lane width. Keep shifts within the current and next vectors.
   const strided = tapStride !== laneBytes;
-  if (strided && ((!tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
-      !extremaWidth.has(operation) || mask || layout.includes("overlap") || layout === "zero" ||
+  if (strided && ((!sum && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
+      (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
       tapStride <= 0 || tapStride % laneBytes || tapBytes > 16)) return 0;
-  if ((rectangular && (taps < 4 || taps > 9)) ||
+  if ((rectangular && (taps < (sum ? 3 : 4) || taps > 9 || (sum && tapBytes > 16))) ||
       (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
       [...offsets.values()].some(row => row.length !== taps ||
         row.some((x, i) => x !== row[0] + i * tapStride))) return 0;
@@ -378,7 +399,7 @@ export function reuseNativeWindows(
   // min/max are idempotent: f(a, b, c) = f(f(a, b), f(b, c)).
   // Retaining adjacent pairs removes one shuffle from each output.
   const provisionalBytes = layout === "pairs-overlap" ? laneBytes : layout === "overlap" || layout === "zero" ? 2 : 0;
-  const width = provisionalBytes ? 16 / provisionalBytes - 1 :
+  const width = sum ? Number(layout.slice("sum".length)) : provisionalBytes ? 16 / provisionalBytes - 1 :
     layout === "tree1" || layout.startsWith("tree1-") ? 1 : layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
   const rolling = layout.startsWith("roll") || (paired && !provisionalBytes);
   const raw = b as unknown as {
@@ -420,7 +441,7 @@ export function reuseNativeWindows(
     m.i32.and(fits(src, halo(src)), fits(dst, 0)), nonInterfering(src),
   ));
   const combine = (a: number, d: number) => raw._BinaryenBinary(m.ptr, operation, a, d);
-  // Integer extrema commute. Reduce each vertical column once before
+  // Integer extrema and wrapping sums commute. Reduce each vertical column once before
   // assembling the horizontal windows, including the carried vectors.
   const column = (offset: number) => {
     let vectors = sources.map(source => {
@@ -470,6 +491,11 @@ export function reuseNativeWindows(
       m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
     ]));
   };
+  if (sumResult) {
+    const { steps, seed, needed } = scheduleBoxSum(m, width, taps, tapStride, () => slot(b.v128), column, combine,
+      (offset, value) => m.v128.store(offset, store.align, address(dst), sumResult.finish(value, sumBias)));
+    return finish(steps, seed, needed);
+  }
   if (binary && layout.startsWith("mask")) {
     const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
     const packed = slot(b.i32);

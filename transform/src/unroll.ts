@@ -13,7 +13,7 @@ import { bulkEqualInputLoop, bulkRemainingBytes, bulkVectorMemory } from "./bulk
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./grouped-stores.js";
-import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
+import { nativeBinaryWindowSchedule, nativeBoxSumSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { floatSignSchedule, scheduleFloatSigns } from "./float-sign-stream.js";
@@ -690,6 +690,21 @@ export class VectorLoopUnroller {
     return this.outlineOrderedTail(result, expr, original);
   }
 
+  rewriteBoxSum(expr: number, func: number): number {
+    const schedule = nativeBoxSumSchedule(this.speedBuild);
+    const loop = schedule && node<b.LoopInfo>(expr, b.LoopId);
+    const header = loop?.type === b.none ? node<b.BlockInfo>(loop.body, b.BlockId) : undefined;
+    const guard = header && node<b.IfInfo>(header.children[1], b.IfId);
+    if (!guard) return expr;
+    const control = header && decrementingCounter(header, guard);
+    const body = control && node<b.BlockInfo>(guard.ifTrue, b.BlockId)?.children;
+    if (!schedule || !loop || !control || !body?.length) return expr;
+    const backedge = node<b.BreakInfo>(body[body.length - 1], b.BreakId);
+    if (!backedge || backedge.name !== loop.name || backedge.condition || backedge.value) return expr;
+    const fast = reuseNativeWindows(this.module, func, body.slice(0, -1), control.counter, control.saved, loop.name, schedule);
+    return fast ? this.module.block(null, [fast, expr]) : expr;
+  }
+
   private isolateAliasFallback(func: number, fallback: number): number {
     const m = this.module;
     const functionInfo = b.getFunctionInfo(func);
@@ -1124,6 +1139,11 @@ export class VectorLoopUnroller {
     if (binaryWindows) {
       const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, binaryWindows);
       if (fast) return this.module.block(null, [fast, expr]);
+    }
+    if (header && reuseWindows && !tail) {
+      const box = nativeBoxSumSchedule(this.speedBuild);
+      const fast = box && reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, box);
+      if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, grouped, false, true, true, align)]);
     }
     const windows = header && reuseWindows && !tail && nativeWindowSchedule(this.speedBuild);
     if (windows) {

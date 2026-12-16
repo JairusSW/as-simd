@@ -40,6 +40,7 @@ export declare class VectorLoopUnroller {
         minimum: number;
     } | undefined);
     rewrite(expr: number, func: number): number;
+    rewriteBoxSum(expr: number, func: number): number;
     private isolateAliasFallback;
     private singleLoopBody;
     private endsWithLoop;

@@ -54,6 +54,7 @@ import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
+import { boxSumRow, boxSumWidth, isBoxSumAddition } from "./box-sums.js";
 import { foldHighLaneMask, fuseVectorRange } from "./vector-range.js";
 import { fuseLaneEquality } from "./lane-equality.js";
 export class VectorOptimizer extends ExpressionRewriter {
@@ -296,6 +297,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     unscheduled = new Set();
     scheduled = new Set();
     deferredMagnitude = new Set();
+    boxSumAdds = boxSumWidth() ? new Map() : undefined;
+    boxSumRows = this.boxSumAdds && new Map();
     scheduleInlinedLoops() {
         if (!this.lateLoops || !this.unroll)
             return 0;
@@ -305,20 +308,23 @@ export class VectorOptimizer extends ExpressionRewriter {
         while (this.module.getFunction(probe))
             probe += ".";
         for (const func of this.unscheduled) {
+            const boxSumCandidate = (this.boxSumAdds?.get(func) ?? 0) >= 5 &&
+                [...(this.boxSumRows?.get(func)?.values() ?? [])].filter(loads => loads >= 3).length >= 2;
+            const lateCount = this.inlineExits.has(func) || this.conditionalCounts.has(func);
+            const general = this.deferredMagnitude.has(func) || (this.packedLoads.has(func) && lateCount);
             if (this.scheduled.has(func) ||
-                (!this.deferredMagnitude.has(func) &&
-                    (!this.packedLoads.has(func) || (!this.inlineExits.has(func) && !this.conditionalCounts.has(func)))))
+                (!general && !boxSumCandidate))
                 continue;
             const info = b.getFunctionInfo(func);
             const trial = this.module.addFunction(probe, info.params, info.results, info.vars, this.module.copyExpression(info.body));
             let matched;
             try {
-                matched = retry.schedule(trial);
+                matched = retry.schedule(trial, !general);
             }
             finally {
                 this.module.removeFunction(probe);
             }
-            if (matched && retry.schedule(func))
+            if (matched && retry.schedule(func, false))
                 rewrites++;
         }
         return rewrites;
@@ -559,6 +565,18 @@ export class VectorOptimizer extends ExpressionRewriter {
                     const type = b.getExpressionType(expr);
                     if (type === b.i64 || type === b.v128)
                         this.packedLoads.add(this.currentFunction);
+                    if (this.boxSumRows && type === b.v128) {
+                        const row = boxSumRow(b.getExpressionInfo(expr));
+                        if (row !== undefined) {
+                            const func = this.currentFunction;
+                            let rows = this.boxSumRows.get(func);
+                            if (!rows) {
+                                rows = new Map();
+                                this.boxSumRows.set(func, rows);
+                            }
+                            rows.set(row, (rows.get(row) ?? 0) + 1);
+                        }
+                    }
                 }
                 break;
             case b.SIMDShuffleId:
@@ -666,6 +684,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.boxSumAdds && isBoxSumAddition(b.getExpressionInfo(expr).op)) {
+                    const func = this.currentFunction;
+                    this.boxSumAdds.set(func, (this.boxSumAdds.get(func) ?? 0) + 1);
+                }
                 if (this.morphologyStages && b.getExpressionType(expr) === b.v128) {
                     rewritten = fuseMorphologyStages(this.module, this.currentFunction, expr, this.morphologyMemory);
                     if (rewritten !== expr)
@@ -890,28 +912,30 @@ export class VectorOptimizer extends ExpressionRewriter {
 }
 class InlinedLoopScheduler extends ExpressionRewriter {
     matched = false;
+    boxOnly = false;
     equality = process.env["AS_SIMD_SCHEDULE_EQUALITY"] !== "0";
     loops;
     constructor(module, speedBuild) {
         super(module);
         this.loops = new VectorLoopUnroller(module, speedBuild);
     }
-    schedule(func) {
+    schedule(func, boxOnly) {
         this.module.runPassesOnFunction(func, [
             "ssa", "precompute-propagate", "simplify-locals", "dce",
             "remove-unused-brs", "merge-blocks", "vacuum",
         ]);
         this.module.optimizeFunction(func);
         this.matched = false;
+        this.boxOnly = boxOnly;
         this.runFunction(func);
         return this.matched;
     }
     rewrite(expr) {
-        if (this.equality && b.getExpressionId(expr) === b.BinaryId)
+        if (!this.boxOnly && this.equality && b.getExpressionId(expr) === b.BinaryId)
             return wholeVectorEquality(this.module, expr);
         if (b.getExpressionId(expr) !== b.LoopId)
             return expr;
-        const result = this.loops.rewrite(expr, this.currentFunction);
+        const result = this.boxOnly ? this.loops.rewriteBoxSum(expr, this.currentFunction) : this.loops.rewrite(expr, this.currentFunction);
         this.matched ||= result !== expr;
         return result;
     }

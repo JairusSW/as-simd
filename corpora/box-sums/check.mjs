@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const maps = [
+  { name: "blur4x4", taps: 4, bytes: 2, bias: 8, shift: 4 },
+  { name: "sumBytes4x5", taps: 5, bytes: 1 },
+  { name: "sumHalfwords4x7", taps: 7, bytes: 2 },
+  { name: "sumWords4x3", taps: 3, bytes: 4 },
+];
+const profiles = await Promise.all(process.argv.slice(2).map(async file => {
+  const wasm = readFileSync(file);
+  if (/\/[124](?:-index)?\.wasm$/.test(file)) {
+    const module = b.readBinary(wasm);
+    for (const { name } of maps) {
+      const { value } = b.getExportInfo(module.getExport(name));
+      const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
+      assert.ok(body.includes("(memory.size") && body.includes("(i8x16.shuffle"), `${file}: ${name} has a checked vector sum loop`);
+    }
+    module.dispose();
+  }
+  const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
+  const base = api.memory.grow(1) * 65536;
+  return { api, base, file };
+}));
+assert.ok(profiles.length > 1);
+
+let seed = 0x6b904db8;
+const input = Uint8Array.from({ length: 65536 }, () => {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed >>> 24;
+});
+for (const { name, taps, bytes, bias = 0, shift = 0 } of maps) {
+  const halo = (taps - 1) * bytes, bits = bytes * 8;
+  for (const blocks of [0, 1, 4, 63, 64, 65, 67, 128, 129]) {
+    const normal = [37, 4121, 8247, 12387];
+    const cases = [17003, 36, 37, 38, 4136].map(dst => ({ dst, rows: normal }));
+    cases.push({ dst: 17003, rows: normal.map(() => normal[0]) });
+    for (const delta of [0, 1]) {
+      cases.push({ dst: 17003, rows: [...normal.slice(0, 3), input.length - blocks * 16 - halo + delta] });
+      cases.push({ dst: input.length - blocks * 16 + delta, rows: normal });
+    }
+    for (const { dst, rows } of cases) {
+      const expected = input.slice();
+      const view = new DataView(expected.buffer);
+      let trap = false;
+      for (let i = 0; i < blocks; i++) {
+        const pos = i * 16;
+        if (rows.some(row => row + pos + 16 + halo > expected.length) || dst + pos + 16 > expected.length) {
+          trap = true;
+          break;
+        }
+        const result = [];
+        for (let lane = 0; lane < 16; lane += bytes) {
+          let sum = bias;
+          for (const row of rows)
+            for (let tap = 0; tap < taps; tap++) sum += view["getUint" + bits](row + pos + lane + tap * bytes, true);
+          result.push((sum % 2 ** bits) >>> shift);
+        }
+        for (const [lane, value] of result.entries()) view["setUint" + bits](dst + pos + lane * bytes, value, true);
+      }
+      for (const { api, base, file } of profiles) {
+        const memory = new Uint8Array(api.memory.buffer, base);
+        memory.set(input);
+        const description = `${file} ${name} ${blocks} vectors at ${dst} from ${rows}`;
+        const run = () => api[name](base + dst, ...rows.map(row => base + row), blocks);
+        if (trap) assert.throws(run, WebAssembly.RuntimeError, description); else run();
+        assert.ok(Buffer.from(memory.buffer, memory.byteOffset, memory.byteLength).equals(expected), description);
+      }
+    }
+  }
+}
+
+console.log("Box sums matched the scalar oracle for wrapping lanes, rounding, aliasing, tails, and writes before traps.");

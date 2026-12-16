@@ -1,0 +1,99 @@
+import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
+
+const lanes = new Map([
+  [b.AddVecI8x16, { bytes: 1, logical: b.ShrUVecI8x16, arithmetic: b.ShrSVecI8x16 }],
+  [b.AddVecI16x8, { bytes: 2, logical: b.ShrUVecI16x8, arithmetic: b.ShrSVecI16x8 }],
+  [b.AddVecI32x4, { bytes: 4, logical: b.ShrUVecI32x4, arithmetic: b.ShrSVecI32x4 }],
+]);
+
+export function boxSumWidth(): string | undefined {
+  const width = process.env["AS_SIMD_NATIVE_BOX_SUM"];
+  if (width !== undefined) return /^[124](?:-index)?$/.test(width) ? width : undefined;
+  if (process.env["AS_SIMD_NATIVE_WINDOWS"] !== undefined) return;
+  const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+  if (engine !== "v8" && engine !== "jsc" && engine !== "wago") return;
+  if (target === "arm64") return "4-index";
+  if (target === "x64") return engine === "jsc" ? "2" : "4";
+  return;
+}
+
+export function isBoxSumAddition(op: number): boolean {
+  return lanes.has(op);
+}
+
+export function boxSumRow(load: b.LoadInfo): number | undefined {
+  if (load.isAtomic || load.type !== b.v128 || load.bytes !== 16) return;
+  const add = binary(load.ptr);
+  const base = add?.op === b.AddInt32 ? add.left : load.ptr;
+  return b.getExpressionId(base) === b.LocalGetId ? (b.getExpressionInfo(base) as b.LocalGetInfo).index : undefined;
+}
+
+function binary(expr: number): b.BinaryInfo | undefined {
+  return b.getExpressionId(expr) === b.BinaryId ? b.getExpressionInfo(expr) as b.BinaryInfo : undefined;
+}
+
+/** A lane sum can be reassociated modulo the lane width. Its final shift
+ * (and optional rounding bias) must stay after the whole sum. */
+export function boxSumResult(m: b.Module, expr: number) {
+  const shift = b.getExpressionId(expr) === b.SIMDShiftId ? b.getExpressionInfo(expr) as b.SIMDShiftInfo : undefined;
+  const root = shift?.vec ?? expr;
+  const add = binary(root);
+  const lane = add && lanes.get(add.op);
+  if (!add || !lane || (shift && (b.getExpressionId(shift.shift) !== b.ConstId ||
+      (shift.op !== lane.logical && shift.op !== lane.arithmetic)))) return;
+  const bits: 8 | 16 | 32 = lane.bytes === 1 ? 8 : lane.bytes === 2 ? 16 : 32;
+  const ops = lane.bytes === 1 ? m.i8x16 : lane.bytes === 2 ? m.i16x8 : m.i32x4;
+  return {
+    input: root, bytes: lane.bytes, bits,
+    finish(value: number, bias: number) {
+      const normalized = bias ? ops.add(value, ops.splat(m.i32.const(bias))) : value;
+      if (!shift) return normalized;
+      const amount = m.copyExpression(shift.shift);
+      return shift.op === lane.logical ? ops.shr_u(normalized, amount) : ops.shr_s(normalized, amount);
+    },
+  } as const;
+}
+
+/** Each stage assembles two disjoint intervals. Keep partial sums from
+ * the next vector so that a group never reloads a previously summed column. */
+export function scheduleBoxSum(
+  m: b.Module, width: number, taps: number, tapStride: number, slot: () => number,
+  column: (offset: number) => number, add: (a: number, b: number) => number,
+  store: (offset: number, value: number) => number,
+) {
+  const split = (length: number) => 2 ** Math.floor(Math.log2(length - 1));
+  const sizes = new Map([[taps, width]]);
+  for (let length = taps; length > 1; --length) {
+    const vectors = sizes.get(length);
+    if (!vectors) continue;
+    const left = split(length), right = length - left;
+    sizes.set(left, Math.max(sizes.get(left) ?? 0, vectors));
+    sizes.set(right, Math.max(sizes.get(right) ?? 0, vectors + 1));
+  }
+  sizes.delete(taps);
+  const stages = [...sizes].sort(([a], [b]) => a - b)
+    .map(([length, vectors]) => ({ length, locals: Array.from({ length: vectors }, slot) }));
+  const locals = new Map(stages.map(({ length, locals }) => [length, locals]));
+  const get = (length: number, vector: number) => m.local.get(locals.get(length)![vector], b.v128);
+  function sum(length: number, vector: number): number {
+    if (length === 1) return column(vector * 16);
+    const left = split(length), right = length - left, distance = left * tapStride;
+    const next = get(right, vector + 1);
+    return add(get(left, vector), distance === 16 ? next :
+      m.i8x16.shuffle(get(right, vector), next, Array.from({ length: 16 }, (_, i) => i + distance)));
+  }
+  const seed: number[] = [], steps: number[] = [];
+  for (const { length, locals } of stages) {
+    const carry = locals.length - width;
+    for (const [vector, dst] of locals.entries()) {
+      (vector < carry ? seed : steps).push(m.local.set(dst, sum(length, vector)));
+    }
+  }
+  for (let vector = 0; vector < width; ++vector) steps.push(store(vector * 16, sum(taps, vector)));
+  for (const { length, locals } of stages) {
+    for (let i = 0; i < locals.length - width; ++i)
+      steps.push(m.local.set(locals[i], get(length, width + i)));
+  }
+  return { seed, steps, needed: sizes.get(1)! };
+}
