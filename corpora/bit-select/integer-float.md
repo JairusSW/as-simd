@@ -37,6 +37,25 @@ alignments. The handwritten inputs use integer SIMD compiled with stock ASC.
 
 [Paired timings and hashes](integer-float-results/aa1a1569/arm64).
 
+## Ryzen 9 5950X
+
+Rates and ratios use the same sizes and layouts as the Apple capture.
+All nine cases also improved over the isolated transform control.
+
+| Runtime | Kernel | as-simd MiB/s | vs. stock | vs. prior transform | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | PCM mix with gain | 16,780 | 3.30× | 2.63× | 1.99× |
+| V8 | Pixel gain | 35,425 | 7.78× | 6.10× | 3.27× |
+| V8 | Depth offset | 23,897 | 5.06× | 4.25× | 1.75× |
+| JavaScriptCore | PCM mix with gain | 17,144 | 2.66× | 2.63× | 1.14× |
+| JavaScriptCore | Pixel gain | 36,057 | 6.06× | 5.82× | 1.42× |
+| JavaScriptCore | Depth offset | 22,407 | 5.14× | 5.22× | 1.10× |
+| Wago | PCM mix with gain | 11,238 | 2.57× | 2.38× | 1.47× |
+| Wago | Pixel gain | 29,832 | 5.00× | 4.79× | 2.20× |
+| Wago | Depth offset | 16,861 | 4.41× | 4.28× | 1.62× |
+
+[Paired timings and hashes](integer-float-results/aa1a1569/x64).
+
 ## Reproduce
 
 ```sh
