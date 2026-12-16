@@ -16,6 +16,7 @@ import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./group
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { scheduleFloatSigns } from "./float-sign-stream.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount } from "./delta-count.js";
@@ -752,6 +753,12 @@ export class VectorLoopUnroller {
             const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot", guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
             if (dot)
                 return this.module.block(null, [dot, expr]);
+        }
+        const floatSigns = this.speedBuild && process.env["AS_SIMD_FLOAT_SIGN"];
+        if (header && grouped && !tail && (floatSigns === "simd" || floatSigns === "gp" || floatSigns === "mixed")) {
+            const fast = scheduleFloatSigns(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-float-sign", floatSigns);
+            if (fast)
+                return this.module.block(null, [fast, expr]);
         }
         if (range?.op === b.GeUInt32)
             return expr;

@@ -1,0 +1,165 @@
+import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
+const slots = b;
+function as(expr, id) {
+    return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
+}
+const vectorLocal = (expr) => {
+    const read = as(expr, b.LocalGetId);
+    return read?.type === b.v128 ? read.index : undefined;
+};
+export function scheduleFloatSigns(m, func, body, counter, saved, label, schedule) {
+    if (body.length < 3 || body.length > 6 || !m.hasMemory() || m.getMemoryInfo().shared ||
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything))
+        return 0;
+    const inputs = [];
+    const captures = new Map();
+    function load(expr, capture) {
+        const value = as(expr, b.LoadId);
+        if (!value || value.type !== b.v128 || value.bytes !== 16 || value.isAtomic ||
+            (value.offset >>> 0) > 0xffffffbf || (capture !== undefined && captures.has(capture)))
+            return;
+        const cursor = local(value.ptr);
+        if (cursor === undefined)
+            return;
+        const offset = value.offset >>> 0;
+        if (capture === undefined) {
+            const previous = inputs.find(input => input.cursor === cursor && input.offset === offset && input.align === value.align);
+            if (previous)
+                return previous;
+        }
+        const input = { cursor, offset, align: value.align, capture };
+        if (capture !== undefined)
+            captures.set(capture, input);
+        inputs.push(input);
+        return input;
+    }
+    function operand(expr) {
+        const read = vectorLocal(expr);
+        if (read !== undefined)
+            return captures.get(read);
+        const tee = as(expr, b.LocalSetId);
+        if (tee)
+            return tee.isTee ? load(tee.value, tee.index) : undefined;
+        return load(expr);
+    }
+    let index = 0;
+    while (index < 2) {
+        const capture = as(body[index], b.LocalSetId);
+        if (!capture || capture.isTee || !as(capture.value, b.LoadId))
+            break;
+        if (!load(capture.value, capture.index))
+            return 0;
+        index++;
+    }
+    const update = as(body[index++], b.LocalSetId);
+    const add = update && as(update.value, b.BinaryId);
+    if (!update || update.isTee || !add || (add.op !== b.AddVecF32x4 && add.op !== b.AddVecF64x2))
+        return 0;
+    const wide = add.op === b.AddVecF64x2;
+    const accLeft = vectorLocal(add.left) === update.index;
+    if (!accLeft && vectorLocal(add.right) !== update.index)
+        return 0;
+    const product = binary(accLeft ? add.right : add.left, wide ? b.MulVecF64x2 : b.MulVecF32x4);
+    if (!product)
+        return 0;
+    const left = operand(product.left), right = operand(product.right);
+    if (!left || !right)
+        return 0;
+    const count = as(body[index++], b.LocalSetId);
+    const increment = count && binary(count.value, b.AddInt32);
+    if (!count || count.isTee || !increment)
+        return 0;
+    const delta = local(increment.left) === count.index ? increment.right :
+        local(increment.right) === count.index ? increment.left : 0;
+    const pop = as(delta, b.UnaryId);
+    const mask = pop?.op === b.PopcntInt32 && as(pop.value, b.UnaryId);
+    if (!mask || mask.op !== (wide ? b.BitmaskVecI64x2 : b.BitmaskVecI32x4))
+        return 0;
+    const signs = operand(mask.value);
+    if (!signs || inputs.length > 2)
+        return 0;
+    const cursors = new Map();
+    for (const { cursor, offset } of inputs)
+        cursors.set(cursor, Math.max(cursors.get(cursor) ?? 0, offset));
+    const changed = [...cursors.keys(), ...captures.keys(), update.index, count.index, counter, saved];
+    if (new Set(changed).size !== changed.length || body.length - index !== cursors.size)
+        return 0;
+    const advanced = new Set();
+    for (const expr of body.slice(index)) {
+        const step = as(expr, b.LocalSetId);
+        const next = step && binary(step.value, b.AddInt32);
+        if (!step || step.isTee || advanced.has(step.index) || !cursors.has(step.index) ||
+            !next || local(next.left) !== step.index || !constant(next.right, 16))
+            return 0;
+        advanced.add(step.index);
+    }
+    const alloc = (type) => slots._BinaryenFunctionAddVar(func, type);
+    const i32 = (index) => m.local.get(index, b.i32);
+    const vec = (index) => m.local.get(index, b.v128);
+    const word = (index) => m.local.get(index, b.i64);
+    const scratch = new Map(inputs.map(input => [input, input.capture ?? alloc(b.v128)]));
+    const span = alloc(b.i64), limit = alloc(b.i64);
+    const width = 4, bytes = width * 16;
+    const countVectors = schedule !== "gp";
+    const countWords = schedule !== "simd";
+    const vectorBanks = countVectors ? [alloc(b.v128), alloc(b.v128)] : [];
+    const wordBanks = countWords ? [alloc(b.i64), alloc(b.i64)] : [];
+    const fp = wide ? m.f64x2 : m.f32x4;
+    const additions = [];
+    const staged = Array.from({ length: width }, (_, i) => {
+        const offset = i * 16;
+        const gpCount = countWords && (!countVectors || i % 2 === 1);
+        const loadSigns = !gpCount || signs === left || signs === right || i === width - 1 && signs.capture !== undefined;
+        const loads = inputs.filter(input => input !== signs || loadSigns);
+        const chunk = loads.map(input => m.local.set(scratch.get(input), m.v128.load(input.offset + offset, input.align, i32(input.cursor))));
+        const value = alloc(b.v128);
+        chunk.push(m.local.set(value, fp.mul(vec(scratch.get(left)), vec(scratch.get(right)))));
+        const acc = vec(update.index);
+        additions.push(m.local.set(update.index, accLeft ? fp.add(acc, vec(value)) : fp.add(vec(value), acc)));
+        if (gpCount) {
+            const bits = (half) => {
+                const value = m.i64.load(signs.offset + offset + half, Math.min(signs.align, 8), i32(signs.cursor));
+                const top = m.i64.shr_u(value, m.i64.const(wide ? 63 : 31));
+                return wide ? top : m.i64.and(top, m.i64.const(0x0000000100000001n));
+            };
+            const bank = wordBanks[countVectors ? i >> 1 : i % 2];
+            chunk.push(m.local.set(bank, m.i64.add(word(bank), m.i64.add(bits(0), bits(8)))));
+        }
+        else {
+            const vector = vec(scratch.get(signs));
+            const bank = vectorBanks[countWords ? i >> 1 : i % 2];
+            const flags = wide ? m.i64x2.shr_u(vector, m.i32.const(63)) : m.i32x4.shr_u(vector, m.i32.const(31));
+            chunk.push(m.local.set(bank, wide ? m.i64x2.add(vec(bank), flags) : m.i32x4.add(vec(bank), flags)));
+        }
+        return chunk;
+    }).flat();
+    const enough = () => m.i32.ge_u(i32(counter), m.i32.const(width));
+    const inBounds = [...cursors].map(([cursor, offset]) => m.i64.le_u(m.i64.add(m.i64.extend_u(i32(cursor)), m.i64.add(word(span), m.i64.const(BigInt(offset)))), word(limit))).reduce((a, c) => m.i32.and(a, c));
+    const advances = [...cursors.keys()].map(cursor => m.local.set(cursor, m.i32.add(i32(cursor), m.i32.const(bytes))));
+    const totals = wordBanks.flatMap(bank => wide ? [m.i32.wrap(word(bank))] :
+        [m.i32.wrap(word(bank)), m.i32.wrap(m.i64.shr_u(word(bank), m.i64.const(32)))]);
+    if (countVectors) {
+        const sum = alloc(b.v128);
+        const [a, c] = vectorBanks;
+        const add = wide ? m.i64x2.add(vec(a), vec(c)) : m.i32x4.add(vec(a), vec(c));
+        const combined = (lane) => lane ? vec(sum) : m.local.tee(sum, add, b.v128);
+        for (let i = 0; i < (wide ? 2 : 4); i++)
+            totals.push(wide ? m.i32.wrap(m.i64x2.extract_lane(combined(i), i)) :
+                m.i32x4.extract_lane(combined(i), i));
+    }
+    return m.if(enough(), m.block(null, [
+        m.local.set(span, m.i64.shl(m.i64.extend_u(i32(counter)), m.i64.const(4))),
+        m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+        m.if(inBounds, m.block(null, [
+            ...vectorBanks.map(bank => m.local.set(bank, m.v128.const(new Uint8Array(16)))),
+            ...wordBanks.map(bank => m.local.set(bank, m.i64.const(0))),
+            m.loop(label, m.block(null, [
+                ...staged, ...additions, ...advances,
+                m.local.set(counter, m.i32.sub(i32(counter), m.i32.const(width))),
+                m.br(label, enough()),
+            ])),
+            m.local.set(count.index, totals.reduce((sum, term) => m.i32.add(sum, term), i32(count.index))),
+        ])),
+    ]));
+}
