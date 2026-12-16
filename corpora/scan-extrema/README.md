@@ -17,6 +17,24 @@ tail. It tests values next to the threshold, unaligned input, a hit
 before a later out-of-bounds load, and the corresponding no-hit trap.
 The timed fixture contains no hits and measures complete input spans.
 
+| Host and schedule | V8 vs stock | JavaScriptCore vs stock | Wago vs stock |
+| --- | ---: | ---: | ---: |
+| M4 Max, any bit | 3.10–4.65× | 3.02–4.29× | 1.80–2.20× |
+| Ryzen 9 5950X, lane bitmask | 2.43–2.82× | 2.12–2.53× | 2.31–3.50× |
+
+The AMD64 lane-bitmask schedule beat handwritten SIMD by 10–28%.
+Against the existing grouped scan, it gained up to 58% on V8. The
+64 KiB control-byte scan on V8 measured 0.94× the grouped control.
+The 64 KiB negative-peak scan on JavaScriptCore also measured 0.94×
+the grouped control.
+[M4 rates](results/arm64.md) · [M4 samples](results/arm64-samples.tar.gz) ·
+[Ryzen rates](results/x64.md) · [Ryzen samples](results/x64-samples.tar.gz).
+
+The M4 early-hit sweep also measured 16- and 64-byte inputs. Losses reached
+23% on V8 for a 16-byte miss and 14% on JavaScriptCore for a 64-byte miss.
+The schedule is opt-in while those cases are being tuned.
+[Early-hit samples](results/arm64-early-hits.tar.gz).
+
 ```sh
 arch=arm64
 atock -t build -- npm run build:transform
@@ -27,9 +45,20 @@ out="build/scan-extrema/$arch"
 node corpora/scan-extrema/report.mjs "$out/results" "$out"
 ```
 
-Set `AS_SIMD_GROUP_SCANS=1` to enable scan grouping and
-`AS_SIMD_SCAN_EXTREMA=1` or `any` to select a threshold schedule. The
-matched control uses `AS_SIMD_SCAN_EXTREMA=0`. To cross-build the AMD64
+Set `AS_SIMD_SCAN_EXTREMA=auto` for the measured ARM64 any-bit or AMD64
+lane-bitmask schedule. Set `AS_SIMD_TARGET` to `arm64` or `x64` for a
+known deployment, or to `native` for a same-host build. You can also
+force `1` for lane bitmasks or `any` for any-bit tests. This setting
+enables grouping for matching threshold scans. The matched control enables
+general grouping with `AS_SIMD_GROUP_SCANS=1` and disables threshold folding with
+`AS_SIMD_SCAN_EXTREMA=0`.
+
+Run `sh corpora/scan-extrema/run.sh verify-profile "$arch"` to check that
+the automatic selection emits the measured Wasm. To reproduce the
+early-hit sweep on M4, run `node corpora/scan-extrema/probe.mjs "$out/v8"`
+and `bun corpora/scan-extrema/probe.mjs "$out/jsc"` in one benchmark slot.
+
+To cross-build the AMD64
 Wago runner, set `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` for the build
 command, then stage the compiled Wasm, runner, input and measurement
 scripts on the target machine.

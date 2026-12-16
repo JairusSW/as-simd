@@ -29,6 +29,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly stereoAverage;
     private readonly packedSentinelClz;
     private readonly compareScans;
+    private readonly scanExtrema?;
     private readonly armEventScans;
     private readonly bitmaskAlgebra;
     private readonly sampledEquality;

@@ -18,10 +18,6 @@ const masks = new Set([
 const maskLaneBytes = new Map([[b.BitmaskVecI8x16, 1], [b.BitmaskVecI16x8, 2],
     [b.BitmaskVecI32x4, 4], [b.BitmaskVecI64x2, 8]]);
 const vectorBinary = new Set([
-    b.AddSatUVecI8x16,
-    b.AddSatUVecI16x8,
-    b.SubSatUVecI8x16,
-    b.SubSatUVecI16x8,
     b.SubVecI16x8,
     b.AndVec128,
     b.OrVec128,
@@ -49,6 +45,14 @@ const vectorBinary = new Set([
     b.GeSVecI16x8,
     b.EqVecI32x4,
     b.NeVecI32x4,
+    b.EqVecI64x2,
+    b.NeVecI64x2,
+]);
+const extremaBinary = new Set([
+    b.AddSatUVecI8x16,
+    b.AddSatUVecI16x8,
+    b.SubSatUVecI8x16,
+    b.SubSatUVecI16x8,
     b.LtUVecI32x4,
     b.LtSVecI32x4,
     b.LeUVecI32x4,
@@ -57,8 +61,6 @@ const vectorBinary = new Set([
     b.GtSVecI32x4,
     b.GeUVecI32x4,
     b.GeSVecI32x4,
-    b.EqVecI64x2,
-    b.NeVecI64x2,
 ]);
 const vectorUnary = new Set([
     b.NotVec128,
@@ -128,7 +130,7 @@ function scanBody(work) {
         again: third,
     };
 }
-export function groupFirstMatch(m, expr, func, armSchedule) {
+export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly = false) {
     const loop = as(expr, b.LoopId);
     if (!loop || loop.type !== b.none)
         return expr;
@@ -195,6 +197,8 @@ export function groupFirstMatch(m, expr, func, armSchedule) {
     const loadedOffsets = new Set();
     const readLocals = new Set();
     const writtenLocals = new Set();
+    const matchExtrema = extrema !== undefined || process.env["AS_SIMD_GROUP_SCANS"] === "1";
+    const acceptsBinary = (op) => vectorBinary.has(op) || matchExtrema && extremaBinary.has(op);
     const endRelative = armSchedule && process.env["AS_SIMD_ENGINE"] === "wago";
     const position = endRelative ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
     const copy = (e, offset) => {
@@ -234,7 +238,7 @@ export function groupFirstMatch(m, expr, func, armSchedule) {
                 readLocals.has(tee.index) ||
                 (b.getExpressionId(tee.value) !== b.LoadId &&
                     !(packed &&
-                        (narrowing.has(packed.op) || vectorBinary.has(packed.op)))))
+                        (narrowing.has(packed.op) || acceptsBinary(packed.op)))))
                 return 0;
             writtenLocals.add(tee.index);
             const v = copy(tee.value, offset);
@@ -262,7 +266,7 @@ export function groupFirstMatch(m, expr, func, armSchedule) {
         if (n.id !== b.BinaryId)
             return 0;
         const op = n;
-        if (!vectorBinary.has(op.op) && !(windowed && narrowing.has(op.op)))
+        if (!acceptsBinary(op.op) && !(windowed && narrowing.has(op.op)))
             return 0;
         const a = copy(op.left, offset), c = copy(op.right, offset);
         return a && c ? raw._BinaryenBinary(m.ptr, op.op, a, c) : 0;
@@ -273,8 +277,9 @@ export function groupFirstMatch(m, expr, func, armSchedule) {
     const packed = !windowed && process.env["AS_SIMD_PACK_SCANS"] !== "0"
         ? packScanNeedles(m, mask, p, group)
         : undefined;
-    const extrema = process.env["AS_SIMD_SCAN_EXTREMA"];
-    const scheduleExtrema = !packed && (extrema === "1" || extrema === "any");
+    if (extremaOnly && packed)
+        return expr;
+    const scheduleExtrema = !packed && extrema !== undefined;
     const predicate = scheduleExtrema ? recoverSignThreshold(m, mask) || mask.value : mask.value;
     let vectors = packed?.vectors ?? [];
     if (!packed)
@@ -296,6 +301,8 @@ export function groupFirstMatch(m, expr, func, armSchedule) {
     }
     const combined = vectors[0];
     const folded = scheduleExtrema ? foldThresholdUnion(m, combined, writtenLocals) : 0;
+    if (extremaOnly && !folded)
+        return expr;
     const union = folded || combined;
     const test = as(mask.value, b.BinaryId);
     const groupMask = packed ||
