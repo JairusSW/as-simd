@@ -1,0 +1,160 @@
+{
+  "arch": "x64",
+  "engines": {
+    "v8": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "cc20e6cee21830f079f807fb1239ecc59c082c0195a3dad03c895285b34c4a6d",
+        "forward": "4cf0d353724f480e8df3afb402f9fd51789cff79417bc306f46743744663fdb8",
+        "end": "c35dc21903eb9d0f66b29c38e19cc8a1e89c7a1df95749bb2d62c7e09919a44a",
+        "relative": "2eda08530e58fc9045e0de04e396bffd85af8db97fce08ed2b25cdcea872179f"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "jsc": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "cc20e6cee21830f079f807fb1239ecc59c082c0195a3dad03c895285b34c4a6d",
+        "forward": "4cf0d353724f480e8df3afb402f9fd51789cff79417bc306f46743744663fdb8",
+        "end": "c35dc21903eb9d0f66b29c38e19cc8a1e89c7a1df95749bb2d62c7e09919a44a",
+        "relative": "2eda08530e58fc9045e0de04e396bffd85af8db97fce08ed2b25cdcea872179f"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "wago": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "19c325ab74a7be0b93d2aa449d501f35eec1d920549a94332ecc4d9228d8005f",
+        "forward": "3ed9dbd50a522dffc99d97c6c6d0e0725c50bd47048c49fb5010d0754fdf22e6",
+        "end": "28c150411383c854653a442d17facbf257c02afa83104283c385fa5bef7ca1cb",
+        "relative": "2a90290827f832b1334f507f7de80d620830bb838843f6ef1d04fde8bd43b4a6"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ]
+      }
+    }
+  },
+  "asc": "Version 0.28.20",
+  "commit": "081da1257fe67652e3f8a816cb70b0732f967f66"
+}
