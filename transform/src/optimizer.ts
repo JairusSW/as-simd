@@ -16,7 +16,7 @@ import { fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./p
 import { lowerNativeQ15 } from "./native-q15.js";
 import { factorWeightedSum, fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp, type FloatPackSchedule } from "./float-clamp.js";
-import { SqrtComparisons } from "./sqrt-compare.js";
+import { FloatComparisons } from "./float-compare.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
@@ -103,7 +103,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly factorProducts: IntegerProductFactoring | undefined;
   private readonly weightedSums: boolean;
-  private readonly sqrtComparisons?: SqrtComparisons;
+  private readonly floatComparisons?: FloatComparisons;
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
@@ -125,8 +125,12 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     this.factorProducts = integerProductFactoring(speedBuild);
     this.weightedSums = weightedSumsEnabled(speedBuild);
-    if (sqrtComparisonsEnabled(speedBuild))
-      this.sqrtComparisons = new SqrtComparisons(module, process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1");
+    const squareRoots = sqrtComparisonsEnabled(speedBuild);
+    const divisions = process.env["AS_SIMD_DIV_COMPARISONS"] === "1";
+    if (squareRoots || divisions)
+      this.floatComparisons = new FloatComparisons(module, {
+        squareRoots, divisions, vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
+      });
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
@@ -717,8 +721,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
-        if (this.sqrtComparisons) {
-          rewritten = this.sqrtComparisons.lower(expr, this.currentFunction);
+        if (this.floatComparisons) {
+          rewritten = this.floatComparisons.lower(expr, this.currentFunction);
           if (rewritten !== expr) break;
         }
         if (this.boxSumAdds && isBoxSumAddition((b.getExpressionInfo(expr) as b.BinaryInfo).op)) {

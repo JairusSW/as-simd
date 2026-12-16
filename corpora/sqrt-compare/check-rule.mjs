@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { SqrtComparisons } from "../../transform/lib/sqrt-compare.js";
+import { FloatComparisons } from "../../transform/lib/float-compare.js";
 
 const raw = (n, width) => {
   const view = new DataView(new ArrayBuffer(8));
@@ -22,10 +22,11 @@ function number(bits, width) {
 }
 
 const module = new b.Module();
+const division = process.argv.includes("--division");
 module.setFeatures(b.Features.SIMD128);
 module.setMemory(1, 1, "memory");
 module.addFunctionImport("record", "env", "record", b.i32, b.i32);
-const transform = new SqrtComparisons(module);
+const transform = new FloatComparisons(module, { squareRoots: !division, divisions: division });
 const tests = [];
 let state = 0x17afe4a5;
 function next() {
@@ -47,21 +48,30 @@ for (const width of [32, 64]) {
   for (const vector of [false, true]) {
     const count = vector ? 128 / width : 1;
     const ops = vector ? width === 32 ? module.f32x4 : module.f64x2 : width === 32 ? module.f32 : module.f64;
+    const literal = (values) => {
+      if (!vector) return ops.const(number(values[0], width));
+      const bytes = new Uint8Array(16);
+      const view = new DataView(bytes.buffer);
+      values.forEach((bits, lane) => write(view, lane * (width / 8), width, bits));
+      return module.v128.const([...bytes]);
+    };
+    const out = (v) => vector ? module.v128.store(0, 1, module.i32.const(16), v) :
+      module.i32.store(0, 1, module.i32.const(16), v);
+    const denominators = [raw(3, width), raw(-3, width), 1n, sign | 1n, inf - 1n, (inf - 1n) | sign,
+      raw(0.1, width), raw(-1, width), raw(1023, width), raw(-255, width), raw(1, width)];
     for (let offset = 0; offset < cutoffs.length; offset += count) {
       const constants = Array.from({ length: count }, (_, i) => cutoffs[(offset + i) % cutoffs.length]);
       for (const [predicate, cmp] of compare(ops).entries()) {
         for (const reverse of [false, true]) {
           const name = `case${tests.length}`;
           const ptr = () => module.call("record", [module.i32.const(0)], b.i32);
-          const lhs = ops.sqrt(vector ? module.v128.load(0, 1, ptr()) : ops.load(0, 1, ptr()));
-          const bytes = new Uint8Array(16);
-          const view = new DataView(bytes.buffer);
-          constants.forEach((bits, lane) => write(view, lane * (width / 8), width, bits));
-          const rhs = vector ? module.v128.const([...bytes]) : ops.const(number(constants[0], width));
+          const input = vector ? module.v128.load(0, 1, ptr()) : ops.load(0, 1, ptr());
+          const divisors = division && Array.from({ length: count }, (_, lane) =>
+            denominators[(offset + lane + predicate * 3 + Number(reverse)) % denominators.length]);
+          const lhs = divisors ? ops.div(input, literal(divisors)) : ops.sqrt(input);
+          const rhs = literal(constants);
           const value = reverse ? cmp(rhs, lhs) : cmp(lhs, rhs);
           const stock = module.copyExpression(value);
-          const out = (v) => vector ? module.v128.store(0, 1, module.i32.const(16), v) :
-            module.i32.store(0, 1, module.i32.const(16), v);
           module.addFunction(name + "Stock", b.none, b.none, [], out(stock));
           const optimized = module.addFunction(name, b.none, b.none, [], module.nop());
           const folded = transform.lower(value, optimized);
@@ -69,10 +79,11 @@ for (const width of [32, 64]) {
           b._BinaryenFunctionSetBody(optimized, out(folded));
           module.addFunctionExport(name, name);
           module.addFunctionExport(name + "Stock", name + "Stock");
-          tests.push({ name, width, count, constants });
+          tests.push({ name, width, count, constants, divisors });
         }
       }
     }
+    if (division) continue;
     const name = `square${tests.length}`;
     const type = vector ? b.v128 : width === 32 ? b.f32 : b.f64;
     const ptr = module.call("record", [module.i32.const(0)], b.i32);
@@ -80,8 +91,6 @@ for (const width of [32, 64]) {
     const squared = ops.mul(module.local.tee(0, input, type), module.local.get(0, type));
     const bound = vector ? ops.splat(width === 32 ? module.f32.const(2) : module.f64.const(2)) : ops.const(2);
     const value = ops.le(ops.sqrt(squared), bound);
-    const out = (v) => vector ? module.v128.store(0, 1, module.i32.const(16), v) :
-      module.i32.store(0, 1, module.i32.const(16), v);
     module.addFunction(name + "Stock", b.none, b.none, [type], out(module.copyExpression(value)));
     const optimized = module.addFunction(name, b.none, b.none, [type], module.nop());
     const folded = transform.lower(value, optimized);
@@ -108,15 +117,15 @@ function evaluate(name, size) {
   assert.equal(calls, 1, name);
   return Buffer.from(new Uint8Array(api.memory.buffer, 16, size));
 }
-for (const { name, width, count, constants } of tests) {
+for (const { name, width, count, constants, divisors } of tests) {
   const sign = 1n << BigInt(width - 1), inf = raw(Infinity, width), mask = 2n * sign - 1n;
   for (let i = 0; i < 48; i++) {
     for (const [lane, threshold] of constants.entries()) {
       const root = number(threshold, width);
-      const square = raw(root * root, width);
+      const edge = raw(root * (divisors ? number(divisors[lane], width) : root), width);
       const random = (BigInt(next()) << BigInt(width - 32)) | BigInt(width === 64 ? next() : 0);
       const edges = [0n, sign, 1n, sign | 1n, inf, inf | sign, inf + 1n, inf | sign | 1n, inf - 1n, random];
-      const bits = i < edges.length ? edges[i] : i < 29 ? (square + BigInt(i - 19)) & mask : random & mask;
+      const bits = i < edges.length ? edges[i] : i < 29 ? (edge + BigInt(i - 19)) & mask : random & mask;
       write(memory, lane * (width / 8), width, bits);
     }
     const size = count === 1 ? 4 : 16;
@@ -128,4 +137,4 @@ for (const { name, width, count, constants } of tests) {
   assert.equal(calls, 1);
   trap = false;
 }
-console.log(`${tests.length} scalar and vector comparisons matched Wasm sqrt for mixed thresholds, boundary inputs, and trapping operands.`);
+console.log(`${tests.length} scalar and vector comparisons matched Wasm ${division ? "division" : "sqrt"} for mixed thresholds, boundary inputs, and trapping operands.`);

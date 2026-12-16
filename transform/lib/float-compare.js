@@ -3,16 +3,16 @@ import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
-        add: b.AddFloat32, mul: b.MulFloat32,
+        add: b.AddFloat32, mul: b.MulFloat32, div: b.DivFloat32,
         comparisons: [b.LtFloat32, b.LeFloat32, b.GtFloat32, b.GeFloat32, b.EqFloat32, b.NeFloat32] },
     { width: 64, fraction: 52, bias: 1023, vector: false, sqrt: b.SqrtFloat64, abs: b.AbsFloat64,
-        add: b.AddFloat64, mul: b.MulFloat64,
+        add: b.AddFloat64, mul: b.MulFloat64, div: b.DivFloat64,
         comparisons: [b.LtFloat64, b.LeFloat64, b.GtFloat64, b.GeFloat64, b.EqFloat64, b.NeFloat64] },
     { width: 32, fraction: 23, bias: 127, vector: true, sqrt: b.SqrtVecF32x4, abs: b.AbsVecF32x4,
-        add: b.AddVecF32x4, mul: b.MulVecF32x4, splat: b.SplatVecF32x4,
+        add: b.AddVecF32x4, mul: b.MulVecF32x4, div: b.DivVecF32x4, splat: b.SplatVecF32x4,
         comparisons: [b.LtVecF32x4, b.LeVecF32x4, b.GtVecF32x4, b.GeVecF32x4, b.EqVecF32x4, b.NeVecF32x4] },
     { width: 64, fraction: 52, bias: 1023, vector: true, sqrt: b.SqrtVecF64x2, abs: b.AbsVecF64x2,
-        add: b.AddVecF64x2, mul: b.MulVecF64x2, splat: b.SplatVecF64x2,
+        add: b.AddVecF64x2, mul: b.MulVecF64x2, div: b.DivVecF64x2, splat: b.SplatVecF64x2,
         comparisons: [b.LtVecF64x2, b.LeVecF64x2, b.GtVecF64x2, b.GeVecF64x2, b.EqVecF64x2, b.NeVecF64x2] },
 ];
 const comparisons = new Map(families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }])));
@@ -31,6 +31,39 @@ function dyadic(bits, { fraction, bias }) {
         mantissa: (bits & (implicit - 1n)) | (exponent ? implicit : 0n),
         exponent: Math.max(exponent, 1) - bias - fraction,
     };
+}
+function signedDyadic(rank, format) {
+    const value = dyadic(rank < 0n ? -rank : rank, format);
+    return { mantissa: rank < 0n ? -value.mantissa : value.mantissa, exponent: value.exponent };
+}
+function firstDividedTrue(format, threshold, divisor, strict) {
+    const inf = infinity(format), sign = signBit(format), magnitude = threshold & (sign - 1n);
+    const rank = threshold >= sign ? -magnitude : magnitude;
+    if (strict && rank === inf)
+        return inf + 1n;
+    const upper = strict ? rank + 1n : rank;
+    if (upper === -inf)
+        return -inf;
+    const a = signedDyadic(upper - 1n, format), c = signedDyadic(upper, format);
+    const d = dyadic(divisor, format);
+    const exponent = Math.min(a.exponent, c.exponent);
+    const sum = (a.mantissa << BigInt(a.exponent - exponent)) + (c.mantissa << BigInt(c.exponent - exponent));
+    const boundary = sum * d.mantissa;
+    const boundaryExponent = exponent - 1 + d.exponent;
+    const inclusive = (upper & 1n) === 0n;
+    let low = -inf + 1n, high = inf;
+    while (low < high) {
+        const middle = (low + high) >> 1n;
+        const input = signedDyadic(middle, format);
+        const common = Math.min(input.exponent, boundaryExponent);
+        const x = input.mantissa << BigInt(input.exponent - common);
+        const edge = boundary << BigInt(boundaryExponent - common);
+        if (x > edge || (x === edge && inclusive))
+            high = middle;
+        else
+            low = middle + 1n;
+    }
+    return low;
 }
 function lastFalse(format, bits, strict) {
     const sign = signBit(format), inf = infinity(format), magnitude = bits & (sign - 1n);
@@ -119,13 +152,14 @@ function nonnegative(expr, family, depth = 5) {
         (a.id === b.LocalGetId || (a.id === b.LocalSetId && a.isTee)) &&
         a.index === c.index;
 }
-export class SqrtComparisons extends ExpressionRewriter {
-    vectorOnly;
+export class FloatComparisons extends ExpressionRewriter {
+    options;
     bounds = new Map();
+    divisionBounds = new Map();
     rewrites = 0;
-    constructor(module, vectorOnly = false) {
+    constructor(module, options = {}) {
         super(module);
-        this.vectorOnly = vectorOnly;
+        this.options = options;
     }
     rewrite(expr) {
         if (b.getExpressionId(expr) !== b.BinaryId)
@@ -149,12 +183,77 @@ export class SqrtComparisons extends ExpressionRewriter {
         });
         return literal(this.module, family, bits);
     }
+    divisionCutoff(family, thresholds, divisors, strict, less) {
+        const inf = infinity(family), sign = signBit(family);
+        const nan = inf | (1n << BigInt(family.fraction - 1));
+        const bits = thresholds.map((threshold, lane) => {
+            if ((threshold & (sign - 1n)) > inf)
+                return nan;
+            const divisor = divisors[lane] & (sign - 1n);
+            const key = `${family.width}:${threshold}:${divisor}:${strict}`;
+            let first = this.divisionBounds.get(key);
+            if (first === undefined) {
+                first = firstDividedTrue(family, threshold, divisor, strict);
+                this.divisionBounds.set(key, first);
+            }
+            const rank = less ? first - 1n : first;
+            if (rank < -inf || rank > inf)
+                return nan;
+            return rank < 0n ? sign | -rank : rank;
+        });
+        return literal(this.module, family, bits);
+    }
+    lowerDivision(pair, family, comparison, func) {
+        const left = b.getExpressionInfo(pair.left);
+        const reversedOperands = left.id !== b.BinaryId || left.op !== family.div;
+        const division = reversedOperands ? b.getExpressionInfo(pair.right) : left;
+        if (division.id !== b.BinaryId || division.op !== family.div)
+            return;
+        const divisors = constantBits(this.module, division.right, family);
+        if (!divisors)
+            return;
+        const sign = signBit(family), inf = infinity(family);
+        if (divisors.some(value => (value & (sign - 1n)) === 0n || (value & (sign - 1n)) >= inf))
+            return;
+        const thresholds = constantBits(this.module, reversedOperands ? pair.left : pair.right, family);
+        if (!thresholds)
+            return;
+        const m = this.module;
+        const ops = family.vector ? family.width === 32 ? m.f32x4 : m.f64x2 : family.width === 32 ? m.f32 : m.f64;
+        const predicate = reversedOperands ? reversed[comparison] : comparison;
+        let input = division.left;
+        if (divisors.every(divisor => divisor >= sign))
+            input = ops.neg(input);
+        else if (divisors.some(divisor => divisor >= sign))
+            input = m.v128.xor(input, literal(m, family, divisors.map(divisor => divisor & sign)));
+        if (predicate < 2)
+            return ops.le(input, this.divisionCutoff(family, thresholds, divisors, predicate === 1, true));
+        if (predicate < 4)
+            return ops.ge(input, this.divisionCutoff(family, thresholds, divisors, predicate === 2, false));
+        const type = family.vector ? b.v128 : family.width === 32 ? b.f32 : b.f64;
+        const direct = b.getExpressionId(input) === b.LocalGetId;
+        const slot = direct ? b.getExpressionInfo(input).index : raw._BinaryenFunctionAddVar(func, type);
+        const first = direct ? input : m.local.tee(slot, input, type);
+        const second = m.local.get(slot, type);
+        const join = family.vector ? m.v128.and : m.i32.and;
+        const equal = join(ops.ge(first, this.divisionCutoff(family, thresholds, divisors, false, false)), ops.le(second, this.divisionCutoff(family, thresholds, divisors, true, true)));
+        if (predicate === 4)
+            return equal;
+        return family.vector ? m.v128.not(equal) : m.i32.eqz(equal);
+    }
     lower(expr, func) {
         const pair = b.getExpressionInfo(expr);
         const match = comparisons.get(pair.op);
-        if (!match || (this.vectorOnly && !match.family.vector))
+        if (!match)
             return expr;
         const { family } = match;
+        if (this.options.divisions) {
+            const division = this.lowerDivision(pair, family, match.predicate, func);
+            if (division !== undefined)
+                return division;
+        }
+        if (this.options.squareRoots === false || (this.options.vectorRootsOnly && !family.vector))
+            return expr;
         const rootInput = (ref) => {
             const node = b.getExpressionInfo(ref);
             return node.id === b.UnaryId && node.op === family.sqrt ? node.value : undefined;
