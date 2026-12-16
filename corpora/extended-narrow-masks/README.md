@@ -62,6 +62,9 @@ their loaded operands as integer words throughout the loop. Both mixed
 kernels now emit allocation-free loops on the three Ryzen engine profiles.
 The `control` build uses `AS_SIMD_WORD_CAPTURED_SHIFTS=0` to reproduce
 the previous lowering. Both SWAR builds still use the packed mask fold.
+Capturing the shift inputs left the existing 24-program cohort byte-identical
+across all six ARM64 and x64 SWAR profiles. The Ryzen runner uses Wago at
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676` and Go 1.27.1.
 
 ```sh
 arch=x64
