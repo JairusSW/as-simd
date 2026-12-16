@@ -34,9 +34,9 @@ The matched control uses the transform with interval fusion disabled.
 | M4 Max | V8 | 1.11–1.13× | 1.01–1.02× | 1.01–1.02× |
 | M4 Max | JavaScriptCore | 1.08–1.14× | 1.02× | 1.05–1.10× |
 | M4 Max | Wago | 1.35–1.36× | 1.13–1.14× | 1.27–1.30× |
-| Ryzen 9 5950X | V8 | 1.17–1.18× | 1.10× | 1.07–1.16× |
-| Ryzen 9 5950X | JavaScriptCore | 1.52–1.55× | 1.10–1.15× | 1.28–1.32× |
-| Ryzen 9 5950X | Wago | 1.97–2.21× | 1.34–1.37× | 1.64–2.15× |
+| Ryzen 9 5950X | V8 | 1.18–1.19× | 1.09× | 1.17× |
+| Ryzen 9 5950X | JavaScriptCore | 1.41–1.65× | 1.18–1.20× | 1.36–1.37× |
+| Ryzen 9 5950X | Wago | 1.98–2.19× | 1.35–1.38× | 1.65–2.14× |
 
 At 64 KiB, V8's `positionBand` reached 1.74–1.75× stock SIMD,
 1.49–1.57× control, and 1.19–1.20× handwritten SIMD. The aligned
@@ -44,11 +44,11 @@ stock and automatic modules ran at 24,252 and 42,291 MiB/s. The
 automatic module removed the cached floating-point conversion and
 combined the two comparisons before widening the mask.
 
-Ryzen Wago reached 2.81× stock SIMD on the shifted 1 MiB
-`wrappedSequence` run, rising from 9,242 to 25,729 MiB/s.
-That was 1.45× the matched control and 2.63× handwritten SIMD.
+Ryzen Wago reached 2.77× stock SIMD on the shifted 1 MiB
+`channelWindow` run, rising from 9,052 to 25,427 MiB/s.
+That was 1.53× the matched control and 2.58× handwritten SIMD.
 At the same size, Ryzen JavaScriptCore's `positionBand` reached
-1.97–2.10× stock SIMD and 1.39–1.52× the matched control.
+1.68–2.15× stock SIMD and 1.53–1.58× the matched control.
 
 On the 1 MiB mixed scalar/SIMD `timestampWindow`, V8 ran at
 24,900 MiB/s with stock SIMD and 34,815 MiB/s with the automatic
@@ -58,15 +58,19 @@ and vector multiply can run independently before the blend. These
 measurements compare whole kernels, so the handwritten comparison
 also includes differences in loop unrolling.
 
-The selected x64 JavaScriptCore build emits the same modules as the
-timed automatic build here. Its existing 24-program cohort module is
-byte-for-byte identical with fusion enabled. The correctness checks
-also passed for the 24-program cohort across all six tuned native and
-SIMD-free profiles on both target architectures. Enabling the pass
-changed several of those binaries, including x64 Wago's. Wago remains
-opt-in pending broader performance measurements. V8's `channelWindow`
-lost about 19% against control at 1 MiB on the M4 Max, even though the
-range expression uses fewer Wasm instructions.
+The Ryzen capture uses function-local exposure from `c049bea3`.
+The M4 Max capture uses the earlier module-wide exposure from
+`4847c063`. V8's `channelWindow` lost about 19% against control
+at 1 MiB on the M4 Max.
+
+The 24-program correctness checks passed across all six tuned native
+and SIMD-free profiles on both target architectures. Function-local
+exposure reduced the Ryzen Wago cohort changes to four function bodies.
+All four were scalar `i32` range tests in loop dispatch guards.
+With all interval fusion enabled, the Wago cohort's geometric mean
+was 0.997–0.999× its matched control at 1 MiB, while the shifted
+64 KiB luma blend reached 0.965× in the paired comparison.
+[Full Ryzen Wago cohort samples and manifest](results/x64-wago-cohort-samples.tar.gz).
 
 [Aligned Mac](results/arm64-phase-0.md) ·
 [Shifted Mac](results/arm64-phase-1.md) ·
