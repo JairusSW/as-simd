@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -134,7 +134,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.floatRanges = floatRangeMode(speedBuild);
     const rounding = roundComparisonsMode(speedBuild);
     const integerConversions = integerFloatComparisonsMode(speedBuild);
-    const integerOperandPairs = speedBuild && process.env["AS_SIMD_INT_FLOAT_PAIRS"] === "1";
+    const integerOperandPairs = integerOperandPairsEnabled(speedBuild);
     this.laneIntervals = laneIntervalMode(speedBuild);
     if (squareRoots || divisions || affine || rounding || integerConversions || integerOperandPairs || this.floatRanges)
       this.floatComparisons = new FloatComparisons(module, {

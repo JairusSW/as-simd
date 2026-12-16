@@ -71,6 +71,10 @@ export function laneIntervalMode(nativeSpeedBuild) {
         return "no-i32-scalar";
     return engine === "jsc";
 }
+export function integerOperandPairsEnabled(speedBuild) {
+    const setting = process.env["AS_SIMD_INT_FLOAT_PAIRS"];
+    return speedBuild && (setting === undefined ? nativeFloatComparisons() : setting === "1");
+}
 function nativeFloatComparisons() {
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];

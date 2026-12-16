@@ -1,7 +1,10 @@
 # Comparisons between two converted integers
 
-Set `AS_SIMD_INT_FLOAT_PAIRS=1` to compare two integer inputs directly
-when their floating-point conversions are exact. All 32-bit integers
+The SIMD speed profiles for V8, JavaScriptCore, and Wago on ARM64
+and x64 compare two integer inputs directly when their floating-point
+conversions are exact. Set `AS_SIMD_INT_FLOAT_PAIRS=0` to disable
+the rule or `AS_SIMD_INT_FLOAT_PAIRS=1` to enable it in other speed
+profiles. All 32-bit integers
 are exact in f64. For f32, the transform recognizes bounded sources
 such as narrow loads, shifts, and masks. Mixed signedness is supported
 when both inputs fit one common integer ordering. The rule preserves
@@ -39,6 +42,10 @@ For `fixedDepth` on the same Ryzen layout, the automatic JavaScriptCore
 build reached 22,298 MiB/s and the Wago build reached 18,319 MiB/s
 in their stock SIMD pairs. Those rates were 1.93× and 2.24× stock
 SIMD, respectively.
+
+The default profiles emit byte-for-byte copies of the measured
+automatic Wasm. Enabling the rule leaves all 18 builds of the
+existing 24-program cohort identical to their disabled controls.
 
 [Aligned M4](results/arm64-phase-0.md) · [Shifted M4](results/arm64-phase-1.md) ·
 [Aligned Ryzen](results/x64-phase-0.md) · [Shifted Ryzen](results/x64-phase-1.md) ·

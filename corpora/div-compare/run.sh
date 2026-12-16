@@ -212,7 +212,6 @@ JS
       case "$corpus/$arch/$engine" in
         lane-intervals/x64/jsc|lane-intervals/x64/wago) ;;
         lane-intervals/*/*) measured=control ;;
-        int-float-pairs/*/*) measured=control ;;
         affine-compare/arm64/jsc) measured=control ;;
       esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
