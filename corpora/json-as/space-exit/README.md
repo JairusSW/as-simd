@@ -89,6 +89,13 @@ control with interval fusion disabled, and the combined pass.
 Use `measure-union` in the command above and pass `union` after
 the phase to the report command.
 
+On M4 Max, the packed union improved the allocation-free control
+by 31–43% across both input sizes and placements. At 1 MiB with
+aligned input, V8 reached 4,884 MiB/s, JavaScriptCore reached
+5,031 MiB/s, and Wago reached 3,940 MiB/s. The scanner's reachable
+Wasm went from 11 global-store instructions to one.
+[M4 interval-union results](results/interval-union/arm64).
+
 ## Classic models
 
 The pretty Twitter fixture has 12,506 lines indented by at least
