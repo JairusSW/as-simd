@@ -13,11 +13,35 @@ assignment remains visible to its later readers. The rewrite rejects
 expressions that overwrite the raw vector or combine independent
 source vectors.
 
-The corpus counts UTF-8 non-leading bytes, ASCII hex digits, JSON number
-candidates, and token characters. It checks every byte in every lane at
-both alignments, verifies block tails, and checks out-of-bounds loads
-still trap. The control uses the prior transform. The handwritten
-sources use bounded comparisons or nibble tables.
+The corpus counts ASCII and continuation bytes in UTF-8 input,
+ASCII hex digits, JSON number candidates, and token characters. It checks
+every byte in every lane at both alignments, verifies block tails, and
+checks that out-of-bounds loads still trap. The control uses the prior
+transform. Both handwritten and plain SIMD count each vector with a
+bitmask and population count. The handwritten classifiers use bounded
+comparisons or nibble tables. The transform can also batch the lane counts
+across vectors and reduce them less often.
+
+## Apple M4 Max
+
+The four-kernel geometric means at 1 MiB cover aligned and one-byte-offset
+buffers. Each ratio uses paired samples with both module orders. Wago ran
+revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+| Engine | vs. plain SIMD | vs. prior transform | vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 4.15× | 1.55× | 3.32× |
+| JavaScriptCore | 3.57× | 1.52× | 3.10× |
+| Wago | 2.17× | 1.31× | 1.80× |
+
+For aligned UTF-8 byte classification at 1 MiB, the optimized versions
+processed about 104,100 MiB/s in V8, 103,300 MiB/s in JavaScriptCore, and
+52,400 MiB/s in Wago. The rewrite combines the ASCII and continuation
+checks into one unsigned comparison. The V8 inner loop feeds four
+independent lane counters before reducing them.
+[Per-kernel rates, samples, and module hashes](projected-byte-set-results/2eedc0ec/arm64).
+
+## Reproduce
 
 ```sh
 arch=arm64
@@ -32,4 +56,11 @@ for phase in 0 1; do
 done
 ```
 
-Use `x64` for the AMD64 profile.
+Use `x64` for the AMD64 profile. To replay an archive, rebuild its source
+revision, then extract `samples.tar.gz` in the matching build directory
+in place of measuring. The reporter checks the input and module hashes
+against the archived samples.
+
+To compare this rewrite on the 24-program application cohort, the pinned
+utf-as validator, and the pinned json-as classic models, run
+`atock -t test -- sh corpora/text-masks/qualify-projected-byte-sets.sh`.
