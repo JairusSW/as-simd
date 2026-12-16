@@ -3,7 +3,7 @@ import type { FloatComparisons } from "./float-compare.js";
 import { immutableConstantInput, integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { mixedComparisonMask, narrowComparisonConstant, reverseLaneRelation, type LaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, planPackedThreshold, reverseLaneRelation, type LaneRelation } from "./compare-width.js";
 
 type Width = 8 | 16;
 type Pair = (lo: number, hi: number, keepAssignment?: boolean) => number;
@@ -35,29 +35,7 @@ function packedThreshold(m: b.Module, bits: Width, low: number, high: number,
   };
   const a = lanes(low), c = lanes(high);
   if (!a || !c) return;
-  const span = 2 ** bits, sign = span / 2, wideSpan = span * span;
-  const threshold: number[] = [], always: number[] = [], never: number[] = [];
-  for (const value of [...a, ...c]) {
-    const exact = narrowComparisonConstant(bits, signedExtension, value);
-    let limit = exact ?? 0;
-    let truth: boolean | undefined;
-    if (exact === undefined) {
-      if (relation === "eq" || relation === "ne") truth = relation === "ne";
-      else if (signedExtension && !signed) {
-        // An unsigned comparison of sign-extended lanes has a gap
-        // between positive values and the extended negative encodings.
-        limit = relation === "lt" || relation === "ge" ? sign : sign - 1;
-      } else {
-        const ordered = signed && value >= wideSpan / 2 ? value - wideSpan : value;
-        const belowDomain = ordered < (signedExtension ? -sign : 0);
-        const above = relation === "gt" || relation === "ge";
-        truth = belowDomain === above;
-      }
-    }
-    threshold.push(limit);
-    always.push(truth === true ? span - 1 : 0);
-    never.push(truth === false ? span - 1 : 0);
-  }
+  const { threshold, always, never } = planPackedThreshold(bits, [...a, ...c], signedExtension, signed, relation);
   const literal = (values: number[]) => m.v128.const(bits === 8 ? values :
     values.flatMap(value => [value & 255, value >>> 8]));
   return {

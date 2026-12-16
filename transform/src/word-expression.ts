@@ -1133,6 +1133,7 @@ export function lowerWordExpressions(
   const tunedMixedMasks = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
   const mixedMaskMode = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"];
   const mixedMasks = mixedMaskMode === undefined && tunedMixedMasks ? "ordered" : mixedMaskMode === "1";
+  const packedLimits = process.env["AS_SIMD_WORD_PACKED_LIMITS"] === "1";
   const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
   const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
     ? tunedMixedMasks
@@ -1339,7 +1340,7 @@ export function lowerWordExpressions(
       const quarter = widenedQuarter &&
         foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
       const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift,
-        { masks: true, mixedMasks }).masks;
+        { masks: true, mixedMasks, packedLimits }).masks;
       foldedWrapping ||= wrapping;
       if ((gain || wrapping || saturation || quarter || masks) && source.statements.includes(fn)) folded.add(fn.name.text);
     }
@@ -2139,6 +2140,18 @@ export function lowerWordExpressions(
           process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0"
         ) {
           const ns = expr.expression.text;
+          if (packedLimits && !observableScratch && ns === "v128" &&
+              injected.includes(ns) && expr.args.length === 16) {
+            const bytes = expr.args.map(signedDotLiteral);
+            if (bytes.every(byte => byte !== undefined && byte >= -128 && byte <= 127)) {
+              const word = (at: number) => bytes.slice(at, at + 8).reduce<bigint>(
+                (value, byte, i) => value | (BigInt(byte! & 255) << BigInt(8 * i)), 0n);
+              const name = "w" + steps.length;
+              mapLoads = undefined;
+              steps.push(`const ${name}lo = u64(0x${word(0).toString(16)}); const ${name}hi = u64(0x${word(8).toString(16)});`);
+              return name;
+            }
+          }
           if (injected.includes(ns) && /^i(?:8x16|16x8|32x4|64x2)$/.test(ns)) {
             mapLoads = undefined;
             const [type, count] = ns.split("x");

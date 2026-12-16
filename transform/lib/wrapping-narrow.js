@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { immutableConstantInput, integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { mixedComparisonMask, narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, planPackedThreshold, reverseLaneRelation } from "./compare-width.js";
 const instructions = b;
 function comparisons(bits) {
     const vector = `VecI${bits}x${128 / bits}`;
@@ -30,29 +30,7 @@ function packedThreshold(m, bits, low, high, signedExtension, signed, relation) 
     const a = lanes(low), c = lanes(high);
     if (!a || !c)
         return;
-    const span = 2 ** bits, sign = span / 2, wideSpan = span * span;
-    const threshold = [], always = [], never = [];
-    for (const value of [...a, ...c]) {
-        const exact = narrowComparisonConstant(bits, signedExtension, value);
-        let limit = exact ?? 0;
-        let truth;
-        if (exact === undefined) {
-            if (relation === "eq" || relation === "ne")
-                truth = relation === "ne";
-            else if (signedExtension && !signed) {
-                limit = relation === "lt" || relation === "ge" ? sign : sign - 1;
-            }
-            else {
-                const ordered = signed && value >= wideSpan / 2 ? value - wideSpan : value;
-                const belowDomain = ordered < (signedExtension ? -sign : 0);
-                const above = relation === "gt" || relation === "ge";
-                truth = belowDomain === above;
-            }
-        }
-        threshold.push(limit);
-        always.push(truth === true ? span - 1 : 0);
-        never.push(truth === false ? span - 1 : 0);
-    }
+    const { threshold, always, never } = planPackedThreshold(bits, [...a, ...c], signedExtension, signed, relation);
     const literal = (values) => m.v128.const(bits === 8 ? values :
         values.flatMap(value => [value & 255, value >>> 8]));
     return {

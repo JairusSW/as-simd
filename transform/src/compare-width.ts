@@ -22,3 +22,42 @@ export function narrowComparisonConstant(bits: 8 | 16, signedExtension: boolean,
   const extended = signedExtension && low >= span / 2 ? wideMask + 1 - span + low : low;
   return extended === ((raw & wideMask) >>> 0) ? low : undefined;
 }
+
+/** Project wide per-lane limits onto the original lane order. */
+export function planPackedThreshold(bits: 8 | 16, values: readonly number[],
+  signedExtension: boolean, signed: boolean, relation: LaneRelation) {
+  const span = 2 ** bits, sign = span / 2, wideSpan = span * span;
+  const threshold: number[] = [], always: number[] = [], never: number[] = [];
+  for (const value of values) {
+    const exact = narrowComparisonConstant(bits, signedExtension, value);
+    let limit = exact ?? 0;
+    let truth: boolean | undefined;
+    if (exact === undefined) {
+      if (relation === "eq" || relation === "ne") truth = relation === "ne";
+      else if (signedExtension && !signed) {
+        // An unsigned comparison of sign-extended lanes has a gap
+        // between positive values and the extended negative encodings.
+        limit = relation === "lt" || relation === "ge" ? sign : sign - 1;
+      } else {
+        const ordered = signed && value >= wideSpan / 2 ? value - wideSpan : value;
+        const belowDomain = ordered < (signedExtension ? -sign : 0);
+        const above = relation === "gt" || relation === "ge";
+        truth = belowDomain === above;
+        // An inclusive comparison admits the entire range at one endpoint.
+        // A strict comparison rejects the entire range at the other endpoint.
+        const inclusive = relation === "le" || relation === "ge";
+        if (truth === inclusive) {
+          const signedLane = signed && signedExtension;
+          const minimum = signedLane ? sign : 0;
+          const maximum = signedLane ? sign - 1 : span - 1;
+          limit = above === inclusive ? minimum : maximum;
+          truth = undefined;
+        }
+      }
+    }
+    threshold.push(limit);
+    always.push(truth === true ? span - 1 : 0);
+    never.push(truth === false ? span - 1 : 0);
+  }
+  return { threshold, always, never };
+}

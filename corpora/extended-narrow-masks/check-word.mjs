@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 
 const names = new Map();
 const source = [];
+const reverse = { lt: "gt", le: "ge", gt: "lt", ge: "le", eq: "eq", ne: "ne" };
 for (const bits of [8, 16]) {
   const small = `i${bits}x${128 / bits}`;
   const wide = `i${bits * 2}x${64 / bits}`;
   for (const compare of ["lt_s", "le_s", "gt_s", "ge_s", "lt_u", "le_u", "gt_u", "ge_u", "eq", "ne"]) {
     for (const extension of ["s", "u"]) {
       const name = `gate${names.size}`;
-      names.set(name, { bits, ordered: compare !== "eq" && compare !== "ne" });
+      names.set(name, { bits, pair: true, ordered: compare !== "eq" && compare !== "ne" });
       const other = extension === "s" ? "u" : "s";
       const half = part => `${wide}.${compare}(${wide}.extend_${part}_${small}_${extension}(x),
           ${wide}.extend_${part}_${small}_${other}(y))`;
@@ -19,6 +20,23 @@ for (const bits of [8, 16]) {
           const x = v128.load(a), y = v128.load(b);
           v128.store(dst, ${small}.narrow_${wide}_s(${half("low")}, ${half("high")}));
           a += 16; b += 16; dst += 16;
+        }
+      }`);
+      const boundName = `gate${names.size}`;
+      names.set(boundName, { bits, pair: false });
+      const max = 2 ** bits;
+      const bounds = [-max / 2 - 1, -max / 2, -1, 0, 1, max / 2 - 1, max / 2, max - 1, max, -max];
+      const lanes = 64 / bits;
+      const limits = offset => `${wide}(${Array.from({ length: lanes }, (_, lane) => bounds[(lane + offset) % bounds.length]).join(", ")})`;
+      const [predicate, suffix] = compare.split("_");
+      const flipped = reverse[predicate] + (suffix ? "_" + suffix : "");
+      source.push(`export function ${boundName}(dst: usize, a: usize, unused: usize, count: u32): void {
+        while (count--) {
+          const x = v128.load(a);
+          v128.store(dst, ${small}.narrow_${wide}_s(
+            ${wide}.${compare}(${wide}.extend_low_${small}_${extension}(x), ${limits(0)}),
+            ${wide}.${flipped}(${limits(lanes)}, ${wide}.extend_high_${small}_${extension}(x))));
+          a += 16; dst += 16;
         }
       }`);
     }
@@ -40,6 +58,7 @@ try {
       env: {
         ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "v8",
         AS_SIMD_EXTENDED_NARROW_MASKS: enabled, AS_SIMD_WORD_REPAIRED_COMPARE: repaired,
+        AS_SIMD_WORD_PACKED_LIMITS: repaired,
       },
     });
     return file;
@@ -61,10 +80,16 @@ try {
   const fusedWat = readFileSync(`${root}/fused.wat`, "utf8");
   assert.doesNotMatch(wat, /^\s+(?:v128|[if]\d+x\d+)\./m);
   assert.doesNotMatch(fusedWat, /^\s+(?:v128|[if]\d+x\d+)\./m);
-  const bodies = text => new Map(Array.from(
-    text.matchAll(/^ \(func \$[^\n]*\/(gate\d+) [^\n]*\n([\s\S]*?)^ \)$/gm),
-    ([, name, body]) => [name, body],
-  ));
+  const bodies = text => {
+    const functions = new Map(Array.from(
+      text.matchAll(/^ \(func (\$\S+) [^\n]*\n([\s\S]*?)^ \)$/gm),
+      ([, name, body]) => [name, body],
+    ));
+    return new Map([...functions].filter(([name]) => /\/gate\d+$/.test(name)).map(([name, body]) => [
+      name.split("/").at(-1),
+      body.replace(/\bcall (\$\S*\/__as_simd_words\d+)\b/g, (call, target) => functions.get(target) ?? call),
+    ]));
+  };
   const controlBodies = bodies(readFileSync(`${root}/control.wat`, "utf8"));
   const optimizedBodies = bodies(wat);
   const fusedBodies = bodies(fusedWat);
@@ -72,9 +97,9 @@ try {
   assert.equal(optimizedBodies.size, names.size);
   assert.equal(fusedBodies.size, names.size);
   const boundaries = [0, 1, 32766, 32767, 32768, 32769, 65534, 65535];
-  for (const [name, { bits, ordered }] of names) {
-    assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
-    if (ordered) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
+  for (const [name, { bits, pair, ordered }] of names) {
+    if (pair) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
+    if (ordered || !pair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
     else assert.equal(fusedBodies.get(name), optimizedBodies.get(name), name);
     const length = bits === 8 ? 65536 : 8192;
     const run = ({ api, start }) => {
@@ -82,7 +107,7 @@ try {
       const data = new DataView(api.memory.buffer);
       for (let byte = 0; byte < length; byte += bits / 8) {
         if (bits === 8) {
-          data.setUint8(left + byte, byte & 255);
+          data.setUint8(left + byte, pair ? byte & 255 : ((byte >>> 4) + byte) & 255);
           data.setUint8(right + byte, byte >>> 8);
         } else {
           const lane = byte / 2;
@@ -97,7 +122,7 @@ try {
       const result = new Uint8Array(api.memory.buffer, destination, length).slice();
       const boundary = api.memory.buffer.byteLength - 8;
       assert.throws(() => api[name](destination, boundary, right, 1), WebAssembly.RuntimeError);
-      assert.throws(() => api[name](destination, left, boundary, 1), WebAssembly.RuntimeError);
+      if (pair) assert.throws(() => api[name](destination, left, boundary, 1), WebAssembly.RuntimeError);
       assert.throws(() => api[name](boundary, left, right, 1), WebAssembly.RuntimeError);
       return result;
     };
@@ -105,7 +130,7 @@ try {
     assert.deepEqual(run(optimized), expected, name);
     assert.deepEqual(run(fused), expected, name);
   }
-  console.log(`${names.size} mixed-sign SWAR comparisons matched stock SIMD, including boundary traps.`);
+  console.log(`${names.size} mixed-sign and per-lane limit SWAR comparisons matched stock SIMD, including boundary traps.`);
 } finally {
   rmSync(root, { force: true, recursive: true });
 }
