@@ -29,7 +29,7 @@ import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { i64ProductProfile, maskedRecordSchedule, simdTarget, targetScheduleEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
-import { exposeI64ProductInputs } from "./mixed-lanes.js";
+import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
@@ -597,9 +597,11 @@ export default class AsSimdTransform extends Transform {
             module.runPasses(EXPOSE_PASSES);
         }
         const i64Product = i64ProductProfile(speedBuild);
-        if (i64Product && (module.getFeatures() & binaryen.Features.SIMD128)) {
-            if (i64Product === "auto")
-                exposeI64ProductInputs(module);
+        const factorProducts = process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"];
+        const exposeAllProducts = speedBuild && (factorProducts === "1" || factorProducts === "expose");
+        if ((i64Product || exposeAllProducts) && (module.getFeatures() & binaryen.Features.SIMD128)) {
+            if (!i64Product || i64Product === "auto")
+                exposeProductInputs(module, exposeAllProducts);
             else
                 module.runPasses(["precompute-propagate", "simplify-locals", "vacuum"]);
         }

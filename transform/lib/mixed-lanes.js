@@ -159,16 +159,21 @@ export class LocalReadCounts extends ExpressionRewriter {
         return expr;
     }
 }
-export function exposeI64ProductInputs(module) {
-    class ProductLoops extends ExpressionRewriter {
+export function exposeProductInputs(module, allProducts = false) {
+    class ProductFunctions extends ExpressionRewriter {
         functions = new Set();
         loopDepth = 0;
         visit(expr) {
             if (!expr || this.functions.has(this.currentFunction))
                 return expr;
             const id = b.getExpressionId(expr);
-            if (id === b.BinaryId && this.loopDepth && b.getExpressionInfo(expr).op === b.MulVecI64x2)
-                this.functions.add(this.currentFunction);
+            if (id === b.BinaryId) {
+                const { op } = b.getExpressionInfo(expr);
+                const product = op === b.MulVecI64x2 ? allProducts || this.loopDepth > 0 :
+                    allProducts && (op === b.MulVecI16x8 || op === b.MulVecI32x4);
+                if (product)
+                    this.functions.add(this.currentFunction);
+            }
             if (id !== b.LoopId)
                 return super.visit(expr);
             this.loopDepth++;
@@ -180,7 +185,7 @@ export function exposeI64ProductInputs(module) {
             return expr;
         }
     }
-    const products = new ProductLoops(module);
+    const products = new ProductFunctions(module);
     products.run();
     for (const func of products.functions)
         module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);

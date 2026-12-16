@@ -162,17 +162,21 @@ export class LocalReadCounts extends ExpressionRewriter {
   }
 }
 
-/** Expose constant operands in functions containing a qword product loop. */
-export function exposeI64ProductInputs(module: b.Module): void {
-  class ProductLoops extends ExpressionRewriter {
+/** Expose constants kept in locals around vector products. */
+export function exposeProductInputs(module: b.Module, allProducts = false): void {
+  class ProductFunctions extends ExpressionRewriter {
     readonly functions = new Set<number>();
     private loopDepth = 0;
 
     protected visit(expr: number): number {
       if (!expr || this.functions.has(this.currentFunction)) return expr;
       const id = b.getExpressionId(expr);
-      if (id === b.BinaryId && this.loopDepth && (b.getExpressionInfo(expr) as b.BinaryInfo).op === b.MulVecI64x2)
-        this.functions.add(this.currentFunction);
+      if (id === b.BinaryId) {
+        const { op } = b.getExpressionInfo(expr) as b.BinaryInfo;
+        const product = op === b.MulVecI64x2 ? allProducts || this.loopDepth > 0 :
+          allProducts && (op === b.MulVecI16x8 || op === b.MulVecI32x4);
+        if (product) this.functions.add(this.currentFunction);
+      }
       if (id !== b.LoopId) return super.visit(expr);
       this.loopDepth++;
       const result = super.visit(expr);
@@ -184,7 +188,7 @@ export function exposeI64ProductInputs(module: b.Module): void {
       return expr;
     }
   }
-  const products = new ProductLoops(module);
+  const products = new ProductFunctions(module);
   products.run();
   for (const func of products.functions)
     module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);

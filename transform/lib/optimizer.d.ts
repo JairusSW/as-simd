@@ -34,6 +34,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly bitmaskAlgebra;
     private readonly sampledEquality;
     private readonly integerAffine;
+    private readonly factorProducts;
     private readonly floatReciprocal;
     private readonly morphologyStages;
     private readonly morphologyMemory;

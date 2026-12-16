@@ -132,7 +132,39 @@ function stage(m: b.Module, expr: number): AffineStage<number> | undefined {
   return undefined;
 }
 
-export function fuseIntegerAffine(m: b.Module, expr: number): number {
+function laneOps(m: b.Module, width: AffineWidth) {
+  return width === 8 ? m.i8x16 : width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;
+}
+
+function vectorLiteral(m: b.Module, width: AffineWidth, lanes: readonly bigint[]): number {
+  return m.v128.const(lanes.flatMap((value) =>
+    Array.from({ length: width / 8 }, (_, byte) => Number((value >> BigInt(byte * 8)) & 255n)),
+  ));
+}
+
+/** Factor a shared modular scale from independent inputs. The two source
+ * expressions are still evaluated once each and in their original order. */
+function factorIntegerProducts(m: b.Module, expr: number): number {
+  if (b.getExpressionId(expr) !== b.BinaryId) return expr;
+  const pair = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const family = operations.get(pair.op);
+  if (!family) return expr;
+  const [width, add, sub, multiply] = family;
+  if (multiply === undefined || (pair.op !== add && pair.op !== sub)) return expr;
+  const left = stage(m, pair.left), right = stage(m, pair.right);
+  if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width ||
+      !left.constants.every((value, lane) => BigInt.asUintN(width, value) === BigInt.asUintN(width, right.constants[lane])))
+    return expr;
+  const lanes = width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;
+  const combined = pair.op === add ? lanes.add(left.input, right.input) : lanes.sub(left.input, right.input);
+  return lanes.mul(combined, vectorLiteral(m, width, left.constants));
+}
+
+export function fuseIntegerAffine(m: b.Module, expr: number, factorProducts = false): number {
+  if (factorProducts) {
+    const factored = factorIntegerProducts(m, expr);
+    if (factored !== expr) return factored;
+  }
   const outer = stage(m, expr);
   if (!outer) return expr;
   const plan = integerAffine(outer, input => stage(m, input));
@@ -143,22 +175,8 @@ export function fuseIntegerAffine(m: b.Module, expr: number): number {
   )
     return expr;
 
-  const set = (lanes: bigint[]) =>
-    m.v128.const(
-      lanes.flatMap((value) =>
-        Array.from({ length: plan.width / 8 }, (_, byte) =>
-          Number((value >> BigInt(byte * 8)) & 255n),
-        ),
-      ),
-    );
-  const lanes =
-    plan.width === 8
-      ? m.i8x16
-      : plan.width === 16
-        ? m.i16x8
-        : plan.width === 32
-          ? m.i32x4
-          : m.i64x2;
+  const set = (lanes: bigint[]) => vectorLiteral(m, plan.width, lanes);
+  const lanes = laneOps(m, plan.width);
   const { input } = plan;
   // Evaluating the input remains mandatory even if its multiplier is zero.
   if (plan.scale === "zero")

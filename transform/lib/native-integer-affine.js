@@ -113,7 +113,36 @@ function stage(m, expr) {
         };
     return undefined;
 }
-export function fuseIntegerAffine(m, expr) {
+function laneOps(m, width) {
+    return width === 8 ? m.i8x16 : width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;
+}
+function vectorLiteral(m, width, lanes) {
+    return m.v128.const(lanes.flatMap((value) => Array.from({ length: width / 8 }, (_, byte) => Number((value >> BigInt(byte * 8)) & 255n))));
+}
+function factorIntegerProducts(m, expr) {
+    if (b.getExpressionId(expr) !== b.BinaryId)
+        return expr;
+    const pair = b.getExpressionInfo(expr);
+    const family = operations.get(pair.op);
+    if (!family)
+        return expr;
+    const [width, add, sub, multiply] = family;
+    if (multiply === undefined || (pair.op !== add && pair.op !== sub))
+        return expr;
+    const left = stage(m, pair.left), right = stage(m, pair.right);
+    if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width ||
+        !left.constants.every((value, lane) => BigInt.asUintN(width, value) === BigInt.asUintN(width, right.constants[lane])))
+        return expr;
+    const lanes = width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;
+    const combined = pair.op === add ? lanes.add(left.input, right.input) : lanes.sub(left.input, right.input);
+    return lanes.mul(combined, vectorLiteral(m, width, left.constants));
+}
+export function fuseIntegerAffine(m, expr, factorProducts = false) {
+    if (factorProducts) {
+        const factored = factorIntegerProducts(m, expr);
+        if (factored !== expr)
+            return factored;
+    }
     const outer = stage(m, expr);
     if (!outer)
         return expr;
@@ -122,14 +151,8 @@ export function fuseIntegerAffine(m, expr) {
         plan.cost >= plan.stages ||
         (plan.scale === "mul" && (!plan.multiplies || plan.width === 8)))
         return expr;
-    const set = (lanes) => m.v128.const(lanes.flatMap((value) => Array.from({ length: plan.width / 8 }, (_, byte) => Number((value >> BigInt(byte * 8)) & 255n))));
-    const lanes = plan.width === 8
-        ? m.i8x16
-        : plan.width === 16
-            ? m.i16x8
-            : plan.width === 32
-                ? m.i32x4
-                : m.i64x2;
+    const set = (lanes) => vectorLiteral(m, plan.width, lanes);
+    const lanes = laneOps(m, plan.width);
     const { input } = plan;
     if (plan.scale === "zero")
         return m.block(null, [m.drop(input), set(plan.biases)], b.v128);

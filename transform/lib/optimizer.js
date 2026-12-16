@@ -89,6 +89,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     bitmaskAlgebra;
     sampledEquality;
     integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
+    factorProducts = process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "1";
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
@@ -798,7 +799,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 b.getExpressionId(expr) === b.BinaryId))
             rewritten = scalarizeSignTest(this.module, expr);
         if (rewritten === expr && this.integerAffine && this.speedBuild && b.getExpressionType(expr) === b.v128)
-            rewritten = fuseIntegerAffine(this.module, expr);
+            rewritten = fuseIntegerAffine(this.module, expr, this.factorProducts);
         if (rewritten !== expr)
             this.rewrites++;
         return rewritten;
