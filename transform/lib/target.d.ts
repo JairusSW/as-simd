@@ -1,7 +1,9 @@
 export declare function simdTarget(): string | undefined;
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
+export type IntegerProductFactoring = "all" | "qword";
+export declare function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined;
 export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;
-export declare function tunedI64ProductSchedule(loads: number): "gp" | "mixed" | undefined;
+export declare function tunedI64ProductSchedule(loads: number, combinedInputs: boolean): "gp" | "mixed" | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
 export declare function wordProfileEnabled(option: string): boolean;
 export declare function wordScratchMode(speedBuild: boolean): string | undefined;

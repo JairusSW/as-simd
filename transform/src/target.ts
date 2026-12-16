@@ -5,6 +5,17 @@ export function simdTarget(): string | undefined {
 }
 
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
+export type IntegerProductFactoring = "all" | "qword";
+
+export function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined {
+  if (!speedBuild) return;
+  const setting = process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"];
+  if (setting !== undefined) return setting === "1" ? "all" : undefined;
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago")
+    ? "qword" : undefined;
+}
 
 export function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined {
   if (!speedBuild) return undefined;
@@ -18,10 +29,12 @@ export function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "co
   return undefined;
 }
 
-export function tunedI64ProductSchedule(loads: number): "gp" | "mixed" | undefined {
+export function tunedI64ProductSchedule(loads: number, combinedInputs: boolean): "gp" | "mixed" | undefined {
   const engine = process.env["AS_SIMD_ENGINE"];
+  const target = simdTarget();
   if (loads === 1) return engine === "jsc" ? "gp" : "mixed";
-  if (loads === 2 && engine === "jsc" && simdTarget() === "x64") return "mixed";
+  if (loads === 2 && (engine === "jsc" && target === "x64" ||
+      combinedInputs && engine === "v8" && target === "arm64" && integerProductFactoring(true))) return "mixed";
   return undefined;
 }
 

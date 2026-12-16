@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify, verify-portable or measure}
+action=${1:?build, verify, verify-default, verify-portable, verify-cohort or measure}
 arch=${2:?arm64 or x64}
 out="build/affine-products/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -48,6 +48,37 @@ case "$action" in
         wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
       done
       node corpora/affine-products/check.mjs "$dir" "$out/input.bin" portable
+    done
+    ;;
+  verify-default)
+    unset AS_SIMD_FACTOR_INTEGER_PRODUCTS AS_SIMD_I64_PRODUCT AS_SIMD_MIXED_LANES
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/affine-products/kernels.ts --config none --enable simd \
+        --disable relaxed-simd -O3 --exportRuntime --use HAND=0 --transform ./transform -o "$dir/selected.wasm"
+      node corpora/affine-products/check.mjs "$dir" "$out/input.bin" selected "$arch" "$engine"
+    done
+    ;;
+  verify-cohort)
+    unset AS_SIMD_FACTOR_INTEGER_PRODUCTS AS_SIMD_I64_PRODUCT AS_SIMD_MIXED_LANES
+    for engine in v8 jsc wago; do
+      dir="build/affine-products/qualification/$arch/$engine"
+      mkdir -p "$dir"
+      for profile in before after; do
+        (
+          if [ "$profile" = before ]; then export AS_SIMD_FACTOR_INTEGER_PRODUCTS=0; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+            node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd \
+            -O3 --exportRuntime --transform ./transform -o "$dir/$profile.wasm"
+        )
+      done
+      if cmp -s "$dir/before.wasm" "$dir/after.wasm"; then
+        echo "$arch/$engine cohort is byte-identical."
+      else
+        echo "$arch/$engine cohort module changed."
+      fi
+      node corpora/check.mjs "$dir/before.wasm" "$dir/after.wasm"
     done
     ;;
   measure)

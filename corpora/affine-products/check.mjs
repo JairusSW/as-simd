@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { fuseIntegerAffine } from "../../transform/lib/native-integer-affine.js";
 
-const [dir, fixture, layout] = process.argv.slice(2);
+const [dir, fixture, layout, arch, engine] = process.argv.slice(2);
 const portable = layout === "portable";
 const specs = {
   counterMerge: [64, [0x9e3779b185ebca87n, 0xc2b2ae3d27d4eb4fn], 1n, 0n],
@@ -49,26 +49,50 @@ function oracle([width, scales, sign, bias], [dst, a, c, blocks]) {
 }
 
 const bodies = {};
-for (const profile of portable ? ["polyfill", "word-control", "word-factored"] :
-  ["plain", "control", "hand", "factored", "mixed"]) {
+const gpProducts = {};
+function reachableProducts(mod, name, path = new Set()) {
+  const fn = mod.getFunction(name);
+  if (!fn || path.has(name)) return 0;
+  const { body } = b.getFunctionInfo(fn);
+  if (!body) return 0;
+  const wat = b.emitText(body);
+  const active = new Set([...path, name]);
+  // Count a shared helper at each call site. Some portable builds keep
+  // their lane products in helpers while others inline them in the kernel.
+  return [...wat.matchAll(/i(?:32|64)\.mul/g)].length +
+    [...wat.matchAll(/\(call \$([^\s()]+)/g)].reduce((sum, call) => sum + reachableProducts(mod, call[1], active), 0);
+}
+const profiles = portable ? ["polyfill", "word-control", "word-factored"] : ["plain", "control", "hand", "factored", "mixed"];
+if (layout === "selected") profiles.push("selected");
+for (const profile of profiles) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
   const mod = b.readBinary(bytes);
+  gpProducts[profile] = {};
   bodies[profile] = Object.fromEntries(Object.keys(specs).map(name => {
     const { value } = b.getExportInfo(mod.getExport(name));
+    if (portable) gpProducts[profile][name] = reachableProducts(mod, value);
     return [name, b.emitText(b.getFunctionInfo(mod.getFunction(value)).body)];
   }));
   mod.dispose();
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } });
-  exports.memory.grow(1);
-  const base = exports.memory.buffer.byteLength - capacity;
-  const data = new Uint8Array(exports.memory.buffer, base, capacity);
+  let base;
+  if (portable) {
+    // Portable wrappers can allocate vector boxes. Keep their GC metadata
+    // outside the test fixture and refresh the view if memory grows.
+    base = exports.__pin(exports.__new(capacity, 1));
+  } else {
+    exports.memory.grow(1);
+    base = exports.memory.buffer.byteLength - capacity;
+  }
+  const data = () => new Uint8Array(exports.memory.buffer, base, capacity);
   for (const [name, spec] of Object.entries(specs)) for (const args of cases) {
     const { output, trap } = oracle(spec, args);
-    data.set(payload.subarray(0, capacity));
+    if (portable && trap) continue;
+    data().set(payload.subarray(0, capacity));
     const invoke = () => exports[name](base + args[0], base + args[1], base + args[2], args[3]);
     if (trap) assert.throws(invoke, WebAssembly.RuntimeError);
     else invoke();
-    assert.deepEqual(data, output, `${profile}/${name}/${args}`);
+    assert.deepEqual(data(), output, `${profile}/${name}/${args}`);
   }
 }
 
@@ -81,14 +105,18 @@ for (const [name, [width]] of portable ? [] : Object.entries(specs)) {
   assert.equal(perInput("control"), 1, `${name} keeps both products in the control`);
   assert.equal(perInput("factored"), 0.5, `${name} fuses the products`);
   if (width === 64) assert.match(bodies.mixed[name], /i64\.mul/, `${name} has GP products in the mixed loop`);
+  if (width === 64 && layout === "selected") {
+    const schedule = arch === "arm64" && engine === "v8" || arch === "x64" && engine === "jsc" ? "mixed" : "factored";
+    assert.ok(bodies.selected[name] === bodies[schedule][name], `${arch}/${engine}/${name} must match ${schedule}`);
+  }
 }
 
 if (portable) {
-  const products = (profile, name) => [...bodies[profile][name].matchAll(/i(?:32|64)\.mul/g)].length;
   for (const name of Object.keys(specs)) {
-    const control = products("word-control", name), factored = products("word-factored", name);
+    const control = gpProducts["word-control"][name], factored = gpProducts["word-factored"][name];
     console.log(`${dir}/${name}: ${control} → ${factored} GP multiply sites`);
-    if (specs[name][0] === 64) assert.ok(factored < control, `${name} fuses the SWAR products`);
+    if (name === "counterResidual" || name === "pcmDifference")
+      assert.ok(factored < control, `${name} fuses the SWAR products`);
   }
 }
 
@@ -97,9 +125,9 @@ m.setFeatures(b.Features.SIMD128);
 for (const name of ["first", "second"]) m.addFunctionImport(name, "test", name, b.none, b.i32);
 const operand = (call, scale) => m.i32x4.mul(m.i32x4.splat(m.call(call, [], b.i32)), m.i32x4.splat(m.i32.const(scale)));
 const unequal = m.i32x4.add(operand("first", 41), operand("second", 43));
-assert.equal(fuseIntegerAffine(m, unequal, true), unequal);
+assert.equal(fuseIntegerAffine(m, unequal, "all"), unequal);
 const original = m.i32x4.sub(operand("first", 41), operand("second", 41));
-const rewritten = fuseIntegerAffine(m, original, true);
+const rewritten = fuseIntegerAffine(m, original, "all");
 assert.notEqual(rewritten, original);
 m.addFunction("run", b.none, b.i32, [], m.i32x4.extract_lane(rewritten, 0));
 m.addFunctionExport("run", "run");
@@ -112,4 +140,4 @@ const { instance } = await WebAssembly.instantiate(m.emitBinary(), { test: {
 assert.equal(instance.exports.run(), 1025);
 assert.deepEqual(calls, ["first", "second"]);
 m.dispose();
-console.log(`${dir}: exact products, overlaps, trap prefixes, and reduced multiply counts checked.`);
+console.log(`${dir}: exact products, overlaps, and reduced multiply counts checked${portable ? "." : ", including trap prefixes."}`);

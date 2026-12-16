@@ -32,11 +32,9 @@ function literal(
   return constant;
 }
 
-export function wordIntegerAffine(
-  expression: CallExpression,
-  lane: (call: CallExpression) => string | undefined,
-  shift: (call: CallExpression) => string | undefined,
-) {
+type LaneSelector = (call: CallExpression) => string | undefined;
+
+function stages(lane: LaneSelector, shift: LaneSelector, resolve: (value: Expression) => Expression) {
   const stage = (value: Expression): AffineStage<Expression> | undefined => {
     if (!(value instanceof CallExpression)) return;
     const operation = lane(value) ?? shift(value);
@@ -63,7 +61,7 @@ export function wordIntegerAffine(
       };
     }
     for (const position of [1, 0]) {
-      const splat = args[position];
+      const splat = resolve(args[position]);
       if (!(splat instanceof CallExpression) || splat.args.length !== 1)
         continue;
       const name = lane(splat);
@@ -84,6 +82,11 @@ export function wordIntegerAffine(
     }
     return undefined;
   };
+  return stage;
+}
+
+export function wordIntegerAffine(expression: CallExpression, lane: LaneSelector, shift: LaneSelector) {
+  const stage = stages(lane, shift, value => value);
   const outer = stage(expression);
   const plan = outer && integerAffine(outer, stage);
   if (
@@ -96,8 +99,24 @@ export function wordIntegerAffine(
   return plan;
 }
 
+export function wordIntegerProductSum(expression: CallExpression, lane: LaneSelector,
+  resolve: (value: Expression) => Expression) {
+  const operation = /^(add|sub)<[iu](16|32|64)>$/.exec(lane(expression) ?? "");
+  if (!operation || expression.args.length !== 2) return;
+  const width = Number(operation[2]) as AffineWidth;
+  const stage = stages(lane, () => undefined, resolve);
+  const left = stage(expression.args[0]), right = stage(expression.args[1]);
+  if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width) return;
+  const scale = BigInt.asUintN(width, left.constants[0]);
+  if (scale !== BigInt.asUintN(width, right.constants[0])) return;
+  return {
+    left: left.input, right: right.input, op: operation[1], width,
+    scale: "mul" as const, biased: false, biases: [0n], multipliers: [scale],
+  };
+}
+
 export function emitWordIntegerAffine(
-  plan: NonNullable<ReturnType<typeof wordIntegerAffine>>,
+  plan: Pick<NonNullable<ReturnType<typeof wordIntegerAffine>>, "width" | "biased" | "scale" | "biases" | "multipliers">,
   prefix: string,
   input: string,
   output: string,

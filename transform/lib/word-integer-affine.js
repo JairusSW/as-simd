@@ -16,7 +16,7 @@ function literal(node, width, signed) {
         return;
     return constant;
 }
-export function wordIntegerAffine(expression, lane, shift) {
+function stages(lane, shift, resolve) {
     const stage = (value) => {
         if (!(value instanceof CallExpression))
             return;
@@ -45,7 +45,7 @@ export function wordIntegerAffine(expression, lane, shift) {
             };
         }
         for (const position of [1, 0]) {
-            const splat = args[position];
+            const splat = resolve(args[position]);
             if (!(splat instanceof CallExpression) || splat.args.length !== 1)
                 continue;
             const name = lane(splat);
@@ -64,6 +64,10 @@ export function wordIntegerAffine(expression, lane, shift) {
         }
         return undefined;
     };
+    return stage;
+}
+export function wordIntegerAffine(expression, lane, shift) {
+    const stage = stages(lane, shift, value => value);
     const outer = stage(expression);
     const plan = outer && integerAffine(outer, stage);
     if (!plan ||
@@ -72,6 +76,23 @@ export function wordIntegerAffine(expression, lane, shift) {
         (plan.scale === "mul" && (!plan.multiplies || plan.width === 8)))
         return;
     return plan;
+}
+export function wordIntegerProductSum(expression, lane, resolve) {
+    const operation = /^(add|sub)<[iu](16|32|64)>$/.exec(lane(expression) ?? "");
+    if (!operation || expression.args.length !== 2)
+        return;
+    const width = Number(operation[2]);
+    const stage = stages(lane, () => undefined, resolve);
+    const left = stage(expression.args[0]), right = stage(expression.args[1]);
+    if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width)
+        return;
+    const scale = BigInt.asUintN(width, left.constants[0]);
+    if (scale !== BigInt.asUintN(width, right.constants[0]))
+        return;
+    return {
+        left: left.input, right: right.input, op: operation[1], width,
+        scale: "mul", biased: false, biases: [0n], multipliers: [scale],
+    };
 }
 export function emitWordIntegerAffine(plan, prefix, input, output) {
     const { width, biased, scale } = plan;

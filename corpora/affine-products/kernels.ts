@@ -13,7 +13,7 @@ export function counterMerge(dst: usize, a: usize, b: usize, blocks: u32): void 
 }
 
 export function counterResidual(dst: usize, a: usize, b: usize, blocks: u32): void {
-  const weight = i64x2.splat(0xbf58476d1ce4e5b9);
+  const weight = i64x2.splat(-0x40a7b892e31b1a47);
   while (blocks--) {
     const x = v128.load(a);
     const y = v128.load(b);

@@ -6,6 +6,7 @@ import {
 } from "./integer-affine.js";
 import { integerConstantValue } from "./swar.js";
 import { immutableConstantInput } from "./integer-splat.js";
+import type { IntegerProductFactoring } from "./target.js";
 
 const families = [
   [
@@ -144,13 +145,13 @@ function vectorLiteral(m: b.Module, width: AffineWidth, lanes: readonly bigint[]
 
 /** Factor a shared modular scale from independent inputs. The two source
  * expressions are still evaluated once each and in their original order. */
-function factorIntegerProducts(m: b.Module, expr: number): number {
+function factorIntegerProducts(m: b.Module, expr: number, qwordOnly: boolean): number {
   if (b.getExpressionId(expr) !== b.BinaryId) return expr;
   const pair = b.getExpressionInfo(expr) as b.BinaryInfo;
   const family = operations.get(pair.op);
   if (!family) return expr;
   const [width, add, sub, multiply] = family;
-  if (multiply === undefined || (pair.op !== add && pair.op !== sub)) return expr;
+  if (multiply === undefined || (qwordOnly && width !== 64) || (pair.op !== add && pair.op !== sub)) return expr;
   const left = stage(m, pair.left), right = stage(m, pair.right);
   if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width ||
       !left.constants.every((value, lane) => BigInt.asUintN(width, value) === BigInt.asUintN(width, right.constants[lane])))
@@ -160,9 +161,9 @@ function factorIntegerProducts(m: b.Module, expr: number): number {
   return lanes.mul(combined, vectorLiteral(m, width, left.constants));
 }
 
-export function fuseIntegerAffine(m: b.Module, expr: number, factorProducts = false): number {
+export function fuseIntegerAffine(m: b.Module, expr: number, factorProducts?: IntegerProductFactoring): number {
   if (factorProducts) {
-    const factored = factorIntegerProducts(m, expr);
+    const factored = factorIntegerProducts(m, expr, factorProducts === "qword");
     if (factored !== expr) return factored;
   }
   const outer = stage(m, expr);

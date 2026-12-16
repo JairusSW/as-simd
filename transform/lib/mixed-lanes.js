@@ -231,6 +231,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     let shifts = 0, rightShifts = 0, multiplies = 0, masks = 0, loads = 0;
     let inputXor = false;
     let compoundSeed = false;
+    let combinedProductInputs = false;
     const seedSetting = process.env["AS_SIMD_MIXED_WORD_SEED"];
     const qualifySeed = tuneTwoInputs && seedSetting !== "0";
     const directInputs = new Set();
@@ -317,6 +318,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                         productAdds++;
                     if (v.op === b.AndVec128 || v.op === b.OrVec128 || v.op === b.XorVec128)
                         productBitwise = true;
+                    if (v.op === b.MulVecI64x2)
+                        combinedProductInputs = [v.left, v.right].some(operand => {
+                            const sum = b.getExpressionInfo(resolve(operand));
+                            return sum.id === b.BinaryId && (sum.op === b.AddVecI64x2 || sum.op === b.SubVecI64x2) &&
+                                b.getExpressionId(sum.left) === b.LoadId && b.getExpressionId(sum.right) === b.LoadId;
+                        });
                 }
                 if (tuneTwoInputs && v.op === b.XorVec128 &&
                     b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
@@ -347,7 +354,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return;
     if (productSchedule === "auto" && (productAdds > 1 || productBitwise))
         return;
-    const product = productSchedule === "auto" ? tunedI64ProductSchedule(loads) : productSchedule;
+    const product = productSchedule === "auto" ? tunedI64ProductSchedule(loads, combinedProductInputs) : productSchedule;
     if (productSchedule && !product)
         return;
     if (averagePeriod && (!averages || loads !== 2 || directLoads !== 2 || directInputs.size !== 2 || rotations))

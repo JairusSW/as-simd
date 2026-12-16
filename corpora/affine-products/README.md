@@ -31,19 +31,33 @@ done
 Use `x64` for AMD64. On a Mac, cross-build the Wago runner with
 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and copy it to the AMD64 host
 with the corresponding Wasm modules, input, and measurement scripts.
-Set `AS_SIMD_FACTOR_INTEGER_PRODUCTS=1` to enable the experimental
-rewrite for other programs. The same setting factors scalar products in
-SIMD-free builds after lowering. Run
+The native ARM64 and AMD64 speed profiles enable 64-bit factoring in
+V8, JavaScriptCore, and Wago. ARM64 V8 and x64 JavaScriptCore also select
+the mixed schedule for the two-input products. The verifier compares
+the selected kernel bodies with the measured profiles via
+`atock -t test -- sh corpora/affine-products/run.sh verify-default "$arch"`.
+The 24-program cohort remained byte-identical across the six target and
+engine profiles, and the existing qword product regression suite passed.
+Use `AS_SIMD_FACTOR_INTEGER_PRODUCTS=0` to compare with the prior
+compiler. Use `1` to try factoring narrower SIMD products or uniform
+scales in portable source. The same setting also factors wrapping
+32- and 64-bit scalar products after lowering. Run
 `atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
 to compare the portable SIMD polyfill with and without factoring. This
-check also validates that the Wasm contains no SIMD instructions.
+check also validates that the Wasm contains no SIMD instructions. It
+counts multiplies through helper calls, so an outlined product and an
+inlined product count equally. The portable counter residual drops from
+four to two GP multiplication sites, and the PCM difference drops from
+sixteen to four. The portable test covers valid overlapping spans, and
+the native test also covers writes before traps.
 
 ## Paired results
 
 The table covers the two 64-bit kernels on 1 MiB input planes. The
 rates use the aligned stock-SIMD pairs. Speedup ranges cover both
 placements and use the matched control or stock pairs independently.
-The compared loops used the exact same AssemblyScript expressions.
+The plain, control, factored, and mixed builds use the same AssemblyScript
+expressions. The handwritten build factors the expressions in the source.
 
 | Host | Engine | Schedule | Aligned MiB/s | vs. stock SIMD | vs. prior as-simd |
 | --- | --- | --- | ---: | ---: | ---: |

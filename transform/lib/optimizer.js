@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -89,7 +89,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     bitmaskAlgebra;
     sampledEquality;
     integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
-    factorProducts = process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "1";
+    factorProducts;
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
@@ -109,6 +109,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
+        this.factorProducts = integerProductFactoring(speedBuild);
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         const measuredPackedGain = (target === "arm64" || target === "x64") &&

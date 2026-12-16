@@ -119,7 +119,7 @@ function laneOps(m, width) {
 function vectorLiteral(m, width, lanes) {
     return m.v128.const(lanes.flatMap((value) => Array.from({ length: width / 8 }, (_, byte) => Number((value >> BigInt(byte * 8)) & 255n))));
 }
-function factorIntegerProducts(m, expr) {
+function factorIntegerProducts(m, expr, qwordOnly) {
     if (b.getExpressionId(expr) !== b.BinaryId)
         return expr;
     const pair = b.getExpressionInfo(expr);
@@ -127,7 +127,7 @@ function factorIntegerProducts(m, expr) {
     if (!family)
         return expr;
     const [width, add, sub, multiply] = family;
-    if (multiply === undefined || (pair.op !== add && pair.op !== sub))
+    if (multiply === undefined || (qwordOnly && width !== 64) || (pair.op !== add && pair.op !== sub))
         return expr;
     const left = stage(m, pair.left), right = stage(m, pair.right);
     if (left?.op !== "mul" || right?.op !== "mul" || left.width !== width || right.width !== width ||
@@ -137,9 +137,9 @@ function factorIntegerProducts(m, expr) {
     const combined = pair.op === add ? lanes.add(left.input, right.input) : lanes.sub(left.input, right.input);
     return lanes.mul(combined, vectorLiteral(m, width, left.constants));
 }
-export function fuseIntegerAffine(m, expr, factorProducts = false) {
+export function fuseIntegerAffine(m, expr, factorProducts) {
     if (factorProducts) {
-        const factored = factorIntegerProducts(m, expr);
+        const factored = factorIntegerProducts(m, expr, factorProducts === "qword");
         if (factored !== expr)
             return factored;
     }
