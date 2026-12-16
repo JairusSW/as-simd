@@ -155,7 +155,9 @@ packed version uses four.
 | JavaScriptCore | 1.79× | 1.18× | 1.04× |
 | Wago | 2.17× | 1.28× | 1.00× |
 
-These are geometric means across the four kernels at 1 MiB. In the
+These are geometric means across the four kernels at 1 MiB. The M4
+control uses the previous four-block rolling loop with separate
+stores. The Ryzen control uses the existing x64 stencil schedule. In the
 separate stock pairs the signed halfword opening reached 37,044 MiB/s
 on V8, 36,959 MiB/s on JavaScriptCore, and 22,237 MiB/s on Wago.
 [M4 samples and build hashes](mask-results/arm64-packing.tar.gz).
@@ -173,6 +175,13 @@ against its prior transform at both measured sizes. Among the three-tap
 cases, Wago also favored it on both hosts. JavaScriptCore and V8 kept
 their prior three-tap schedules.
 [Ryzen samples and build hashes](mask-results/x64-packing.tar.gz).
+
+The ARM64 and x64 V8, JavaScriptCore, and Wago speed profiles now select
+packed stores for those five-tap shapes. Wago also selects them for
+the measured adjacent three-tap extrema. Each selected export matches
+its timed packed body. The other exports retain the previous body.
+Both architectures also passed the 24-program corpus checks with the
+same native and SIMD-free module hashes.
 
 ## Reproduce
 

@@ -32,8 +32,9 @@ for engine in v8 jsc wago; do
       rolling|packing) unset AS_SIMD_STENCIL_MASKS ;;
       *) export AS_SIMD_STENCIL_MASKS="$mask" ;;
     esac
-    if [ "$mode/$profile" = packing/default ]; then unset AS_SIMD_STENCIL_ROLL; else export AS_SIMD_STENCIL_ROLL="$roll"; fi
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+    # Rebuild the measured control even after the packed profile ships.
+    if [ "$mode/$profile/$arch" = packing/default/arm64 ]; then roll=4; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_STENCIL_ROLL="$roll" \
       node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     wasm-tools validate "$dir/$profile.wasm"
   done

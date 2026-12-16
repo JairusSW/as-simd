@@ -153,11 +153,11 @@ export function foldStencilMask(
     m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
 
-export type StencilRoll = 1 | 4 | "packed";
+export type StencilRoll = 1 | 4 | "packed" | "arm64-js" | "x64-js" | "wago";
 
 /** Classify adjacent blocks once and carry their packed mask into the next group. */
 export function rollStencilMask(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, schedule: StencilRoll, qualifiedOnly: boolean): number {
+  label: string, schedule: StencilRoll): number {
   if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
       m.getFeatures() & b.Features.CustomPageSizes) return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -169,8 +169,9 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const match = stencilPlan(m, value);
   if (!match) return 0;
   const { base: src, start, span, laneBytes, lane, classify, factored } = match;
-  const width = schedule === "packed" ? 4 : schedule;
-  if (qualifiedOnly) {
+  const width = schedule === 1 ? 1 : 4;
+  let packed = schedule === "packed";
+  if (schedule === "arm64-js" || schedule === "x64-js" || schedule === "wago") {
     const { byte, plan, stencil, addresses } = match;
     const fiveTaps = factored !== stencil && (
       byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
@@ -180,7 +181,9 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
         child.all === stencil.all && typeof child.left === "number" && typeof child.right === "number") &&
       (typeof stencil.left === "number") !== (typeof stencil.right === "number");
     const stride = span / (addresses.size - 1);
-    if (start || !(fiveTaps || threeTaps) || [...addresses].some(address => address % stride)) return 0;
+    if (start || !(fiveTaps || threeTaps && schedule !== "x64-js") ||
+        [...addresses].some(address => address % stride)) return 0;
+    packed = fiveTaps || schedule === "wago";
   }
   if (src === dst || start > 0xffffffff - 16 * width ||
       [src, dst].some(cursor => cursor === count || cursor === saved)) return 0;
@@ -207,7 +210,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const predicate = (index: number) => classify(m.v128.load(start + index * 16, 1, get(src)));
   const seed = m.local.set(carry, lane.bitmask(predicate(0)));
   const group: number[] = [];
-  if (schedule === "packed") {
+  if (packed) {
     const word = slot(b.i64);
     if (lanes === 8) {
       const pairs = [slot(b.i32), slot(b.i32)];

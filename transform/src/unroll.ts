@@ -774,7 +774,7 @@ export class VectorLoopUnroller {
       "paired-binary", undefined, width * 2));
   }
 
-  rollStencil(expr: number, func: number, schedule: StencilRoll, qualifiedOnly: boolean): number {
+  rollStencil(expr: number, func: number, schedule: StencilRoll): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return 0;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -784,7 +784,7 @@ export class VectorLoopUnroller {
     const jump = work && node<b.BreakInfo>(work.children.at(-1) ?? 0, b.BreakId);
     if (!control || !work || jump?.name !== loop.name || jump.condition || jump.value) return 0;
     return rollStencilMask(this.module, func, work.children.slice(0, -1), control.counter, control.saved,
-      loop.name + "-as-simd-rolling-stencil", schedule, qualifiedOnly);
+      loop.name + "-as-simd-rolling-stencil", schedule);
   }
 
   private rewriteLoop(

@@ -80,7 +80,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     cleanMagnitude;
     stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
         (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "arm64-wago" : undefined);
-    qualifiedStencilRoll;
     stencilRoll;
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
@@ -118,10 +117,11 @@ export class VectorOptimizer extends ExpressionRewriter {
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
-        this.qualifiedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
-            target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
-        this.stencilRoll = this.qualifiedStencilRoll || stencilRoll === "4" ? 4 :
-            stencilRoll === "1" ? 1 : stencilRoll === "packed" ? "packed" : undefined;
+        const tunedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
+            (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
+        const stencilWidth = Number(stencilRoll);
+        this.stencilRoll = tunedStencilRoll ? engine === "wago" ? "wago" : target === "arm64" ? "arm64-js" : "x64-js" :
+            stencilRoll === "packed" ? "packed" : stencilWidth === 1 || stencilWidth === 4 ? stencilWidth : undefined;
         const measuredPackedGain = (target === "arm64" || target === "x64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -411,7 +411,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     visit(expr) {
         if (this.speedBuild && this.stencilRoll &&
             expr && b.getExpressionId(expr) === b.LoopId) {
-            const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll, this.qualifiedStencilRoll);
+            const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll);
             if (rolling) {
                 this.rewrites++;
                 return this.module.block(null, [rolling, super.visit(expr)]);

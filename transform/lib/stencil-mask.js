@@ -159,7 +159,7 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
     return m.block(null, [m.local.set(slot, bits),
         m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
-export function rollStencilMask(m, func, body, count, saved, label, schedule, qualifiedOnly) {
+export function rollStencilMask(m, func, body, count, saved, label, schedule) {
     if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
         m.getFeatures() & b.Features.CustomPageSizes)
         return 0;
@@ -174,8 +174,9 @@ export function rollStencilMask(m, func, body, count, saved, label, schedule, qu
     if (!match)
         return 0;
     const { base: src, start, span, laneBytes, lane, classify, factored } = match;
-    const width = schedule === "packed" ? 4 : schedule;
-    if (qualifiedOnly) {
+    const width = schedule === 1 ? 1 : 4;
+    let packed = schedule === "packed";
+    if (schedule === "arm64-js" || schedule === "x64-js" || schedule === "wago") {
         const { byte, plan, stencil, addresses } = match;
         const fiveTaps = factored !== stencil && (byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
         const threeTaps = byte && !plan.signed && span === 2 && addresses.size === 3 &&
@@ -183,8 +184,10 @@ export function rollStencilMask(m, func, body, count, saved, label, schedule, qu
             child.all === stencil.all && typeof child.left === "number" && typeof child.right === "number") &&
             (typeof stencil.left === "number") !== (typeof stencil.right === "number");
         const stride = span / (addresses.size - 1);
-        if (start || !(fiveTaps || threeTaps) || [...addresses].some(address => address % stride))
+        if (start || !(fiveTaps || threeTaps && schedule !== "x64-js") ||
+            [...addresses].some(address => address % stride))
             return 0;
+        packed = fiveTaps || schedule === "wago";
     }
     if (src === dst || start > 0xffffffff - 16 * width ||
         [src, dst].some(cursor => cursor === count || cursor === saved))
@@ -211,7 +214,7 @@ export function rollStencilMask(m, func, body, count, saved, label, schedule, qu
     const predicate = (index) => classify(m.v128.load(start + index * 16, 1, get(src)));
     const seed = m.local.set(carry, lane.bitmask(predicate(0)));
     const group = [];
-    if (schedule === "packed") {
+    if (packed) {
         const word = slot(b.i64);
         if (lanes === 8) {
             const pairs = [slot(b.i32), slot(b.i32)];
