@@ -91,6 +91,25 @@ atock -t bench -d 'as-simd: captured SWAR shifts' -e 2m -- \
 sh corpora/div-compare/archive.sh "$arch" captured-shifts
 ```
 
+## Combining the comparison and sign override
+
+`AS_SIMD_WORD_REPAIRED_COMPARE=1` applies an ordered comparison's
+sign override to the lane flags before expanding them into full masks.
+It uses one guarded packed subtraction per word. The two mixed-sign
+Ryzen loops went from 50 to 20 and from 46 to 22 static i64 Boolean,
+subtraction, and shift instructions, respectively. The oracle checks
+all 32 ordered mixed-sign shapes with the fusion enabled and also
+checks that the eight equality and inequality shapes are unaffected.
+
+```sh
+arch=x64
+atock -t build -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: repaired comparison flags' -e 1m -- \
+  env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" repaired-compare
+```
+
 ## Reproduce
 
 ```sh
