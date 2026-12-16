@@ -8,6 +8,7 @@ case "$corpus" in
   div-compare) suite=div-gates ;;
   affine-compare) suite=affine-gates ;;
   float-range) suite=float-ranges ;;
+  round-compare) suite=round-gates ;;
   *) exit 2 ;;
 esac
 out=build/$corpus/$arch
@@ -23,7 +24,12 @@ case "$action" in
         divisions=0
         affine=0
         ranges=0
-        if [ "$corpus" = affine-compare ]; then divisions=1; fi
+        rounds=0
+        if [ "$corpus" = affine-compare ] || [ "$corpus" = round-compare ]; then divisions=1; fi
+        if [ "$corpus" = round-compare ]; then
+          affine=1
+          if [ "$arch/$engine" = arm64/jsc ]; then affine=0; fi
+        fi
         case "$profile" in
           plain) set -- ;;
           hand) hand=1; set -- ;;
@@ -31,9 +37,11 @@ case "$action" in
             divisions=1
             if [ "$corpus" = affine-compare ]; then affine=1; fi
             if [ "$corpus" = float-range ]; then ranges=1; fi
+            if [ "$corpus" = round-compare ]; then rounds=1; fi
             ;;
         esac
         AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
+          AS_SIMD_ROUND_COMPARISONS="$rounds" \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -43,6 +51,7 @@ case "$action" in
         div-compare) expensive='\bf(32x4|64x2)\.div\b' ;;
         affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
+        round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
       esac
       rg -q "$expensive" "$dir/plain.wat"
       if rg -q "$expensive" "$dir/auto.wat"; then
@@ -70,6 +79,21 @@ case "$action" in
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/scalar-auto.wasm"
       if rg -q '\bf(32|64)\.div\b' "$out/scalar-auto.wat"; then
         echo 'The scalar-only build retained a division' >&2
+        exit 1
+      fi
+      node corpora/check.mjs "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
+    fi
+    if [ "$corpus" = round-compare ]; then
+      for profile in plain auto; do
+        set --
+        if [ "$profile" = auto ]; then set -- --transform ./transform; fi
+        AS_SIMD_ROUND_COMPARISONS=1 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
+          node_modules/.bin/asc corpora/round-compare/scalar.ts --config none --disable simd --exportRuntime \
+          -O3 "$@" -o "$out/scalar-$profile.wasm" -t "$out/scalar-$profile.wat"
+      done
+      wasm-tools validate --features all,-simd,-relaxed-simd "$out/scalar-auto.wasm"
+      if rg -q '\bf(32|64)\.(nearest|ceil)\b' "$out/scalar-auto.wat"; then
+        echo 'The scalar-only build retained a rounding instruction' >&2
         exit 1
       fi
       node corpora/check.mjs "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
@@ -106,6 +130,15 @@ if (process.argv[3] === "float-range") {
     view.setFloat64(16 * i + 8, edges64[i % edges64.length], true);
   }
 }
+if (process.argv[3] === "round-compare") {
+  const edges32 = [0x3effffff, 0x3f000000, 0x3f000001, 0x40780000, 0x40780001, 0x40780002, 0x7fc00000];
+  const edges64 = [2999.9999999999995, 3000, 3000.0000000000005, -Infinity, Infinity, NaN];
+  for (let i = 0; i < edges32.length; i++) {
+    view.setUint32(16 * i, edges32[i], true);
+    view.setUint32(16 * i + 4, edges32[i] ^ 0x80000000, true);
+    view.setFloat64(16 * i + 8, edges64[i % edges64.length], true);
+  }
+}
 writeFileSync(process.argv[2], bytes);
 JS
     if [ "$action" = build ]; then
@@ -119,6 +152,7 @@ JS
     unset AS_SIMD_DIV_COMPARISONS
     unset AS_SIMD_AFFINE_COMPARISONS
     unset AS_SIMD_FLOAT_RANGES
+    unset AS_SIMD_ROUND_COMPARISONS
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       measured=auto
