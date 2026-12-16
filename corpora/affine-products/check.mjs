@@ -4,7 +4,8 @@ import b from "assemblyscript/binaryen";
 import { fuseIntegerAffine } from "../../transform/lib/native-integer-affine.js";
 
 const [dir, fixture, layout, arch, engine] = process.argv.slice(2);
-const portable = layout === "portable";
+const unboxed = layout === "unboxed";
+const portable = layout === "portable" || unboxed;
 const specs = {
   counterMerge: [64, [0x9e3779b185ebca87n, 0xc2b2ae3d27d4eb4fn], 1n, 0n],
   counterResidual: [64, [0xbf58476d1ce4e5b9n], -1n, 0n],
@@ -50,6 +51,7 @@ function oracle([width, scales, sign, bias], [dst, a, c, blocks]) {
 
 const bodies = {};
 const gpProducts = {};
+const allocatorCalls = {};
 function reachableProducts(mod, name, path = new Set()) {
   const fn = mod.getFunction(name);
   if (!fn || path.has(name)) return 0;
@@ -62,16 +64,22 @@ function reachableProducts(mod, name, path = new Set()) {
   return [...wat.matchAll(/i(?:32|64)\.mul/g)].length +
     [...wat.matchAll(/\(call \$([^\s()]+)/g)].reduce((sum, call) => sum + reachableProducts(mod, call[1], active), 0);
 }
-const profiles = portable ? ["plain", "polyfill", "word-control", "word-factored"] : ["plain", "control", "hand", "factored", "mixed"];
+const profiles = portable ? ["plain", unboxed ? "word-boxed" : "polyfill", "word-control", "word-factored"] :
+  ["plain", "control", "hand", "factored", "mixed"];
 if (layout === "selected") profiles.push("selected");
 for (const profile of profiles) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
   const mod = b.readBinary(bytes);
   gpProducts[profile] = {};
+  allocatorCalls[profile] = {};
+  const allocator = b.getExportInfo(mod.getExport("__new")).value;
   bodies[profile] = Object.fromEntries(Object.keys(specs).map(name => {
     const { value } = b.getExportInfo(mod.getExport(name));
     if (portable) gpProducts[profile][name] = reachableProducts(mod, value);
-    return [name, b.emitText(b.getFunctionInfo(mod.getFunction(value)).body)];
+    const wat = b.emitText(b.getFunctionInfo(mod.getFunction(value)).body);
+    if (unboxed) allocatorCalls[profile][name] = [...wat.slice(wat.indexOf("(loop")).matchAll(/\(call \$([^\s()]+)/g)]
+      .filter(call => call[1] === allocator).length;
+    return [name, wat];
   }));
   mod.dispose();
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } });
@@ -116,7 +124,9 @@ if (portable) {
     const control = gpProducts["word-control"][name], factored = gpProducts["word-factored"][name];
     console.log(`${dir}/${name}: ${control} → ${factored} GP multiply sites`);
     assert.ok(factored < control, `${name} fuses the SWAR products`);
+    if (unboxed) assert.equal(allocatorCalls["word-factored"][name], 0, `${name} must keep boxed values out of the loop`);
   }
+  if (unboxed) assert.ok(Object.values(allocatorCalls["word-boxed"]).some(count => count > 0));
 }
 
 const m = new b.Module();

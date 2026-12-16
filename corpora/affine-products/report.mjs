@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { reportStreams } from "../report-paired-streams.mjs";
 
 const [out, phase, layout] = process.argv.slice(2);
-assert.ok(out && (phase === "0" || phase === "1"), "usage: report.mjs BUILD_DIR PHASE [portable]");
-const portable = layout === "portable";
-const baselines = portable ? ["plain", "polyfill", "word-control"] : ["plain", "control", "hand"];
+assert.ok(out && (phase === "0" || phase === "1"), "usage: report.mjs BUILD_DIR PHASE [portable|unboxed]");
+const portable = layout === "portable" || layout === "unboxed";
+const baselines = portable ? ["plain", layout === "unboxed" ? "word-boxed" : "polyfill", "word-control"] : ["plain", "control", "hand"];
 const candidates = portable ? ["word-factored"] : ["factored", "mixed"];
 reportStreams(`${out}/phase-${phase}`, {
   baselines,

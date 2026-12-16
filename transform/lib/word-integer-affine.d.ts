@@ -25,5 +25,6 @@ export declare function wordIntegerProductSum(expression: CallExpression, lane: 
     multipliers: bigint[];
 } | undefined;
 export declare function emitWordIntegerProduct(plan: NonNullable<ReturnType<typeof wordIntegerProductSum>>, prefix: string, input: string, output: string): string;
+export declare function packedProductScale(width: AffineWidth, values: readonly bigint[]): [string, string];
 export declare function emitWordIntegerAffine(plan: Pick<NonNullable<ReturnType<typeof wordIntegerAffine>>, "width" | "biased" | "scale" | "biases" | "multipliers">, prefix: string, input: string, output: string): string;
 export {};

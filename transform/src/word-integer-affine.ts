@@ -148,12 +148,20 @@ export function emitWordIntegerProduct(
   if (multipliers.every(value => value === multipliers[0])) {
     return emitWordIntegerAffine({ width, scale: "mul", biased: false, biases: [0n], multipliers }, prefix, input, output);
   }
-  const half = 64 / width;
-  const pack = (lanes: bigint[]) => `u64(0x${lanes.reduce((word, value, i) => word | value << BigInt(i * width), 0n).toString(16)})`;
-  const low = pack(multipliers.slice(0, half)), high = pack(multipliers.slice(half));
+  const [low, high] = packedProductScale(width, multipliers);
   const lane = `${prefix}.lane`;
   return `const ${output}lo = ${lane}.mul<i${width}>(${input}lo, ${input}hi, ${low}, ${high}); ` +
     `const ${output}hi = ${lane}.take_hi();`;
+}
+
+export function packedProductScale(width: AffineWidth, values: readonly bigint[]): [string, string] {
+  const half = 64 / width;
+  const pack = (start: number) => {
+    let word = 0n;
+    for (let i = 0; i < half; i++) word |= values[(start + i) % values.length] << BigInt(i * width);
+    return `u64(0x${word.toString(16)})`;
+  };
+  return [pack(0), pack(half)];
 }
 
 export function emitWordIntegerAffine(

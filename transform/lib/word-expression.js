@@ -6,7 +6,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
-import { emitWordIntegerAffine, emitWordIntegerProduct, wordIntegerAffine, wordIntegerProductSum, wordProductScale } from "./word-integer-affine.js";
+import { emitWordIntegerAffine, emitWordIntegerProduct, packedProductScale, wordIntegerAffine, wordIntegerProductSum, wordProductScale } from "./word-integer-affine.js";
 import { foldWordNarrowing, packedQuarter } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
@@ -1338,6 +1338,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     popcountLocals.add(input.text);
             });
         const packedProducts = factorProducts && localsMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0";
+        const packedProductConstants = packedProducts && process.env["AS_SIMD_PACKED_PRODUCT_CONSTANTS"] !== "0";
         const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || packedProducts || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
         const productCaptures = pairedSquares || pairedProducts ? new Map() : undefined;
@@ -1423,8 +1424,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     laneCall(n.initializer)?.[0] === "splat<i16>")
                     halfwordSplats.set(name, { declaration: n, scope });
                 if (factorProducts && scope && (n.flags & 8) && init instanceof CallExpression &&
-                    (!n.type || simpleType(n.type, "v128")) && wordProductScale(init, affineLane, productConstructor))
+                    (!n.type || simpleType(n.type, "v128")) && wordProductScale(init, affineLane, productConstructor)) {
                     productScales.set(name, { declaration: n, scope, initializer: init });
+                    if (packedProductConstants) {
+                        declarations?.set(name, n);
+                        vectors.add(name);
+                    }
+                }
                 if (boundedDots && n.flags & 8) {
                     const bound = unsignedHalfwordBound(n.initializer ?? undefined);
                     if (bound !== undefined)
@@ -1460,13 +1466,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             halfwordSplats.delete(name);
             productScales.delete(name);
         }
-        const findProductSum = (expr) => wordIntegerProductSum(expr, affineLane, productConstructor, value => {
+        const resolveProductScale = (value) => {
             if (!(value instanceof IdentifierExpression))
                 return value;
             const binding = productScales.get(value.text);
             return binding && value.range.start >= binding.declaration.range.end && value.range.end <= binding.scope.range.end
                 ? binding.initializer : value;
-        });
+        };
+        const productInitializers = new WeakSet([...productScales.values()].map(binding => binding.initializer));
+        const findProductSum = (expr) => wordIntegerProductSum(expr, affineLane, productConstructor, resolveProductScale);
         if (affineSafe && packedProducts && declarations)
             walk(fn.body, node => {
                 if (!(node instanceof VariableDeclaration) || !(node.flags & 8) ||
@@ -1930,6 +1938,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     return;
                 if (bindings && expr instanceof IdentifierExpression)
                     return bindings.get(expr.text);
+                if (!bindings && affineSafe && packedProductConstants) {
+                    const value = resolveProductScale(expr);
+                    const literal = (value !== expr || expr === pairInput && expr instanceof CallExpression && productInitializers.has(expr)) &&
+                        wordProductScale(value, affineLane, productConstructor);
+                    if (literal) {
+                        const [lo, hi] = packedProductScale(literal.width, literal.lanes);
+                        const name = "w" + steps.length;
+                        steps.push(`const ${name}lo = ${lo}; const ${name}hi = ${hi};`);
+                        vectorOps++;
+                        return name;
+                    }
+                }
                 if (expr instanceof IdentifierExpression && vectors.has(expr.text)) {
                     if (priorResult && expr.text === previous?.local) {
                         usedPrior = true;
