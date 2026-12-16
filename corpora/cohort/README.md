@@ -1153,6 +1153,52 @@ for capture in "$root" "$root/portable"; do
 done
 ```
 
+### Portable streaming schedules
+
+Two existing tuning options were tested on the portable build. Adaptive
+unary schedules keep the grouped loop for short buffers and switch to the
+compact loop above 256 KiB. Grouped multi-input schedules cover the PCM
+maps, luma blend, horizontal morphology, bitmap difference, and RAID
+parity. Only these 13 function bodies changed across the two candidates.
+
+Ratios below compare with the portable default at 1 MiB. Each is the
+geometric mean across the functions that changed. The two figures cover
+buffer phases zero and one.
+
+| Candidate | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Adaptive unary, 7 functions | 1.14× / 1.37× | 0.99× / 0.98× | 0.73× / 0.74× |
+| Grouped multi-input, 6 functions | 0.86× / 0.82× | 1.02× / 1.08× | 1.29× / 1.27× |
+
+At 64 KiB the adaptive unary loop stayed within 1.2% of the default in
+the affected geometric means. Grouping improved the affected
+JavaScriptCore and Wago means by 13–26% while slowing V8 by 26–31%.
+Both candidates remain opt-in for the portable profile. The checks
+covered output parity and traps after preceding writes.
+[Portable schedule capture](results/deployment/1b3baa20/arm64/portable-schedules).
+
+To replay the experiment, use the `1b3baa20` optimizer and the same
+compiler and fixture as above. The report validates the rebuilt module
+hashes against the capture manifest.
+
+```sh
+capture=corpora/cohort/results/deployment/1b3baa20/arm64/portable-schedules
+export AS_SIMD_COHORT_DIR=build/portable-schedules AS_SIMD_COHORT_PORTABLE=1
+atock -t build -- node corpora/cohort/build.mjs arm64
+atock -t build -- env AS_SIMD_STREAM_FACTOR=adaptive node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime --transform ./transform -o "$AS_SIMD_COHORT_DIR/adaptive-unary.wasm"
+atock -t build -- env AS_SIMD_PORTABLE_STREAMS=1 node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime --transform ./transform -o "$AS_SIMD_COHORT_DIR/grouped-streams.wasm"
+cp "$capture/manifest.json" "$AS_SIMD_COHORT_DIR/manifest.json"
+tar -xzf "$capture/samples.tar.gz" -C "$AS_SIMD_COHORT_DIR"
+export AS_SIMD_COHORT_ALTERNATIVES=adaptive-unary,grouped-streams
+export AS_SIMD_COHORT_SWAR=0 AS_SIMD_COHORT_ROUND_BYTES=8388608
+for phase in 0 1; do
+  export AS_SIMD_BUFFER_PHASE="$phase"
+  for engine in v8 jsc wago; do
+    node corpora/cohort/report.mjs arm64 build/twitter.min.json "$AS_SIMD_COHORT_DIR/phase-$phase" "$engine"
+  done
+done
+```
+
 ### Current binaries at `cc9d0c48`
 
 The full 24-program cohort rebuilt successfully for ARM64 and AMD64.
@@ -1332,8 +1378,8 @@ measured 0.98–1.08× on V8 and 0.98–1.25× on JavaScriptCore.
 ### Ryzen 9 5950X at `1b3baa20`
 
 The tuned AMD64 profiles ran over the persistent connection to `remote`,
-pinned to logical CPU 2. The build and the fixture match the M4
-qualification. The runtimes were Node 26.4.0, Bun 1.4.0, and Wago
+pinned to logical CPU 2. The source revision, compiler version, and
+fixture match the M4 qualification. The runtimes were Node 26.4.0, Bun 1.4.0, and Wago
 `227dfd64`. Host snapshots recorded concurrent wasm.fyi processes.
 
 These are geometric means at 1 MiB. Rates are MiB/s of input.
