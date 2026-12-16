@@ -63,6 +63,7 @@ import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter 
 import { VectorLoopUnroller } from "./unroll.js";
 import { boxSumRow, boxSumWidth, isBoxSumAddition } from "./box-sums.js";
 import { foldHighLaneMask, fuseVectorRange } from "./vector-range.js";
+import { fuseLaneIntervals } from "./lane-intervals.js";
 import { fuseLaneEquality } from "./lane-equality.js";
 
 /** Schedule vector rules in one tree walk. Match whole byte predicates first,
@@ -70,6 +71,7 @@ import { fuseLaneEquality } from "./lane-equality.js";
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
+  private readonly laneIntervals = process.env["AS_SIMD_LANE_INTERVALS"] === "1";
   private readonly laneEquality: "halfwords" | "all" | undefined;
   private readonly skipSmallLaneUnion: boolean;
   private readonly vectorHighMask?: "compare" | "shift";
@@ -673,6 +675,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.IfId:
       case b.SelectId:
+        if (this.laneIntervals) {
+          rewritten = fuseLaneIntervals(this.module, expr);
+          if (rewritten !== expr) break;
+        }
         if (this.floatRanges && this.floatComparisons) {
           rewritten = this.floatComparisons.lower(expr, this.currentFunction);
           if (rewritten !== expr) break;
@@ -784,6 +790,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.vectorRanges || this.unsignedRangeWidth)
           rewritten = fuseVectorRange(this.module, expr, this.vectorRanges, this.unsignedRangeWidth);
         if (rewritten !== expr) break;
+        if (this.laneIntervals) {
+          rewritten = fuseLaneIntervals(this.module, expr);
+          if (rewritten !== expr) break;
+        }
         if (this.byteDifferences) rewritten = fuseByteDifferences(this.module, expr);
         if (rewritten !== expr) break;
         if (this.constantBytePairs) rewritten = fuseConstantBytePairs(this.module, expr);
