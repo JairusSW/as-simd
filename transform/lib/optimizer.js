@@ -87,7 +87,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
-    ternaryLogic = process.env["AS_SIMD_TERNARY_LOGIC"] === "1";
+    ternaryLogic;
     ternaryMemory;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
@@ -97,6 +97,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const tunedLogic = speedBuild && (target === "arm64" || target === "x64") && engine === "wago";
+        this.ternaryLogic = (process.env["AS_SIMD_TERNARY_LOGIC"] ?? (tunedLogic ? "1" : "0")) === "1";
         this.selectCost = target === "arm64" ? 1 : 3;
         this.ternaryMemory = this.ternaryLogic &&
             !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) &&

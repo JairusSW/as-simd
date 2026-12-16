@@ -54,3 +54,21 @@ direct pairs against stock SIMD.
 The consensus loop gained 17–18% over the matched Wago profile across
 both buffer sizes. [M4 report](results/arm64.md) ·
 [M4 raw samples](results/arm64-samples.tar.gz).
+
+V8 TurboFan emitted 20 static Boolean instruction sites in the stock
+consensus function. The synthesized function emitted eight, comprising
+four EOR and four BSL instructions. [V8 instruction counts and Wasm hashes](results/arm64-v8-isa.json).
+
+## Ryzen 9 5950X
+
+| Engine | Optimized MiB/s at 1 MiB | vs. stock SIMD | vs. matched transform | vs. handwritten |
+|---|---:|---:|---:|---:|
+| V8 | 23,191–24,032 | 1.00–1.08× | 1.00–1.02× | 1.00–1.01× |
+| JavaScriptCore | 23,394–23,875 | 1.09–1.25× | 0.99–1.01× | 1.12–1.29× |
+| Wago | 16,711–20,519 | 1.55–1.69× | 1.09–1.24× | 1.31–1.52× |
+
+Tuned ARM64 and AMD64 Wago speed builds select synthesis
+automatically. On V8 and JavaScriptCore, enable it with
+`AS_SIMD_TERNARY_LOGIC=1`. Set it to `0` to isolate the rewrite
+from the surrounding loop scheduler.
+[Ryzen report](results/x64.md) · [Ryzen raw samples](results/x64-samples.tar.gz).

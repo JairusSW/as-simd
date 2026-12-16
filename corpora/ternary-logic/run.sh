@@ -1,10 +1,23 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify or measure}
+action=${1:?build, verify, verify-default or measure}
 arch=${2:?arm64 or x64}
 out=build/ternary-logic/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
+if [ "$action" = verify-default ]; then
+  unset AS_SIMD_TERNARY_LOGIC
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    expected=control
+    if [ "$engine" = wago ]; then expected=auto; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+      node_modules/.bin/asc corpora/ternary-logic/index.ts --config none --enable simd \
+      --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
+    cmp "$dir/default.wasm" "$dir/$expected.wasm"
+  done
+  exit
+fi
 if [ "$action" = build ] || [ "$action" = verify ]; then
   fastSelect=0
   if [ "$arch" = arm64 ]; then fastSelect=1; fi
