@@ -1329,6 +1329,33 @@ measured 0.98–1.08× on V8 and 0.98–1.25× on JavaScriptCore.
 
 ## Ryzen default profile confirmation
 
+### Ryzen 9 5950X at `1b3baa20`
+
+The tuned AMD64 profiles ran over the persistent connection to `remote`,
+pinned to logical CPU 2. The build and the fixture match the M4
+qualification. The runtimes were Node 26.4.0, Bun 1.4.0, and Wago
+`227dfd64`. Host snapshots recorded concurrent wasm.fyi processes.
+
+These are geometric means at 1 MiB. Rates are MiB/s of input.
+
+| Runtime | Phase | as-simd MiB/s | vs. stock SIMD | vs. handwritten | ≥1.5× stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 36,073 | 2.13× | 1.79× | 16/24 |
+| V8 | 1 | 31,617 | 2.06× | 1.72× | 14/24 |
+| JavaScriptCore | 0 | 36,281 | 1.93× | 1.19× | 12/24 |
+| JavaScriptCore | 1 | 31,315 | 1.86× | 1.19× | 11/24 |
+| Wago | 0 | 28,493 | 2.15× | 1.16× | 22/24 |
+| Wago | 1 | 22,844 | 2.47× | 1.10× | 24/24 |
+
+In the separate phase-zero capture with 1 MiB per round, optimized SWAR
+reached 5,771 MiB/s on V8, 6,588 on JavaScriptCore, and 4,076 on Wago.
+That is 78.1×, 77.0×, and 73.8× the direct polyfill, or 0.38×, 0.41×,
+and 0.58× stock SIMD in those rounds. The archive includes 64 KiB and
+1 MiB results for all profiles, both process orders, and the exact module
+hashes. Replay with `verify-current.mjs --capture=corpora/cohort/results/deployment/1b3baa20/x64`
+and the same pinned payload as on M4.
+[Ryzen capture](results/deployment/1b3baa20/x64).
+
 ### Ryzen 9 5950X at `d3bdde6f`
 
 The 24-program AMD64 corpus ran on the online `remote` host. All nine
