@@ -6,6 +6,7 @@ const kernels = {
   "affine-compare": ["calibratedMagnitude", "calibratedSensor", "calibratedDistance64"],
   "float-range": ["validatedGain", "symmetricLimit", "depthWindow", "blockGain"],
   "round-compare": ["quantizedGain", "floorDistance", "ceilDeadline", "truncatedMix"],
+  "int-float-compare": ["counterDisplayGate", "signedGridGate", "positionBins", "timestampGain"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
 const baselines = ["plain", "control", "hand"];

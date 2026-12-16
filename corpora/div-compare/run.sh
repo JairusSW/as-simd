@@ -9,6 +9,7 @@ case "$corpus" in
   affine-compare) suite=affine-gates ;;
   float-range) suite=float-ranges ;;
   round-compare) suite=round-gates ;;
+  int-float-compare) suite=int-float-gates ;;
   *) exit 2 ;;
 esac
 out=build/$corpus/$arch
@@ -25,11 +26,13 @@ case "$action" in
         affine=0
         ranges=0
         rounds=0
-        if [ "$corpus" = affine-compare ] || [ "$corpus" = round-compare ]; then divisions=1; fi
-        if [ "$corpus" = round-compare ]; then
+        casts=0
+        case "$corpus" in affine-compare|round-compare|int-float-compare) divisions=1 ;; esac
+        if [ "$corpus" = round-compare ] || [ "$corpus" = int-float-compare ]; then
           affine=1
           if [ "$arch/$engine" = arm64/jsc ]; then affine=0; fi
         fi
+        if [ "$corpus" = int-float-compare ]; then rounds=1; fi
         case "$profile" in
           plain) set -- ;;
           hand) hand=1; set -- ;;
@@ -38,10 +41,11 @@ case "$action" in
             if [ "$corpus" = affine-compare ]; then affine=1; fi
             if [ "$corpus" = float-range ]; then ranges=1; fi
             if [ "$corpus" = round-compare ]; then rounds=1; fi
+            if [ "$corpus" = int-float-compare ]; then casts=1; fi
             ;;
         esac
         AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
-          AS_SIMD_ROUND_COMPARISONS="$rounds" \
+          AS_SIMD_ROUND_COMPARISONS="$rounds" AS_SIMD_INT_FLOAT_COMPARISONS="$casts" \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -52,6 +56,7 @@ case "$action" in
         affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
         round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
+        int-float-compare) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
       esac
       rg -q "$expensive" "$dir/plain.wat"
       if rg -q "$expensive" "$dir/auto.wat"; then
@@ -98,12 +103,13 @@ case "$action" in
       fi
       node corpora/check.mjs "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
     fi
-    if [ "$corpus" = float-range ]; then
-      for ranges in 0 1; do
-        AS_SIMD_FLOAT_RANGES="$ranges" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
-          node_modules/.bin/asc corpora/float-range/index.ts --config none --disable simd --exportRuntime \
-          --use HAND=0 -O3 --transform ./transform -o "$out/swar-$ranges.wasm"
-        wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$ranges.wasm"
+    if [ "$corpus" = float-range ] || [ "$corpus" = int-float-compare ]; then
+      for option in 0 1; do
+        AS_SIMD_FLOAT_RANGES="$option" AS_SIMD_INT_FLOAT_COMPARISONS="$option" \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 \
+          node_modules/.bin/asc "corpora/$corpus/index.ts" --config none --disable simd --exportRuntime \
+          --use HAND=0 -O3 --transform ./transform -o "$out/swar-$option.wasm"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$option.wasm"
       done
       node corpora/check.mjs "$out/v8/plain.wasm" "$out/swar-0.wasm" "$out/swar-1.wasm"
     fi
@@ -139,6 +145,16 @@ if (process.argv[3] === "round-compare") {
     view.setFloat64(16 * i + 8, edges64[i % edges64.length], true);
   }
 }
+if (process.argv[3] === "int-float-compare") {
+  for (let offset = 0; offset < bytes.length; offset += 4) view.setUint32(offset, next() * 0x100000000, true);
+  const edges32 = [0, 0xffffffff, 16777216, 16777217, 16777218, -16777215, -16777216, -16777217, 2999, 3000];
+  const edges64 = [9007199254740992n, 9007199254740993n, 9007199254740994n, 0n, (1n << 64n) - 1n];
+  for (let i = 0; i < edges32.length; i++) {
+    view.setBigUint64(16 * i, edges64[i % edges64.length], true);
+    view.setUint32(16 * i + 8, edges32[i], true);
+    view.setUint32(16 * i + 12, ~edges32[i], true);
+  }
+}
 writeFileSync(process.argv[2], bytes);
 JS
     if [ "$action" = build ]; then
@@ -153,6 +169,7 @@ JS
     unset AS_SIMD_AFFINE_COMPARISONS
     unset AS_SIMD_FLOAT_RANGES
     unset AS_SIMD_ROUND_COMPARISONS
+    unset AS_SIMD_INT_FLOAT_COMPARISONS
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       measured=auto

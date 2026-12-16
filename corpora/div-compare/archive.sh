@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 corpus=${2:-div-compare}
-case "$corpus" in div-compare|affine-compare|float-range|round-compare) ;; *) exit 2 ;; esac
+case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare) ;; *) exit 2 ;; esac
 build="build/$corpus/$arch"
 results="corpora/$corpus/results"
 mkdir -p "$results"

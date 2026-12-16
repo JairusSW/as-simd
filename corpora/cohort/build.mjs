@@ -27,6 +27,7 @@ const divComparisons = process.env.AS_SIMD_DIV_COMPARISONS;
 const affineComparisons = process.env.AS_SIMD_AFFINE_COMPARISONS;
 const floatRanges = process.env.AS_SIMD_FLOAT_RANGES;
 const roundComparisons = process.env.AS_SIMD_ROUND_COMPARISONS;
+const integerConversions = process.env.AS_SIMD_INT_FLOAT_COMPARISONS;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...optimized];
@@ -58,6 +59,7 @@ for (const profile of profiles) {
     ...(affineComparisons === undefined ? {} : { AS_SIMD_AFFINE_COMPARISONS: affineComparisons }),
     ...(floatRanges === undefined ? {} : { AS_SIMD_FLOAT_RANGES: floatRanges }),
     ...(roundComparisons === undefined ? {} : { AS_SIMD_ROUND_COMPARISONS: roundComparisons }),
+    ...(integerConversions === undefined ? {} : { AS_SIMD_INT_FLOAT_COMPARISONS: integerConversions }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {
