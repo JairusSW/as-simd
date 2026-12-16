@@ -1018,7 +1018,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
     const capturedShifts = process.env["AS_SIMD_WORD_CAPTURED_SHIFTS"] !== "0";
-    const repairedComparisons = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_REPAIRED_COMPARE"] === "1";
+    const tunedMixedMasks = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    const mixedMaskMode = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"];
+    const mixedMasks = mixedMaskMode === undefined && tunedMixedMasks ? "ordered" : mixedMaskMode === "1";
+    const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
+    const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
+        ? tunedMixedMasks
+        : repairedMode === "1");
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
         (tunedWords ? "1" : "0")) === "1";
     const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
@@ -1229,7 +1235,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
             const quarter = widenedQuarter &&
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
-            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true }).masks;
+            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true, mixedMasks }).masks;
             foldedWrapping ||= wrapping;
             if ((gain || wrapping || saturation || quarter || masks) && source.statements.includes(fn))
                 folded.add(fn.name.text);

@@ -93,13 +93,20 @@ sh corpora/div-compare/archive.sh "$arch" captured-shifts
 
 ## Combining the comparison and sign override
 
-`AS_SIMD_WORD_REPAIRED_COMPARE=1` applies an ordered comparison's
-sign override to the lane flags before expanding them into full masks.
+The x64 SWAR profiles for V8, JavaScriptCore, and Wago enable both the
+mixed-sign ordered fold and the lane flag override by default. Set
+`AS_SIMD_WORD_REPAIRED_COMPARE=0` to keep the sign override separate,
+or `1` to enable flag fusion in other optimized SWAR profiles. The
+fused rule applies an ordered comparison's sign override to the
+lane flags before expanding them into full masks.
 It uses one guarded packed subtraction per word. The two mixed-sign
 Ryzen loops went from 50 to 20 and from 46 to 22 static i64 Boolean,
 subtraction, and shift instructions, respectively. The oracle checks
 all 32 ordered mixed-sign shapes with the fusion enabled and also
 checks that the eight equality and inequality shapes are unaffected.
+All three x64 defaults reproduce the timed modules byte for byte.
+The 24-program cohort stayed byte-identical across all six ARM64 and
+x64 SWAR profiles.
 
 On the Ryzen 9 5950X, the geometric mean across both kernels at 1 MiB
 improved against the allocation-free SWAR control in both buffer
@@ -125,6 +132,8 @@ atock -t build -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
 atock -t bench -d 'as-simd: repaired comparison flags' -e 1m -- \
   env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
 sh corpora/div-compare/archive.sh "$arch" repaired-compare
+atock -t test -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
 ## Reproduce

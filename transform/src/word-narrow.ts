@@ -87,6 +87,7 @@ type NarrowOptions = {
   saturation?: boolean;
   weighted?: boolean;
   masks?: boolean;
+  mixedMasks?: boolean | "ordered";
 };
 
 function intrinsic(range: Expression["range"], ns: string, method: string, args: Expression[], type?: string) {
@@ -192,7 +193,7 @@ function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
-  { averages, differences, gains, wrapping, saturation, weighted, masks }: NarrowOptions,
+  { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false }: NarrowOptions,
   injected: readonly string[],
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
@@ -225,7 +226,7 @@ function matchNarrowing(
   if (masks) {
     if (!signed) return;
     const inputs = new Set<string>();
-    const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs);
+    const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs, mixedMasks);
     if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
       return { replacement, used };
     return;
@@ -392,9 +393,9 @@ function matchNarrowing(
 }
 
 function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
-  resolve: (expr: Expression) => CallExpression | undefined, operation: Method, lane: Method, inputs: Set<string>) {
+  resolve: (expr: Expression) => CallExpression | undefined, operation: Method, lane: Method, inputs: Set<string>,
+  mixedMasks: boolean | "ordered") {
   const range = root.range, wide = bits * 2, span = 2 ** bits;
-  const mixedMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
   const comparator = (expr: CallExpression) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
   const extension = (expr: Expression, part: "low" | "high") => {
     const call = resolve(expr);
@@ -435,7 +436,8 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     let highMask: { input: string; truth: boolean } | undefined;
     if (leftA && leftC && rightA && rightC) {
       const mixed = leftA.signed !== rightA.signed;
-      if (relation !== co[1] || mixed && !mixedMasks) return;
+      const equality = relation === "eq" || relation === "ne";
+      if (relation !== co[1] || mixed && (!mixedMasks || mixedMasks === "ordered" && equality)) return;
       left = pair(leftA, leftC);
       right = pair(rightA, rightC);
       signed = mixed || leftA.signed;

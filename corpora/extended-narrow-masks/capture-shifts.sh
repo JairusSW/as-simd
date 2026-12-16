@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, modules, or measure}
+action=${1:?build, modules, verify, or measure}
 arch=${2:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 suite=captured-shifts
@@ -10,6 +10,15 @@ out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 kernel_bodies() {
   awk '/^ \(func .*\/(pcm|luma)MixedGate / { body=1 } /^ \)/ { body=0 } body' "$1"
+}
+compile() {
+  simd=$1
+  artifact=$2
+  shift 2
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+    node_modules/.bin/asc "$out/index.ts" --config none "--$simd" simd \
+    --initialMemory 8 --exportRuntime --use HAND=0 -O3 "$@" \
+    -o "$artifact.wasm" -t "$artifact.wat"
 }
 case "$action" in
   build|modules)
@@ -34,11 +43,8 @@ case "$action" in
         elif [ "$profile" = control ]; then
           shifts=0
         fi
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXTENDED_NARROW_MASKS=1 \
-          AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired" \
-          node_modules/.bin/asc "$out/index.ts" \
-          --config none "--$simd" simd --initialMemory 8 --exportRuntime --use HAND=0 -O3 \
-          "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired" AS_SIMD_EXTENDED_NARROW_MASKS=1 \
+          compile "$simd" "$dir/$profile" "$@"
       done
       for profile in control auto; do
         if grep -Eq '^[[:space:]]+(v128|[if][0-9]+x[0-9]+)\.' "$dir/$profile.wat"; then
@@ -76,6 +82,17 @@ JS
     for phase in 0 1; do
       AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control" \
         sh corpora/measure-paired-streams.sh "$out" captured-shifts "$revision" auto
+    done
+    ;;
+  verify)
+    unset AS_SIMD_WORD_CAPTURED_SHIFTS AS_SIMD_WORD_REPAIRED_COMPARE AS_SIMD_EXTENDED_NARROW_MASKS
+    if [ "$suite" = captured-shifts ]; then
+      export AS_SIMD_WORD_REPAIRED_COMPARE=0 AS_SIMD_EXTENDED_NARROW_MASKS=1
+    fi
+    for engine in v8 jsc wago; do
+      compile disable "$out/$engine/default" --transform ./transform
+      cmp "$out/$engine/auto.wasm" "$out/$engine/default.wasm"
+      echo "Default $arch/$engine matches the timed $suite module."
     done
     ;;
   *) exit 2 ;;

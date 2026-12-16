@@ -173,7 +173,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
     });
     return { average, gain, wrapping: wrapped, saturation, weighted, masks };
 }
-function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks }, injected) {
+function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false }, injected) {
     const reads = new Map();
     const used = new Set();
     function call(value, record = true) {
@@ -207,7 +207,7 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         if (!signed)
             return;
         const inputs = new Set();
-        const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs);
+        const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs, mixedMasks);
         if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
             return { replacement, used };
         return;
@@ -398,9 +398,8 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         return;
     return { bytes, signed: low.signed, rounding: low.rounding, inputs: [low.a, low.b], used, gain: undefined };
 }
-function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) {
+function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, mixedMasks) {
     const range = root.range, wide = bits * 2, span = 2 ** bits;
-    const mixedMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
     const comparator = (expr) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
     const extension = (expr, part) => {
         const call = resolve(expr);
@@ -447,7 +446,8 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) 
         let highMask;
         if (leftA && leftC && rightA && rightC) {
             const mixed = leftA.signed !== rightA.signed;
-            if (relation !== co[1] || mixed && !mixedMasks)
+            const equality = relation === "eq" || relation === "ne";
+            if (relation !== co[1] || mixed && (!mixedMasks || mixedMasks === "ordered" && equality))
                 return;
             left = pair(leftA, leftC);
             right = pair(rightA, rightC);

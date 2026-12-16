@@ -643,6 +643,8 @@ The tuned SIMD speed profiles also remove both conversions in a comparison betwe
 
 The same profiles fuse widened comparisons and mask packing for per-lane cutoffs and mixed-sign inputs. The five-kernel Ryzen capture reached 2.37–2.41× plain SIMD on V8 and 2.31–2.35× on Wago at 1 MiB. [Packed comparison benchmarks and reproduction](corpora/extended-narrow-masks).
 
+The tuned x64 SWAR profiles also combine mixed-sign ordered comparisons with their sign overrides before expanding packed lane masks. This reached 1.82–2.10× the previous allocation-free SWAR throughput on Ryzen at 1 MiB. [SIMD-free packed comparison results](corpora/extended-narrow-masks#combining-the-comparison-and-sign-override).
+
 The x64 JavaScriptCore and Wago speed profiles fuse signed, unsigned, and wrapping integer bounds into a single interval test. At 1 MiB across five kernels, JavaScriptCore reached 1.41–1.65× plain SIMD and Wago reached 1.98–2.19×. Set `AS_SIMD_LANE_INTERVALS=0` to disable the pass. [Per-lane and scalar interval benchmarks](corpora/lane-intervals).
 
 The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
