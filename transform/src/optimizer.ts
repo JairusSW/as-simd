@@ -17,6 +17,7 @@ import { fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
+import { fuseMorphologyStages } from "./morphology-stages.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
@@ -89,11 +90,16 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly sampledEquality: boolean;
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
+  private readonly morphologyStages = process.env["AS_SIMD_MORPHOLOGY_STAGES"] === "1";
+  private readonly morphologyMemory: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
     private readonly interleaved?: Set<number>) {
     super(module);
+    this.morphologyMemory = this.morphologyStages && module.hasMemory() &&
+      !module.getMemoryInfo().shared &&
+      !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything));
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     this.laneEquality = laneEqualityMode(speedBuild);
@@ -524,6 +530,10 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        if (this.morphologyStages && b.getExpressionType(expr) === b.v128) {
+          rewritten = fuseMorphologyStages(this.module, this.currentFunction, expr, this.morphologyMemory);
+          if (rewritten !== expr) break;
+        }
         if (this.floatReciprocal) {
           rewritten = lowerExactVectorReciprocal(this.module, expr);
           if (rewritten !== expr) break;
