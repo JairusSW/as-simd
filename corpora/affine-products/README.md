@@ -104,3 +104,31 @@ kept those cases near 1–3% of stock SIMD throughput.
 [M4 portable captures](results/1d1ca0ae/arm64) and
 [Ryzen portable captures](results/1d1ca0ae/x64) include the direct boxed
 polyfill and stock SIMD pairs. Rebuild `1d1ca0ae` to replay them.
+
+### Keeping coefficients and inputs in words
+
+The next pass keeps literal coefficients and their eligible input locals
+in GP words. All four kernels have zero allocator calls in their hot
+loops. The previous factored modules rebuilt byte for byte with coefficient
+packing disabled. The new benchmark uses those exact modules as the
+`word-boxed` control.
+
+| M4 Max runtime | Counter merge, MiB/s at aligned 1 MiB | vs. stock SIMD | vs. boxed factoring |
+| --- | ---: | ---: | ---: |
+| V8 | 10,685 | 0.80× | 36.53× |
+| JavaScriptCore | 17,942 | 1.30× | 53.19× |
+| Wago | 13,418 | 1.01× | 56.25× |
+
+Rates are from the stock-SIMD pairs. The speedup over boxed factoring
+uses the independent matched pairs. At 1 MiB, the sensor sum reached
+24.16–26.27× boxed factoring across the M4 engines and placements.
+[Paired M4 results and module hashes](results/cb46a73d/arm64).
+
+```sh
+arch=arm64
+atock -t build -- sh corpora/affine-products/run.sh build-unboxed "$arch"
+atock -t bench -- sh corpora/affine-products/run.sh measure-unboxed "$arch"
+for phase in 0 1; do
+  node corpora/affine-products/report.mjs "build/affine-products/unboxed-$arch" "$phase" unboxed
+done
+```
