@@ -710,6 +710,46 @@ export namespace FloatOps {
   return isBoolean<Invert>() ? less ^ top : less;
 }
 
+@inline function sumThresholdFlags<T, Subtract, Invert>(a: u64, b: u64, bias: u64): u64 {
+  const bits = sizeof<T>() * 8;
+  const cell = (u64(1) << bits) - 1;
+  const repeat = sizeof<T>() == 1 ? u64(0x0001000100010001) : u64(0x0000000100000001);
+  const lanes = repeat * cell;
+  const guard = repeat << (2 * bits - 1);
+  const top = laneTop<T>();
+  const right = isBoolean<Subtract>() ? b : ~b;
+
+  // Around the carry boundary, one ordered compare is sufficient. Signed
+  // comparisons apply the same sign bias to both operands, including ~b.
+  if (bias == guard - repeat * (cell + 1)) return lessLaneFlagsForCounter<T, Invert>(right, a);
+  if (bias == guard - repeat * cell) {
+    const less = lessLaneFlagsForCounter<T, i32>(a, right);
+    return isBoolean<Invert>() ? less : less ^ top;
+  }
+  if (!isSigned<T>() && !isBoolean<Subtract>() && bias == guard - repeat) {
+    const zeros = zeroLaneFlags(a | b, top);
+    return isBoolean<Invert>() ? zeros : zeros ^ top;
+  }
+
+  // Alternating lanes have a full extra lane of headroom. Adding the
+  // biased sums can set the guard but cannot carry into the next cell.
+  const x = isSigned<T>() ? a ^ top : a;
+  const y = isSigned<T>() ? ~right ^ top : ~right;
+  const even = (x & lanes) + (y & lanes) + bias;
+  const odd = ((x >> bits) & lanes) + ((y >> bits) & lanes) + bias;
+  const flags = ((even & guard) >> bits) | (odd & guard);
+  return isBoolean<Invert>() ? flags ^ top : flags;
+}
+
+@inline export function sumThresholdMask<T, Subtract, Invert, Count>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64, bias: u64,
+): i32 {
+  const lo = sumThresholdFlags<T, Subtract, Invert>(aLo, bLo, bias);
+  const hi = sumThresholdFlags<T, Subtract, Invert>(aHi, bHi, bias);
+  if (isBoolean<Count>()) return i32(popcnt<u64>(lo | (hi >> 1)));
+  return v128_swar.bitmask<T>(lo, hi);
+}
+
 @inline export function uniformPredicateFlags<T, Reverse, Invert>(x: u64, bound: u64): u64 {
   const flags = uniformGreaterFlags<T, Reverse>(x, bound);
   return isBoolean<Invert>() ? flags ^ laneTop<T>() : flags;

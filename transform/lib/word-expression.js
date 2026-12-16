@@ -18,6 +18,7 @@ import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordEqualityHelpers, wordHelpers } from "./word-helpers.js";
 import { wordRange, wordRangeOrLane } from "./word-range.js";
+import { wordSumThreshold } from "./word-sum-threshold.js";
 import { wordLaneEquality } from "./word-lane-equality.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
@@ -1201,6 +1202,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? globalWordSplats(source, laneMethod) : undefined;
     const intervalUnion = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_INTERVAL_UNION"] !== "0" &&
         process.env["AS_SIMD_UNSIGNED_RANGES"] !== "0";
+    const sumThresholds = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_SUM_THRESHOLDS"] === "1";
     const intervalLiteral = (expr, width) => {
         const splat = expr instanceof IdentifierExpression ? globalSplats?.get(expr.text) : undefined;
         return splat?.width === width ? splat.value : wordBiasLiteral(expr, width, laneMethod);
@@ -2919,10 +2921,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const union = intervalUnion && wordRanges && !range && !laneSet && reduce?.startsWith("bitmask") && rangeInput
                 ? wordRangeOrLane(rangeInput, reduce, operation, laneMethod, intervalLiteral, helperReduce ? maskHelper : undefined)
                 : undefined;
-            if (countType && !range && !laneSet && !union)
+            const gatherWidth = sumThresholds && affineSafe && !helperReduce
+                ? /^bitmask<[iu](8|16)>$/.exec(reduce ?? "")?.[1] : undefined;
+            const sumCandidate = gatherWidth && rangeInput ? wordSumThreshold(rangeInput, laneMethod, (expr, width) => expr instanceof IdentifierExpression && seen.has(expr.text)
+                ? undefined : intervalLiteral(expr, width)) : undefined;
+            const sumThreshold = sumCandidate && sumCandidate.width === Number(gatherWidth) ? sumCandidate : undefined;
+            if (countType && !range && !laneSet && !union && !sumThreshold)
                 return;
             let result;
             let secondWord;
+            let sumRight;
             if (equality) {
                 result = match(equality[0]);
                 secondWord = result && match(equality[1]);
@@ -2949,6 +2957,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (helperReduce && maskHelper?.returnType !== "i32")
                     return;
                 result = match(helperReduce ? reductionCall.args[0] : union.value);
+            }
+            else if (sumThreshold) {
+                result = match(sumThreshold.operands[0]);
+                sumRight = result && match(sumThreshold.operands[1]);
+                if (!sumRight)
+                    return;
             }
             else if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
                 if (reductionType === "bool" ? maskHelper.returnType !== "bool" : maskHelper.returnType === "bool")
@@ -3026,6 +3040,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const unionCall = union &&
                 `${prefix}.rangeOrLaneMask<u${union.width}, ${union.powerOfTwo ? "bool" : "i32"}, ${countType ? "bool" : "i32"}>` +
                     `(${result}lo, ${result}hi, ${[union.bias, union.limit, union.member].map(value => packedLiteral(value, union.width)).join(", ")})`;
+            const sumCall = sumThreshold && sumRight &&
+                `${prefix}.sumThresholdMask<${sumThreshold.type}, ${sumThreshold.subtract ? "bool" : "i32"}, ` +
+                    `${sumThreshold.invert ? "bool" : "i32"}, ${countType ? "bool" : "i32"}>(${result}lo, ${result}hi, ` +
+                    `${sumRight}lo, ${sumRight}hi, ${packedLiteral(2 ** (2 * sumThreshold.width - 1) - 1 - sumThreshold.sum, 2 * sumThreshold.width)})`;
+            const maskCall = rangeCall || laneSetCall || unionCall || sumCall;
             const scalarType = bitwise ? bitwiseHelper?.returnType : wordSum?.returnType ?? laneRead?.type;
             let scalarResult = wordSum
                 ? sumInput
@@ -3075,8 +3094,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                                 ? bitwise.fold(result + "lo", result + "hi")
                                 : scalarResult
                                     ? `return ${scalarResult};`
-                                    : rangeCall || laneSetCall || unionCall
-                                        ? `return ${countType === "u32" ? `u32(${rangeCall ?? laneSetCall ?? unionCall})` : rangeCall ?? laneSetCall ?? unionCall};`
+                                    : maskCall
+                                        ? `return ${countType === "u32" ? `u32(${maskCall})` : maskCall};`
                                         : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :

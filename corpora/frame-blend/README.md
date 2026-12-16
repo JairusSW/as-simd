@@ -1,5 +1,40 @@
 # Signed and unsigned rounded midpoints
 
+## Thresholded blends and mixes
+
+`sum-thresholds.ts` generates packed foreground and residual masks from
+paired image buffers and counts active PCM lanes after a saturating mix.
+It uses the ordinary AssemblyScript SIMD API. The SIMD-free optimizer
+can compare the full sum before rounding or clipping, keeping just one
+bit per lane. It uses a packed comparison at the carry boundary and
+widened alternating lanes for other thresholds. The handwritten
+profile calls the packed helper directly.
+
+The build checks all 65,536 byte pairs, 65,536 halfword pairs that include
+both sides of the thresholds, and overlapping buffers and partial writes
+before an out-of-bounds trap. The measurement pairs each automatic build
+with stock SIMD, the unoptimized polyfill, the preceding SWAR optimizer,
+and handwritten SWAR. It counts bytes in one input span.
+
+```sh
+arch=arm64                    # x64 on Ryzen
+out="build/sum-thresholds/$arch"
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/frame-blend/sum-thresholds.sh "$arch" "$out"
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: thresholded blends and mixes' -e 2m -- \
+  env AS_SIMD_PAIRED_BASELINES='plain polyfill control hand' \
+  sh corpora/measure-paired-streams.sh "$out" sum-thresholds "$revision" auto
+node corpora/frame-blend/report-sum-thresholds.mjs "$out"
+```
+
+`AS_SIMD_WORD_SUM_THRESHOLDS=1` enables the experimental lowering in
+SIMD-free speed builds. The reproduction script sets it for the
+automatic profile.
+
+## Signed rounded midpoints
+
 The signed fixture mixes two PCM channels at equal gain. Its original
 SIMD loop widens both operands, adds one before an arithmetic right shift,
 and narrows the result. The ARM64 V8, JavaScriptCore and Wago profiles
