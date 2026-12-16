@@ -126,13 +126,12 @@ and the three-neighbor test reached 0.96× and 0.98× handwritten.
 [M4 samples and build hashes](mask-results/arm64-rolling.tar.gz) ·
 [Ryzen samples and build hashes](mask-results/x64-rolling.tar.gz).
 
-The ARM64 V8, JavaScriptCore, and Wago speed profiles select the
+The initial ARM64 V8, JavaScriptCore, and Wago speed profiles selected the
 four-block schedule for equally spaced five-tap unsigned byte and
 signed halfword morphology, and for adjacent three-tap unsigned byte
-extrema with packed mask output. The default Wasm for each ARM64
-profile matches its timed four-block module byte for byte. Each x64
-profile matches its prior module. Set `AS_SIMD_STENCIL_ROLL=0` to
-recover the previous scheduling.
+extrema with packed mask output. Those ARM64 defaults matched the
+timed four-block modules byte for byte. Set `AS_SIMD_STENCIL_ROLL=0`
+to recover the pre-rolling schedule.
 
 ## Packing several output masks per store
 
@@ -143,6 +142,23 @@ one integer, evaluates two stencils together, and stores a pair of
 two classified vectors before each bitmask extraction, evaluates four
 stencils together, and spreads the resulting bytes into one 64-bit
 store. The output layout and the ordered tail remain the same.
+
+In the emitted V8 halfword-opening loop, each four-block group goes
+from four mask extractions and four stores to two extractions and one
+store. The group still has four vector loads on ARM64. The existing
+x64 schedule uses twenty vector loads for the four outputs, and the
+packed version uses four.
+
+| M4 Max runtime | Packed vs. stock SIMD | Packed vs. prior transform | Packed vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 1.75× | 1.16× | 1.03× |
+| JavaScriptCore | 1.79× | 1.18× | 1.04× |
+| Wago | 2.17× | 1.28× | 1.00× |
+
+These are geometric means across the four kernels at 1 MiB. In the
+separate stock pairs the signed halfword opening reached 37,044 MiB/s
+on V8, 36,959 MiB/s on JavaScriptCore, and 22,237 MiB/s on Wago.
+[M4 samples and build hashes](mask-results/arm64-packing.tar.gz).
 
 ## Reproduce
 
