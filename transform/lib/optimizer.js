@@ -13,6 +13,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
+import { lowerNativeQ15 } from "./native-q15.js";
 import { fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
@@ -207,6 +208,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
+    nativeQ15 = process.env["AS_SIMD_Q15_NATIVE"] === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     popcountInputs = new Map();
@@ -658,6 +660,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten !== expr)
                     break;
                 rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild, this.boxWindows);
+                if (this.nativeQ15 && this.speedBuild)
+                    rewritten = lowerNativeQ15(this.module, this.currentFunction, rewritten);
                 if (rewritten !== expr)
                     break;
                 if (this.wrappingNarrow)

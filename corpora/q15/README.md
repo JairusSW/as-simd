@@ -80,3 +80,42 @@ Use the reproduction commands above with
 `build/q15-stereo`, and `1048576` after `"$WAGO_STREAM_RUNNER"`
 to capture the reported buffer size. Rebuild the stream runner
 with the current [runner source](../stream-order/wago.go).
+
+## Exact Q15 on native SIMD
+
+Only `-32768 × -32768` can distinguish relaxed Q15 from strict
+saturating Q15. The relaxed opcode can return either `32767` or
+`-32768` there. Every other result is at least `-32767`. The
+transform tests the result and adds the all-ones comparison mask,
+which wraps `-32768` to `32767`. It skips the correction when
+range analysis proves the minimum inputs cannot coincide in any lane.
+Multiplication by a constant `-32768` becomes saturating negation
+and works with standard SIMD alone.
+[WebAssembly relaxed Q15 semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-irelaxed-q15mulr-s).
+
+On the pinned AMD64 Wago backend, the relaxed opcode maps directly
+to the rounded multiply. The strict instruction also compares each
+input to the signed minimum and selects the saturated result.
+[Wago AMD64 Q15 lowering](https://github.com/wago-org/wago/blob/227dfd64ddb3760ae8547eb69a27da38c6cd8676/src/core/compiler/backend/railshot/amd64/simd.go#L1802).
+
+The corpus covers variable windows, saturating mixes, stereo gains,
+nonnegative windows, and phase reversal. It compares the same
+AssemblyScript with and without the pass, stock SIMD, and handwritten
+exact repair. The scalar oracle covers all signed input values,
+overflow pairs, overlapping buffers, unaligned buffers, and writes
+before a trap.
+
+```sh
+arch=x64
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/q15/native.sh build "$arch"
+atock -t bench -d 'as-simd: exact native Q15' -- sh corpora/q15/native.sh measure "$arch"
+out="build/native-q15/$arch"
+for phase in 0 1; do
+  AS_SIMD_PAIRED_PHASE="$phase" node corpora/q15/report-native.mjs "$out/phase-$phase" "$out"
+done
+```
+
+Set `AS_SIMD_Q15_NATIVE=1` to try the rewrite with ordinary
+AssemblyScript Q15 or widened multiply-and-pack source. The pass
+uses relaxed instructions only when that Wasm feature is enabled.
