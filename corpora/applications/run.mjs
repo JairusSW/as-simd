@@ -22,6 +22,11 @@ const fourInputs = process.env.AS_SIMD_INPUT_SPANS === "4";
 if (fourInputs) assert.equal(outputSpans, 1);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const inputAlias = process.env.AS_SIMD_INPUT_ALIAS;
+const overlapText = process.env.AS_SIMD_FORWARD_OVERLAP;
+const overlap = overlapText === undefined ? undefined : Number(overlapText);
+assert.ok(overlap === undefined || (!outputAlias && !inputAlias && !fourInputs && outputSpans === 1 &&
+  process.env.AS_SIMD_OUTPUT_SKEW === undefined && Number.isInteger(overlap) &&
+  overlap > 0 && overlap < length && String(overlap) === overlapText));
 assert.ok(inputAlias === undefined || (inputAlias === "equal" && outputAlias === undefined));
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
 const phase = phaseText === undefined ? undefined : Number(phaseText);
@@ -44,6 +49,7 @@ const provenance = {
 };
 if (outputAlias) provenance.outputAlias = outputAlias;
 if (inputAlias) provenance.inputAlias = inputAlias;
+if (overlap !== undefined) provenance.forwardOverlap = overlap;
 if (fourInputs) provenance.inputSpans = 4;
 if (phase !== undefined) provenance.bufferPhases = [];
 if (skew !== undefined) {
@@ -64,9 +70,10 @@ for (const path of [baseline, candidate]) {
   const exports = instance.exports;
   const threeInputs = outputSpans === 2 &&
     Object.entries(exports).some(([name, fn]) => !name.startsWith("__") && typeof fn === "function" && fn.length === 6);
-  const inputBytes = fourInputs ? length * 4 + 48 : threeInputs ? length * 3 + 32 : length * 2 + 16;
-  const outputOffset = (fourInputs ? (inputBytes + 63) & ~63 : threeInputs ? inputBytes : length * 3) + (skew ?? 0);
-  const capacity = outputOffset + outputSpans * length + 65536;
+  const inputBytes = fourInputs ? length * 4 + 48 : threeInputs ? length * 3 + 32 : length * 2 + 16 + (overlap ?? 0);
+  const outputOffset = overlap ??
+    (fourInputs ? (inputBytes + 63) & ~63 : threeInputs ? inputBytes : length * 3) + (skew ?? 0);
+  const capacity = Math.max(inputBytes, outputOffset + outputSpans * length) + 65536;
   const allocation = capacity + padding;
   const start = exports.__new
     ? exports.__pin(exports.__new(allocation, 1))
@@ -78,7 +85,8 @@ for (const path of [baseline, candidate]) {
   const bytes = view();
   for (let i = 0; i < inputBytes; i++)
     bytes[i] = corpus[i % corpus.length];
-  const originalInput = outputAlias ? bytes.slice(0, length) : undefined;
+  const originalInput = overlap !== undefined ? bytes.slice(0, inputBytes) :
+    outputAlias ? bytes.slice(0, length) : undefined;
   const resetInput = () => { if (originalInput) view().set(originalInput); };
   variants.push({ exports, base, view, resetInput, outputOffset });
 }
@@ -86,10 +94,11 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
   if (inputAlias || fourInputs) assert.equal(fn.length, fourInputs ? 6 : 4, name);
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
+  if (overlap !== undefined) assert.equal(fn.length, 4, name);
   const calls = variants.map(({ exports, base, outputOffset }) => {
     const blocks = length / 16;
     const dst = base + outputOffset;
-    const secondSource = inputAlias ? base : base + length + 16;
+    const secondSource = inputAlias ? base : base + length + 16 + (overlap ?? 0);
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
       case 3: return () => exports[name](dst, base, blocks);
@@ -116,7 +125,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   });
   const outputs = variants.map(({ view, resetInput, outputOffset }, i) => {
     resetInput();
-    view().fill(0, outputOffset);
+    if (overlap === undefined) view().fill(0, outputOffset);
     const value = calls[i]();
     return [value, view().slice(outputOffset, outputOffset + length * outputSpans),
       outputAlias ? view().slice(0, length) : undefined];

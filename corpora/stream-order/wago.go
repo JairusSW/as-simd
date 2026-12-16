@@ -99,6 +99,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
+	overlapStreams := len(os.Args) == 6 && os.Args[5] == "overlap-streams"
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
@@ -1330,6 +1331,9 @@ func main() {
 		case "alignment-anchor":
 			profiles = []string{"control", "store4", "load4"}
 			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"}
+		case "overlap-streams":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"bitmapDifference", "lumaBlend", "pcmMix", "pcmResidual", "raidParity", "shiftedMask"}
 		case "pcm-x64":
 			profiles = []string{"plain", "hand", "wago-default", "polyfill", "swar-wago"}
 			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
@@ -1458,7 +1462,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (boxSums || floatGates || packedMaskStreams || pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || integerAffine || wideStreams || qwordProducts || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "outside-ranges" || suite == "label-threshold" || suite == "json-indent-splats" || suite == "json-indent-union" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (boxSums || floatGates || overlapStreams || packedMaskStreams || pcmStreams || structuralMask || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || integerAffine || wideStreams || qwordProducts || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "outside-ranges" || suite == "label-threshold" || suite == "json-indent-splats" || suite == "json-indent-union" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
 			raster || genericLanes || suite == "image-moments" || suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "end-tiles-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "word-cursor-layout" || suite == "word-permutation-stream" || suite == "word-indexed-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapChannel || mapReduction || chachaSwizzle || bitwiseGroups || taggedComposed || nativeQ15 || quantizePack || halfRangeWindows || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic || fourInputLogic || mixedSeeds || populationStream || scanExtrema || floatStreams || projectedByteSets || wideLaneCounts) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1521,7 +1525,7 @@ func main() {
 	if fourMaskInputs && !fourInputLogic && !stencilRows || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
-	if boxSums || floatGates {
+	if boxSums || floatGates || overlapStreams {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {
@@ -1553,6 +1557,16 @@ func main() {
 		panic("empty payload")
 	}
 	inputSize, outputOffset := 2*length+16, 3*length
+	forwardOverlap := 0
+	if text, ok := os.LookupEnv("AS_SIMD_FORWARD_OVERLAP"); ok {
+		value, err := strconv.Atoi(text)
+		if !overlapStreams || outputAlias != "" || err != nil || value <= 0 || value >= length || strconv.Itoa(value) != text {
+			panic("AS_SIMD_FORWARD_OVERLAP requires the overlap-streams suite and a positive offset below the input length")
+		}
+		forwardOverlap = value
+		inputSize += value
+		outputOffset = value
+	}
 	if fourMaskInputs {
 		inputSize = 4*length + 48
 		outputOffset = (inputSize + 63) &^ 63
@@ -1635,7 +1649,7 @@ func main() {
 	if skew >= 0 {
 		outputOffset += skew
 	}
-	allocation := outputOffset + 2*length
+	allocation := max(inputSize, outputOffset+2*length)
 	if mapJoin {
 		outSize = 3 * length
 		allocation = 6 * length
@@ -1675,7 +1689,7 @@ func main() {
 		if !instance.Write(uint32(base), input) {
 			panic("cannot write input")
 		}
-		secondSource := base + uint64(length) + 16
+		secondSource := base + uint64(length+16+forwardOverlap)
 		if inputAlias == "equal" {
 			secondSource = base
 		}
@@ -1737,12 +1751,15 @@ func main() {
 			return v.args[:]
 		}
 		resetInput := func(v variant) {
+			if forwardOverlap != 0 && !v.instance.Write(uint32(v.args[1]), input) {
+				panic("cannot restore the overlapping input")
+			}
 			if outputAlias != "" && !v.instance.Write(uint32(v.args[1]), input[:length]) {
 				panic("cannot restore the aliased input")
 			}
 		}
 		resetInput(native)
-		if !native.instance.Write(uint32(native.args[0]), zeroes) {
+		if forwardOverlap == 0 && !native.instance.Write(uint32(native.args[0]), zeroes) {
 			panic("cannot clear plain SIMD output")
 		}
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
@@ -1858,6 +1875,9 @@ func main() {
 			}
 			if outputAlias != "" {
 				receipt["outputAlias"] = outputAlias
+			}
+			if forwardOverlap != 0 {
+				receipt["forwardOverlap"] = forwardOverlap
 			}
 			if inputAlias != "" {
 				receipt["inputAlias"] = inputAlias
