@@ -17,6 +17,7 @@ import { lowerNativeQ15 } from "./native-q15.js";
 import { fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
+import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
@@ -224,6 +225,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
+    exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;
     popcountInputs = new Map();
@@ -559,6 +561,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     }
                 }
                 rewritten = this.reduction.rewrite(expr);
+                if (this.exactFloatInteger && this.speedBuild && rewritten === expr)
+                    rewritten = lowerExactFloatInteger(this.module, expr);
                 if (this.floatRounding && rewritten === expr)
                     rewritten = eliminateFloatRounding(this.module, expr);
                 if (this.byteDots && rewritten === expr)
