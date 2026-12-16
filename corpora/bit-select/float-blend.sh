@@ -52,10 +52,10 @@ case "$action" in
     fi
     ;;
   verify-selected)
-    unset AS_SIMD_FLOAT_BLEND AS_SIMD_DYADIC_FLOAT
+    unset AS_SIMD_FLOAT_BLEND AS_SIMD_DYADIC_FLOAT AS_SIMD_BYTE_FLOAT_BLEND
     for engine in v8 jsc wago; do
       dir="$out/$engine"
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/bit-select/float-blend.ts \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
         --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use HAND=0 \
         --transform ./transform -o "$dir/selected.wasm"
       node corpora/bit-select/verify-float-blend-profile.mjs "$dir" "$engine"

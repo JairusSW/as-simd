@@ -40,8 +40,8 @@ import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
-import { exposeByteFloatBlends } from "./float-blend.js";
-import { exposeFloatDivisors } from "./float-reciprocal.js";
+import { byteFloatBlendEnabled, floatBlendSchedule } from "./float-blend.js";
+import { exposeFloatInputs } from "./float-reciprocal.js";
 import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { foldScalarRotations, optimizeSwarExpressions } from "./swar.js";
@@ -669,11 +669,12 @@ export default class AsSimdTransform extends Transform {
       copiesFused = copies.rewrites;
       if (debug && copiesFused) console.error(`[as-simd] fused ${copiesFused} copies with checksums`);
     }
-    if (speedBuild && process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0" &&
-        (module.getFeatures() & binaryen.Features.SIMD128)) exposeFloatDivisors(module);
-    const byteBlend = process.env["AS_SIMD_BYTE_FLOAT_BLEND"];
-    if (speedBuild && (byteBlend === "1" || byteBlend === "expose") &&
-        (module.getFeatures() & binaryen.Features.SIMD128)) exposeByteFloatBlends(module);
+    if (speedBuild && (module.getFeatures() & binaryen.Features.SIMD128)) {
+      const divisors = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
+      const byteBlends = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "expose" ||
+        (byteFloatBlendEnabled() && floatBlendSchedule() !== undefined);
+      if (divisors || byteBlends) exposeFloatInputs(module, divisors, byteBlends);
+    }
     const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
     let mapsFused = 0;
     let widenedShuffles = 0;

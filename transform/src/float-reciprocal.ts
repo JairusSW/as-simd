@@ -7,17 +7,23 @@ function vectorDivision(op: number): boolean {
   return op === b.DivVecF32x4 || op === b.DivVecF64x2;
 }
 
-/** Forward literal divisors carried in locals before inspecting division operands. */
-export function exposeFloatDivisors(module: b.Module): void {
-  class ConstantDivisors extends ExpressionRewriter {
+/** Resolve literals carried by inlined float helpers in candidate functions. */
+export function exposeFloatInputs(module: b.Module, divisors: boolean, byteBlends: boolean): void {
+  class ConstantInputs extends ExpressionRewriter {
     private readonly divisions = new Set<number>();
     private readonly literals = new Set<number>();
+    private bytePacks = false;
+    private rounds = false;
 
     runFunction(func: number): void {
       this.divisions.clear();
       this.literals.clear();
+      this.bytePacks = false;
+      this.rounds = false;
       super.runFunction(func);
-      if ([...this.divisions].some(index => this.literals.has(index))) {
+      if (this.bytePacks && this.rounds) {
+        this.module.runPassesOnFunction(func, ["precompute-propagate", "remove-unused-brs", "merge-blocks", "simplify-locals", "vacuum"]);
+      } else if ([...this.divisions].some(index => this.literals.has(index))) {
         this.module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
       }
     }
@@ -26,10 +32,13 @@ export function exposeFloatDivisors(module: b.Module): void {
       const info = b.getExpressionId(expr);
       if (info === b.BinaryId) {
         const division = b.getExpressionInfo(expr) as b.BinaryInfo;
-        if (vectorDivision(division.op) && b.getExpressionId(division.right) === b.LocalGetId) {
+        if (byteBlends) this.bytePacks ||= division.op === b.NarrowSVecI16x8ToVecI8x16 || division.op === b.NarrowUVecI16x8ToVecI8x16;
+        if (divisors && vectorDivision(division.op) && b.getExpressionId(division.right) === b.LocalGetId) {
           this.divisions.add((b.getExpressionInfo(division.right) as b.LocalGetInfo).index);
         }
-      } else if (info === b.LocalSetId) {
+      } else if (byteBlends && info === b.UnaryId) {
+        this.rounds ||= (b.getExpressionInfo(expr) as b.UnaryInfo).op === b.NearestVecF32x4;
+      } else if (divisors && info === b.LocalSetId) {
         const write = b.getExpressionInfo(expr) as b.LocalSetInfo;
         if (b.getExpressionType(write.value) === b.v128) {
           const value = b.getExpressionInfo(immutableConstantInput(this.module, write.value));
@@ -42,7 +51,7 @@ export function exposeFloatDivisors(module: b.Module): void {
       return expr;
     }
   }
-  new ConstantDivisors(module).run();
+  new ConstantInputs(module).run();
 }
 
 /** A finite reciprocal of a binary power is exact, even when subnormal. */

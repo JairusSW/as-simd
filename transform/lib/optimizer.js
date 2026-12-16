@@ -19,7 +19,7 @@ import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
-import { fuseFloatBlend } from "./float-blend.js";
+import { byteFloatBlendEnabled, floatBlendSchedule, fuseFloatBlend } from "./float-blend.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
@@ -100,8 +100,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     dyadicFloat;
     fractionalQ15;
     q15Boost;
-    floatBlend;
-    byteFloatBlend = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "1";
+    floatBlend = floatBlendSchedule();
+    byteFloatBlend = byteFloatBlendEnabled();
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -110,14 +110,6 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
-        const blend = process.env["AS_SIMD_FLOAT_BLEND"];
-        this.floatBlend = blend === "half-up" || blend === "ceil" ? blend : undefined;
-        if (blend === undefined && (target === "arm64" || target === "x64")) {
-            if (engine === "v8" || engine === "jsc")
-                this.floatBlend = "ceil";
-            if (engine === "wago")
-                this.floatBlend = "signed-half-up";
-        }
         const measuredPackedGain = (target === "arm64" || target === "x64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];

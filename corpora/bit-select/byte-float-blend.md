@@ -17,6 +17,36 @@ oracle checks all 65,536 byte pairs with aligned and unaligned pointers.
 The widened control uses the existing halfword packed blends. The
 handwritten version uses native byte averages in stock ASC.
 
+## Apple M4 Max
+
+Rates are input MiB/s in the aligned 1 MiB pair with stock SIMD.
+Ratios are geometric means across 64 KiB and 1 MiB at both alignments.
+The ARM64 V8 and JavaScriptCore profiles use the ceiling-plus-correction
+schedule for quarter blends. Wago uses half-up for signed quarter
+blends and ceiling for unsigned quarter blends.
+The `verify-selected` action checks the default modules against the
+measured variants. Set `AS_SIMD_BYTE_FLOAT_BLEND=0` to keep the
+halfword lowering.
+
+| Runtime | Kernel | Selected MiB/s | vs. stock | vs. halfword pass | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Luma quarter blend | 17,478 | 3.79× | 2.11× | 1.21× |
+| V8 | Exposure mean | 37,281 | 7.97× | 2.70× | 1.39× |
+| V8 | Signed feature quarter blend | 14,299 | 3.14× | 2.10× | 1.17× |
+| V8 | Signed feature mean | 26,857 | 5.76× | 2.58× | 1.30× |
+| JavaScriptCore | Luma quarter blend | 24,224 | 4.48× | 2.53× | 1.09× |
+| JavaScriptCore | Exposure mean | 37,551 | 7.46× | 2.59× | 1.07× |
+| JavaScriptCore | Signed feature quarter blend | 18,851 | 3.49× | 2.44× | 1.08× |
+| JavaScriptCore | Signed feature mean | 30,380 | 5.51× | 2.65× | 1.01× |
+| Wago | Luma quarter blend | 20,202 | 4.01× | 2.08× | 1.58× |
+| Wago | Exposure mean | 24,187 | 4.38× | 1.55× | 1.43× |
+| Wago | Signed feature quarter blend | 18,363 | 3.66× | 2.31× | 1.49× |
+| Wago | Signed feature mean | 21,398 | 3.95× | 1.88× | 1.35× |
+
+[Paired timings and hashes](byte-float-blend-results/d5221691/arm64).
+
+## Reproduce
+
 ```sh
 arch=arm64
 export AS_SIMD_BYTE_BLEND_CORPUS=1

@@ -1,36 +1,28 @@
 import b from "assemblyscript/binaryen";
 import { constantF32Splat } from "./exact-float-integer.js";
 import { packedQuarterAverage, preservesLocal, sameInputs } from "./packed-arithmetic.js";
-import { ExpressionRewriter } from "./visitor.js";
+import { simdTarget } from "./target.js";
 
 export type FloatBlendSchedule = "half-up" | "ceil" | "signed-half-up";
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
-export function exposeByteFloatBlends(module: b.Module): void {
-  class Candidates extends ExpressionRewriter {
-    private packs = false;
-    private rounds = false;
+function measuredBlend(): FloatBlendSchedule | undefined {
+  const target = simdTarget();
+  if (target !== "arm64" && target !== "x64") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (engine === "v8" || engine === "jsc") return "ceil";
+  if (engine === "wago") return "signed-half-up";
+  return undefined;
+}
 
-    runFunction(func: number): void {
-      this.packs = false;
-      this.rounds = false;
-      super.runFunction(func);
-      if (this.packs && this.rounds)
-        this.module.runPassesOnFunction(func, ["precompute-propagate", "remove-unused-brs", "merge-blocks", "simplify-locals", "vacuum"]);
-    }
+export function floatBlendSchedule(): FloatBlendSchedule | undefined {
+  const setting = process.env["AS_SIMD_FLOAT_BLEND"];
+  return setting === undefined ? measuredBlend() : setting === "half-up" || setting === "ceil" ? setting : undefined;
+}
 
-    protected rewrite(expr: number): number {
-      const id = b.getExpressionId(expr);
-      if (id === b.BinaryId) {
-        const op = (b.getExpressionInfo(expr) as b.BinaryInfo).op;
-        this.packs ||= op === b.NarrowSVecI16x8ToVecI8x16 || op === b.NarrowUVecI16x8ToVecI8x16;
-      } else if (id === b.UnaryId) {
-        this.rounds ||= (b.getExpressionInfo(expr) as b.UnaryInfo).op === b.NearestVecF32x4;
-      }
-      return expr;
-    }
-  }
-  new Candidates(module).run();
+export function byteFloatBlendEnabled(): boolean {
+  const setting = process.env["AS_SIMD_BYTE_FLOAT_BLEND"];
+  return setting === undefined ? simdTarget() === "arm64" && measuredBlend() !== undefined : setting === "1";
 }
 
 function unary(expr: number, op: number): number {

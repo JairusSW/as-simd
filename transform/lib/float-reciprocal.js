@@ -5,15 +5,22 @@ import { ExpressionRewriter } from "./visitor.js";
 function vectorDivision(op) {
     return op === b.DivVecF32x4 || op === b.DivVecF64x2;
 }
-export function exposeFloatDivisors(module) {
-    class ConstantDivisors extends ExpressionRewriter {
+export function exposeFloatInputs(module, divisors, byteBlends) {
+    class ConstantInputs extends ExpressionRewriter {
         divisions = new Set();
         literals = new Set();
+        bytePacks = false;
+        rounds = false;
         runFunction(func) {
             this.divisions.clear();
             this.literals.clear();
+            this.bytePacks = false;
+            this.rounds = false;
             super.runFunction(func);
-            if ([...this.divisions].some(index => this.literals.has(index))) {
+            if (this.bytePacks && this.rounds) {
+                this.module.runPassesOnFunction(func, ["precompute-propagate", "remove-unused-brs", "merge-blocks", "simplify-locals", "vacuum"]);
+            }
+            else if ([...this.divisions].some(index => this.literals.has(index))) {
                 this.module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
             }
         }
@@ -21,11 +28,16 @@ export function exposeFloatDivisors(module) {
             const info = b.getExpressionId(expr);
             if (info === b.BinaryId) {
                 const division = b.getExpressionInfo(expr);
-                if (vectorDivision(division.op) && b.getExpressionId(division.right) === b.LocalGetId) {
+                if (byteBlends)
+                    this.bytePacks ||= division.op === b.NarrowSVecI16x8ToVecI8x16 || division.op === b.NarrowUVecI16x8ToVecI8x16;
+                if (divisors && vectorDivision(division.op) && b.getExpressionId(division.right) === b.LocalGetId) {
                     this.divisions.add(b.getExpressionInfo(division.right).index);
                 }
             }
-            else if (info === b.LocalSetId) {
+            else if (byteBlends && info === b.UnaryId) {
+                this.rounds ||= b.getExpressionInfo(expr).op === b.NearestVecF32x4;
+            }
+            else if (divisors && info === b.LocalSetId) {
                 const write = b.getExpressionInfo(expr);
                 if (b.getExpressionType(write.value) === b.v128) {
                     const value = b.getExpressionInfo(immutableConstantInput(this.module, write.value));
@@ -38,7 +50,7 @@ export function exposeFloatDivisors(module) {
             return expr;
         }
     }
-    new ConstantDivisors(module).run();
+    new ConstantInputs(module).run();
 }
 function reciprocal(divisor, f32) {
     if (exactBinaryExponent(Math.abs(divisor)) === undefined)
