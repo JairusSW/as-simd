@@ -278,8 +278,8 @@ of alternating packed words there and uses integer arithmetic for the
 upper bits and the other words. The existing clamp then applies to each
 signed lane.
 
-Bitcasts encode the two unsigned guarded values as (2^52 + x) and
-(2^51 + y). Integer lane guards keep the low-word sum below (2^48)
+Bitcasts encode the two unsigned guarded values as `2^52 + x` and
+`2^51 + y`. Integer lane guards keep the low-word sum below `2^48`
 and keep subtraction nonnegative. The addition stays in the range where
 the floating-point spacing is one, so the low fraction bits directly
 encode the sum. Subtraction produces a value with spacing one half,
@@ -294,6 +294,27 @@ outputs with a scalar oracle and check overlap and writes before a trap.
 The mantissa build also checks for floating-point add, subtract, and
 bitcast opcodes in the SIMD-free module.
 
+The mantissa schedule remained slower than the grouped integer schedule
+on both hosts. At 1 MiB it reached these geometric mean ratios across the
+four operations and three inputs. The conversion column compares with the
+earlier mixed loop that used integer conversions around each FP operation.
+
+| Host | Runtime | vs. prior SWAR default | vs. mixed loop with conversions |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 0.69× | 0.95× |
+| M4 Max | JavaScriptCore | 0.70× | 0.96× |
+| M4 Max | Wago | 0.72× | 1.01× |
+| Ryzen 5950X | V8 | 1.01× | 0.98× |
+| Ryzen 5950X | JavaScriptCore | 0.85× | 1.10× |
+| Ryzen 5950X | Wago | 0.97× | 1.08× |
+
+[M4 samples and Wasm hashes](stream-results/mantissa/arm64) ·
+[Ryzen samples and Wasm hashes](stream-results/mantissa/x64).
+
+The archives were built from `a25b5a6f`. Rebuild that revision with
+AssemblyScript 0.28.20 and extract the two results directories into
+`build/packed-saturation-stream-mantissa` to replay the archived samples.
+
 ```sh
 arch=arm64
 out=build/packed-saturation-stream-mantissa
@@ -306,6 +327,42 @@ for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs "$arch" "$out/pcm" "$out/results-$size" '' wago "$size" mantissa
 done
 ```
+
+### AMD64 grouped integer saturation
+
+The AMD64 V8 and Wago profiles group signed byte and halfword saturating
+adds and subtracts by default. JavaScriptCore selects the group for
+signed byte subtraction. This is the `bound` schedule, which computes
+the signed clamp from the carry flags in GP registers. It checks spans
+and forward overlap before reordering memory operations. Set
+`AS_SIMD_WORD_SAT_STREAM=0` to restore the earlier schedule.
+
+At 1 MiB on Ryzen 5950X, these are input MiB/s and ratios versus the
+previous SIMD-free profiles, averaged geometrically across the three
+inputs. Every selected operation improved in both process orders at
+both input sizes.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Signed 16-bit add | 4,023 · 1.11× | — | 3,458 · 1.16× |
+| Signed 16-bit subtract | 3,798 · 1.16× | — | 3,489 · 1.16× |
+| Signed 8-bit add | 3,987 · 1.10× | — | 3,457 · 1.16× |
+| Signed 8-bit subtract | 3,788 · 1.66× | 4,063 · 1.54× | 3,495 · 1.69× |
+
+The rates come from the `bound` variants in the Ryzen archive above.
+Stock SIMD remained faster in all four operations.
+
+With a one-byte buffer phase at 1 MiB, signed byte subtraction reached
+1.69×, 1.39×, and 1.62× the prior SWAR profiles on V8, JavaScriptCore,
+and Wago. Every other selected operation improved in both orders at
+that phase. This capture reused the aligned experiment's Wasm binaries.
+Set `AS_SIMD_SAT_PHASE=1` for the measurement and report commands to
+reproduce the offset.
+[Misaligned Ryzen samples](stream-results/mantissa/x64-phase-1).
+
+The new V8 and Wago defaults match the measured `bound` modules
+byte for byte. The JavaScriptCore byte subtraction body matches the
+measured body, and its other three bodies match the previous profile.
 
 ### Saturation in indexed buffer ranges
 

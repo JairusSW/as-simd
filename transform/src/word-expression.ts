@@ -835,7 +835,8 @@ export function lowerWordExpressions(
   const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
   const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
-  const saturationDefault = saturationMode === undefined && streamArm &&
+  const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
+  const saturationDefault = saturationMode === undefined && (streamArm || x64Saturation) &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
@@ -1672,7 +1673,12 @@ export function lowerWordExpressions(
     const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
       saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ? engine === "wago" ? "wago-adaptive" : "adaptive" :
         engine === "wago" && subtract ? "always" : "pair");
-    if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {
+    const chooseStreamSaturation = (sat: { bits: number; subtract: boolean }) => {
+      if (saturationSchedule || !x64Saturation) return chooseSaturation(sat);
+      // JSC benefited consistently only for signed byte subtraction.
+      return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
+    };
+    if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, call => {
       if (operation(call) !== "store" || call.typeArguments?.length) return;
       return matchWordSaturation(call.args[1], operation,
         value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
@@ -1689,7 +1695,8 @@ export function lowerWordExpressions(
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
         { reverse: reverseStream, permutation: permutationStream,
           indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected,
-        streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
+        streamSaturation && (streamArm || saturationSchedule !== undefined) &&
+          (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
           ? chooseSaturation : undefined));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {

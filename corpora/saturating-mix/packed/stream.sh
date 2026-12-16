@@ -32,7 +32,7 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = mantissa ]; then
   suite=packed-saturation-mantissa
   profiles="plain control bound hybrid mantissa"
   comparisons="plain bound hybrid mantissa"
-  export AS_SIMD_BUFFER_PHASE=0
+  export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
 fi
 
 case "$action" in

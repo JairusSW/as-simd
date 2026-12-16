@@ -129,8 +129,11 @@ export function streamWordSaturation(fn, prefix, schedule, match, definitions, s
         if (!sat || sat.a === sat.b || sat.a === stream.dst || sat.b === stream.dst ||
             !stream.cursors.includes(sat.a) || !stream.cursors.includes(sat.b))
             continue;
+        const selected = schedule(sat);
+        if (!selected)
+            continue;
         const helper = `${prefix}SatStream${definitions.length}`;
-        definitions.push(wordSaturationBody(sat, helper, prefix, schedule(sat)));
+        definitions.push(wordSaturationBody(sat, helper, prefix, selected));
         result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
     }
     return result;

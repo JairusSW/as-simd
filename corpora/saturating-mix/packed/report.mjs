@@ -9,6 +9,7 @@ const streaming = streamSize !== undefined;
 const adaptive = experiment === "adaptive" || experiment === "indexed";
 const units = experiment === "units";
 const mantissa = experiment === "mantissa";
+const mantissaPhase = Number(process.env.AS_SIMD_SAT_PHASE ?? 0);
 const size = streaming ? Number(streamSize) : 65536;
 const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : units ? ["plain", "vector", "bound", "hybrid"] :
   mantissa ? ["plain", "bound", "hybrid", "mantissa"] :
@@ -55,7 +56,7 @@ for (const stem of ["tone", "loud", "noise"]) {
           assert.equal(row.arch, arch);
           assert.equal(row.engine, profile === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.length, size);
-          if (mantissa) assert.deepEqual(row.bufferPhases, [0, 0]);
+          if (mantissa) assert.deepEqual(row.bufferPhases, [mantissaPhase, mantissaPhase]);
           assert.equal(row.callsPerRound, streaming ? 4194304 / size : 256);
           const files = [hashes(profile, baseline), hashes(profile, candidate)];
           assert.deepEqual(row.moduleSha256, i ? files.reverse() : files);
@@ -87,7 +88,7 @@ for (const stem of ["tone", "loud", "noise"]) {
       assert.equal(row.order, orders[i]);
       assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
       assert.equal(row.size, size);
-      if (mantissa) assert.equal(row.bufferPhase, 0);
+      if (mantissa) assert.equal(row.bufferPhase, mantissaPhase);
       assert.equal(row.calls, streaming ? 4194304 / size : 512);
       assert.equal(row.inputSha256, inputHash);
       assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");

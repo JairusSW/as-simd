@@ -1,0 +1,156 @@
+node tone mix16 plain 4139.98 22397.28
+node tone difference16 plain 3718.58 22211.56
+node tone mix8 plain 4182.72 22488.22
+node tone difference8 plain 2777.49 22329.76
+node tone mix16 bound 3765.39 4215.02
+node tone difference16 bound 3363.73 4063.98
+node tone mix8 bound 3754.99 4192.89
+node tone difference8 bound 2378.68 4039.05
+node tone mix16 hybrid 3778.91 3572.57
+node tone difference16 hybrid 3357.25 3150.32
+node tone mix8 hybrid 3796.97 3560.20
+node tone difference8 hybrid 2407.48 3180.20
+node tone mix16 mantissa 3981.47 3748.13
+node tone difference16 mantissa 3597.16 3310.43
+node tone mix8 mantissa 3981.47 3733.41
+node tone difference8 mantissa 2676.99 3258.05
+bun tone mix16 plain 4451.36 22433.59
+bun tone difference16 plain 4030.01 21571.93
+bun tone mix8 plain 4286.44 21259.46
+bun tone difference8 plain 2637.17 22094.16
+bun tone mix16 bound 4309.99 4473.02
+bun tone difference16 bound 4005.41 4580.76
+bun tone mix8 bound 4238.72 4390.12
+bun tone difference8 bound 2552.58 4497.42
+bun tone mix16 hybrid 4428.31 3200.89
+bun tone difference16 hybrid 4015.15 3151.13
+bun tone mix8 hybrid 4422.05 3232.08
+bun tone difference8 hybrid 2665.00 3158.15
+bun tone mix16 mantissa 4383.58 3527.18
+bun tone difference16 mantissa 3966.89 3494.16
+bun tone mix8 mantissa 4421.25 3594.44
+bun tone difference8 mantissa 2659.30 3502.65
+wago tone mix16 plain 13642.87
+wago tone mix16 control 3124.98
+wago tone mix16 bound 3709.06
+wago tone mix16 hybrid 2580.41
+wago tone mix16 mantissa 2867.60
+wago tone difference16 plain 13416.62
+wago tone difference16 control 3070.01
+wago tone difference16 bound 3705.19
+wago tone difference16 hybrid 2580.83
+wago tone difference16 mantissa 2788.56
+wago tone mix8 plain 13614.38
+wago tone mix8 control 3076.28
+wago tone mix8 bound 3681.30
+wago tone mix8 hybrid 2547.05
+wago tone mix8 mantissa 2834.37
+wago tone difference8 plain 14306.92
+wago tone difference8 control 2114.31
+wago tone difference8 bound 3712.28
+wago tone difference8 hybrid 2563.23
+wago tone difference8 mantissa 2816.48
+node loud mix16 plain 3411.35 21265.99
+node loud difference16 plain 3045.23 22850.31
+node loud mix8 plain 3396.09 23201.88
+node loud difference8 plain 2076.64 23745.66
+node loud mix16 bound 3419.43 3633.59
+node loud difference16 bound 3095.93 3352.11
+node loud mix8 bound 3433.09 3634.96
+node loud difference8 bound 2097.64 3356.02
+node loud mix16 hybrid 3390.54 3126.58
+node loud difference16 hybrid 3082.34 2965.16
+node loud mix8 hybrid 3426.76 3138.43
+node loud difference8 hybrid 2086.13 2963.52
+node loud mix16 mantissa 3754.41 3497.34
+node loud difference16 mantissa 3364.24 3099.01
+node loud mix8 mantissa 3701.51 3484.43
+node loud difference8 mantissa 2409.67 3105.03
+bun loud mix16 plain 4474.29 23026.49
+bun loud difference16 plain 4109.57 22508.80
+bun loud mix8 plain 4456.80 23948.26
+bun loud difference8 plain 2667.90 23181.38
+bun loud mix16 bound 4437.06 4121.35
+bun loud difference16 bound 4071.10 3861.19
+bun loud mix8 bound 4392.13 4089.48
+bun loud difference8 bound 2665.72 3858.15
+bun loud mix16 hybrid 4391.81 2787.53
+bun loud difference16 hybrid 4073.66 2902.51
+bun loud mix8 hybrid 4438.91 2758.60
+bun loud difference8 hybrid 2669.13 2883.44
+bun loud mix16 mantissa 4419.29 3111.97
+bun loud difference16 mantissa 4008.37 3013.70
+bun loud mix8 mantissa 4397.42 3108.49
+bun loud difference8 mantissa 2642.66 3048.70
+wago loud mix16 plain 12430.47
+wago loud mix16 control 2869.42
+wago loud mix16 bound 3301.50
+wago loud mix16 hybrid 2344.09
+wago loud mix16 mantissa 2543.73
+wago loud difference16 plain 14374.38
+wago loud difference16 control 2928.75
+wago loud difference16 bound 3341.16
+wago loud difference16 hybrid 2343.61
+wago loud difference16 mantissa 2539.37
+wago loud mix8 plain 14537.36
+wago loud mix8 control 2923.86
+wago loud mix8 bound 3319.51
+wago loud mix8 hybrid 2352.27
+wago loud mix8 mantissa 2550.16
+wago loud difference8 plain 13737.48
+wago loud difference8 control 2035.12
+wago loud difference8 bound 3367.42
+wago loud difference8 hybrid 2380.74
+wago loud difference8 mantissa 2525.66
+node noise mix16 plain 3772.67 23736.37
+node noise difference16 plain 3389.90 23722.39
+node noise mix8 plain 3736.04 23321.13
+node noise difference8 plain 2370.38 23603.43
+node noise mix16 bound 3733.71 4252.81
+node noise difference16 bound 3358.06 4020.83
+node noise mix8 bound 3715.06 4157.34
+node noise difference8 bound 2385.79 4009.14
+node noise mix16 hybrid 3378.52 3160.03
+node noise difference16 hybrid 3109.77 2980.21
+node noise mix8 hybrid 3443.36 3177.97
+node noise difference8 hybrid 2091.39 2949.75
+node noise mix16 mantissa 3771.26 3557.06
+node noise difference16 mantissa 3349.85 3079.49
+node noise mix8 mantissa 3733.67 3512.36
+node noise difference8 mantissa 2381.71 3082.75
+bun noise mix16 plain 4404.95 22503.59
+bun noise difference16 plain 4125.30 23563.03
+bun noise mix8 plain 4441.21 22710.82
+bun noise difference8 plain 2676.38 22562.71
+bun noise mix16 bound 4451.94 4159.02
+bun noise difference16 bound 4049.03 3907.34
+bun noise mix8 bound 4502.36 4192.61
+bun noise difference8 bound 2679.84 3864.43
+bun noise mix16 hybrid 4460.70 2762.82
+bun noise difference16 hybrid 4016.90 2891.80
+bun noise mix8 hybrid 4435.12 2788.45
+bun noise difference8 hybrid 2687.20 2857.68
+bun noise mix16 mantissa 4465.25 3147.41
+bun noise difference16 mantissa 4143.11 3067.07
+bun noise mix8 mantissa 4415.97 3133.12
+bun noise difference8 mantissa 2652.21 3056.05
+wago noise mix16 plain 14676.40
+wago noise mix16 control 2965.02
+wago noise mix16 bound 3377.78
+wago noise mix16 hybrid 2386.38
+wago noise mix16 mantissa 2564.71
+wago noise difference16 plain 14649.59
+wago noise difference16 control 2995.91
+wago noise difference16 bound 3431.89
+wago noise difference16 hybrid 2398.97
+wago noise difference16 mantissa 2600.51
+wago noise mix8 plain 14332.87
+wago noise mix8 control 2980.09
+wago noise mix8 bound 3379.39
+wago noise mix8 hybrid 2402.77
+wago noise mix8 mantissa 2575.40
+wago noise difference8 plain 13478.29
+wago noise difference8 control 2066.46
+wago noise difference8 bound 3416.39
+wago noise difference8 hybrid 2412.05
+wago noise difference8 mantissa 2556.23

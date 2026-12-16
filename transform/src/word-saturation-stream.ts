@@ -147,7 +147,7 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
 }
 
 /** Check spans once before interleaving independent loads and grouping overflow tests. */
-export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule,
+export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule | undefined,
   match: (store: CallExpression) => Saturation | undefined, definitions: string[],
   statement: (text: string) => Statement,
 ): WordStreamSetup[] {
@@ -156,8 +156,10 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
     const sat = match(stream.call);
     if (!sat || sat.a === sat.b || sat.a === stream.dst || sat.b === stream.dst ||
         !stream.cursors.includes(sat.a) || !stream.cursors.includes(sat.b)) continue;
+    const selected = schedule(sat);
+    if (!selected) continue;
     const helper = `${prefix}SatStream${definitions.length}`;
-    definitions.push(wordSaturationBody(sat, helper, prefix, schedule(sat)));
+    definitions.push(wordSaturationBody(sat, helper, prefix, selected));
     result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
   }
   return result;

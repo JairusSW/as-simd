@@ -741,7 +741,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
     const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
     const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
-    const saturationDefault = saturationMode === undefined && streamArm &&
+    const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
+    const saturationDefault = saturationMode === undefined && (streamArm || x64Saturation) &&
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
@@ -1608,8 +1609,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const adaptiveSaturation = streamArm && process.env["AS_SIMD_WORD_SAT_ADAPTIVE"] !== "0";
         const chooseSaturation = ({ bits, subtract }) => saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ? engine === "wago" ? "wago-adaptive" : "adaptive" :
             engine === "wago" && subtract ? "always" : "pair");
+        const chooseStreamSaturation = (sat) => {
+            if (saturationSchedule || !x64Saturation)
+                return chooseSaturation(sat);
+            return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
+        };
         if (streamSaturation && statement)
-            streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {
+            streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, call => {
                 if (operation(call) !== "store" || call.typeArguments?.length)
                     return;
                 return matchWordSaturation(call.args[1], operation, value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
@@ -1620,7 +1626,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement, x64ThresholdWindows));
         if ((streamUnary || reverseStream || permutationStream || streamFloatUnary || streamFloatBinary) && statement)
             streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, { reverse: reverseStream, permutation: permutationStream,
-                indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected, streamSaturation && (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
+                indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected, streamSaturation && (streamArm || saturationSchedule !== undefined) &&
+                (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
                 ? chooseSaturation : undefined));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
         if (mapCounts)
