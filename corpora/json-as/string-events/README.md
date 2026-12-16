@@ -285,8 +285,25 @@ test for an event and to find its position in the owned 32-byte loop.
 `owned-nibbles` puts four bits per byte predicate into one 64-bit word.
 A halfword shift moves both flags into each halfword's low byte. A
 shuffle gathers those eight bytes for one vector-to-integer transfer
-and a trailing-zero count. Both schedules retain
-the two original SIMD loads, the short tail, and the discard scanner.
+and a trailing-zero count. Both schedules retain the two original SIMD
+loads, the short tail, and the conservative discard scan used in strict
+SIMD mode.
+
+At json-as `05a114f0`, the M4 Max geometric means across all 16 Classic
+layouts were as follows. The matched transform uses the same target
+profile with the two owned schedules disabled.
+
+| Runtime | Direct mask vs. stock / matched | Packed nibbles vs. stock / matched |
+| --- | ---: | ---: |
+| V8 | 0.940× / 0.960× | 0.988× / 1.011× |
+| JavaScriptCore | 0.984× / 0.988× | 1.002× / 1.018× |
+| Wago | 0.983× / 0.987× | 0.993× / 0.997× |
+
+Pretty GitHub Events reached 1,212 MiB/s on JavaScriptCore with packed
+nibbles, 1.063× the matched transform with both orders within 0.4
+percentage points of the combined ratio. The separate stock pair
+reached 0.978×.
+[M4 samples, rates and build hashes](results/arm64-owned-events.tar.gz).
 
 To build and compare complete Classic parses, use the following from the
 repository root. Set `arch=x64` when staging the modules, model runner,
@@ -300,14 +317,19 @@ revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_CLASSIC_DIR="$root" AS_SIMD_FIRST_LANE_ARCH="$arch"
 export AS_SIMD_JSON_STRING_EVENTS_CORPUS=owned-events
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
-atock -t build -- npm run build:transform
-atock -t test -- env AS_SIMD_JSON_EVENTS_CHECK_MODES=0,owned-mask,owned-nibbles \
-  node corpora/json-as/string-events/check.mjs
-atock -t build -- sh corpora/json-as/classic.sh prepare
-atock -t build -- sh corpora/json-as/first-lane/run.sh build
-atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago" corpora/json-as/window-scan/wago.go "$revision"
+atock -t test -d 'as-simd: prepare owned Classic string scans' -- sh -eu -c '
+  npm run build:transform
+  AS_SIMD_JSON_EVENTS_CHECK_MODES=0,owned-mask,owned-nibbles node corpora/json-as/string-events/check.mjs
+  sh corpora/json-as/classic.sh prepare
+  sh corpora/json-as/first-lane/run.sh build
+  sh corpora/json-as/digit-runs/build-wago.sh "$1/wago" corpora/json-as/window-scan/wago.go "$2"
+' sh "$root" "$revision"
 out="$root/owned-events-$arch/results"
 atock -t bench -d 'as-simd: owned Classic string scans' -e 10m -- \
   sh corpora/json-as/first-lane/run.sh measure "$out" "$root/wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
+
+For replay, extract the capture and pass the extracted
+`arm64-results` or `x64-results` directory to the reporter with the
+corresponding rebuilt modules.
