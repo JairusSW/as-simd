@@ -23,6 +23,32 @@ and mixed exponent buffers. The MX suite checks the scaled callers. The
 benchmark includes both a concentrated FP32 exponent distribution and
 a buffer of raw FP32 bit patterns.
 
+## Throughput
+
+Rates use 1 MiB of input per call. Ratios are geometric means across FP4,
+FP6, and FP8 on both input distributions. Stock SIMD and the matched
+as-simd control were measured in separate pairs.
+
+| Host | Runtime | Grid schedule | vs. stock SIMD | vs. matched control |
+| --- | --- | --- | ---: | ---: |
+| M4 Max | V8 | Multiply | 1.18× | 1.05× |
+| M4 Max | JavaScriptCore | Multiply | 1.06× | 1.06× |
+| M4 Max | Wago | Shift | 1.18× | 1.07× |
+| Ryzen 5950X | V8 | Multiply | 1.36× | 1.11× |
+| Ryzen 5950X | JavaScriptCore | Multiply | 0.98× | 0.99× |
+| Ryzen 5950X | Wago | Multiply | 1.14× | 1.14× |
+
+Ryzen Wago FP6 E2M3 reached **6,546 MiB/s** on mixed FP32 input,
+**1.20×** the control, and **6,551 MiB/s** on raw FP32 bits,
+**1.18×** the control. The same compact schedule selections improved all
+five encoder kernels at 64 KiB on the five qualified profiles.
+Binary16 regressed in four runtimes at 1 MiB, and Ryzen JavaScriptCore's
+FP8 E4M3FN was 0.92× its control on both inputs.
+[M4 samples and hashes](results/round-grid/arm64.tar.gz),
+[Ryzen samples and hashes](results/round-grid/x64.tar.gz).
+
+## Reproduce
+
 ```sh
 arch=arm64                    # x64 on Ryzen
 out="build/float-round-grid/$arch"
