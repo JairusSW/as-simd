@@ -10,4 +10,7 @@ export declare function batchMaskCounts(m: b.Module, func: number, body: number[
     wide?: boolean;
     halfwordSelection?: HalfwordSelection;
 }): number;
+export type WideLaneCountSchedule = "lanes" | "packed";
+export declare function wideLaneCountSchedule(speedBuild: boolean): WideLaneCountSchedule | undefined;
+export declare function batchWideLaneCounts(m: b.Module, func: number, body: readonly number[], counter: number, strides: ReadonlyMap<number, number>, label: string, copyAt: (expr: number, i: number) => number, schedule: WideLaneCountSchedule): number;
 export {};

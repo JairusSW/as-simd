@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
+import { predicateWidth } from "./threshold-reduction.js";
 
 const byteComparisons = new Set([
   b.EqVecI8x16,
@@ -23,9 +24,10 @@ const halfwordComparisons = new Set([
 
 // Each update must be an independent sum of comparison masks.
 // Moving a sum to the chunk exit would otherwise change a later predicate.
-function independent(expr: number, counters: Set<number>, extended = false): boolean {
+function independent(expr: number, counters: Set<number>, extended = false,
+  checkLoad?: (load: b.LoadInfo) => boolean): boolean {
   const n = b.getExpressionInfo(expr);
-  const operand = (child: number) => independent(child, counters, extended);
+  const operand = (child: number) => independent(child, counters, extended, checkLoad);
   switch (n.id) {
     case b.LocalGetId:
       return !counters.has((n as b.LocalGetInfo).index);
@@ -38,8 +40,10 @@ function independent(expr: number, counters: Set<number>, extended = false): boo
       return true;
     case b.UnaryId:
       return operand((n as b.UnaryInfo).value);
-    case b.LoadId:
-      return operand((n as b.LoadInfo).ptr);
+    case b.LoadId: {
+      const load = n as b.LoadInfo;
+      return (!checkLoad || checkLoad(load)) && operand(load.ptr);
+    }
     case b.BinaryId: {
       const op = n as b.BinaryInfo;
       return operand(op.left) && operand(op.right);
@@ -378,4 +382,136 @@ export function batchMaskCounts(
       ]),
     ),
   );
+}
+
+export type WideLaneCountSchedule = "lanes" | "packed";
+
+export function wideLaneCountSchedule(speedBuild: boolean): WideLaneCountSchedule | undefined {
+  if (!speedBuild) return;
+  const setting = process.env["AS_SIMD_WIDE_LANE_BATCH"];
+  return setting === "lanes" || setting === "packed" ? setting : undefined;
+}
+
+type WideCount = { index: number; value: number; bytes: 4 | 8; canonical: boolean };
+function wideUpdate(set: b.LocalSetInfo): WideCount | undefined {
+  const add = b.getExpressionInfo(set.value) as b.BinaryInfo;
+  if (add.id !== b.BinaryId || add.op !== b.AddInt32) return;
+  const readsCount = (expr: number) => b.getExpressionId(expr) === b.LocalGetId &&
+    (b.getExpressionInfo(expr) as b.LocalGetInfo).index === set.index;
+  const term = readsCount(add.left) ? add.right : readsCount(add.right) ? add.left : 0;
+  if (!term) return;
+  const pop = b.getExpressionInfo(term) as b.UnaryInfo;
+  if (pop.id !== b.UnaryId || pop.op !== b.PopcntInt32) return;
+  const mask = b.getExpressionInfo(pop.value) as b.UnaryInfo;
+  if (mask.id !== b.UnaryId) return;
+  const bytes = mask.op === b.BitmaskVecI32x4 ? 4 : mask.op === b.BitmaskVecI64x2 ? 8 : 0;
+  if (bytes) return { index: set.index, value: mask.value, bytes, canonical: predicateWidth(mask.value) >= bytes };
+  return undefined;
+}
+
+/** Count 32- and 64-bit lane predicates without extracting each bitmask. */
+export function batchWideLaneCounts(m: b.Module, func: number, body: readonly number[], counter: number,
+  strides: ReadonlyMap<number, number>, label: string, copyAt: (expr: number, i: number) => number,
+  schedule: WideLaneCountSchedule): number {
+  if (!body.length || body.length > 4 || !strides.size || strides.size > 2 ||
+      [...strides.values()].some(step => step !== 16) || !m.hasMemory() || m.getMemoryInfo().shared ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything)) return 0;
+
+  const updates = new Map<number, WideCount>();
+  for (const expr of body) {
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    if (set.id !== b.LocalSetId || set.isTee) return 0;
+    const update = wideUpdate(set);
+    if (update) updates.set(expr, update);
+    else if (b.getExpressionType(set.value) !== b.v128) return 0;
+  }
+  const totals = new Set([...updates.values()].map(update => update.index));
+  if (!updates.size || updates.size > 3 || totals.size !== updates.size ||
+      [...strides.keys()].some(cursor => totals.has(cursor))) return 0;
+  const extents = new Map<number, number>();
+  const checkedLoad = (load: b.LoadInfo) => {
+    const ptr = b.getExpressionInfo(load.ptr) as b.LocalGetInfo;
+    const offset = load.offset >>> 0;
+    if (load.isAtomic || load.bytes !== 16 || load.type !== b.v128 ||
+        ptr.id !== b.LocalGetId || !strides.has(ptr.index) || offset > 0xffffffbf) return false;
+    extents.set(ptr.index, Math.max(extents.get(ptr.index) ?? 0, offset));
+    return true;
+  };
+  for (const expr of body) {
+    const value = updates.get(expr)?.value ?? expr;
+    if (!independent(value, totals, true, checkedLoad)) return 0;
+  }
+  if (!extents.size) return 0;
+
+  const raw = b as unknown as { _BinaryenFunctionAddVar(f: number, t: number): number };
+  const alloc = (type: number) => raw._BinaryenFunctionAddVar(func, type);
+  const get = (i: number) => m.local.get(i, b.i32);
+  const vec = (i: number) => m.local.get(i, b.v128);
+  const i64 = (i: number) => m.local.get(i, b.i64);
+  const group = 4;
+  const bytes = 16 * group;
+  const enough = () => m.i32.ge_u(get(counter), m.i32.const(group));
+  const inner = label + "-chunk";
+  const groups = alloc(b.i32), span = alloc(b.i64), limit = alloc(b.i64);
+  const init: number[] = [], pack: number[] = [], flush: number[] = [];
+  const usePacked = schedule === "packed" && [...updates.values()].some(update => update.bytes === 4);
+  const plans = new Map<number, (offset: number) => number>();
+  for (const [expr, { index, value, bytes, canonical }] of updates) {
+    const packed = usePacked && bytes === 4;
+    const ops = bytes === 4 ? m.i32x4 : m.i64x2;
+    let sum: number;
+    if (packed) {
+      const bank = alloc(b.v128);
+      const masks = Array.from({ length: group }, () => alloc(b.v128));
+      plans.set(expr, i => m.local.set(masks[i], copyAt(value, i)));
+      const low = m.i16x8.narrow_i32x4_s(vec(masks[0]), vec(masks[1]));
+      const high = m.i16x8.narrow_i32x4_s(vec(masks[2]), vec(masks[3]));
+      const lanes = m.i8x16.narrow_i16x8_s(low, high);
+      const mask = canonical ? lanes : m.i8x16.shr_s(lanes, m.i32.const(7));
+      init.push(m.local.set(bank, m.v128.const(new Uint8Array(16))));
+      pack.push(m.local.set(bank, m.i8x16.sub(vec(bank), mask)));
+      sum = m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(vec(bank)));
+    } else {
+      const banks = [alloc(b.v128), alloc(b.v128)];
+      plans.set(expr, i => {
+        const bank = banks[i % banks.length];
+        const valueAt = copyAt(value, i);
+        return m.local.set(bank, ops.sub(vec(bank), canonical ? valueAt : ops.shr_s(valueAt, m.i32.const(bytes * 8 - 1))));
+      });
+      init.push(...banks.map(bank => m.local.set(bank, m.v128.const(new Uint8Array(16)))));
+      sum = ops.add(vec(banks[0]), vec(banks[1]));
+    }
+    const saved = alloc(b.v128);
+    const extract = (lane: number) => bytes === 4 ? m.i32x4.extract_lane(vec(saved), lane) :
+      m.i32.wrap(m.i64x2.extract_lane(vec(saved), lane));
+    const count = Array.from({ length: 16 / bytes }, (_, i) => extract(i))
+      .reduce((a, c) => m.i32.add(a, c), get(index));
+    flush.push(m.local.set(saved, sum), m.local.set(index, count));
+  }
+
+  const steps = Array.from({ length: group }, (_, i) =>
+    body.map(expr => plans.get(expr)?.(i) ?? copyAt(expr, i))).flat();
+  const advance = [...strides.keys()].map(cursor =>
+    m.local.set(cursor, m.i32.add(get(cursor), m.i32.const(bytes))));
+  const ready = [...extents].map(([cursor, offset]) => m.i64.le_u(
+    m.i64.add(m.i64.add(m.i64.extend_u(get(cursor)), m.i64.const(BigInt(offset))), i64(span)), i64(limit),
+  )).reduce((a, c) => m.i32.and(a, c));
+  const available = () => m.i32.shr_u(get(counter), m.i32.const(2));
+  // The packed byte banks collect at most 128 masks per lane.
+  const take = usePacked ? m.select(m.i32.lt_u(available(), m.i32.const(128)), available(), m.i32.const(128)) : available();
+  return m.if(enough(), m.block(null, [
+    m.local.set(span, m.i64.shl(m.i64.extend_u(get(counter)), m.i64.const(4))),
+    m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+    m.if(ready, m.loop(label, m.block(null, [
+      ...init,
+      m.local.set(groups, take),
+      m.local.set(counter, m.i32.sub(get(counter), m.i32.shl(get(groups), m.i32.const(2)))),
+      m.loop(inner, m.block(null, [
+        ...steps, ...pack, ...advance,
+        m.br(inner, m.local.tee(groups, m.i32.sub(get(groups), m.i32.const(1)), b.i32)),
+      ])),
+      ...flush,
+      m.br(label, enough()),
+    ]))),
+  ]));
 }

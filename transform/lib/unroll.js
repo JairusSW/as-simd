@@ -1,7 +1,7 @@
 import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
-import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
+import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
 import { exactMapSchedule, i64ProductProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
@@ -476,6 +476,7 @@ export class VectorLoopUnroller {
     population;
     populationStores;
     floatSigns;
+    wideLaneCounts;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
     constructor(module, speedBuild = false, boxWindow) {
@@ -487,6 +488,7 @@ export class VectorLoopUnroller {
         this.population = populationSchedule(speedBuild);
         this.populationStores = populationStoreSchedule(speedBuild);
         this.floatSigns = floatSignSchedule(speedBuild);
+        this.wideLaneCounts = wideLaneCountSchedule(speedBuild);
         const arm64 = target === "arm64";
         const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
         const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
@@ -1351,6 +1353,11 @@ export class VectorLoopUnroller {
             body.pop();
         }
         let batchedCounts = 0;
+        if (header && grouped && !tail && batchCounts && this.wideLaneCounts && !budget.stores) {
+            const fast = batchWideLaneCounts(m, func, body, counterIndex, strides, label + "-wide-lane-count", (value, i) => new InductionOffsets(m, strides, i).copy(value), this.wideLaneCounts);
+            if (fast)
+                return m.block(null, [fast, expr]);
+        }
         const jsEngine = engine === "v8" || engine === "jsc";
         const countPreset = target === "arm64" ? (engine === "wago" ? 8 : jsEngine ? 4 : 0)
             : target === "x64" && jsEngine ? "simple" : 0;
