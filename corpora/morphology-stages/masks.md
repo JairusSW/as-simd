@@ -223,14 +223,19 @@ on Ryzen V8 in the stock pairs, or 6.75× and 5.06× stock SIMD.
 [Ryzen samples and build hashes](mask-results/x64-rows.tar.gz).
 
 The ARM64 and x64 deployment profiles select this schedule for the
-measured rectangular shapes with independent row cursors. The
-default corpus modules match their timed balanced modules. Both hosts
-also passed the 24-program cohort with identical native and SIMD-free
-module hashes before and after the default change.
+measured rectangular shapes with independent row cursors. V8,
+JavaScriptCore and Ryzen Wago use the measured balanced schedule.
+Both hosts passed the 24-program cohort with identical native and
+SIMD-free module hashes before and after the default change.
 
 `AS_SIMD_STENCIL_ROLL=rows-index` advances one shared byte offset in
 the fast loop. It restores the input and output cursors before the
-ordered tail.
+ordered tail. On M4 Wago it reached **3.78× stock SIMD**, **1.17× the
+balanced schedule**, and **1.07× handwritten** across the four 1 MiB
+workloads. The signed halfword depth mask reached 14,437 MiB/s,
+4.59× stock SIMD and 1.11× handwritten. The indexed schedule led the
+handwritten comparison on every fixture at both sizes.
+[Shared cursor samples and build hashes](mask-results/arm64-rows-index.tar.gz).
 
 ## Reproduce
 
