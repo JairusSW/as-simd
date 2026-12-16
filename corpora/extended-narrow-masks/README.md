@@ -101,6 +101,23 @@ subtraction, and shift instructions, respectively. The oracle checks
 all 32 ordered mixed-sign shapes with the fusion enabled and also
 checks that the eight equality and inequality shapes are unaffected.
 
+On the Ryzen 9 5950X, the geometric mean across both kernels at 1 MiB
+improved against the allocation-free SWAR control in both buffer
+layouts. The control performs the compare and sign override separately.
+
+| Runtime | vs. separate SWAR operations | Share of stock SIMD throughput |
+| --- | ---: | ---: |
+| V8 | 1.82–1.92× | 24–31% |
+| JavaScriptCore | 1.94–2.10× | 46–47% |
+| Wago | 1.89–1.91× | 56–61% |
+
+JavaScriptCore's aligned PCM kernel rose from 3,349 to 7,423 MiB/s,
+a paired gain of 2.22×. Wago's aligned PCM kernel rose from 2,346 to
+4,891 MiB/s, a paired gain of 2.09×.
+[Aligned results](results/repaired-compare/x64-phase-0.md) ·
+[Shifted results](results/repaired-compare/x64-phase-1.md) ·
+[Raw samples and hashes](results/repaired-compare).
+
 ```sh
 arch=x64
 atock -t build -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
