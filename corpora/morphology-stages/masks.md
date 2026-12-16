@@ -160,6 +160,20 @@ separate stock pairs the signed halfword opening reached 37,044 MiB/s
 on V8, 36,959 MiB/s on JavaScriptCore, and 22,237 MiB/s on Wago.
 [M4 samples and build hashes](mask-results/arm64-packing.tar.gz).
 
+| Ryzen 9 5950X runtime | Packed vs. stock SIMD | Packed vs. prior transform | Packed vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 1.83× | 1.19× | 1.22× |
+| JavaScriptCore | 1.70× | 1.18× | 1.12× |
+| Wago | 1.99× | 1.18× | 1.29× |
+
+The Ryzen halfword opening reached 23,897 MiB/s on V8, 26,743 MiB/s
+on JavaScriptCore, and 18,737 MiB/s on Wago against stock SIMD at 1 MiB.
+Each runtime favored packed output for all three five-tap shapes
+against its prior transform at both measured sizes. Among the three-tap
+cases, Wago also favored it on both hosts. JavaScriptCore and V8 kept
+their prior three-tap schedules.
+[Ryzen samples and build hashes](mask-results/x64-packing.tar.gz).
+
 ## Reproduce
 
 ```sh
