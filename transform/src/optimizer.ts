@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -103,6 +103,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly factorProducts: IntegerProductFactoring | undefined;
   private readonly weightedSums: boolean;
+  private readonly sqrtComparisons?: SqrtComparisons;
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
@@ -124,6 +125,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     this.factorProducts = integerProductFactoring(speedBuild);
     this.weightedSums = weightedSumsEnabled(speedBuild);
+    if (sqrtComparisonsEnabled(speedBuild))
+      this.sqrtComparisons = new SqrtComparisons(module, process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1");
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
@@ -283,7 +286,6 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
   private readonly floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
-  private readonly sqrtComparisons = process.env["AS_SIMD_SQRT_COMPARISONS"] === "1" ? new SqrtComparisons(this.module) : undefined;
   private readonly exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
   private readonly floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
   private readonly floatPack: FloatPackSchedule | undefined;

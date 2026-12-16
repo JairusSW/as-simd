@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, measure or verify}
+action=${1:?build, modules, measure or verify}
 arch=${2:?arm64 or x64}
 out=build/sqrt-compare/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
-  build)
+  build|modules)
     node corpora/sqrt-compare/check-rule.mjs
     for engine in v8 jsc wago; do
       dir="$out/$engine"
@@ -61,7 +61,9 @@ for (let offset = 0; offset < bytes.length; offset += 8) {
 }
 writeFileSync(process.argv[2], bytes);
 JS
-    sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    if [ "$action" = build ]; then
+      sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    fi
     ;;
   measure)
     sh corpora/measure-paired-streams.sh "$out" sqrt-gates "$revision" auto
@@ -74,6 +76,13 @@ JS
         corpora/sqrt-compare/index.ts --config none --enable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
       cmp "$dir/auto.wasm" "$dir/default.wasm"
+    done
+    for simd in enable disable; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 node_modules/.bin/asc \
+        corpora/sqrt-compare/scalar.ts --config none "--$simd" simd --exportRuntime \
+        -O3 --transform ./transform -t "$out/scalar-default-$simd.wat"
+      rg -q '\bf32\.sqrt\b' "$out/scalar-default-$simd.wat"
+      rg -q '\bf64\.sqrt\b' "$out/scalar-default-$simd.wat"
     done
     ;;
   *) exit 2 ;;

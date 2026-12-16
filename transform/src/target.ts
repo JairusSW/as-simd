@@ -21,6 +21,15 @@ export function weightedSumsEnabled(speedBuild: boolean): boolean {
   return setting === undefined ? tunedFirWidth() !== undefined : setting === "1";
 }
 
+export function sqrtComparisonsEnabled(speedBuild: boolean): boolean {
+  const setting = process.env["AS_SIMD_SQRT_COMPARISONS"];
+  if (setting !== undefined) return setting === "1";
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return speedBuild && (target === "arm64" || target === "x64") &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+}
+
 export function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined {
   if (!speedBuild) return;
   const setting = process.env["AS_SIMD_ROLLING_FIR"];

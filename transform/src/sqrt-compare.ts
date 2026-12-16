@@ -124,6 +124,10 @@ export class SqrtComparisons extends ExpressionRewriter {
   private readonly bounds = new Map<string, bigint>();
   rewrites = 0;
 
+  constructor(module: b.Module, private readonly vectorOnly = false) {
+    super(module);
+  }
+
   protected rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.BinaryId) return expr;
     const result = this.lower(expr, this.currentFunction);
@@ -148,7 +152,7 @@ export class SqrtComparisons extends ExpressionRewriter {
   lower(expr: number, func: number): number {
     const pair = b.getExpressionInfo(expr) as b.BinaryInfo;
     const match = comparisons.get(pair.op);
-    if (!match) return expr;
+    if (!match || (this.vectorOnly && !match.family.vector)) return expr;
     const { family } = match;
     const rootInput = (ref: number) => {
       const node = b.getExpressionInfo(ref) as b.UnaryInfo;

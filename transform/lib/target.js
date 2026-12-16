@@ -18,6 +18,15 @@ export function weightedSumsEnabled(speedBuild) {
     const setting = process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"];
     return setting === undefined ? tunedFirWidth() !== undefined : setting === "1";
 }
+export function sqrtComparisonsEnabled(speedBuild) {
+    const setting = process.env["AS_SIMD_SQRT_COMPARISONS"];
+    if (setting !== undefined)
+        return setting === "1";
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return speedBuild && (target === "arm64" || target === "x64") &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+}
 export function firRollingWidth(speedBuild) {
     if (!speedBuild)
         return;

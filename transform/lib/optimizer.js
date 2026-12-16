@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -97,6 +97,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
     factorProducts;
     weightedSums;
+    sqrtComparisons;
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
@@ -118,6 +119,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         this.factorProducts = integerProductFactoring(speedBuild);
         this.weightedSums = weightedSumsEnabled(speedBuild);
+        if (sqrtComparisonsEnabled(speedBuild))
+            this.sqrtComparisons = new SqrtComparisons(module, process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1");
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
@@ -278,7 +281,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
-    sqrtComparisons = process.env["AS_SIMD_SQRT_COMPARISONS"] === "1" ? new SqrtComparisons(this.module) : undefined;
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;

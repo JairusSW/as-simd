@@ -38,6 +38,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly integerAffine;
     private readonly factorProducts;
     private readonly weightedSums;
+    private readonly sqrtComparisons?;
     private readonly floatReciprocal;
     private readonly morphologyStages;
     private readonly morphologyMemory;
@@ -57,7 +58,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly packedTags;
     private readonly floatClamps;
     private readonly floatRounding;
-    private readonly sqrtComparisons;
     private readonly exactFloatInteger;
     private readonly floatNarrow;
     private readonly floatPack;

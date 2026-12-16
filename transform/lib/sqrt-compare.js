@@ -120,8 +120,13 @@ function nonnegative(expr, family, depth = 5) {
         a.index === c.index;
 }
 export class SqrtComparisons extends ExpressionRewriter {
+    vectorOnly;
     bounds = new Map();
     rewrites = 0;
+    constructor(module, vectorOnly = false) {
+        super(module);
+        this.vectorOnly = vectorOnly;
+    }
     rewrite(expr) {
         if (b.getExpressionId(expr) !== b.BinaryId)
             return expr;
@@ -147,7 +152,7 @@ export class SqrtComparisons extends ExpressionRewriter {
     lower(expr, func) {
         const pair = b.getExpressionInfo(expr);
         const match = comparisons.get(pair.op);
-        if (!match)
+        if (!match || (this.vectorOnly && !match.family.vector))
             return expr;
         const { family } = match;
         const rootInput = (ref) => {
