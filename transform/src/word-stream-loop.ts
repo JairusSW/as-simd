@@ -203,15 +203,20 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false,
 /** Resolve indexed temporaries without mutating the ordered fallback. */
 export function indexedWordLocals({ call, locals }: IndexedWordStream,
   reuse = false): ((expr: Expression) => Expression) | undefined {
-  const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
+  return resolveWordLocals(call.args[1], locals.map(({ name, initializer }) => [name, initializer]), reuse);
+}
+
+export function resolveWordLocals(value: Expression, locals: Iterable<readonly [string, Expression]>,
+  reuse = false): ((expr: Expression) => Expression) | undefined {
+  const bindings = new Map(Array.from(locals, ([name, initializer], index) => [name, { initializer, index }]));
   const consumed = new Set<string>();
   function visit(expr: Expression, before: number): boolean {
     if (expr instanceof IdentifierExpression) {
       const binding = bindings.get(expr.text);
       if (!binding) return true;
       if (binding.index >= before) return false;
-      if (consumed.has(binding.name)) return reuse;
-      consumed.add(binding.name);
+      if (consumed.has(expr.text)) return reuse;
+      consumed.add(expr.text);
       return visit(binding.initializer, binding.index);
     }
     if (expr instanceof CallExpression) return expr.args.every(arg => visit(arg, before));
@@ -220,9 +225,9 @@ export function indexedWordLocals({ call, locals }: IndexedWordStream,
     if (expr instanceof BinaryExpression) return visit(expr.left, before) && visit(expr.right, before);
     return true;
   }
-  // An unused initializer can still trap. The packed helper may only replace
-  // the full loop when every declaration belongs to the matched expression.
-  if (!visit(call.args[1], locals.length) || consumed.size !== locals.length) return;
+  // Even an unused initializer can trap. The packed helper may only
+  // advance past iterations whose declarations it has matched.
+  if (!visit(value, bindings.size) || consumed.size !== bindings.size) return;
   return (expr: Expression) => {
     for (;;) {
       if (expr instanceof ParenthesizedExpression) expr = expr.expression;

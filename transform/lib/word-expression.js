@@ -24,7 +24,7 @@ import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneIns
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows } from "./word-window-stream.js";
-import { matchWordSaturation, saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
+import { saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds, foldWordSelectedLabelThresholds, wordBiasLiteral } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
@@ -1702,11 +1702,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
         };
         if (streamSaturation && statement)
-            streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, call => {
-                if (operation(call) !== "store" || call.typeArguments?.length)
-                    return;
-                return matchWordSaturation(call.args[1], operation, value => laneOperation(value, injected)?.[0], wordStreamName, value => value);
-            }, definitions, statement));
+            streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation, call => laneOperation(call, injected)?.[0], definitions, statement));
         if (streamSaturation && statement && x64IndexedSaturation && !globalAliases?.has("usize")) {
             streamLoops.push(...streamIndexedWordSaturation(fn, prefix, () => x64IndexedSaturation, operation, call => laneOperation(call, injected)?.[0], definitions, statement));
         }

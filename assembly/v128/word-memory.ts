@@ -975,14 +975,17 @@ export namespace FloatOps {
 
 @inline export function splitSignedSaturationWord<T, Subtract>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
-  const shift = sizeof<T>() * 8 - 1;
   const raw = isBoolean<Subtract>() ? (a | top) - (b & ~top) : (a & ~top) + (b & ~top);
   // The guard bit records low-bit carry (addition) or no borrow
   // (subtraction). Complementing the second sign makes the truth table
   // identical for both operations.
   const otherSign = isBoolean<Subtract>() ? ~b : b;
-  const both = a & otherSign;
-  const either = a | otherSign;
+  return clampSplitSaturationWord<T>(raw, a & otherSign, a | otherSign);
+}
+
+@inline export function clampSplitSaturationWord<T>(raw: u64, both: u64, either: u64): u64 {
+  const top = laneTop<T>();
+  const shift = sizeof<T>() * 8 - 1;
   const positive = raw & ~either & top;
   const negative = both & ~raw & top;
   const setLow = positive - (positive >> shift);

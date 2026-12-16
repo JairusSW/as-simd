@@ -170,3 +170,28 @@ execFileSync(process.execPath, ["corpora/saturating-mix/packed/check.mjs", dir, 
 execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", native, streamed], {
   stdio: "inherit",
 });
+
+const namedFlags = ["corpora/saturating-mix/packed/named.ts", "--config", "none", "--runtime", "stub", "-O3"];
+const namedNative = dir + "/named-native.wasm";
+execFileSync("node_modules/.bin/asc", [...namedFlags, "--enable", "simd", "-o", namedNative], { env: cleanEnv });
+const namedVariants = ["split-word", "split-staged", "split-pair", "split-wide"].map(schedule => {
+  const wasm = dir + "/named-" + schedule + ".wasm";
+  const wat = dir + "/named-" + schedule + ".wat";
+  execFileSync("node_modules/.bin/asc", [...namedFlags, "--disable", "simd", "--transform", "./transform", "-o", wasm, "-t", wat], {
+    env: { ...cleanEnv, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "wago", AS_SIMD_WORD_SAT_STREAM: schedule },
+  });
+  // The named and in-place forms use the packed helper. An unused load
+  // remains in the ordered loop because it can still trap.
+  const code = readFileSync(wat, "utf8");
+  const functions = code.split("\n (func ");
+  const body = name => functions.find(text => text.split(" ", 1)[0].endsWith("/" + name));
+  const helper = /__as_simd_wordsSatStream\d+/;
+  assert.match(body("namedMix"), helper);
+  assert.match(body("inPlaceDifference"), helper);
+  assert.doesNotMatch(body("mixWithUnusedLoad"), helper);
+  return wasm;
+});
+execFileSync(process.execPath, [
+  "corpora/stream-order/traps.mjs", "--large-groups",
+  "--kernels=namedMix,inPlaceDifference,mixWithUnusedLoad", namedNative, ...namedVariants,
+], { stdio: "inherit" });

@@ -48,6 +48,13 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = mantissa ]; then
   comparisons="plain bound hybrid mantissa"
   export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = split ]; then
+  root="$root-split"
+  suite=packed-saturation-split
+  comparisons="plain split-word split-staged split-pair split-wide"
+  profiles="control $comparisons"
+  export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
+fi
 
 case "$action" in
   build)
@@ -119,7 +126,8 @@ case "$action" in
         elif [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
-        if [ "$schedule" != 0 ] && { [ "$schedule" != current ] || [ "$suite" != packed-saturation-mantissa ]; }; then
+        if [ "$schedule" != 0 ] &&
+            { [ "$schedule" != current ] || { [ "$suite" != packed-saturation-mantissa ] && [ "$suite" != packed-saturation-split ]; }; }; then
           rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"
         fi
         if [ "$profile" = mantissa ]; then

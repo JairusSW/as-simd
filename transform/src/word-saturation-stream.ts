@@ -1,10 +1,11 @@
 import { CallExpression, type Expression, type FunctionDeclaration, type Statement } from "assemblyscript/dist/assemblyscript.js";
 import {
-  emitWordCursorLoop, indexedWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams,
-  wordStreamLoops, wordStreamSetup, type WordStreamSetup,
+  emitWordCursorLoop, indexedWordLocals, resolveWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams,
+  wordStreamLoops, wordStreamName, wordStreamSetup, type WordStreamSetup,
 } from "./word-stream-loop.js";
 
-export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive"] as const;
+export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive",
+  "split-pair", "split-staged", "split-wide", "split-word"] as const;
 export type SaturationSchedule = typeof saturationSchedules[number];
 export type IndexedSaturationSchedule = "bound" | "staged" | "ordered";
 type Schedule = SaturationSchedule;
@@ -28,8 +29,43 @@ function rawWord(a: string, b: string, subtract: boolean): string {
   return subtract ? `(${a} | top) - (${b} & ~top)` : `(${a} & ~top) + (${b} & ~top)`;
 }
 
+function stagedSplitSaturation(bits: number, subtract: boolean, prefix: string, width: number,
+  dst: string, src: string, mix: string): string {
+  return Array.from({ length: width }, (_, vector) => {
+    const halves = [vector * 2, vector * 2 + 1];
+    const load = halves.flatMap(i => [
+      `const a${i} = load<u64>(${src}, ${i * 8});`,
+      `const b${i} = load<u64>(${mix}, ${i * 8});`,
+    ]);
+    const raw = halves.map(i => `const raw${i} = ${rawWord(`a${i}`, `b${i}`, subtract)};`);
+    const store = halves.map(i => {
+      const sign = `${subtract ? "~" : ""}b${i}`;
+      const result = `${prefix}.clampSplitSaturationWord<i${bits}>(raw${i}, a${i} & ${sign}, a${i} | ${sign})`;
+      return `store<u64>(${dst}, ${result}, ${i * 8});`;
+    });
+    // Issue both guarded arithmetic chains before expanding either
+    // word's flags. Only one vector's inputs stay live at a time.
+    return [...load, ...raw, ...store].join("\n");
+  }).join("\n");
+}
+
 function saturationLoop(bits: number, subtract: boolean, prefix: string, width: number, schedule: LoopSchedule, stageWords: boolean) {
   return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(bits === 16 && !subtract), ([dst, src, mix]) => {
+    if (schedule === "split-staged") return stagedSplitSaturation(bits, subtract, prefix, width, dst, src, mix);
+    if (schedule.startsWith("split-")) {
+      const type = `i${bits}, ${subtract ? "bool" : "i32"}`;
+      const results = Array.from({ length: width * 2 }, (_, word) => {
+        const offset = word * 8;
+        const value = `${prefix}.splitSignedSaturationWord<${type}>(load<u64>(${src}, ${offset}), load<u64>(${mix}, ${offset}))`;
+        return {
+          compute: `const value${word} = ${value};`,
+          store: `store<u64>(${dst}, value${word}, ${offset});`,
+        };
+      });
+      return (schedule === "split-word" || stageWords
+        ? results.flatMap(({ compute, store }) => [compute, store])
+        : [...results.map(({ compute }) => compute), ...results.map(({ store }) => store)]).join("\n");
+    }
     const prepare: string[] = [];
     const wrappedStores: string[] = [];
     const clampedStores: string[] = [];
@@ -101,7 +137,7 @@ function saturationLoop(bits: number, subtract: boolean, prefix: string, width: 
 export function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule,
   stageWords = false, equal = "") {
   const { bits, subtract } = saturation;
-  const width = stageWords ? 1 : schedule === "quad" ? 4 : 2;
+  const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" ? 4 : 2;
   const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
   const wago = schedule === "wago-adaptive";
   let loop: string;
@@ -152,14 +188,19 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
 
 /** Check spans once before interleaving independent loads and grouping overflow tests. */
 export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule | undefined,
-  match: (store: CallExpression) => Saturation | undefined, definitions: string[],
+  vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, definitions: string[],
   statement: (text: string) => Statement,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
-  for (const stream of wordStreamLoops(fn, 3)) {
-    const sat = match(stream.call);
-    if (!sat || sat.a === sat.b || sat.a === stream.dst || sat.b === stream.dst ||
-        !stream.cursors.includes(sat.a) || !stream.cursors.includes(sat.b)) continue;
+  for (const stream of [...wordStreamLoops(fn, 2, true), ...wordStreamLoops(fn, 3, true)]) {
+    const { call, aliases } = stream;
+    if (vector(call) !== "store" || call.typeArguments?.length) continue;
+    const resolve = resolveWordLocals(call.args[1], aliases);
+    if (!resolve) continue;
+    const sat = matchWordSaturation(resolve(call.args[1]), vector, lane, wordStreamName, resolve);
+    if (!sat) continue;
+    const cursors = new Set([stream.dst, sat.a, sat.b]);
+    if (cursors.size !== stream.cursors.length || stream.cursors.some(cursor => !cursors.has(cursor))) continue;
     const selected = schedule(sat);
     if (!selected) continue;
     const helper = `${prefix}SatStream${definitions.length}`;

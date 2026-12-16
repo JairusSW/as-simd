@@ -34,6 +34,7 @@ export declare function wordStreamLoops(fn: FunctionDeclaration, count: number, 
 export declare function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, complete?: boolean): WordStreamSetup;
 export declare function wordIndexedStreams(fn: FunctionDeclaration, allowLocals?: boolean, allowRange?: boolean, allowByteStride?: boolean, allowSignedZero?: boolean): IndexedWordStream[];
 export declare function indexedWordLocals({ call, locals }: IndexedWordStream, reuse?: boolean): ((expr: Expression) => Expression) | undefined;
+export declare function resolveWordLocals(value: Expression, locals: Iterable<readonly [string, Expression]>, reuse?: boolean): ((expr: Expression) => Expression) | undefined;
 export declare function wordRangeCount(first: string | undefined, end: string): string;
 export declare function wordIndexedSpan({ byteStride, blocks, first, type }: IndexedWordStream): {
     count: string;

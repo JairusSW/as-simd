@@ -993,7 +993,7 @@ func main() {
 				profiles = []string{"plain", "simd", "control", "hand", "packed", "banks", "scalar32", "direct", "direct32"}
 			}
 			kernels = []string{"minimumDepth", "pcmPeak", "maximumLuma"}
-		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units", "packed-saturation-mantissa", "packed-saturation-indexed-x64", "packed-saturation-native-indexed":
+		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units", "packed-saturation-mantissa", "packed-saturation-indexed-x64", "packed-saturation-native-indexed", "packed-saturation-split":
 			profiles = []string{"plain", "control", "predicted", "pair", "quad", "carry", "always"}
 			if suite == "packed-saturation-adaptive" {
 				profiles = []string{"plain", "control", "adaptive"}
@@ -1003,6 +1003,9 @@ func main() {
 			}
 			if suite == "packed-saturation-mantissa" {
 				profiles = []string{"plain", "control", "bound", "hybrid", "mantissa"}
+			}
+			if suite == "packed-saturation-split" {
+				profiles = []string{"plain", "control", "split-word", "split-staged", "split-pair", "split-wide"}
 			}
 			if suite == "packed-saturation-indexed-x64" {
 				profiles = []string{"plain", "control", "ordered", "bound", "staged"}

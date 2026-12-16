@@ -202,7 +202,10 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
     return result;
 }
 export function indexedWordLocals({ call, locals }, reuse = false) {
-    const bindings = new Map(locals.map((local, index) => [local.name, { ...local, index }]));
+    return resolveWordLocals(call.args[1], locals.map(({ name, initializer }) => [name, initializer]), reuse);
+}
+export function resolveWordLocals(value, locals, reuse = false) {
+    const bindings = new Map(Array.from(locals, ([name, initializer], index) => [name, { initializer, index }]));
     const consumed = new Set();
     function visit(expr, before) {
         if (expr instanceof IdentifierExpression) {
@@ -211,9 +214,9 @@ export function indexedWordLocals({ call, locals }, reuse = false) {
                 return true;
             if (binding.index >= before)
                 return false;
-            if (consumed.has(binding.name))
+            if (consumed.has(expr.text))
                 return reuse;
-            consumed.add(binding.name);
+            consumed.add(expr.text);
             return visit(binding.initializer, binding.index);
         }
         if (expr instanceof CallExpression)
@@ -226,7 +229,7 @@ export function indexedWordLocals({ call, locals }, reuse = false) {
             return visit(expr.left, before) && visit(expr.right, before);
         return true;
     }
-    if (!visit(call.args[1], locals.length) || consumed.size !== locals.length)
+    if (!visit(value, bindings.size) || consumed.size !== bindings.size)
         return;
     return (expr) => {
         for (;;) {

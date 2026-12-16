@@ -515,3 +515,36 @@ for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size" indexed
 done
 ```
+
+## Scheduling independent saturation masks
+
+The optimizer can also group a cursor loop whose vector loads and
+saturating result are kept in local constants. In-place updates use the
+same checked loop. A potentially trapping initializer that the store
+doesn't use keeps the original loop order.
+
+The `split` sweep compares the current SIMD-free profile with four
+branchless schedules. Each computes positive and negative overflow as
+separate masks, using the carry from the guarded lane arithmetic. `split-word`
+stores each 64-bit result as soon as it is ready. `split-staged`
+starts both arithmetic chains in one vector before expanding the
+clamp masks and storing either result. `split-pair` and
+`split-wide` stage the results from two and four vectors respectively
+before storing. The stock SIMD module provides the native reference.
+
+The sweep uses tone, amplified tone, and full-range noise at 64 KiB and
+1 MiB. It runs both module orders on V8, JavaScriptCore, and Wago. The
+build also checks byte and halfword results and compares memory and traps
+against the native module. Set `AS_SIMD_SAT_PHASE=1` to shift the buffers
+by one byte.
+
+```sh
+arch=arm64
+out=build/packed-saturation-stream-split
+atock -t build -- npm run build:transform
+atock -t test -- env AS_SIMD_SAT_EXPERIMENT=split sh corpora/saturating-mix/packed/stream.sh "$arch" build
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
+atock -t bench -d 'as-simd: packed saturation masks' -e 4m -- \
+  env AS_SIMD_SAT_EXPERIMENT=split sh corpora/saturating-mix/packed/stream.sh "$arch" measure "$out/runner/wago"
+node corpora/saturating-mix/packed/report.mjs "$arch" "$out/pcm" "$out/results-1048576" "" wago 1048576 split
+```
