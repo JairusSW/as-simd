@@ -20,6 +20,8 @@ const laneEquality = process.env.AS_SIMD_LANE_EQUALITY;
 const integerAffine = process.env.AS_SIMD_INTEGER_AFFINE;
 const productFactoring = process.env.AS_SIMD_FACTOR_INTEGER_PRODUCTS;
 const boxSum = process.env.AS_SIMD_NATIVE_BOX_SUM;
+const weightedSums = process.env.AS_SIMD_FACTOR_WEIGHTED_SUMS;
+const fir = process.env.AS_SIMD_ROLLING_FIR;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...optimized];
@@ -44,6 +46,8 @@ for (const profile of profiles) {
     ...(integerAffine === undefined ? {} : { AS_SIMD_INTEGER_AFFINE: integerAffine }),
     ...(productFactoring === undefined ? {} : { AS_SIMD_FACTOR_INTEGER_PRODUCTS: productFactoring }),
     ...(boxSum === undefined ? {} : { AS_SIMD_NATIVE_BOX_SUM: boxSum }),
+    ...(weightedSums === undefined ? {} : { AS_SIMD_FACTOR_WEIGHTED_SUMS: weightedSums }),
+    ...(fir === undefined ? {} : { AS_SIMD_ROLLING_FIR: fir }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {

@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -95,7 +95,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     sampledEquality;
     integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
     factorProducts;
-    weightedSums = process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"] === "1";
+    weightedSums;
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
     morphologyStages;
     morphologyMemory;
@@ -116,6 +116,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
         this.factorProducts = integerProductFactoring(speedBuild);
+        this.weightedSums = weightedSumsEnabled(speedBuild);
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
         const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
@@ -456,7 +457,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 return super.visit(fused);
             }
         }
-        if (this.speedBuild && this.weightedSums && expr && b.getExpressionId(expr) === b.BinaryId &&
+        if (this.weightedSums && expr && b.getExpressionId(expr) === b.BinaryId &&
             b.getExpressionType(expr) === b.v128) {
             const sum = factorWeightedSum(this.module, expr);
             if (sum !== expr) {

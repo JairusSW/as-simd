@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, type IntegerProductFactoring } from "./target.js";
+import { integerProductFactoring, laneEqualityMode, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -101,7 +101,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly sampledEquality: boolean;
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly factorProducts: IntegerProductFactoring | undefined;
-  private readonly weightedSums = process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"] === "1";
+  private readonly weightedSums: boolean;
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
@@ -122,6 +122,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     private readonly interleaved?: Set<number>) {
     super(module);
     this.factorProducts = integerProductFactoring(speedBuild);
+    this.weightedSums = weightedSumsEnabled(speedBuild);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
@@ -472,7 +473,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         return super.visit(fused);
       }
     }
-    if (this.speedBuild && this.weightedSums && expr && b.getExpressionId(expr) === b.BinaryId &&
+    if (this.weightedSums && expr && b.getExpressionId(expr) === b.BinaryId &&
         b.getExpressionType(expr) === b.v128) {
       const sum = factorWeightedSum(this.module, expr);
       if (sum !== expr) {

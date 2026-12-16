@@ -2,6 +2,28 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
+function tunedFirWidth() {
+    const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+    if (engine !== "v8" && engine !== "jsc" && engine !== "wago")
+        return;
+    if (target === "x64")
+        return 2;
+    if (target === "arm64")
+        return engine === "jsc" ? 2 : 4;
+    return;
+}
+export function weightedSumsEnabled(speedBuild) {
+    if (!speedBuild)
+        return false;
+    const setting = process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"];
+    return setting === undefined ? tunedFirWidth() !== undefined : setting === "1";
+}
+export function firRollingWidth(speedBuild) {
+    if (!speedBuild)
+        return;
+    const setting = process.env["AS_SIMD_ROLLING_FIR"];
+    return setting === undefined ? tunedFirWidth() : setting === "2" ? 2 : setting === "4" ? 4 : undefined;
+}
 export function integerProductFactoring(speedBuild) {
     if (!speedBuild)
         return;

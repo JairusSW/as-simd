@@ -1,6 +1,8 @@
 export declare function simdTarget(): string | undefined;
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
 export type IntegerProductFactoring = "all" | "qword";
+export declare function weightedSumsEnabled(speedBuild: boolean): boolean;
+export declare function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined;
 export declare function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined;
 export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;
 export declare function tunedI64ProductSchedule(loads: number, combinedInputs: boolean): "gp" | "mixed" | undefined;

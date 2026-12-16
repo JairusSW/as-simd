@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
-import { exactMapSchedule, i64ProductProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
+import { exactMapSchedule, firRollingWidth, i64ProductProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -775,8 +775,8 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
-        const firWidth = Number(process.env["AS_SIMD_ROLLING_FIR"]);
-        if (this.speedBuild && header && grouped && !tail && [2, 4].includes(firWidth)) {
+        const firWidth = header && grouped && !tail && firRollingWidth(this.speedBuild);
+        if (firWidth) {
             const rolled = rollFirLoads(this.module, func, body, counterIndex, savedIndex, loop.name, firWidth);
             if (rolled)
                 return this.module.block(null, [rolled, expr]);
