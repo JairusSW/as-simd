@@ -1592,7 +1592,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
             };
-            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows));
+            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined));
             if (indexedWindows)
                 streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);

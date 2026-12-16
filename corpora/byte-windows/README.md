@@ -769,11 +769,36 @@ cover the lower half, upper half, and full range. The correctness
 check also alternates bands within a span and compares overlapping
 buffers, exact tails, and writes before traps.
 
+ARM64 V8, JavaScriptCore, and Wago speed builds select `sample` for
+contiguous unsigned five-byte minimum, unsigned seven-byte maximum,
+and signed seven-halfword maximum loops. Set
+`AS_SIMD_WORD_WINDOW_HALF_RANGE=0` to restore the rolling schedule.
+
+These M4 Max results cover the three selected kernels. The first
+three columns compare the sampled schedule directly with the prior
+packed loop, across both sizes, placements, and execution orders.
+Rates count input MiB/s at 1 MiB.
+
+| Engine | Low half | High half | Full range | Low-half MiB/s |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.34× | 1.27× | 1.00× | 4,979 |
+| JavaScriptCore | 1.40× | 1.36× | 1.01× | 5,218 |
+| Wago | 1.33× | 1.27× | 1.00× | 4,632 |
+
+On Ryzen 5950X across all five min/max kernels, sampling reached
+1.51–1.56× the matched control for V8, 1.54× for JavaScriptCore, and
+1.26–1.32× for Wago on the half-range fixtures. On full-range data
+it reached 1.01×, 1.03×, and 0.92× respectively. The AMD64 profiles
+remain experimental. Native SIMD led every packed profile.
+[M4 Max reports and replay samples](half-range-results/da03aba4/arm64) ·
+[Ryzen reports and replay samples](half-range-results/da03aba4/x64).
+
 ```sh
 arch=arm64
 out="build/window-half-range/$arch"
 atock -t build -- npm run build:transform
 atock -t test -- sh corpora/byte-windows/half-range.sh build "$arch"
+atock -t test -- sh corpora/byte-windows/half-range.sh verify-profile arm64
 atock -t bench -d 'as-simd: packed half-range extrema' -- \
   sh corpora/byte-windows/half-range.sh measure "$arch"
 for fixture in low high full; do
@@ -786,6 +811,9 @@ done
 Pass `x64` to select the AMD64 profile, and set
 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` on the build command
 when preparing the Linux Wago runner from another host.
+The archived binaries use transform revision `da03aba4`, AssemblyScript
+0.28.20, and Wago `227dfd64`. Rebuild the modules and unpack the archive
+into the output directory to replay the reports.
 
 ### Thresholded binary morphology with packed flags
 

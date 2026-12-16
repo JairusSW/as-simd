@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build or measure}
+action=${1:?build, verify-profile or measure}
 arch=${2:?arm64 or x64}
 out=build/window-half-range/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -47,6 +47,50 @@ writeFileSync(out + "/low.bin", data.map(byte => byte & 127));
 writeFileSync(out + "/high.bin", data.map(byte => byte | 128));
 NODE
     sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    ;;
+  verify-profile)
+    test "$arch" = arm64
+    unset AS_SIMD_WORD_WINDOW_HALF_RANGE AS_SIMD_WORD_WINDOWS
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      for profile in control sample previous selected; do
+        unset AS_SIMD_WORD_WINDOW_HALF_RANGE AS_SIMD_WORD_WINDOWS
+        case "$profile" in
+          control|sample) export AS_SIMD_WORD_WINDOW_HALF_RANGE="$profile" AS_SIMD_WORD_WINDOWS=stream ;;
+          previous) export AS_SIMD_WORD_WINDOW_HALF_RANGE=0 ;;
+        esac
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          corpora/byte-windows/half-range.ts --config none -O3 --use HAND=0 --exportRuntime --disable simd \
+          --transform ./transform -o "$dir/verify-$profile.wasm" -t "$dir/verify-$profile.wat"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$dir/verify-$profile.wasm"
+      done
+      cmp "$dir/control.wasm" "$dir/verify-control.wasm"
+      cmp "$dir/sample.wasm" "$dir/verify-sample.wasm"
+      node --input-type=module - "$dir" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+function functions(profile, source) {
+  const wat = readFileSync(`${process.argv[2]}/verify-${profile}.wat`, "utf8");
+  const expression = new RegExp(`^ \\(func \\$corpora/byte-windows/${source}/[^\\s]+[\\s\\S]+?^ \\)`, "gm");
+  const bodies = wat.match(expression);
+  assert.ok(bodies?.length >= 3, `${profile}/${source}`);
+  return bodies;
+}
+assert.deepEqual(functions("control", "wide"), functions("previous", "wide"));
+assert.deepEqual(functions("sample", "wide"), functions("selected", "wide"));
+assert.deepEqual(functions("previous", "index"), functions("selected", "index"));
+NODE
+      node corpora/byte-windows/check-native.mjs --wide --bands \
+        "$dir/plain.wasm" "$dir/verify-previous.wasm" "$dir/verify-selected.wasm"
+      for mode in previous selected; do
+        unset AS_SIMD_WORD_WINDOW_HALF_RANGE AS_SIMD_WORD_WINDOWS
+        if [ "$mode" = previous ]; then export AS_SIMD_WORD_WINDOW_HALF_RANGE=0; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/applications/index.ts \
+          --config none -O3 --exportRuntime --disable simd --transform ./transform -o "$dir/cohort-$mode.wasm"
+      done
+      cmp "$dir/cohort-previous.wasm" "$dir/cohort-selected.wasm"
+    done
     ;;
   measure)
     for fixture in low high full; do

@@ -145,7 +145,7 @@ function halfRangeLoop(window, prefix, combine) {
       dst += 32;
     }`;
 }
-function streamBody(window, helper, prefix, borrow, paired) {
+function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = false) {
     const { laneBytes, tapStride, start, taps } = window;
     const combine = wordExtremum(window, prefix, borrow);
     function run({ seed, loop, carry, lo, hi }) {
@@ -167,7 +167,9 @@ function streamBody(window, helper, prefix, borrow, paired) {
     } else {
       ${rolling()}
     }` : loop;
-    const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"];
+    const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] ?? (tunedHalfRange && start === 0 && tapStride === laneBytes &&
+        ((taps === 5 && window.lane === "u8" && !window.max) ||
+            (taps === 7 && (window.lane === "u8" || window.lane === "i16") && window.max)) ? "sample" : undefined);
     const halfRange = mode === "tile" || mode === "sample";
     const probe = mode === "sample" ? `
     let narrowCount: u32 = 0;
@@ -228,7 +230,7 @@ function orderedWindowBody(window, helper, prefix, borrow) {
     }
   `;
 }
-export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired) {
+export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired, tunedHalfRange = false) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2)) {
         const window = match(stream.call);
@@ -236,7 +238,7 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
             Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
-        definitions.push(streamBody(window, helper, prefix, borrow, paired));
+        definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
         result.push(wordStreamSetup(stream, [window.source], helper, statement));
     }
     return result;

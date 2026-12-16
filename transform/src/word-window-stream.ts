@@ -175,7 +175,8 @@ function halfRangeLoop(window: WordWindow, prefix: string, combine: string): str
     }`;
 }
 
-function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule): string {
+function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule,
+  tunedHalfRange = false): string {
   const { laneBytes, tapStride, start, taps } = window;
   const combine = wordExtremum(window, prefix, borrow);
   function run({ seed, loop, carry, lo, hi }: ReturnType<typeof pairedSteps>): string {
@@ -197,7 +198,9 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
     } else {
       ${rolling()}
     }` : loop;
-  const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"];
+  const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] ?? (tunedHalfRange && start === 0 && tapStride === laneBytes &&
+    ((taps === 5 && window.lane === "u8" && !window.max) ||
+     (taps === 7 && (window.lane === "u8" || window.lane === "i16") && window.max)) ? "sample" : undefined);
   const halfRange = mode === "tile" || mode === "sample";
   const probe = mode === "sample" ? `
     let narrowCount: u32 = 0;
@@ -267,7 +270,7 @@ function orderedWindowBody(window: WordWindow, helper: string, prefix: string, b
 /** Carry intermediate extrema between pairs of output words. */
 export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression) => WordWindow | undefined, definitions: string[],
-  statement: (text: string) => Statement, paired?: PairSchedule,
+  statement: (text: string) => Statement, paired?: PairSchedule, tunedHalfRange = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of wordStreamLoops(fn, 2)) {
@@ -275,7 +278,7 @@ export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borro
     if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
         Math.floor(window.taps / 2) * window.tapStride > 8) continue;
     const helper = `${prefix}Window${definitions.length}`;
-    definitions.push(streamBody(window, helper, prefix, borrow, paired));
+    definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
     result.push(wordStreamSetup(stream, [window.source], helper, statement));
   }
   return result;

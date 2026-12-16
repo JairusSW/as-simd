@@ -14,7 +14,7 @@ export type RowWordWindow = WordWindow & {
 };
 export declare function qualifiedPairedWindow(window: WordWindow): boolean;
 type PairSchedule = "all" | "v8" | "jsc";
-export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule): WordStreamSetup[];
+export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule, tunedHalfRange?: boolean): WordStreamSetup[];
 export declare function streamIndexedWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression, resolve: (expr: Expression) => Expression, pointer: (expr: Expression) => string | undefined) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule, ordered?: boolean): WordStreamSetup[];
 export declare function streamRowWordWindows(fn: FunctionDeclaration, prefix: string, balanced: boolean, match: (call: CallExpression, aliases: ReadonlyMap<string, Expression>) => RowWordWindow | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
 export {};
