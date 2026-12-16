@@ -3,13 +3,15 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
-build="build/div-compare/$arch"
-results=corpora/div-compare/results
+corpus=${2:-div-compare}
+case "$corpus" in div-compare|affine-compare) ;; *) exit 2 ;; esac
+build="build/$corpus/$arch"
+results="corpora/$corpus/results"
 mkdir -p "$results"
 replay=$(mktemp -d)
 trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$replay"' EXIT
 for phase in 0 1; do
-  node corpora/div-compare/report.mjs "$build/phase-$phase" "$build" "$phase" > "$replay/$arch-phase-$phase.md"
+  node corpora/div-compare/report.mjs "$build/phase-$phase" "$build" "$phase" "$corpus" > "$replay/$arch-phase-$phase.md"
 done
 (
   cd "$build"
@@ -24,7 +26,7 @@ done
 gzip -n -c "$replay/samples.tar" > "$replay/$arch-samples.tar.gz"
 tar -xzf "$replay/$arch-samples.tar.gz" -C "$replay"
 for phase in 0 1; do
-  node corpora/div-compare/report.mjs "$replay/phase-$phase" "$build" "$phase" | cmp - "$replay/$arch-phase-$phase.md"
+  node corpora/div-compare/report.mjs "$replay/phase-$phase" "$build" "$phase" "$corpus" | cmp - "$replay/$arch-phase-$phase.md"
 done
 cp "$replay/$arch-"* "$results/"
 (cd "$results" && shasum -a 256 ./*-samples.tar.gz > archives.sha256)

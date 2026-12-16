@@ -1,11 +1,16 @@
 import { reportStreams } from "../report-paired-streams.mjs";
 
-const [results, build, phase = "0"] = process.argv.slice(2);
+const [results, build, phase = "0", corpus = "div-compare"] = process.argv.slice(2);
+const kernels = {
+  "div-compare": ["audioGate", "sensorGate", "distanceGate64"],
+  "affine-compare": ["calibratedMagnitude", "calibratedSensor", "calibratedDistance64"],
+}[corpus];
+if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
 const baselines = ["plain", "control", "hand"];
 reportStreams(results, {
   baselines,
   candidates: ["auto"],
-  kernels: ["audioGate", "sensorGate", "distanceGate64"],
+  kernels,
   profiles: [...baselines, "auto"],
   build,
   bufferPhase: Number(phase),

@@ -106,7 +106,7 @@ func main() {
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
 	stencilRows := len(os.Args) == 6 && (os.Args[5] == "morphology-stencil-rows" || os.Args[5] == "morphology-stencil-rows-index")
 	boxSums := len(os.Args) == 6 && os.Args[5] == "box-sums"
-	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates")
+	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates" || os.Args[5] == "affine-gates")
 	fourMaskInputs := stencilRows || boxSums || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
@@ -298,6 +298,9 @@ func main() {
 		case "div-gates":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"audioGate", "sensorGate", "distanceGate64"}
+		case "affine-gates":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"calibratedMagnitude", "calibratedSensor", "calibratedDistance64"}
 		case "morphology-stencil-rows", "morphology-stencil-rows-index":
 			profiles = []string{"plain", "default", "hand", "rows", "rows-chain"}
 			if suite == "morphology-stencil-rows-index" {
