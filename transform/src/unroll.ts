@@ -1284,7 +1284,7 @@ export class VectorLoopUnroller {
     const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
     const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
     const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
-    const endGroup = /^end([48])(pr?)?$/.exec(group ?? "");
+    const endGroup = /^end([48])(pr?|pipe)?$/.exec(group ?? "");
     const orderedGroup = /^ordered(4|8|16)$/.exec(group ?? "");
     const sparseGroup = /^sparse([48])$/.exec(group ?? "");
     const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
@@ -1296,7 +1296,8 @@ export class VectorLoopUnroller {
       floatGroup ? "float-stages" :
       edgeGroup ? "float-edges" :
       orderedGroup ? "ordered" :
-      endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
+      endGroup ? (endGroup[2] === "pipe" ? "end-pipeline" :
+        endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
       pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
       pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
       tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :

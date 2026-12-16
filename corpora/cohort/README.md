@@ -11,6 +11,34 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Compact end-relative pipeline
+
+`AS_SIMD_END_PIPELINE_LAYOUT=compact` shares the grouped loop body with
+its final iteration. The exit runs before the next group's loads and
+then commits the final pair. The duplicated layout executes a separate
+copy of the grouped body on exit. Both use the same span and overlap
+checks, visit groups in forward order, and resume the ordinary loop for
+the tail.
+
+The ARM64 comparison uses the pipelines already selected in each engine
+profile. The AMD64 experiment forces `AS_SIMD_GROUPED_STORES=end4pipe`
+in both layouts. Input data and module hashes are checked against the
+receipts. The paired runner omits the layout comparison for byte-identical
+modules.
+
+```sh
+arch=arm64
+out=build/end-pipeline
+mkdir -p "$out"
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > "$out/input.json"
+atock -t build -- npm run build:transform
+atock -t test -- node corpora/cohort/build-end-pipeline.mjs "$arch"
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$out/$arch/runtime"
+atock -t bench -d 'as-simd: compact pipeline application cohort' -e 6m -- \
+  env PATH="$PATH" sh corpora/cohort/measure-end-pipeline.sh "$arch"
+sh corpora/cohort/measure-end-pipeline.sh "$arch" report
+```
+
 ## Current module identity at `bebb9a57`
 
 All nine AMD64 profiles rebuilt byte for byte against the Ryzen 9

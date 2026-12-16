@@ -746,24 +746,38 @@ export function groupVectorStores(
   if (endPipeline) {
     const step = width * 16;
     const next = new StreamOffsets(m, step);
-    const beforeLast = m.i32.ne(groups(), m.i32.const(-step));
     const moved = m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(step)), b.i32);
-    // Prime once. Stop at the start of the final group, whose drain reads
-    // only that group. The next pair uses positive memory immediates
-    // with the current end-relative displacement.
-    loop = m.block(null, [
-      ...prefix,
-      ...firstResult,
-      m.if(beforeLast, m.loop(label, m.block(null, [
-        ...bodySchedule, ...prefix.map(load => next.copy(load)),
-        ...lastPair.map(operation => m.copyExpression(operation)),
-        ...firstResult.map(operation => m.copyExpression(operation)),
-        m.br(label, m.i32.ne(moved, m.i32.const(-step))),
-      ]))),
-      ...bodySchedule.map(operation => m.copyExpression(operation)),
-      ...lastPair,
-      m.local.set(savedCount, m.i32.const(0)),
-    ]);
+    const nextPair = prefix.map(load => next.copy(load));
+    const retire = lastPair.map(operation => m.copyExpression(operation));
+    const finish = firstResult.map(operation => m.copyExpression(operation));
+    if (process.env["AS_SIMD_END_PIPELINE_LAYOUT"] === "compact") {
+      const drain = label + "-drain";
+      // Execute the shared body even for one group. Exit before priming
+      // a nonexistent group, with the last stores still at the current offset.
+      loop = m.block(null, [
+        ...prefix, ...firstResult,
+        m.block(drain, [m.loop(label, m.block(null, [
+          ...bodySchedule,
+          m.br(drain, m.i32.eq(groups(), m.i32.const(-step))),
+          ...nextPair, ...retire, ...finish,
+          m.drop(moved), m.br(label),
+        ]))]),
+        ...lastPair,
+        m.local.set(savedCount, m.i32.const(0)),
+      ]);
+    } else {
+      // Stop before the final group, whose drain reads only its own inputs.
+      loop = m.block(null, [
+        ...prefix, ...firstResult,
+        m.if(m.i32.ne(groups(), m.i32.const(-step)), m.loop(label, m.block(null, [
+          ...bodySchedule, ...nextPair, ...retire, ...finish,
+          m.br(label, m.i32.ne(moved, m.i32.const(-step))),
+        ]))),
+        ...bodySchedule.map(operation => m.copyExpression(operation)),
+        ...lastPair,
+        m.local.set(savedCount, m.i32.const(0)),
+      ]);
+    }
   } else if (pipelined) {
     const nextLoads = prefix.map(load => copyAt(load, strides, width));
     if (compactPipeline) {
