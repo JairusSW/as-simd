@@ -38,6 +38,28 @@ stock ASC.
 
 [Paired timings and hashes](float-extrema-results/d28e020e/arm64).
 
+## Ryzen 9 5950X
+
+Rates and ratios use the same sizes and alignments as the Apple capture.
+The aligned 64 KiB JavaScriptCore depth run varied by process order.
+Forward samples spanned 0.97–3.87× against the transform with folds
+disabled, while reverse samples spanned 0.48–0.56×. The 1 MiB pairs
+were near parity.
+
+| Runtime | Kernel | as-simd MiB/s | vs. stock | vs. transform with folds disabled | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Nearer depth | 23,366 | 1.13× | 1.07× | 1.08× |
+| V8 | Audio peak | 22,424 | 1.15× | 1.08× | 1.10× |
+| V8 | Spectrum ceiling | 33,692 | 1.74× | 1.87× | 1.10× |
+| JavaScriptCore | Nearer depth | 24,445 | 1.34× | 0.95× | 0.96× |
+| JavaScriptCore | Audio peak | 24,117 | 1.37× | 1.07× | 1.21× |
+| JavaScriptCore | Spectrum ceiling | 35,458 | 1.65× | 1.13× | 1.35× |
+| Wago | Nearer depth | 25,186 | 2.19× | 1.35× | 1.84× |
+| Wago | Audio peak | 27,066 | 2.30× | 1.38× | 1.92× |
+| Wago | Spectrum ceiling | 36,410 | 2.54× | 1.40× | 2.23× |
+
+[Paired timings and hashes](float-extrema-results/d28e020e/x64).
+
 ## Reproduce
 
 ```sh
