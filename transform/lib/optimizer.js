@@ -91,6 +91,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     ternaryLogic;
     fourInputs;
     ternaryMemory;
+    composedSwizzles;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -99,6 +100,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const composedSwizzles = process.env["AS_SIMD_COMPOSED_SWIZZLES"];
+        this.composedSwizzles = composedSwizzles === "1" || composedSwizzles === undefined &&
+            speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
         const tunedLogic = speedBuild && (target === "arm64" || target === "x64") && engine === "wago";
         this.ternaryLogic = (process.env["AS_SIMD_TERNARY_LOGIC"] ?? (tunedLogic ? "1" : "0")) === "1";
         this.fourInputs = (process.env["AS_SIMD_FOUR_INPUT_LOGIC"] ??
@@ -677,7 +681,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten !== expr)
                     break;
                 if (this.relaxSwizzles)
-                    rewritten = boundedSwizzle(this.module, expr);
+                    rewritten = boundedSwizzle(this.module, expr, this.composedSwizzles);
                 if (rewritten !== expr)
                     break;
                 if (this.mergeMasks)

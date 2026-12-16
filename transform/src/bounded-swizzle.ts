@@ -259,13 +259,12 @@ export function lowerNibbleLookup(m: b.Module, func: number, expr: number, ramps
   return m.i8x16.add(base, m.v128.and(upper, m.i8x16.splat(m.i32.const(bump))));
 }
 
-export function boundedSwizzle(m: b.Module, expr: number): number {
+export function boundedSwizzle(m: b.Module, expr: number, composed = process.env["AS_SIMD_COMPOSED_SWIZZLES"] === "1"): number {
   const swizzle = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (swizzle.op !== b.SwizzleVecI8x16) return expr;
   const signed = process.env["AS_SIMD_SIGNED_SWIZZLES"] !== "0";
   if (!safeIndices(m, swizzle.right, signed) &&
-      (process.env["AS_SIMD_COMPOSED_SWIZZLES"] !== "1" ||
-       process.env["AS_SIMD_BOUNDED_SWIZZLES"] === "shift" ||
+      (!composed || process.env["AS_SIMD_BOUNDED_SWIZZLES"] === "shift" ||
        !composedIndices(m, swizzle.right, signed))) return expr;
   const raw = b as unknown as {
     _BinaryenBinary(

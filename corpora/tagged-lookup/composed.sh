@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/tagged-composed/x64
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
-case "${1:?build or measure}" in
+case "${1:?build, verify-profile or measure}" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
@@ -44,6 +44,18 @@ NODE
     wasm-tools validate --features all,-relaxed-simd "$out/strict-feature-disabled.wasm"
     node corpora/nibble-lookup/input.mjs "$out/input.bin"
     sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    ;;
+  verify-profile)
+    unset AS_SIMD_COMPOSED_SWIZZLES
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      expected=auto
+      if [ "$engine" = jsc ]; then expected=control; fi
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/tagged-lookup/composed.ts --config none --enable simd \
+        --enable relaxed-simd -O3 --exportRuntime --transform ./transform -o "$dir/selected.wasm"
+      cmp "$dir/$expected.wasm" "$dir/selected.wasm"
+    done
     ;;
   measure)
     export JSC_useWasmRelaxedSIMD=1 AS_SIMD_PAIRED_BASELINES="plain control hand"

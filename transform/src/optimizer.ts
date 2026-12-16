@@ -97,6 +97,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly ternaryLogic: boolean;
   private readonly fourInputs: boolean;
   private readonly ternaryMemory: boolean;
+  private readonly composedSwizzles: boolean;
   private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
@@ -105,6 +106,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const composedSwizzles = process.env["AS_SIMD_COMPOSED_SWIZZLES"];
+    this.composedSwizzles = composedSwizzles === "1" || composedSwizzles === undefined &&
+      speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
     const tunedLogic = speedBuild && (target === "arm64" || target === "x64") && engine === "wago";
     this.ternaryLogic = (process.env["AS_SIMD_TERNARY_LOGIC"] ?? (tunedLogic ? "1" : "0")) === "1";
     this.fourInputs = (process.env["AS_SIMD_FOUR_INPUT_LOGIC"] ??
@@ -654,7 +658,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.narrowPack === "shuffle" || this.narrowPack === "swizzle")
           rewritten = packBoundedNarrow(this.module, expr, this.narrowPack === "swizzle");
         if (rewritten !== expr) break;
-        if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
+        if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr, this.composedSwizzles);
         if (rewritten !== expr) break;
         if (this.mergeMasks) rewritten = this.masks.rewrite(expr);
         if (rewritten === expr && this.countMasks)
