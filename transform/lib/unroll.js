@@ -19,7 +19,7 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount } from "./delta-count.js";
-import { batchPopulationStream } from "./population-stream.js";
+import { batchPopulationStream, populationSchedule } from "./population-stream.js";
 import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp } from "./packed-arithmetic.js";
@@ -472,6 +472,7 @@ export class VectorLoopUnroller {
     mixedRecordRange;
     shuffleSampledRecords;
     deltaCount;
+    population;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
     constructor(module, speedBuild = false, boxWindow) {
@@ -480,6 +481,7 @@ export class VectorLoopUnroller {
         this.boxWindow = boxWindow;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        this.population = populationSchedule(speedBuild);
         const arm64 = target === "arm64";
         const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
         const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
@@ -781,10 +783,8 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }
-        const population = process.env["AS_SIMD_POPULATION_STREAM"];
-        if (this.speedBuild && header && grouped && !tail &&
-            (population === "gp" || population === "simd" || population === "mixed")) {
-            const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-population", population);
+        if (header && grouped && !tail && this.population) {
+            const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-population", this.population);
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }

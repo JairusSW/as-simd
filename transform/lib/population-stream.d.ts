@@ -1,3 +1,5 @@
 import b from "assemblyscript/binaryen";
-export type PopulationSchedule = "simd" | "gp" | "mixed";
+type PopulationSchedule = "simd" | "gp" | "mixed" | "arm64-wago" | "x64-v8";
+export declare function populationSchedule(speedBuild: boolean): PopulationSchedule | undefined;
 export declare function batchPopulationStream(m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string, schedule: PopulationSchedule): number;
+export {};

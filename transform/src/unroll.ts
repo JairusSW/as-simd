@@ -19,7 +19,7 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
-import { batchPopulationStream } from "./population-stream.js";
+import { batchPopulationStream, populationSchedule } from "./population-stream.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.js";
@@ -533,6 +533,7 @@ export class VectorLoopUnroller {
   private readonly mixedRecordRange?: { minimum: number; maximum?: number };
   private readonly shuffleSampledRecords: boolean;
   private readonly deltaCount?: DeltaCountSchedule;
+  private readonly population: ReturnType<typeof populationSchedule>;
   private readonly resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
   private readonly resultPipelineFallbacks = new Set<number>();
 
@@ -540,6 +541,7 @@ export class VectorLoopUnroller {
     private readonly boxWindow?: { inputs: ReadonlyMap<number, BoxAverageInputs>; width: number; minimum: number }) {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
+    this.population = populationSchedule(speedBuild);
     const arm64 = target === "arm64";
     const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
     const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
@@ -854,11 +856,9 @@ export class VectorLoopUnroller {
         loop.name + "-as-simd-delta-count", this.deltaCount);
       if (fast) return this.module.block(null, [fast, expr]);
     }
-    const population = process.env["AS_SIMD_POPULATION_STREAM"];
-    if (this.speedBuild && header && grouped && !tail &&
-        (population === "gp" || population === "simd" || population === "mixed")) {
+    if (header && grouped && !tail && this.population) {
       const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-population", population);
+        loop.name + "-as-simd-population", this.population);
       if (fast) return this.module.block(null, [fast, expr]);
     }
     if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.shuffleSampledRecords)) {

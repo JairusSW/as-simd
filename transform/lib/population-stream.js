@@ -2,6 +2,21 @@ import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
 import { populationInput } from "./map-fusion.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
+import { simdTarget } from "./target.js";
+const profiles = {
+    arm64: { v8: "simd", jsc: "simd", wago: "arm64-wago" },
+    x64: { v8: "x64-v8", jsc: "gp", wago: "gp" },
+};
+export function populationSchedule(speedBuild) {
+    if (!speedBuild)
+        return;
+    const setting = process.env["AS_SIMD_POPULATION_STREAM"];
+    if (setting === "simd" || setting === "gp" || setting === "mixed")
+        return setting;
+    if (setting !== undefined)
+        return;
+    return profiles[simdTarget() ?? ""]?.[process.env["AS_SIMD_ENGINE"] ?? ""];
+}
 const raw = b;
 const wordOps = new Map([
     [b.AndVec128, b.AndInt64], [b.AndNotVec128, b.AndInt64],
@@ -60,11 +75,14 @@ export function batchPopulationStream(m, func, body, counter, saved, label, sche
     const tree = read(input);
     if (!tree || [...cursors.values()].includes(-1))
         return 0;
+    const single = "load" in tree;
+    const mode = schedule === "arm64-wago" ? (single ? "mixed" : "simd") :
+        schedule === "x64-v8" ? (single ? "gp" : "mixed") : schedule;
     const get = (index) => m.local.get(index, b.i32);
     const vec = (index) => m.local.get(index, b.v128);
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
     const zero = () => m.v128.const(Array(16).fill(0));
-    const vector = schedule !== "gp", words = schedule !== "simd";
+    const vector = mode !== "gp", words = mode !== "simd";
     const batches = vector ? 31 : 1;
     const width = 4, blocks = batches * width, bytes = width * 16;
     const accumulator = update.index;
@@ -81,7 +99,7 @@ export function batchPopulationStream(m, func, body, counter, saved, label, sche
         const other = input.op === b.AndNotVec128 ? m.i64.xor(right, m.i64.const(-1)) : right;
         return raw._BinaryenBinary(m.ptr, wordOps.get(input.op), left, other);
     }
-    const banks = Array.from({ length: vector ? schedule === "mixed" ? 2 : 4 : 0 }, () => slot(b.v128));
+    const banks = Array.from({ length: vector ? mode === "mixed" ? 2 : 4 : 0 }, () => slot(b.v128));
     const totals = Array.from({ length: words ? 2 : 0 }, () => slot(b.i32));
     const steps = Array.from({ length: width }, (_, index) => {
         if (vector && (!words || index % 2 === 0)) {

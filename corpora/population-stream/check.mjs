@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [dir] = process.argv.slice(2);
+const [dir, selected] = process.argv.slice(2);
 const kernels = {
   cardinalityTotal: a => a,
   hammingTotal: (a, b) => a ^ b,
@@ -17,7 +17,8 @@ const input = Uint8Array.from({ length: size }, () => {
   state ^= state << 5;
   return state;
 });
-for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
+const shapes = new Map();
+for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed", ...(selected ? ["selected"] : [])]) {
   const bytes = readFileSync(dir + "/" + profile + ".wasm");
   const module = b.readBinary(bytes);
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, {
@@ -29,6 +30,13 @@ for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
   for (const [name, combine] of Object.entries(kernels)) {
     const { value } = b.getExportInfo(module.getExport(name));
     const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
+    shapes.set(profile + "/" + name, body);
+    if (profile === "selected") {
+      const single = name === "cardinalityTotal";
+      const expected = selected === "arm64-wago" ? (single ? "mixed" : "simd") :
+        selected === "x64-v8" ? (single ? "gp" : "mixed") : selected;
+      assert.equal(body, shapes.get(expected + "/" + name), name);
+    }
     if (profile === "simd" || profile === "mixed") assert.match(body, /i8x16\.popcnt\b/, name);
     if (profile === "gp" || profile === "mixed") assert.match(body, /i64\.load\b/, name);
     assert.equal(exports[name](0, 0xfffffff8, 0xfffffff8, 0), 0);
