@@ -6,12 +6,13 @@ type Conversion = {
     vector: boolean;
 };
 export type IntegerFloatComparisonMode = boolean | "scalar" | "no-signed-vector-f32";
-export declare function readIntegerConversion(ref: number): (Conversion & {
+export declare function readIntegerConversion(ref: number, floatWidth: 32 | 64): (Conversion & {
     input: number;
 }) | undefined;
 export declare function emitIntegerFloatComparison(m: b.Module, format: Format, conversion: Conversion & {
     input: number;
 }, constants: readonly bigint[], predicate: number): number;
+export declare function emitIntegerOperandComparison(m: b.Module, format: Format, left: number, right: number, predicate: number): number | undefined;
 export declare function emitIntegerFloatIntersection(m: b.Module, format: Format, conversion: Conversion & {
     input: number;
 }, left: {

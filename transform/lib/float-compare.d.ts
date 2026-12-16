@@ -20,6 +20,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         vectorRoundingOnly?: boolean;
         integerConversions?: IntegerFloatComparisonMode;
         integerIntervalPairs?: IntegerFloatComparisonMode;
+        integerOperandPairs?: boolean;
     });
     protected rewrite(expr: number): number;
     lowerRangeBlock(block: number): number;

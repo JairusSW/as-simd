@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit } from "./float-bits.js";
-import { emitIntegerFloatComparison, emitIntegerFloatIntersection, readIntegerConversion } from "./int-float-compare.js";
+import { emitIntegerFloatComparison, emitIntegerFloatIntersection, emitIntegerOperandComparison, readIntegerConversion } from "./int-float-compare.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
         rounds: [b.FloorFloat32, b.CeilFloat32, b.TruncFloat32, b.NearestFloat32],
@@ -622,7 +622,7 @@ export class FloatComparisons extends ExpressionRewriter {
         const save = b.getExpressionInfo(a.input);
         if (save.id !== b.LocalSetId || !save.isTee)
             return;
-        const conversion = readIntegerConversion(save.value);
+        const conversion = readIntegerConversion(save.value, a.family.width);
         if (!conversion || (mode === "no-signed-vector-f32" && a.family.vector && a.family.width === 32 && conversion.signed))
             return;
         const bound = ({ bound, lower, strict }) => ({
@@ -646,9 +646,14 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!match)
             return expr;
         const { family } = match;
+        if (this.options.integerOperandPairs) {
+            const comparison = emitIntegerOperandComparison(this.module, family, pair.left, pair.right, match.predicate);
+            if (comparison !== undefined)
+                return comparison;
+        }
         if (this.options.integerConversions && (!family.vector || this.options.integerConversions !== "scalar")) {
-            const left = readIntegerConversion(pair.left);
-            const conversion = left ?? readIntegerConversion(pair.right);
+            const left = readIntegerConversion(pair.left, family.width);
+            const conversion = left ?? readIntegerConversion(pair.right, family.width);
             if (conversion && !(this.options.integerConversions === "no-signed-vector-f32" &&
                 family.vector && family.width === 32 && conversion.signed)) {
                 const constants = constantBits(this.module, left ? pair.right : pair.left, family);

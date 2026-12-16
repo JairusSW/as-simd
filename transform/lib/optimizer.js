@@ -128,10 +128,11 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.floatRanges = floatRangeMode(speedBuild);
         const rounding = roundComparisonsMode(speedBuild);
         const integerConversions = integerFloatComparisonsMode(speedBuild);
+        const integerOperandPairs = speedBuild && process.env["AS_SIMD_INT_FLOAT_PAIRS"] === "1";
         this.laneIntervals = laneIntervalMode(speedBuild);
-        if (squareRoots || divisions || affine || rounding || integerConversions || this.floatRanges)
+        if (squareRoots || divisions || affine || rounding || integerConversions || integerOperandPairs || this.floatRanges)
             this.floatComparisons = new FloatComparisons(module, {
-                squareRoots, divisions, affine, rounding, integerConversions, ranges: this.floatRanges,
+                squareRoots, divisions, affine, rounding, integerConversions, integerOperandPairs, ranges: this.floatRanges,
                 integerIntervalPairs: this.laneIntervals ? integerConversions : false,
                 vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
                 vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",

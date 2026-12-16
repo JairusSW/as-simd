@@ -1,25 +1,28 @@
 import b from "assemblyscript/binaryen";
+import { exactVectorIntegerRange } from "./exact-float-integer.js";
 import { infinity, signedDyadic, signedRank, signBit } from "./float-bits.js";
+import { immutableConstantInput } from "./integer-splat.js";
+import { integerConstantValue } from "./swar.js";
 const convert = new Map([
-    [b.ConvertSInt32ToFloat32, { width: 32, signed: true, vector: false }],
-    [b.ConvertUInt32ToFloat32, { width: 32, signed: false, vector: false }],
-    [b.ConvertSInt64ToFloat32, { width: 64, signed: true, vector: false }],
-    [b.ConvertUInt64ToFloat32, { width: 64, signed: false, vector: false }],
-    [b.ConvertSInt32ToFloat64, { width: 32, signed: true, vector: false }],
-    [b.ConvertUInt32ToFloat64, { width: 32, signed: false, vector: false }],
-    [b.ConvertSInt64ToFloat64, { width: 64, signed: true, vector: false }],
-    [b.ConvertUInt64ToFloat64, { width: 64, signed: false, vector: false }],
-    [b.ConvertSVecI32x4ToVecF32x4, { width: 32, signed: true, vector: true }],
-    [b.ConvertUVecI32x4ToVecF32x4, { width: 32, signed: false, vector: true }],
-    [b.ConvertLowSVecI32x4ToVecF64x2, { width: 32, signed: true, vector: true }],
-    [b.ConvertLowUVecI32x4ToVecF64x2, { width: 32, signed: false, vector: true }],
+    [b.ConvertSInt32ToFloat32, { width: 32, signed: true, vector: false, float: 32 }],
+    [b.ConvertUInt32ToFloat32, { width: 32, signed: false, vector: false, float: 32 }],
+    [b.ConvertSInt64ToFloat32, { width: 64, signed: true, vector: false, float: 32 }],
+    [b.ConvertUInt64ToFloat32, { width: 64, signed: false, vector: false, float: 32 }],
+    [b.ConvertSInt32ToFloat64, { width: 32, signed: true, vector: false, float: 64 }],
+    [b.ConvertUInt32ToFloat64, { width: 32, signed: false, vector: false, float: 64 }],
+    [b.ConvertSInt64ToFloat64, { width: 64, signed: true, vector: false, float: 64 }],
+    [b.ConvertUInt64ToFloat64, { width: 64, signed: false, vector: false, float: 64 }],
+    [b.ConvertSVecI32x4ToVecF32x4, { width: 32, signed: true, vector: true, float: 32 }],
+    [b.ConvertUVecI32x4ToVecF32x4, { width: 32, signed: false, vector: true, float: 32 }],
+    [b.ConvertLowSVecI32x4ToVecF64x2, { width: 32, signed: true, vector: true, float: 64 }],
+    [b.ConvertLowUVecI32x4ToVecF64x2, { width: 32, signed: false, vector: true, float: 64 }],
 ]);
-export function readIntegerConversion(ref) {
+export function readIntegerConversion(ref, floatWidth) {
     const node = b.getExpressionInfo(ref);
     if (node.id !== b.UnaryId)
         return;
     const conversion = convert.get(node.op);
-    return conversion && { ...conversion, input: node.value };
+    return conversion?.float === floatWidth ? { ...conversion, input: node.value } : undefined;
 }
 function firstInteger(format, rank, strict, domain) {
     const inf = infinity(format);
@@ -53,6 +56,83 @@ export function emitIntegerFloatComparison(m, format, conversion, constants, pre
 function integerDomain({ width, signed }) {
     const sign = 1n << BigInt(width - 1);
     return signed ? [-sign, sign - 1n] : [0n, 2n * sign - 1n];
+}
+const scalarExtensions = new Map([
+    [b.ExtendS8Int32, 8], [b.ExtendS16Int32, 16], [b.ExtendS8Int64, 8],
+    [b.ExtendS16Int64, 16], [b.ExtendS32Int64, 32], [b.ExtendSInt32, 32],
+]);
+function boundedInteger(m, input, conversion, depth = 4) {
+    const domain = integerDomain(conversion);
+    const { width, signed, vector } = conversion;
+    if (vector) {
+        const range = exactVectorIntegerRange(m, input, signed);
+        return range ? [BigInt(range[0]), BigInt(range[1])] : domain;
+    }
+    if (!depth)
+        return domain;
+    const ref = immutableConstantInput(m, input);
+    const literal = integerConstantValue(ref, width);
+    if (literal !== null) {
+        const value = signed ? BigInt.asIntN(width, literal) : literal;
+        return [value, value];
+    }
+    const range = (bits, negative) => negative ? [-(1n << BigInt(bits - 1)), (1n << BigInt(bits - 1)) - 1n] : [0n, (1n << BigInt(bits)) - 1n];
+    const node = b.getExpressionInfo(ref);
+    if (node.id === b.LocalSetId && node.isTee)
+        return boundedInteger(m, node.value, conversion, depth - 1);
+    if (node.id === b.LoadId) {
+        const { bytes, isSigned } = node;
+        if (bytes * 8 < width && (!isSigned || signed))
+            return range(bytes * 8, isSigned);
+    }
+    if (node.id === b.UnaryId) {
+        const { op } = node;
+        if (op === b.ExtendUInt32)
+            return range(32, false);
+        const bits = scalarExtensions.get(op);
+        if (bits && signed)
+            return range(bits, true);
+    }
+    if (node.id === b.BinaryId) {
+        const { op, left, right } = node;
+        if (op === b.AndInt32 || op === b.AndInt64) {
+            const mask = integerConstantValue(right, width) ?? integerConstantValue(left, width);
+            if (mask !== null && mask <= domain[1])
+                return [0n, mask];
+        }
+        if (op === b.ShrUInt32 || op === b.ShrUInt64 || signed && (op === b.ShrSInt32 || op === b.ShrSInt64)) {
+            const distance = integerConstantValue(right, width);
+            const shift = distance === null ? 0 : Number(distance & BigInt(width - 1));
+            if (shift)
+                return range(width - shift, op === b.ShrSInt32 || op === b.ShrSInt64);
+        }
+    }
+    return domain;
+}
+export function emitIntegerOperandComparison(m, format, left, right, predicate) {
+    const a = readIntegerConversion(left, format.width), c = readIntegerConversion(right, format.width);
+    if (!a || !c || a.vector !== c.vector)
+        return;
+    const precision = 1n << BigInt(format.fraction + 1);
+    const aBounds = boundedInteger(m, a.input, a), cBounds = boundedInteger(m, c.input, c);
+    if (aBounds[0] < -precision || cBounds[0] < -precision || aBounds[1] > precision || cBounds[1] > precision)
+        return;
+    const width = Math.max(a.width, c.width);
+    let signed = a.signed;
+    if (a.signed !== c.signed) {
+        const negative = a.signed ? aBounds[0] : cBounds[0];
+        const positive = a.signed ? cBounds[1] : aBounds[1];
+        signed = negative < 0n;
+        if (signed && positive >= (1n << BigInt(width - 1)))
+            return;
+    }
+    const input = (cast) => cast.width === width ? cast.input :
+        cast.signed ? m.i64.extend_s(cast.input) : m.i64.extend_u(cast.input);
+    const ops = a.vector ? m.i32x4 : width === 32 ? m.i32 : m.i64;
+    const compare = predicate === 4 ? ops.eq : predicate === 5 ? ops.ne : signed ?
+        [ops.lt_s, ops.le_s, ops.gt_s, ops.ge_s][predicate] : [ops.lt_u, ops.le_u, ops.gt_u, ops.ge_u][predicate];
+    const mask = compare(input(a), input(c));
+    return a.vector && format.width === 64 ? m.i64x2.extend_low_i32x4_s(mask) : mask;
 }
 export function emitIntegerFloatIntersection(m, format, conversion, left, right) {
     const domain = integerDomain(conversion);

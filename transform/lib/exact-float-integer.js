@@ -30,13 +30,13 @@ export function constantF32Splat(m, expr) {
     bits.setUint32(0, splat, true);
     return bits.getFloat32(0, true);
 }
-function sourceRange(m, value, signed, depth = 4) {
+export function exactVectorIntegerRange(m, value, signed, depth = 4) {
     if (!depth)
         return;
     const n = b.getExpressionInfo(value);
     if (n.id === b.LocalSetId) {
         const tee = n;
-        return tee.isTee ? sourceRange(m, tee.value, signed, depth - 1) : undefined;
+        return tee.isTee ? exactVectorIntegerRange(m, tee.value, signed, depth - 1) : undefined;
     }
     if (n.id === b.UnaryId) {
         const range = extendRanges.get(n.op);
@@ -106,7 +106,7 @@ function exactInteger(m, src, budget) {
             return input?.fraction === 0 ? input : undefined;
         }
         if (op === b.ConvertSVecI32x4ToVecF32x4 || op === b.ConvertUVecI32x4ToVecF32x4) {
-            const range = sourceRange(m, value, op === b.ConvertSVecI32x4ToVecF32x4);
+            const range = exactVectorIntegerRange(m, value, op === b.ConvertSVecI32x4ToVecF32x4);
             return range && { value, range, fraction: 0 };
         }
     }
