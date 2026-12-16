@@ -42,6 +42,21 @@ over five adjacent lanes. Set `AS_SIMD_STENCIL_MASKS=0` to recover the
 previous schedule. The default emits the measured body for the halfword
 case. The other three benchmark kernels retain their control bodies.
 
+## Ryzen 9 5950X
+
+Input MiB/s for the same signed halfword opening at 1 MiB, with speedup
+from each paired measurement in parentheses.
+
+| Runtime | vs. stock SIMD | vs. matched transform | vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 14,020 (1.27×) | 14,060 (0.95×) | 13,966 (1.34×) |
+| JavaScriptCore | 13,744 (1.07×) | 13,753 (0.86×) | 14,141 (1.25×) |
+| Wago | 10,604 (1.27×) | 10,604 (0.85×) | 10,604 (1.34×) |
+
+The matched transform also led at 64 KiB in all three runtimes. The
+x64 profiles keep that schedule by default.
+[Ryzen samples and build hashes](mask-results/x64.tar.gz).
+
 ## Reproduce
 
 ```sh
