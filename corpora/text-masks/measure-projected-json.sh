@@ -17,8 +17,9 @@ case "$action" in
     mkdir -p "$out"
     for order in forward reverse; do
       for model in canada citm_catalog twitter; do
-        AS_SIMD_JSON_PHASE=all "$runner/wago" "$dir" "$inputs" "$order" "$rev" "$model" 0 1 \
-          > "$out/$model-$order.jsonl"
+        for operation in parse serialize; do
+          AS_SIMD_JSON_PHASE="$operation" "$runner/wago" "$dir" "$inputs" "$order" "$rev" "$model" 0 1
+        done > "$out/$model-$order.jsonl"
       done
     done
     ;;

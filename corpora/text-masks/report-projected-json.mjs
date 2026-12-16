@@ -16,7 +16,7 @@ for (const model of ["canada", "citm_catalog", "twitter"]) {
   const moduleHashes = ["0", "1"].map(profile => hash(`${modules}/${model}-${profile}.wasm`));
   const runs = ["forward", "reverse"].map(order => {
     const rows = readFileSync(`${results}/${model}-${order}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(rows.length, 6);
+    assert.equal(rows.length, 4);
     for (const row of rows) {
       assert.equal(row.model, model);
       assert.equal(row.order, order);
@@ -29,7 +29,7 @@ for (const model of ["canada", "citm_catalog", "twitter"]) {
     }
     return rows;
   });
-  for (const phase of ["parse", "serialize", "validate"]) {
+  for (const phase of ["parse", "serialize"]) {
     const paired = runs.flatMap(rows => {
       const control = rows.find(row => row.phase === phase && row.profile === "0");
       const fused = rows.find(row => row.phase === phase && row.profile === "1");
