@@ -465,6 +465,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         ]));
     }
     const exitSparse = label + "-dense";
+    const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleaveInputs || !!wideStore;
+    const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
+        selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
     const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
     const alias = update?.alias;
     const deltaPointer = alias ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
@@ -478,6 +481,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let valid = inside(dst, 0);
     if (endIndexed)
         valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
+    const forwardOverlap = process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
+    const readAhead = width + (pipelined ? 2 : 0);
     for (const [src, offset] of reads) {
         valid = m.i32.and(valid, inside(src, offset));
         if (singleInput) {
@@ -488,7 +493,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             valid = m.i32.and(valid, m.i32.or(m.i64.le_u(end(dst, 0), wide(src)), m.i64.le_u(end(src, offset), wide(dst))));
         }
         else if (src !== dst && !ordered) {
-            valid = m.i32.and(valid, m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src, offset), wide(dst))));
+            let right = m.i64.le_u(end(src, offset), wide(dst));
+            if (forwardOverlap) {
+                const readEnd = m.i64.add(wide(src), m.i64.const(readAhead * 16 + offset));
+                const batchSafe = m.i64.le_u(readEnd, wide(dst));
+                right = minBlocks >= readAhead ? batchSafe : m.i32.or(right, batchSafe);
+            }
+            valid = m.i32.and(valid, m.i32.or(m.i32.le_u(get(dst), get(src)), right));
         }
     }
     let aliasMatches;
@@ -762,7 +773,6 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         bodySchedule.push(...compute, ...stores);
     }
     const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-    const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleaveInputs || !!wideStore;
     const groups = () => get(savedCount);
     const backedge = endIndexed
         ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]
@@ -866,8 +876,6 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (denseStreak !== undefined)
         setup.push(m.local.set(denseStreak, m.i32.const(0)));
     setup.push(...wideInitializers);
-    const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
-        selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
     let inRange = maxBlocks === undefined ? minimum :
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
