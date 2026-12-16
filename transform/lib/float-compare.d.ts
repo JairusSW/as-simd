@@ -12,6 +12,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         vectorDivisionsOnly?: boolean;
         affine?: boolean;
         vectorAffineOnly?: boolean;
+        ranges?: boolean;
     });
     protected rewrite(expr: number): number;
     private cutoff;

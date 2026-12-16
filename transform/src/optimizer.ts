@@ -104,6 +104,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly factorProducts: IntegerProductFactoring | undefined;
   private readonly weightedSums: boolean;
   private readonly floatComparisons?: FloatComparisons;
+  private readonly floatRanges = process.env["AS_SIMD_FLOAT_RANGES"] === "1";
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
@@ -128,9 +129,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     const squareRoots = sqrtComparisonsEnabled(speedBuild);
     const divisions = divisionComparisonsEnabled(speedBuild);
     const affine = affineComparisonsEnabled(speedBuild);
-    if (squareRoots || divisions || affine)
+    if (squareRoots || divisions || affine || this.floatRanges)
       this.floatComparisons = new FloatComparisons(module, {
-        squareRoots, divisions, affine,
+        squareRoots, divisions, affine, ranges: this.floatRanges,
         vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
         vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
         vectorAffineOnly: process.env["AS_SIMD_AFFINE_COMPARISONS"] !== "1",
@@ -667,6 +668,10 @@ export class VectorOptimizer extends ExpressionRewriter {
           this.rewrites++;
         break;
       case b.IfId:
+        if (this.floatRanges && this.floatComparisons) {
+          rewritten = this.floatComparisons.lower(expr, this.currentFunction);
+          if (rewritten !== expr) break;
+        }
         if (this.packedSentinel) rewritten = this.foldPackedSentinel(expr);
         if (rewritten === expr && this.shareMask(expr))
           this.rewrites++;

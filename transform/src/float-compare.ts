@@ -52,13 +52,13 @@ function signedDyadic(rank: bigint, format: Format) {
  * overflow boundary, decoding the infinity rank gives the hypothetical
  * next finite value used to compute the rounding midpoint. */
 function firstArithmeticTrue(format: Format, threshold: bigint, constant: bigint, arithmetic: Arithmetic, strict: boolean): bigint {
-  const inf = infinity(format), sign = signBit(format), magnitude = threshold & (sign - 1n);
-  const rank = threshold >= sign ? -magnitude : magnitude;
+  const inf = infinity(format), sign = signBit(format);
+  const rank = signedRank(threshold, sign);
   if (strict && rank === inf) return inf + 1n;
   const upper = strict ? rank + 1n : rank;
   if (upper === -inf) return -inf;
   const a = signedDyadic(upper - 1n, format), c = signedDyadic(upper, format);
-  const operand = signedDyadic(constant >= sign ? -(constant & (sign - 1n)) : constant, format);
+  const operand = signedDyadic(signedRank(constant, sign), format);
   const exponent = Math.min(a.exponent, c.exponent);
   const sum = (a.mantissa << BigInt(a.exponent - exponent)) + (c.mantissa << BigInt(c.exponent - exponent));
   let boundary = sum, boundaryExponent = exponent - 1;
@@ -149,6 +149,94 @@ function literal(m: b.Module, family: Family, bits: readonly bigint[]): number {
     m.f32.const(view.getFloat32(0, true)) : m.f64.const(view.getFloat64(0, true));
 }
 
+function signedRank(bits: bigint, sign: bigint): bigint {
+  return bits >= sign ? -(bits & (sign - 1n)) : bits;
+}
+
+function rangeComparison(m: b.Module, ref: number) {
+  const node = b.getExpressionInfo(ref);
+  if (node.id !== b.BinaryId) return;
+  const { op, left, right } = node as b.BinaryInfo;
+  const match = comparisons.get(op);
+  if (!match || match.predicate >= 4) return;
+  const { family } = match;
+  const rightBound = constantBits(m, right, family);
+  const bound = rightBound ?? constantBits(m, left, family);
+  if (!bound) return;
+  const predicate = rightBound ? match.predicate : reversed[match.predicate];
+  return { family, input: rightBound ? left : right, bound, lower: predicate >= 2, strict: predicate === 0 || predicate === 2 };
+}
+
+function sharedRangeInput(first: number, second: number): boolean {
+  // Only the first predicate may evaluate an input or write its local.
+  const other = b.getExpressionInfo(second) as b.LocalGetInfo;
+  if (other.id !== b.LocalGetId) return false;
+  const value = b.getExpressionInfo(first);
+  return (value.id === b.LocalGetId || (value.id === b.LocalSetId && (value as b.LocalSetInfo).isTee)) &&
+    (value as b.LocalGetInfo | b.LocalSetInfo).index === other.index;
+}
+
+function lowerFloatRange(m: b.Module, expr: number): number {
+  const node = b.getExpressionInfo(expr);
+  let first: number, second: number;
+  if (node.id === b.BinaryId) {
+    const { op, left, right } = node as b.BinaryInfo;
+    if (op !== b.AndVec128 && op !== b.AndInt32) return expr;
+    first = left;
+    second = right;
+  } else if (node.id === b.IfId) {
+    const { condition, ifTrue, ifFalse } = node as b.IfInfo;
+    if (!ifFalse) return expr;
+    const fallback = b.getExpressionInfo(ifFalse) as b.ConstInfo;
+    if (fallback.id !== b.ConstId || fallback.value !== 0) return expr;
+    first = condition;
+    second = ifTrue;
+  } else return expr;
+  const a = rangeComparison(m, first), c = rangeComparison(m, second);
+  if (!a || !c || a.family !== c.family || a.lower === c.lower || !sharedRangeInput(a.input, c.input)) return expr;
+  const { family } = a;
+  const lo = a.lower ? a : c, hi = a.lower ? c : a;
+  const sign = signBit(family), inf = infinity(family);
+  const lanes = lo.bound.map((value, lane) => {
+    const min = signedRank(value, sign), max = signedRank(hi.bound[lane], sign);
+    if (min < -inf || min > inf || max < -inf || max > inf) return;
+    const start = min + (lo.strict ? 1n : 0n), end = max - (hi.strict ? 1n : 0n);
+    if (start > end) return;
+    return { start, end };
+  });
+  if (!lanes.every(lane => lane !== undefined)) return expr;
+
+  // Ordered IEEE bits are contiguous inside either sign. Symmetric
+  // intervals can instead ignore the sign, including both signed zeros.
+  const symmetric = lanes.every(({ start, end }) => -start === end);
+  if (!symmetric && !lanes.every(({ start, end }) => start > 0n || end < 0n)) return expr;
+  const imm = (bits: readonly bigint[]) => family.vector ? literal(m, family, bits) :
+    family.width === 32 ? m.i32.const(Number(BigInt.asIntN(32, bits[0]))) : m.i64.const(BigInt.asIntN(64, bits[0]));
+  const input = family.vector ? a.input :
+    family.width === 32 ? m.i32.reinterpret(a.input) : m.i64.reinterpret(a.input);
+  if (symmetric) {
+    const mask = imm(lanes.map(() => sign - 1n));
+    const magnitude = family.vector ? m.v128.and(input, mask) :
+      family.width === 32 ? m.i32.and(input, mask) : m.i64.and(input, mask);
+    const bound = imm(lanes.map(({ end }) => family.vector ? end + 1n : end));
+    if (family.vector) return family.width === 32 ? m.i32x4.lt_s(magnitude, bound) : m.i64x2.lt_s(magnitude, bound);
+    return family.width === 32 ? m.i32.le_u(magnitude, bound) : m.i64.le_u(magnitude, bound);
+  }
+
+  const startBits = lanes.map(({ start, end }) => start > 0n ? start : sign | -end);
+  const widths = lanes.map(({ start, end }) => end - start);
+  if (family.vector) {
+    const integer = family.width === 32 ? m.i32x4 : m.i64x2;
+    // Fold the sign bias into the constants so a strict signed compare
+    // works directly on both x86 and ARM, including i64x2.
+    const delta = integer.sub(input, imm(startBits.map(value => value ^ sign)));
+    return integer.lt_s(delta, imm(widths.map(width => (width + 1n) ^ sign)));
+  }
+  const integer = family.width === 32 ? m.i32 : m.i64;
+  const delta = integer.sub(input, imm(startBits));
+  return integer.le_u(delta, imm(widths));
+}
+
 /** NaNs remain unordered in the replacement comparison. */
 function nonnegative(expr: number, family: Family, depth = 5): boolean {
   if (depth === 0) return false;
@@ -180,12 +268,14 @@ export class FloatComparisons extends ExpressionRewriter {
     vectorDivisionsOnly?: boolean;
     affine?: boolean;
     vectorAffineOnly?: boolean;
+    ranges?: boolean;
   } = {}) {
     super(module);
   }
 
   protected rewrite(expr: number): number {
-    if (b.getExpressionId(expr) !== b.BinaryId) return expr;
+    const id = b.getExpressionId(expr);
+    if (id !== b.BinaryId && (!this.options.ranges || id !== b.IfId)) return expr;
     const result = this.lower(expr, this.currentFunction);
     if (result !== expr) this.rewrites++;
     return result;
@@ -287,15 +377,21 @@ export class FloatComparisons extends ExpressionRewriter {
   }
 
   lower(expr: number, func: number): number {
-    let result = this.lowerOne(expr, func);
-    if (result === expr || !this.options.affine ||
-        (this.options.vectorAffineOnly && b.getExpressionType(expr) !== b.v128)) return result;
-    // Each rewritten comparison is the next operation's exact predicate.
-    for (let depth = 1; depth < 8 && result !== expr && b.getExpressionId(result) === b.BinaryId; depth++) {
-      expr = result;
-      result = this.lowerOne(result, func);
+    if (this.options.ranges) {
+      const range = lowerFloatRange(this.module, expr);
+      if (range !== expr || b.getExpressionId(expr) !== b.BinaryId) return range;
     }
-    return result;
+    let result = this.lowerOne(expr, func);
+    if (result === expr) return result;
+    let current = expr;
+    // Each rewritten comparison is the next operation's exact predicate.
+    if (this.options.affine && (!this.options.vectorAffineOnly || b.getExpressionType(expr) === b.v128)) {
+      for (let depth = 1; depth < 8 && result !== current && b.getExpressionId(result) === b.BinaryId; depth++) {
+        current = result;
+        result = this.lowerOne(result, func);
+      }
+    }
+    return this.options.ranges ? lowerFloatRange(this.module, result) : result;
   }
 
   private lowerOne(expr: number, func: number): number {
