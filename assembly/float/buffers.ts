@@ -283,10 +283,10 @@ export function encodeFloats(
     // in-bounds spans. The four-code path retains the original store order.
     if (srcEnd <= limit && dstEnd <= limit && (srcEnd <= u64(dst) || dstEnd <= u64(src))) {
       do {
-        const a = encodeFourFloats(v128.load(src), format, saturate);
-        const b = encodeFourFloats(v128.load(src, 16), format, saturate);
-        const c = encodeFourFloats(v128.load(src, 32), format, saturate);
-        const d = encodeFourFloats(v128.load(src, 48), format, saturate);
+        const a = encodeFourFloats(v128.load(src), format, saturate, false, true);
+        const b = encodeFourFloats(v128.load(src, 16), format, saturate, false, true);
+        const c = encodeFourFloats(v128.load(src, 32), format, saturate, false, true);
+        const d = encodeFourFloats(v128.load(src, 48), format, saturate, false, true);
         storeCompactSixteen(dst, a, b, c, d, width);
         src += 64;
         dst += bytes * 4;
@@ -297,7 +297,7 @@ export function encodeFloats(
   while (count >= 4) {
     let word: u32;
     if (ASC_FEATURE_SIMD) {
-      const codes = encodeFourFloats(v128.load(src), format, saturate);
+      const codes = encodeFourFloats(v128.load(src), format, saturate, false, true);
       if (width == 8) {
         word = u32(i32x4.extract_lane(i8x16.shuffle(codes, codes, 0, 4, 8, 12, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0), 0));

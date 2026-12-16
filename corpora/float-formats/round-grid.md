@@ -17,11 +17,22 @@ the same format-specific overflow and NaN codes as the control.
 schedules. The handwritten profile selects the shift implementation
 with an AssemblyScript compile-time constant.
 
+For FP4, FP6, and FP8 buffer encoding, ARM64 defaults to multiply on
+V8 and JavaScriptCore and shift on Wago. AMD64 defaults to multiply
+on V8 and Wago. Binary16, MX encoding, and AMD64 JavaScriptCore use
+their previous schedules by default. Set `AS_SIMD_MINIFLOAT_GRID=0`
+to disable the compact buffer preset.
+
 The conformance suite compares destination codes against an independent
 oracle on ties, adjacent FP32 inputs, subnormals, special values, saturation,
 and mixed exponent buffers. The MX suite checks the scaled callers. The
 benchmark includes both a concentrated FP32 exponent distribution and
 a buffer of raw FP32 bit patterns.
+
+The six default builds emit the measured compact encoder bodies and the
+control binary16 body. The ordinary SIMD build is byte-identical to the
+original SIMD control without the transform. V8 and JavaScriptCore
+passed the encoding oracle, and Wago matched all 2,430 fixture cases.
 
 ## Throughput
 
@@ -42,7 +53,7 @@ Ryzen Wago FP6 E2M3 reached **6,546 MiB/s** on mixed FP32 input,
 **1.20×** the control, and **6,551 MiB/s** on raw FP32 bits,
 **1.18×** the control. The same compact schedule selections improved all
 five encoder kernels at 64 KiB on the five qualified profiles.
-Binary16 regressed in four runtimes at 1 MiB, and Ryzen JavaScriptCore's
+Binary16 regressed by up to 20% at 1 MiB, and Ryzen JavaScriptCore's
 FP8 E4M3FN was 0.92× its control on both inputs.
 [M4 samples and hashes](results/round-grid/arm64.tar.gz),
 [Ryzen samples and hashes](results/round-grid/x64.tar.gz).

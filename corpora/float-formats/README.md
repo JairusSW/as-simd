@@ -5,6 +5,8 @@ The public module is available from `as-simd` and
 for FP4, FP6, FP8, FP16, and BF16, dot products over packed data, and
 FP32 and FP64 buffer arithmetic.
 
+[Compact rounding grid schedules and benchmarks](round-grid.md)
+
 ```ts
 import { FloatFormat, encodeFloats, dotPacked } from "as-simd/assembly/float";
 

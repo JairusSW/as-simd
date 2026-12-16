@@ -205,7 +205,7 @@ import { FloatFormat } from "./formats";
   }
 }
 
-@inline function roundMiniFloatGrid(magnitude: v128, exponentBits: i32, fractionBits: i32, bias: i32): v128 {
+@inline function roundMiniFloatGrid(magnitude: v128, exponentBits: i32, fractionBits: i32, bias: i32, multiply: bool): v128 {
   const shift = 23 - fractionBits;
   const first = 128 - bias;
   const last = 127 + (1 << exponentBits) - bias;
@@ -217,7 +217,7 @@ import { FloatFormat } from "./formats";
   // One ulp of the grid is one destination step. For subnormals, use
   // the first normal exponent so the same addition rounds both paths.
   const sum = f32x4.add(bounded, grid);
-  if (isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID == 2) {
+  if (multiply) {
     const scale = (1 << fractionBits) - (1 << 23);
     const biasBits = -(shift << 23) - (first << fractionBits);
     const offset = i32x4.add(i32x4.mul(exponent, i32x4.splat(scale)), i32x4.splat(biasBits));
@@ -229,14 +229,15 @@ import { FloatFormat } from "./formats";
 
 @inline function encodeMiniFloats(
   values: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, saturate: bool, finite: bool,
+  gridSchedule: i32,
 ): v128 {
   const shift = 23 - fractionBits;
   const signPosition = exponentBits + fractionBits;
   const magnitude = v128.and(values, i32x4.splat(0x7fffffff));
   const signs = i32x4.shl(i32x4.shr_u(values, 31), signPosition);
   let result: v128;
-  if (isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID != 0) {
-    result = roundMiniFloatGrid(magnitude, exponentBits, fractionBits, bias);
+  if (gridSchedule != 0) {
+    result = roundMiniFloatGrid(magnitude, exponentBits, fractionBits, bias, gridSchedule == 2);
   } else {
     const roundedBias = i32x4.add(i32x4.splat((1 << (shift - 1)) - 1),
       v128.and(i32x4.shr_u(magnitude, shift), i32x4.splat(1)));
@@ -280,14 +281,19 @@ import { FloatFormat } from "./formats";
 }
 
 /** Encode four FP32 lanes as right-aligned compact codes. Set finite only for proven finite lanes. */
-@inline export function encodeFourFloats(values: v128, format: FloatFormat, saturate: bool, finite: bool = false): v128 {
+@inline export function encodeFourFloats(
+  values: v128, format: FloatFormat, saturate: bool, finite: bool = false, compactBuffer: bool = false,
+): v128 {
+  const explicitGrid = isDefined(AS_SIMD_MINIFLOAT_GRID) ? AS_SIMD_MINIFLOAT_GRID : 0;
+  const bufferGrid = isDefined(AS_SIMD_COMPACT_BUFFER_GRID) ? AS_SIMD_COMPACT_BUFFER_GRID : 0;
+  const grid = isDefined(AS_SIMD_MINIFLOAT_GRID) ? explicitGrid : compactBuffer ? bufferGrid : 0;
   switch (format) {
-    case FloatFormat.E2M1: return encodeMiniFloats(values, 2, 1, 1, 0, true, finite);
-    case FloatFormat.E2M3: return encodeMiniFloats(values, 2, 3, 1, 0, true, finite);
-    case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true, finite);
-    case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate, finite);
-    case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate, finite);
-    default: return isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID != 0
-      ? encodeMiniFloats(values, 5, 10, 15, 2, false, finite) : encodeHalfVector(values);
+    case FloatFormat.E2M1: return encodeMiniFloats(values, 2, 1, 1, 0, true, finite, grid);
+    case FloatFormat.E2M3: return encodeMiniFloats(values, 2, 3, 1, 0, true, finite, grid);
+    case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true, finite, grid);
+    case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate, finite, grid);
+    case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate, finite, grid);
+    default: return explicitGrid != 0 ? encodeMiniFloats(values, 5, 10, 15, 2, false, finite, explicitGrid) :
+      encodeHalfVector(values);
   }
 }
