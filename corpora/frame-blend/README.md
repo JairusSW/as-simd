@@ -88,6 +88,27 @@ node corpora/frame-blend/report-paired-signs.mjs "$out"
 `AS_SIMD_SIGNED_SIGN_MASKS=1` enables sign folding for standalone
 bitmask consumers, including the odd tail in this corpus.
 
+The strongest mixed case was the M4 32-bit residual bitmap.
+At 1 MiB per input span, JavaScriptCore reached **50,686 MiB/s**,
+**1.86× stock SIMD** and **1.52× handwritten SIMD** in separately
+paired comparisons. Wago reached **26,263 MiB/s**, **1.37× stock**
+and **1.15× handwritten**. V8's vector shuffle reached
+**43,107 MiB/s** for the same kernel, **1.82× stock**.
+
+On Ryzen, narrowing led across the JavaScriptCore tests, with a
+four-kernel geometric mean of **1.55× stock SIMD**. V8's narrow and
+shuffle schedules reached **1.77×** and **1.88×** stock. The Wago
+narrow schedule improved the three halfword kernels **1.47–1.63×**
+while its word residual reached **0.72×** at 1 MiB. The mixed schedule
+reached **0.75–0.79×** stock on Ryzen in the four-kernel geometric
+mean across the three engines.
+
+The captures used `95b72ff2` and AssemblyScript 0.28.20, with nine
+samples in each module order at 64 KiB and 1 MiB. Rates count bytes
+in one input span.
+[M4 samples and manifest](results/paired-signs/arm64.tar.gz),
+[Ryzen samples and manifest](results/paired-signs/x64.tar.gz).
+
 ## Signed rounded midpoints
 
 The signed fixture mixes two PCM channels at equal gain. Its original
