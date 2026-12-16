@@ -16,7 +16,7 @@ import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./group
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
-import { scheduleFloatSigns } from "./float-sign-stream.js";
+import { floatSignSchedule, scheduleFloatSigns } from "./float-sign-stream.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
@@ -536,6 +536,7 @@ export class VectorLoopUnroller {
   private readonly deltaCount?: DeltaCountSchedule;
   private readonly population: ReturnType<typeof populationSchedule>;
   private readonly populationStores: ReturnType<typeof populationStoreSchedule>;
+  private readonly floatSigns: ReturnType<typeof floatSignSchedule>;
   private readonly resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
   private readonly resultPipelineFallbacks = new Set<number>();
 
@@ -545,6 +546,7 @@ export class VectorLoopUnroller {
     const target = simdTarget();
     this.population = populationSchedule(speedBuild);
     this.populationStores = populationStoreSchedule(speedBuild);
+    this.floatSigns = floatSignSchedule(speedBuild);
     const arm64 = target === "arm64";
     const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
     const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
@@ -828,10 +830,9 @@ export class VectorLoopUnroller {
         guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
       if (dot) return this.module.block(null, [dot, expr]);
     }
-    const floatSigns = this.speedBuild && process.env["AS_SIMD_FLOAT_SIGN"];
-    if (header && grouped && !tail && (floatSigns === "simd" || floatSigns === "gp" || floatSigns === "mixed")) {
+    if (header && grouped && !tail && this.floatSigns) {
       const fast = scheduleFloatSigns(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-float-sign", floatSigns);
+        loop.name + "-as-simd-float-sign", this.floatSigns);
       if (fast) return this.module.block(null, [fast, expr]);
     }
     if (range?.op === b.GeUInt32) return expr;

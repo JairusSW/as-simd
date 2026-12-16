@@ -1,9 +1,19 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { simdTarget } from "./target.js";
 
 const slots = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 export type FloatSignSchedule = "simd" | "gp" | "mixed";
+
+export function floatSignSchedule(speedBuild: boolean): FloatSignSchedule | undefined {
+  if (!speedBuild) return;
+  const setting = process.env["AS_SIMD_FLOAT_SIGN"];
+  if (setting === "simd" || setting === "gp" || setting === "mixed") return setting;
+  if (setting !== undefined || simdTarget() !== "arm64") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return engine === "wago" ? "simd" : engine === "v8" || engine === "jsc" ? "gp" : undefined;
+}
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;

@@ -15,7 +15,8 @@ handles tails and potentially trapping inputs.
 
 The checker compares the floating-point lanes and integer count with
 an independent JavaScript oracle. It covers unaligned inputs, overlapping
-output, group tails, signed zeros, infinities, NaNs, and memory traps.
+output, group tails, signed zeros, infinities, NaNs, memory traps, and
+values that expose reassociation of the floating-point sum.
 The handwritten baseline stages products and accumulates sign counts
 in SIMD. The matched control uses the same transform with this pass
 disabled.
@@ -31,7 +32,37 @@ node corpora/float-sign/report.mjs "$out/results" "$out"
 ```
 
 Set `AS_SIMD_FLOAT_SIGN` to `simd`, `gp`, or `mixed` to force a
-schedule, or to `0` to disable the pass. For AMD64, cross-build the Wago
+schedule, or to `0` to disable the pass. The ARM64 V8 and JavaScriptCore
+speed profiles use GP sign counts, and Wago uses SIMD. AMD64 retains
+the prior transform schedule. Run `sh corpora/float-sign/run.sh
+verify-profile "$arch"` to compare the selected Wasm byte for byte with
+the paired benchmark builds.
+
+For AMD64, cross-build the Wago
 runner with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and transfer the
 compiled Wasm, input fixture, runner, and measurement scripts. The
 rates count one input plane's bytes.
+
+| ARM64 runtime | Selected schedule | MiB/s at 1 MiB | vs stock SIMD | vs matched control | vs handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | GP sign counts | 24,919–26,497 | 1.12–1.21× | 1.09–1.12× | 1.01–1.05× |
+| JavaScriptCore | GP sign counts | 22,277–24,925 | 1.15–1.19× | 1.14–1.20× | 1.00–1.06× |
+| Wago | SIMD sign counts | 22,427–24,428 | 1.09–1.44× | 1.10–1.27× | 0.97–1.00× |
+
+Speedups span 64 KiB and 1 MiB for all four kernels. Rates use the
+stock SIMD comparison. On Ryzen, V8 and JavaScriptCore were generally
+near the matched control. Wago reached 1.05–1.37× stock SIMD with the
+SIMD schedule and 1.00–1.02× the matched control.
+[M4 rates](results/arm64.md) · [M4 raw samples](results/arm64-samples.tar.gz) ·
+[Ryzen rates](results/x64.md) · [Ryzen raw samples](results/x64-samples.tar.gz).
+
+In V8 TurboFan on M4, `separatePolarity32` uses GP shifts and SIMD
+multiplication and addition. The GP profile reduced static SIMD-to-GP
+transfer sites from 40 to 8 across the complete export, including the
+tail. [Native instruction counts](results/arm64-v8-instructions.json).
+
+```sh
+out=build/float-sign/arm64/v8
+node corpora/alu-mix/native-instructions.mjs --register-transfers \
+  "$out/control.wasm" "$out/simd.wasm" "$out/gp.wasm" "$out/mixed.wasm"
+```

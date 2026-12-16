@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify or measure}
+action=${1:?build, verify, verify-profile or measure}
 arch=${2:?arm64 or x64}
 out=build/float-sign/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
@@ -38,6 +38,22 @@ for (let i = 0; i < data.length; i++) {
 writeFileSync(process.argv[2], data);
 NODE
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+  exit
+fi
+if [ "$action" = verify-profile ]; then
+  unset AS_SIMD_FLOAT_SIGN
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    expected=control
+    if [ "$arch" = arm64 ]; then
+      expected=gp
+      if [ "$engine" = wago ]; then expected=simd; fi
+    fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+      node_modules/.bin/asc corpora/float-sign/index.ts --config none --enable simd \
+        --exportRuntime -O3 --transform ./transform -o "$dir/selected.wasm"
+    cmp "$dir/selected.wasm" "$dir/$expected.wasm"
+  done
   exit
 fi
 test "$action" = measure
