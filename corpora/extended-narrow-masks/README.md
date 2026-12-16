@@ -192,6 +192,24 @@ every halfword at fractional bounds, range endpoints, signed zero,
 infinities, and NaN. It also checks the emitted Wasm and memory
 boundary behavior for the AssemblyScript fixtures.
 
+At 1 MiB on Ryzen, the geometric means of the three kernels across
+the two alignments were:
+
+| Runtime | vs. previous SIMD-free lowering | Share of stock SIMD throughput |
+| --- | ---: | ---: |
+| V8 | 155–247× | 61–62% |
+| JavaScriptCore | 169–308× | 52–53% |
+| Wago | 163–249× | 47–64% |
+
+The previous V8 loops and their generated helpers contained seven
+allocation call sites per kernel. The new loops use integer words and
+avoid vector allocations. JavaScriptCore's aligned 64 KiB flag kernel
+rose from 23 to 9,267 MiB/s, a paired gain of 400.57× over its previous
+SIMD-free lowering.
+[Aligned results](results/float-limits/x64-phase-0.md) ·
+[Shifted results](results/float-limits/x64-phase-1.md) ·
+[Raw samples and hashes](results/float-limits).
+
 ```sh
 arch=x64
 atock -t build -- env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 \
