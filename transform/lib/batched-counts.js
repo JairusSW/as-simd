@@ -358,11 +358,22 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
         m.br(label, enough()),
     ])));
 }
+const wordComparisons = new Set([
+    b.EqVecI32x4, b.NeVecI32x4, b.LtSVecI32x4, b.LtUVecI32x4,
+    b.LeSVecI32x4, b.LeUVecI32x4, b.GtSVecI32x4, b.GtUVecI32x4,
+    b.GeSVecI32x4, b.GeUVecI32x4,
+]);
 export function wideLaneCountSchedule(speedBuild) {
     if (!speedBuild)
         return;
     const setting = process.env["AS_SIMD_WIDE_LANE_BATCH"];
-    return setting === "lanes" || setting === "packed" ? setting : undefined;
+    if (setting === "lanes" || setting === "packed")
+        return setting;
+    const target = simdTarget();
+    if (setting !== undefined || (target !== "arm64" && target !== "x64"))
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return engine === "v8" || engine === "jsc" || engine === "wago" ? "auto" : undefined;
 }
 function wideUpdate(set) {
     const add = b.getExpressionInfo(set.value);
@@ -404,6 +415,12 @@ export function batchWideLaneCounts(m, func, body, counter, strides, label, copy
     if (!updates.size || updates.size > 3 || totals.size !== updates.size ||
         [...strides.keys()].some(cursor => totals.has(cursor)))
         return 0;
+    const counts = [...updates.values()];
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (schedule === "auto" && (counts.some(update => !update.canonical) ||
+        (target === "x64" && engine === "wago" && counts.length === 1)))
+        return 0;
     const extents = new Map();
     const checkedLoad = (load) => {
         const ptr = b.getExpressionInfo(load.ptr);
@@ -432,7 +449,12 @@ export function batchWideLaneCounts(m, func, body, counter, strides, label, copy
     const inner = label + "-chunk";
     const groups = alloc(b.i32), span = alloc(b.i64), limit = alloc(b.i64);
     const init = [], pack = [], flush = [];
-    const usePacked = schedule === "packed" && [...updates.values()].some(update => update.bytes === 4);
+    const first = b.getExpressionInfo(counts[0].value);
+    const packWordComparison = schedule === "auto" && target === "arm64" && (engine === "v8" || engine === "jsc") &&
+        counts.length === 1 && counts[0].bytes === 4 && extents.size === 1 &&
+        first.id === b.BinaryId && wordComparisons.has(first.op) &&
+        (integerSplat(m, first.left, 32) !== undefined || integerSplat(m, first.right, 32) !== undefined);
+    const usePacked = packWordComparison || schedule === "packed" && counts.some(update => update.bytes === 4);
     const plans = new Map();
     for (const [expr, { index, value, bytes, canonical }] of updates) {
         const packed = usePacked && bytes === 4;
