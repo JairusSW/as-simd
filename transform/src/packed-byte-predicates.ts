@@ -3,6 +3,18 @@ import { integerConstantValue } from "./swar.js";
 
 type ByteFunction = { values: number[]; offset?: number };
 const inputs = Array.from({ length: 256 }, (_, byte) => byte);
+const byteSplat = 0x0101010101010101n;
+
+function repeatedByte(expr: number): number | undefined {
+  const value = integerConstantValue(expr, 64);
+  if (value === null) return;
+  const byte = value & 255n;
+  return value === byte * byteSplat ? Number(byte) : undefined;
+}
+
+function isShift(op: number): boolean {
+  return op === b.ShlInt64 || op === b.ShrUInt64;
+}
 
 // An expression represents a function of one input byte only if all its
 // operations are byte-local. Check arithmetic pointwise for carry or borrow.
@@ -10,17 +22,33 @@ export function packedBytePredicate(masks: readonly number[]): Set<number> | und
   const temps = new Map<number, ByteFunction>();
   let budget = 256;
 
+  function shifted({ left, right, op }: b.BinaryInfo, mask: number): ByteFunction | undefined {
+    const count = integerConstantValue(right, 64);
+    if (count === null) return;
+    const shift = Number(count & 63n);
+    if (shift >= 8) return;
+    const source = evaluate(left);
+    if (!source) return;
+    const low = (1 << shift) - 1;
+    const high = 255 ^ (255 >>> shift);
+    // A neighboring lane can contribute only to the bits shifted in. Either
+    // the mask clears all possible spill bits or every source byte proves
+    // that the remaining bits are zero before the shift.
+    const leftward = op === b.ShlInt64;
+    const overlap = leftward ? (mask & low) << (8 - shift) : (mask & high) >>> (8 - shift);
+    if (overlap && source.values.some(byte => (byte & overlap) !== 0)) return;
+    const values = source.values.map(byte => (leftward ? byte << shift : byte >>> shift) & mask);
+    return { values, offset: source.offset };
+  }
+
   function evaluate(expr: number): ByteFunction | undefined {
     if (--budget < 0) return;
     const info = b.getExpressionInfo(expr);
     if (info.type !== b.i64) return;
     switch (info.id) {
       case b.ConstId: {
-        const value = integerConstantValue(expr, 64);
-        if (value === null) return;
-        const byte = value & 255n;
-        if (value !== byte * 0x0101010101010101n) return;
-        return { values: inputs.map(() => Number(byte)) };
+        const byte = repeatedByte(expr);
+        return byte === undefined ? undefined : { values: inputs.map(() => byte) };
       }
       case b.LoadId: {
         const load = info as b.LoadInfo;
@@ -37,7 +65,17 @@ export function packedBytePredicate(masks: readonly number[]): Set<number> | und
       case b.LocalGetId:
         return temps.get((info as b.LocalGetInfo).index);
       case b.BinaryId: {
-        const { left, right, op } = info as b.BinaryInfo;
+        const node = info as b.BinaryInfo;
+        const { left, right, op } = node;
+        if (isShift(op)) return shifted(node, 255);
+        if (op === b.AndInt64) {
+          for (const [constant, input] of [[left, right], [right, left]]) {
+            const byte = repeatedByte(constant);
+            if (byte === undefined || b.getExpressionId(input) !== b.BinaryId) continue;
+            const shift = b.getExpressionInfo(input) as b.BinaryInfo;
+            if (isShift(shift.op)) return shifted(shift, byte);
+          }
+        }
         if (op !== b.AndInt64 && op !== b.OrInt64 && op !== b.XorInt64 &&
             op !== b.AddInt64 && op !== b.SubInt64) return;
         const a = evaluate(left);
