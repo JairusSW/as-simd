@@ -19,6 +19,7 @@ import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
+import { fuseFloatBlend } from "./float-blend.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
@@ -99,6 +100,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     dyadicFloat;
     fractionalQ15;
     q15Boost;
+    floatBlend;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -107,6 +109,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const blend = process.env["AS_SIMD_FLOAT_BLEND"];
+        this.floatBlend = blend === "half-up" || blend === "ceil" ? blend : undefined;
         const measuredPackedGain = (target === "arm64" || target === "x64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -421,8 +425,11 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
         }
         const packedGain = this.fractionalQ15 && this.speedBuild;
-        if ((packedGain || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
+        const blend = this.speedBuild ? this.floatBlend : undefined;
+        if ((packedGain || blend || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
             let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr, this.q15Boost) : expr;
+            if (narrowed === expr && blend)
+                narrowed = fuseFloatBlend(this.module, this.currentFunction, expr, blend);
             if (narrowed === expr && this.floatNarrow)
                 narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
             if (narrowed !== expr) {

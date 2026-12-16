@@ -19,6 +19,7 @@ import { fuseFloatNarrow, lowerFloatClamp, type FloatPackSchedule } from "./floa
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
+import { fuseFloatBlend, type FloatBlendSchedule } from "./float-blend.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
@@ -105,6 +106,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly dyadicFloat: boolean | "unsigned-ceil";
   private readonly fractionalQ15: boolean;
   private readonly q15Boost: boolean;
+  private readonly floatBlend: FloatBlendSchedule | undefined;
   private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
@@ -113,6 +115,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const blend = process.env["AS_SIMD_FLOAT_BLEND"];
+    this.floatBlend = blend === "half-up" || blend === "ceil" ? blend : undefined;
     const measuredPackedGain = (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -438,9 +442,11 @@ export class VectorOptimizer extends ExpressionRewriter {
       }
     }
     const packedGain = this.fractionalQ15 && this.speedBuild;
-    if ((packedGain || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
+    const blend = this.speedBuild ? this.floatBlend : undefined;
+    if ((packedGain || blend || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
       // Inspect the whole pack before visiting float clamps or inner narrows.
       let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr, this.q15Boost) : expr;
+      if (narrowed === expr && blend) narrowed = fuseFloatBlend(this.module, this.currentFunction, expr, blend);
       if (narrowed === expr && this.floatNarrow)
         narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
       if (narrowed !== expr) {

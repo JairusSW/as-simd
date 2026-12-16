@@ -45,6 +45,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly dyadicFloat;
     private readonly fractionalQ15;
     private readonly q15Boost;
+    private readonly floatBlend;
     private readonly selectCost;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;

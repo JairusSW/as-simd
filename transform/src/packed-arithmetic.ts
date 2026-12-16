@@ -127,17 +127,9 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedB
         // Two averages represent all four biases. The inner ceiling adds
         // one to the wide sum; the outer ceiling adds two. XOR biases both
         // adjust the signed range and select floor vs. ceiling.
-        const bits = bytesOut ? 8 : 16;
-        const sign = signed ? 1 << (bits - 1) : 0;
-        const full = (1 << bits) - 1;
-        const inner = sign ^ (low.bias & 1 ? 0 : full);
-        const outer = sign ^ (low.bias & 2 ? 0 : full);
-        const mask = (value: number, bits: number) => bits === 0 ? value :
-          bits === full ? m.v128.not(value) : m.v128.xor(value, lane.splat(m.i32.const(bits)));
         const [a, c] = low.inputs;
         const saved = m.local.get(local(a), b.v128);
-        const mean = lane.avgr_u(mask(saved, inner), mask(c, inner));
-        return mask(lane.avgr_u(mask(a, outer), mask(mean, inner ^ outer)), outer);
+        return packedQuarterAverage(m, bytesOut ? 8 : 16, signed, low.bias, a, saved, c);
       }
     }
     let floorDefault = false;
@@ -358,7 +350,7 @@ function weightedHalf(m: b.Module, expr: number, bytes: boolean, signed: boolean
   return undefined;
 }
 
-function sameInputs(
+export function sameInputs(
   left: number,
   right: number,
   repeatedLeft: number,
@@ -386,6 +378,19 @@ function sameInputs(
   const second = b.getExpressionInfo(right) as b.LocalSetInfo;
   if (second.id === b.LocalSetId && !preservesLocal(second.value, a)) return false;
   return true;
+}
+
+export function packedQuarterAverage(m: b.Module, bits: 8 | 16, signed: boolean, bias: number,
+  a: number, repeatedA: number, other: number): number {
+  const lane = bits === 8 ? m.i8x16 : m.i16x8;
+  const sign = signed ? 1 << (bits - 1) : 0;
+  const full = (1 << bits) - 1;
+  const inner = sign ^ (bias & 1 ? 0 : full);
+  const outer = sign ^ (bias & 2 ? 0 : full);
+  const mask = (value: number, bits: number) => bits === 0 ? value :
+    bits === full ? m.v128.not(value) : m.v128.xor(value, lane.splat(m.i32.const(bits)));
+  const mean = lane.avgr_u(mask(repeatedA, inner), mask(other, inner));
+  return mask(lane.avgr_u(mask(a, outer), mask(mean, inner ^ outer)), outer);
 }
 
 function repeatedSquare(low: [number, number], high: [number, number]): boolean {

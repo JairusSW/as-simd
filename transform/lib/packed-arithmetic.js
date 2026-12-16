@@ -118,17 +118,9 @@ export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false, boxI
             const high = low && (weighted === "all" || low.bias === 2) &&
                 weightedHalf(m, sub.right, bytesOut, signed, true);
             if (low && high && low.bias === high.bias && sameInputs(...low.inputs, ...high.inputs, false)) {
-                const bits = bytesOut ? 8 : 16;
-                const sign = signed ? 1 << (bits - 1) : 0;
-                const full = (1 << bits) - 1;
-                const inner = sign ^ (low.bias & 1 ? 0 : full);
-                const outer = sign ^ (low.bias & 2 ? 0 : full);
-                const mask = (value, bits) => bits === 0 ? value :
-                    bits === full ? m.v128.not(value) : m.v128.xor(value, lane.splat(m.i32.const(bits)));
                 const [a, c] = low.inputs;
                 const saved = m.local.get(local(a), b.v128);
-                const mean = lane.avgr_u(mask(saved, inner), mask(c, inner));
-                return mask(lane.avgr_u(mask(a, outer), mask(mean, inner ^ outer)), outer);
+                return packedQuarterAverage(m, bytesOut ? 8 : 16, signed, low.bias, a, saved, c);
             }
         }
         let floorDefault = false;
@@ -360,7 +352,7 @@ function weightedHalf(m, expr, bytes, signed, high) {
     }
     return undefined;
 }
-function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
+export function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
     if (b.getExpressionId(repeatedLeft) !== b.LocalGetId ||
         b.getExpressionId(repeatedRight) !== b.LocalGetId)
         return false;
@@ -375,6 +367,17 @@ function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
     if (second.id === b.LocalSetId && !preservesLocal(second.value, a))
         return false;
     return true;
+}
+export function packedQuarterAverage(m, bits, signed, bias, a, repeatedA, other) {
+    const lane = bits === 8 ? m.i8x16 : m.i16x8;
+    const sign = signed ? 1 << (bits - 1) : 0;
+    const full = (1 << bits) - 1;
+    const inner = sign ^ (bias & 1 ? 0 : full);
+    const outer = sign ^ (bias & 2 ? 0 : full);
+    const mask = (value, bits) => bits === 0 ? value :
+        bits === full ? m.v128.not(value) : m.v128.xor(value, lane.splat(m.i32.const(bits)));
+    const mean = lane.avgr_u(mask(repeatedA, inner), mask(other, inner));
+    return mask(lane.avgr_u(mask(a, outer), mask(mean, inner ^ outer)), outer);
 }
 function repeatedSquare(low, high) {
     const index = local(low[0]);
