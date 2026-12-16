@@ -27,10 +27,10 @@ const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !
 for (const engine of ["v8", "jsc", "wago"]) {
   const base = join(out, engine);
   mkdirSync(base, { recursive: true });
-  const profiles = ["plain", "control", "hand", "narrow", "mixed", "default"];
+  const profiles = ["plain", "control", "hand", "hand-transformed", "narrow", "mixed", "default"];
   for (const profile of profiles) {
     const direct = profile === "plain" || profile === "hand";
-    const input = join(out, profile === "hand" ? "hand.ts" : "upstream.ts");
+    const input = join(out, profile.startsWith("hand") ? "hand.ts" : "upstream.ts");
     const output = join(base, profile + ".wasm");
     const env = { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
     if (profile !== "default") env.AS_SIMD_UTF16_LENGTH = "0";
@@ -38,6 +38,8 @@ for (const engine of ["v8", "jsc", "wago"]) {
     execFileSync("node_modules/.bin/asc", [input, "--config", "none", "--enable", "simd", "-O3", "--exportRuntime",
       ...(direct ? [] : ["--transform", "./transform"]), "-o", output], { env, stdio: "inherit" });
   }
+  assert.deepEqual(readFileSync(join(base, "narrow.wasm")), readFileSync(join(base, "hand-transformed.wasm")),
+    `${arch}/${engine}: automatic narrowing should match the same-transform handwritten Wasm`);
   for (const profile of ["narrow", "mixed"]) {
     const module = join(base, profile + ".wasm");
     assert.ok(!readFileSync(join(base, "control.wasm")).equals(readFileSync(module)),

@@ -16,6 +16,31 @@ control and candidate profiles disable the existing whole-function sizing
 specialization to isolate the reduction. A separate `default` profile
 records the shipped transform for comparison.
 
+The automatic narrow schedule emitted byte-identical Wasm to the
+handwritten narrow version compiled through the same transform on all
+six engine and architecture combinations. The build checks that equality
+and runs the UTF-16 length oracle, including malformed surrogate pairs and
+out-of-bounds inputs.
+
+## M4 Max
+
+For the multilingual BMP fixture, rates are MiB/s of UTF-16 input.
+Parentheses show the speedup against the generic control in the matching
+pair. The shipped whole-function specialization is measured separately.
+
+| Engine | Packed SIMD reduction | Packed integer reduction | Shipped transform |
+| --- | ---: | ---: | ---: |
+| V8 | 11,720 (1.15×) | 14,008 (1.43×) | 27,421 (2.68×) |
+| JavaScriptCore | 9,932 (1.20×) | 13,069 (1.59×) | 33,153 (4.01×) |
+| Wago | 13,585 (1.72×) | 10,433 (1.32×) | 16,601 (2.10×) |
+
+The faster reduction also improved the supplementary fixture by
+1.28× on V8, 1.38× on JavaScriptCore, and 1.42× on Wago.
+Canada and Twitter stayed within 3% of the generic control.
+[M4 samples and manifest](results/arm64.tar.gz).
+
+## Reproduce
+
 The build reads utf-as at `ed2a0b277ac90850c644b6d5f99c4f6c139a0345`.
 Generate Canada and Twitter inputs from json-as at
 `4bbe5d86a339419289c652954e5c192b98e537f6`. The four other fixtures
