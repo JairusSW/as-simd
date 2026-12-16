@@ -14,6 +14,27 @@ function nearestEven(x) {
   return floor + Number(part > 0.5 || part === 0.5 && (floor & 1) !== 0);
 }
 
+// Check the rounding identities over every gain admitted by the bound
+// shared by the three modes. Sample both sides of ties near the limits
+// and around zero. The Wasm check below exhausts the input space.
+for (let weight = 1; weight < 32768; ++weight) {
+  const divisor = weight & -weight;
+  const period = 32768 / divisor;
+  if (32768 * (weight / divisor) + period / 2 > 2 ** 24) continue;
+  for (const base of [-32768, -period, 0, 32768 - period]) {
+    for (const delta of [-1, 0, 1]) {
+      const input = base + period / 2 + delta;
+      if (input < -32768 || input > 32767) continue;
+      const sample = Math.fround(input * (weight / 32768));
+      const q = (input * weight + 16384) >> 15;
+      const tie = (input & (period - 1)) === period / 2;
+      assert.equal(q, Math.floor(Math.fround(sample + 0.5)));
+      assert.equal(q - Number(tie && (q & 1) !== 0), nearestEven(sample));
+      assert.equal(q - Number(tie || q > 0), Math.trunc(Math.fround(sample - 0.5)) | 0);
+    }
+  }
+}
+
 const kernels = [
   ["softFader", x => Math.floor(x * 0.625 + 0.5)],
   ["nearestFader", x => nearestEven(x * 0.875)],

@@ -38,6 +38,36 @@ Ratios are geometric means across 64 KiB and 1 MiB at both alignments.
 
 [Paired timings and hashes](fractional-q15-results/4dfa2049/arm64).
 
+The measured transform unrolled the packed loop by four for V8 and
+JavaScriptCore and by eight for Wago. Each vector uses one Q15 multiply.
+The widened control unrolls by the same amount and uses two 32-bit
+vector multiplies per vector. The stock handwritten loops process one
+vector per iteration.
+
+## Ryzen 9 5950X
+
+Rates and comparisons use the same sizes and alignments as the Apple
+capture. The modules use standard SIMD with Relaxed SIMD disabled.
+
+| Runtime | Kernel | Packed MiB/s | vs. stock | vs. widened integer SIMD | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Half-up audio gain | 35,659 | 6.14× | 1.79× | 1.48× |
+| V8 | Nearest-even audio gain | 22,520 | 2.87× | 1.67× | 2.31× |
+| V8 | Sensor calibration | 22,177 | 3.50× | 1.67× | 2.03× |
+| JavaScriptCore | Half-up audio gain | 29,844 | 3.66× | 1.94× | 1.41× |
+| JavaScriptCore | Nearest-even audio gain | 19,019 | 2.06× | 2.18× | 1.05× |
+| JavaScriptCore | Sensor calibration | 19,054 | 2.06× | 2.18× | 1.08× |
+| Wago | Half-up audio gain | 20,898 | 3.36× | 1.23× | 1.70× |
+| Wago | Nearest-even audio gain | 14,459 | 2.15× | 1.28× | 1.60× |
+| Wago | Sensor calibration | 14,173 | 2.18× | 1.25× | 1.52× |
+
+[Paired timings and hashes](fractional-q15-results/4dfa2049/x64).
+
+The ARM64 and AMD64 profiles for V8, JavaScriptCore, and Wago select
+packed Q15 by default. Set `AS_SIMD_FRACTIONAL_Q15=0` to disable it or
+`1` to enable it explicitly. The `verify-selected` action checks
+the default builds against the measured modules.
+
 ## Reproduce
 
 ```sh

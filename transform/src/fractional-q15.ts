@@ -23,12 +23,13 @@ function scaledHalf(m: b.Module, expr: number, high: boolean) {
     // Accept floor(x * gain + 0.5) and trunc(x * gain - 0.5).
     const biased = b.getExpressionInfo(floor || unary(product, b.TruncVecF32x4) || product) as b.BinaryInfo;
     if (biased.id !== b.BinaryId) return;
-    if (floor && biased.op === b.AddVecF32x4 && constantF32Splat(m, biased.left) === 0.5) {
-      product = biased.right;
+    if (biased.op === b.AddVecF32x4) {
+      const bias = floor ? 0.5 : -0.5;
+      if (constantF32Splat(m, biased.left) === bias) product = biased.right;
+      else if (constantF32Splat(m, biased.right) === bias) product = biased.left;
+      else return;
     } else {
-      const literal = constantF32Splat(m, biased.right);
-      if (!(floor ? biased.op === b.AddVecF32x4 && literal === 0.5 :
-        biased.op === b.SubVecF32x4 && literal === 0.5 || biased.op === b.AddVecF32x4 && literal === -0.5)) return;
+      if (floor || biased.op !== b.SubVecF32x4 || constantF32Splat(m, biased.right) !== 0.5) return;
       product = biased.left;
     }
     rounding = floor ? "half-up" : "truncate-biased";

@@ -97,7 +97,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     composedSwizzles;
     nativeQ15;
     dyadicFloat;
-    fractionalQ15 = process.env["AS_SIMD_FRACTIONAL_Q15"] === "1";
+    fractionalQ15;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -106,6 +106,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
+        this.fractionalQ15 = packedGain !== undefined ? packedGain === "1" :
+            (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
         const dyadic = process.env["AS_SIMD_DYADIC_FLOAT"];
         this.dyadicFloat = dyadic !== undefined ? dyadic === "1" :
             target === "x64" && (engine === "jsc" ? "unsigned-ceil" : engine === "v8" || engine === "wago");
@@ -413,16 +416,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                 return super.visit(replacement);
             }
         }
-        if (this.fractionalQ15 && this.speedBuild && expr && b.getExpressionId(expr) === b.BinaryId &&
-            b.getExpressionType(expr) === b.v128) {
-            const packed = fuseFractionalQ15(this.module, this.currentFunction, expr);
-            if (packed !== expr) {
-                this.rewrites++;
-                return super.visit(packed);
-            }
-        }
-        if (this.floatNarrow && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
-            const narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
+        const packedGain = this.fractionalQ15 && this.speedBuild;
+        if ((packedGain || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
+            let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr) : expr;
+            if (narrowed === expr && this.floatNarrow)
+                narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
             if (narrowed !== expr) {
                 this.rewrites++;
                 return super.visit(narrowed);

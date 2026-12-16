@@ -52,16 +52,19 @@ case "$action" in
     fi
     ;;
   verify-selected)
-    test "$suite" = dyadic-float
-    test "$arch" = x64
-    unset AS_SIMD_DYADIC_FLOAT AS_SIMD_EXACT_FLOAT_INTEGER
+    test "$suite" = fractional-q15 || { test "$suite" = dyadic-float && test "$arch" = x64; }
+    unset AS_SIMD_DYADIC_FLOAT AS_SIMD_EXACT_FLOAT_INTEGER AS_SIMD_FRACTIONAL_Q15
     for engine in v8 jsc wago; do
       dir="$out/$engine"
-      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/bit-select/dyadic-float.ts \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
         --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use HAND=0 \
         --transform ./transform -o "$dir/selected.wasm"
-      node corpora/bit-select/verify-dyadic-profile.mjs "$dir" "$engine"
-      node corpora/bit-select/check-dyadic-float.mjs "$out/input.bin" "$dir/selected.wasm"
+      if [ "$suite" = fractional-q15 ]; then
+        cmp "$dir/auto.wasm" "$dir/selected.wasm"
+      else
+        node corpora/bit-select/verify-dyadic-profile.mjs "$dir" "$engine"
+      fi
+      node "corpora/bit-select/check-$suite.mjs" "$out/input.bin" "$dir/selected.wasm"
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/selected.wasm"
     done
     ;;
