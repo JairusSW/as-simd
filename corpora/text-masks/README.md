@@ -1,5 +1,8 @@
 # Boolean SIMD tests in json-as and utf-as
 
+See also the [normalized byte classifier corpus](projected-byte-sets.md),
+which covers UTF-8 byte classes, hexadecimal digits, and token candidates.
+
 A branch that asks whether a SIMD mask is zero only needs a single boolean. When the vector comes from comparisons, each lane is all zero or all one. The transform can test the vector directly with `v128.any_true` when the original bitmask samples every comparison lane. The `boolean` profile also handles arbitrary vectors by first isolating their lane sign bits.
 
 The `lazy` profile also recognizes a conditional branch that saves the numerical bitmask in a local. It tests the comparison vector directly and builds the numerical bitmask only if the branch is taken. The miss path stores zero in the local. Comparisons and memory loads execute once in both profiles.

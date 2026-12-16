@@ -85,10 +85,36 @@ m.addFunction("retained", b.i32, b.i32, [b.v128, b.v128], m.block(null, [
     m.i32.shl(m.i8x16.extract_lane_u(get(2), 0), m.i32.const(8))),
 ], b.i32));
 m.addFunctionExport("retained", "retained");
+
+const projections = {
+  wrappingAdd: [() => m.i8x16.add(get(1), splat(51)), byte => (byte + 51) & 255],
+  reverseSubtract: [() => m.i8x16.sub(splat(17), get(1)), byte => (17 - byte) & 255],
+  andNot: [() => m.v128.andnot(splat(117), get(1)), byte => 117 & ~byte],
+  xor: [() => m.v128.xor(get(1), splat(53)), byte => byte ^ 53],
+  complement: [() => m.v128.not(get(1)), byte => 255 ^ byte],
+  shiftLeft: [() => m.i8x16.shl(get(1), m.i32.const(9)), byte => (byte << 1) & 255],
+  shiftUnsigned: [() => m.i8x16.shr_u(get(1), m.i32.const(9)), byte => byte >>> 1],
+  shiftSigned: [() => m.i8x16.shr_s(get(1), m.i32.const(9)), byte => ((byte << 24) >> 25) & 255],
+};
+for (const [name, [input]] of Object.entries(projections)) {
+  const mask = m.v128.or(m.i8x16.lt_u(input(), splat(48)), m.v128.and(
+    m.i8x16.ge_u(input(), splat(48)), m.i8x16.lt_u(input(), splat(64)),
+  ));
+  const replacement = rewriter.rewrite(mask);
+  assert.notEqual(replacement, mask, name);
+  m.addFunction(name, b.i32, b.i32, [b.v128], m.block(null, [
+    m.local.set(1, m.i8x16.splat(m.local.get(0, b.i32))),
+    m.i32.and(m.i8x16.bitmask(replacement), m.i32.const(1)),
+  ], b.i32));
+  m.addFunctionExport(name, name);
+}
 assert.ok(m.validate());
-const { instance: { exports: { retained } } } = await WebAssembly.instantiate(m.emitBinary());
+const { instance: { exports: checked } } = await WebAssembly.instantiate(m.emitBinary());
 for (let byte = 0; byte < 256; byte++) {
-  assert.equal(retained(byte), ((byte & 192) << 8) | Number(byte < 192));
+  assert.equal(checked.retained(byte), ((byte & 192) << 8) | Number(byte < 192));
+  for (const [name, [, projectByte]] of Object.entries(projections)) {
+    assert.equal(checked[name](byte), Number(projectByte(byte) < 64), `${name}: byte ${byte}`);
+  }
 }
 m.dispose();
 console.log("Byte classifiers matched all 256 values in every lane, both alignments, matched spans, and memory traps.");
