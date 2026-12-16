@@ -4,9 +4,14 @@ cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 corpus=${2:-div-compare}
-case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|lane-intervals) ;; *) exit 2 ;; esac
+case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|captured-shifts|lane-intervals) ;; *) exit 2 ;; esac
 build="build/$corpus/$arch"
 results="corpora/$corpus/results"
+profiles="plain control hand auto"
+if [ "$corpus" = captured-shifts ]; then
+  profiles="plain control auto"
+  results="corpora/extended-narrow-masks/results/captured-shifts"
+fi
 if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
   build="$build/swar"
   results="$results/swar"
@@ -21,7 +26,7 @@ done
   cd "$build"
   shasum -a 256 input.bin
   for engine in v8 jsc wago; do
-    for profile in plain control hand auto; do
+    for profile in $profiles; do
       shasum -a 256 "$engine/$profile.wasm"
     done
   done

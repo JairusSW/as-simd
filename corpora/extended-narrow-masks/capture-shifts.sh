@@ -1,0 +1,71 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+action=${1:?build, modules, or measure}
+arch=${2:?arm64 or x64}
+case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
+out="build/captured-shifts/$arch"
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+kernel_bodies() {
+  awk '/^ \(func .*\/(pcm|luma)MixedGate / { body=1 } /^ \)/ { body=0 } body' "$1"
+}
+case "$action" in
+  build|modules)
+    mkdir -p "$out"
+    # Preserve the source analysis context while limiting timing to the two
+    # kernels that can use captured shift inputs.
+    sed -E 's/^export function (pcmChannelLimits|pixelKeys|signedPixelFlags)\(/function \1(/' \
+      corpora/extended-narrow-masks/index.ts > "$out/index.ts"
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      mkdir -p "$dir"
+      for profile in plain control auto; do
+        shifts=1
+        simd=disable
+        set -- --transform ./transform
+        if [ "$profile" = plain ]; then
+          simd=enable
+          set --
+        elif [ "$profile" = control ]; then
+          shifts=0
+        fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXTENDED_NARROW_MASKS=1 \
+          AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" node_modules/.bin/asc "$out/index.ts" \
+          --config none "--$simd" simd --initialMemory 8 --exportRuntime --use HAND=0 -O3 \
+          "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+      done
+      for profile in control auto; do
+        if grep -Eq '^[[:space:]]+(v128|[if][0-9]+x[0-9]+)\.' "$dir/$profile.wat"; then
+          echo "$dir/$profile.wasm contains SIMD instructions" >&2
+          exit 1
+        fi
+      done
+      kernel_bodies "$dir/control.wat" | grep -Eq 'call .*/__new'
+      if kernel_bodies "$dir/auto.wat" | grep -Eq 'call .*/__new'; then
+        echo "$dir/auto.wasm still allocates vector objects" >&2
+        exit 1
+      fi
+      node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm"
+      node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm"
+    done
+    node --input-type=module - "$out/input.bin" <<'JS'
+import { writeFileSync } from "node:fs";
+const bytes = Buffer.alloc(65536);
+let state = 0x2c1b3c6d;
+const next = () => state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+for (let i = 0; i < 16384; i++) next();
+for (let offset = 0; offset < bytes.length; offset += 2) bytes.writeUInt16LE(next() >>> 16, offset);
+writeFileSync(process.argv[2], bytes);
+JS
+    if [ "$action" = build ]; then
+      sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    fi
+    ;;
+  measure)
+    for phase in 0 1; do
+      AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control" \
+        sh corpora/measure-paired-streams.sh "$out" captured-shifts "$revision" auto
+    done
+    ;;
+  *) exit 2 ;;
+esac
