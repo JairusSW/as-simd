@@ -668,15 +668,19 @@ export class VectorOptimizer extends ExpressionRewriter {
           this.rewrites++;
         break;
       case b.IfId:
+      case b.SelectId:
         if (this.floatRanges && this.floatComparisons) {
           rewritten = this.floatComparisons.lower(expr, this.currentFunction);
           if (rewritten !== expr) break;
         }
+        if (b.getExpressionId(expr) === b.SelectId) break;
         if (this.packedSentinel) rewritten = this.foldPackedSentinel(expr);
         if (rewritten === expr && this.shareMask(expr))
           this.rewrites++;
         break;
       case b.BlockId:
+        if (this.floatRanges && this.floatComparisons)
+          this.rewrites += this.floatComparisons.lowerRangeBlock(expr);
         if (this.sharedByteThreshold) {
           const { children } = b.getExpressionInfo(expr) as b.BlockInfo;
           for (let i = 1; i < children.length; i++)

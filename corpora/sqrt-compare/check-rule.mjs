@@ -27,7 +27,9 @@ const affine = process.argv.includes("--affine");
 module.setFeatures(b.Features.SIMD128);
 module.setMemory(1, 1, "memory");
 module.addFunctionImport("record", "env", "record", b.i32, b.i32);
-const transform = new FloatComparisons(module, { squareRoots: !division, divisions: division || affine, affine });
+const transform = new FloatComparisons(module, {
+  squareRoots: !division, divisions: division || affine, affine, ranges: process.argv.includes("--ranges"),
+});
 const tests = [];
 let state = 0x17afe4a5;
 function next() {

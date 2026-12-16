@@ -172,7 +172,7 @@ function sharedRangeInput(first, second) {
     return (value.id === b.LocalGetId || (value.id === b.LocalSetId && value.isTee)) &&
         value.index === other.index;
 }
-function lowerFloatRange(m, expr) {
+function lowerFloatRange(m, expr, func) {
     const node = b.getExpressionInfo(expr);
     let first, second;
     if (node.id === b.BinaryId) {
@@ -182,11 +182,24 @@ function lowerFloatRange(m, expr) {
         first = left;
         second = right;
     }
-    else if (node.id === b.IfId) {
+    else if (node.id === b.IfId || node.id === b.SelectId) {
         const { condition, ifTrue, ifFalse } = node;
         if (!ifFalse)
             return expr;
         const fallback = b.getExpressionInfo(ifFalse);
+        if (node.id === b.IfId) {
+            const write = b.getExpressionInfo(condition);
+            const get = b.getExpressionInfo(ifFalse);
+            if (write.id === b.LocalSetId && write.isTee && get.id === b.LocalGetId && write.index === get.index) {
+                const a = rangeComparison(m, write.value), c = rangeComparison(m, ifTrue);
+                if (!a || !c || !sharedRangeInput(a.input, c.input))
+                    return expr;
+                if (func && new FlagRead(m, write.index, ifFalse).isExclusive(b.getFunctionInfo(func).body))
+                    return emitFloatRange(m, a, c, a.input) ?? expr;
+                const range = emitFloatRange(m, a, c, c.input);
+                return range === undefined ? expr : m.block(null, [m.drop(condition), range], b.i32);
+            }
+        }
         if (fallback.id !== b.ConstId || fallback.value !== 0)
             return expr;
         first = condition;
@@ -195,8 +208,15 @@ function lowerFloatRange(m, expr) {
     else
         return expr;
     const a = rangeComparison(m, first), c = rangeComparison(m, second);
-    if (!a || !c || a.family !== c.family || a.lower === c.lower || !sharedRangeInput(a.input, c.input))
+    if (!a || !c || !sharedRangeInput(a.input, c.input))
         return expr;
+    if (node.id === b.SelectId && b.getExpressionId(a.input) !== b.LocalGetId)
+        return expr;
+    return emitFloatRange(m, a, c, a.input) ?? expr;
+}
+function emitFloatRange(m, a, c, value) {
+    if (a.family !== c.family || a.lower === c.lower)
+        return;
     const { family } = a;
     const lo = a.lower ? a : c, hi = a.lower ? c : a;
     const sign = signBit(family), inf = infinity(family);
@@ -210,14 +230,14 @@ function lowerFloatRange(m, expr) {
         return { start, end };
     });
     if (!lanes.every(lane => lane !== undefined))
-        return expr;
+        return;
     const symmetric = lanes.every(({ start, end }) => -start === end);
     if (!symmetric && !lanes.every(({ start, end }) => start > 0n || end < 0n))
-        return expr;
+        return;
     const imm = (bits) => family.vector ? literal(m, family, bits) :
         family.width === 32 ? m.i32.const(Number(BigInt.asIntN(32, bits[0]))) : m.i64.const(BigInt.asIntN(64, bits[0]));
-    const input = family.vector ? a.input :
-        family.width === 32 ? m.i32.reinterpret(a.input) : m.i64.reinterpret(a.input);
+    const input = family.vector ? value :
+        family.width === 32 ? m.i32.reinterpret(value) : m.i64.reinterpret(value);
     if (symmetric) {
         const mask = imm(lanes.map(() => sign - 1n));
         const magnitude = family.vector ? m.v128.and(input, mask) :
@@ -237,6 +257,104 @@ function lowerFloatRange(m, expr) {
     const integer = family.width === 32 ? m.i32 : m.i64;
     const delta = integer.sub(input, imm(startBits));
     return integer.le_u(delta, imm(widths));
+}
+const rangeStatementNodes = new Set([
+    b.ConstId, b.LocalGetId, b.LocalSetId, b.GlobalGetId, b.LoadId, b.StoreId, b.SIMDLoadId,
+    b.UnaryId, b.BinaryId, b.SelectId, b.IfId, b.SIMDTernaryId,
+]);
+const flagReadNodes = new Set([
+    ...rangeStatementNodes, b.BlockId, b.LoopId, b.BreakId, b.SwitchId, b.CallId, b.CallIndirectId,
+    b.DropId, b.ReturnId, b.GlobalSetId, b.SIMDShiftId, b.SIMDShuffleId, b.SIMDExtractId, b.SIMDReplaceId,
+]);
+class FlagRead extends ExpressionRewriter {
+    flag;
+    allowed;
+    count = 0;
+    otherRead = false;
+    constructor(module, flag, allowed) {
+        super(module);
+        this.flag = flag;
+        this.allowed = allowed;
+    }
+    isExclusive(body) {
+        this.visit(body);
+        return this.count === 1 && !this.otherRead;
+    }
+    rewrite(expr) {
+        return expr;
+    }
+    visit(expr) {
+        if (!expr || this.otherRead)
+            return expr;
+        if (!flagReadNodes.has(b.getExpressionId(expr))) {
+            this.otherRead = !!(raw._BinaryenExpressionGetSideEffects(expr, this.module.ptr) & raw.SideEffects.ReadsLocal);
+            return expr;
+        }
+        if (b.getExpressionId(expr) === b.LocalGetId && b.getExpressionInfo(expr).index === this.flag) {
+            this.count++;
+            this.otherRead = expr !== this.allowed;
+        }
+        return super.visit(expr);
+    }
+}
+class LocalRangeSelects extends ExpressionRewriter {
+    bound;
+    flag;
+    input;
+    writesLocal = false;
+    applying = false;
+    rewrites = 0;
+    constructor(module, bound, flag, input) {
+        super(module);
+        this.bound = bound;
+        this.flag = flag;
+        this.input = input;
+    }
+    lower(expr) {
+        this.visit(expr);
+        if (this.writesLocal)
+            return expr;
+        this.applying = true;
+        return this.visit(expr);
+    }
+    visit(expr) {
+        if (!expr || this.writesLocal)
+            return expr;
+        if (!this.applying && !rangeStatementNodes.has(b.getExpressionId(expr))) {
+            this.writesLocal = true;
+            return expr;
+        }
+        return super.visit(expr);
+    }
+    rewrite(expr) {
+        if (this.applying) {
+            const id = b.getExpressionId(expr);
+            if (id !== b.SelectId && id !== b.IfId)
+                return expr;
+            const { condition, ifTrue, ifFalse } = b.getExpressionInfo(expr);
+            if (!ifFalse)
+                return expr;
+            const flagGet = (ref) => {
+                const get = b.getExpressionInfo(ref);
+                return get.id === b.LocalGetId && get.index === this.flag;
+            };
+            if (!flagGet(condition) || !flagGet(ifFalse))
+                return expr;
+            const upper = rangeComparison(this.module, ifTrue);
+            if (!upper || !sharedRangeInput(this.bound.input, upper.input))
+                return expr;
+            const range = emitFloatRange(this.module, this.bound, upper, upper.input);
+            if (range === undefined)
+                return expr;
+            this.rewrites++;
+            return range;
+        }
+        if (b.getExpressionId(expr) === b.LocalSetId) {
+            const { index } = b.getExpressionInfo(expr);
+            this.writesLocal ||= index === this.flag || index === this.input;
+        }
+        return expr;
+    }
 }
 function nonnegative(expr, family, depth = 5) {
     if (depth === 0)
@@ -269,12 +387,40 @@ export class FloatComparisons extends ExpressionRewriter {
     }
     rewrite(expr) {
         const id = b.getExpressionId(expr);
-        if (id !== b.BinaryId && (!this.options.ranges || id !== b.IfId))
+        if (id === b.BlockId && this.options.ranges) {
+            this.rewrites += this.lowerRangeBlock(expr);
+            return expr;
+        }
+        if (id !== b.BinaryId && (!this.options.ranges || (id !== b.IfId && id !== b.SelectId)))
             return expr;
         const result = this.lower(expr, this.currentFunction);
         if (result !== expr)
             this.rewrites++;
         return result;
+    }
+    lowerRangeBlock(block) {
+        let rewrites = 0;
+        const { children } = b.getExpressionInfo(block);
+        for (let i = 1; i < children.length; i++) {
+            const write = b.getExpressionInfo(children[i - 1]);
+            if (write.id !== b.LocalSetId || write.isTee)
+                continue;
+            const bound = rangeComparison(this.module, write.value);
+            if (!bound || bound.family.vector)
+                continue;
+            const value = b.getExpressionInfo(bound.input);
+            if (value.id !== b.LocalGetId && !(value.id === b.LocalSetId && value.isTee))
+                continue;
+            const { index } = value;
+            const selects = new LocalRangeSelects(this.module, bound, write.index, index);
+            const child = selects.lower(children[i]);
+            if (selects.rewrites) {
+                children[i] = child;
+                raw._BinaryenBlockSetChildAt(block, i, child);
+                rewrites += selects.rewrites;
+            }
+        }
+        return rewrites;
     }
     cutoff(family, constants, strict, less) {
         const bits = constants.map(value => {
@@ -381,7 +527,7 @@ export class FloatComparisons extends ExpressionRewriter {
     }
     lower(expr, func) {
         if (this.options.ranges) {
-            const range = lowerFloatRange(this.module, expr);
+            const range = lowerFloatRange(this.module, expr, func);
             if (range !== expr || b.getExpressionId(expr) !== b.BinaryId)
                 return range;
         }
@@ -395,7 +541,7 @@ export class FloatComparisons extends ExpressionRewriter {
                 result = this.lowerOne(result, func);
             }
         }
-        return this.options.ranges ? lowerFloatRange(this.module, result) : result;
+        return this.options.ranges ? lowerFloatRange(this.module, result, func) : result;
     }
     lowerOne(expr, func) {
         const pair = b.getExpressionInfo(expr);

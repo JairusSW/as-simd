@@ -62,18 +62,27 @@ for (const width of [32, 64]) {
                 ...(reverse ? [constant(high), upperInput] : [upperInput, constant(high)]),
               );
               const left = reorder ? upper : lower, right = reorder ? lower : upper;
-              const expression = vector ? module.v128.and(left, right) :
-                reverse ? module.if(left, right, module.i32.const(0)) : module.i32.and(left, right);
+              const flagLocal = !vector && reverse && reorder;
+              const flagTee = !vector && !reverse && reorder;
+              const flag = () => module.local.get(1, b.i32);
+              const expression = vector ? module.v128.and(left, right) : flagLocal ? module.select(flag(), right, flag()) :
+                flagTee ? module.if(module.local.tee(1, left, b.i32), right, flag()) :
+                  reverse ? module.if(left, right, module.i32.const(0)) : module.i32.and(left, right);
+              const keepFlag = flagTee && lowerStrict !== upperStrict;
               const out = value => vector ? module.v128.store(0, 1, module.i32.const(32), value) :
-                module.i32.store(0, 1, module.i32.const(32), value);
-              module.addFunction(name + "Stock", b.none, b.none, [type], out(module.copyExpression(expression)));
-              const func = module.addFunction(name, b.none, b.none, [type], module.nop());
-              const folded = pass.lower(expression, func);
+                module.i32.store(0, 1, module.i32.const(32), keepFlag ?
+                  module.i32.or(value, module.i32.shl(flag(), module.i32.const(1))) : value);
+              const locals = flagLocal || flagTee ? [type, b.i32] : [type];
+              const body = flagLocal ? module.block(null, [module.local.set(1, left), out(expression)]) : out(expression);
+              module.addFunction(name + "Stock", b.none, b.none, locals, module.copyExpression(body));
+              const func = module.addFunction(name, b.none, b.none, locals, body);
+              const folded = flagLocal ? body : pass.lower(expression, func);
+              const transformed = flagLocal ? pass.lowerRangeBlock(body) !== 0 : folded !== expression;
               const shouldFold = kind === true ||
                 (kind === "symmetric" && lowerStrict === upperStrict && (lo !== 0 || !lowerStrict)) ||
                 (kind === "positive" && lowerStrict) || (kind === "negative" && upperStrict);
-              assert.equal(folded !== expression, shouldFold, `${width} ${lo} ${hi} ${lowerStrict} ${upperStrict}`);
-              b._BinaryenFunctionSetBody(func, out(folded));
+              assert.equal(transformed, shouldFold, `${width} ${lo} ${hi} ${lowerStrict} ${upperStrict}`);
+              b._BinaryenFunctionSetBody(func, flagLocal ? folded : out(folded));
               module.addFunctionExport(name, name);
               module.addFunctionExport(name + "Stock", name + "Stock");
               tests.push({ name, width, lanes, low, high, sign, inf, folded: shouldFold });

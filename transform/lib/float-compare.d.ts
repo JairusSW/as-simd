@@ -15,6 +15,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         ranges?: boolean;
     });
     protected rewrite(expr: number): number;
+    lowerRangeBlock(block: number): number;
     private cutoff;
     private arithmeticCutoff;
     private lowerArithmetic;
