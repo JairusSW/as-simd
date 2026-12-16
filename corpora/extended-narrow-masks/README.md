@@ -178,8 +178,10 @@ atock -t test -- env AS_SIMD_CAPTURE_PACKED_LIMITS=1 \
 
 ## Exact halfword-to-f32 comparisons
 
-`AS_SIMD_WORD_PACKED_FLOAT_LIMITS=1` folds comparisons of converted
-halfwords against constant f32 bounds. The transform rounds each
+The tuned x64 SWAR profiles for V8, JavaScriptCore, and Wago fold
+comparisons of converted halfwords against constant f32 bounds.
+Set `AS_SIMD_WORD_PACKED_FLOAT_LIMITS=0` to disable the rule or `1`
+to enable it in other SIMD-free profiles. The transform rounds each
 literal to f32, then uses the integer ceiling or floor appropriate
 to the comparison. Fractional equality limits become fixed lane
 results. The exactness guard requires signed conversions for
@@ -191,6 +193,9 @@ unsigned channel keys, and splatted cutoffs. The oracle exercises
 every halfword at fractional bounds, range endpoints, signed zero,
 infinities, and NaN. It also checks the emitted Wasm and memory
 boundary behavior for the AssemblyScript fixtures.
+All three x64 defaults reproduced the timed modules byte for byte.
+The 24-program cohort stayed byte-identical across all six ARM64 and
+x64 SWAR profiles with the f32 cutoff rule enabled by default on x64.
 
 At 1 MiB on Ryzen, the geometric means of the three kernels across
 the two alignments were:
@@ -217,6 +222,8 @@ atock -t build -- env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 \
 atock -t bench -d 'as-simd: exact f32 cutoffs' -e 90s -- \
   env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
 sh corpora/div-compare/archive.sh "$arch" float-limits
+atock -t test -- env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
 ## Reproduce the original comparison

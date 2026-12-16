@@ -1135,7 +1135,8 @@ export function lowerWordExpressions(
   const mixedMasks = mixedMaskMode === undefined && tunedMixedMasks ? "ordered" : mixedMaskMode === "1";
   const packedLimitMode = process.env["AS_SIMD_WORD_PACKED_LIMITS"];
   const packedLimits = packedLimitMode === undefined ? tunedMixedMasks : packedLimitMode === "1";
-  const packedFloatLimits = process.env["AS_SIMD_WORD_PACKED_FLOAT_LIMITS"] === "1";
+  const packedFloatLimitMode = process.env["AS_SIMD_WORD_PACKED_FLOAT_LIMITS"];
+  const packedFloatLimits = packedFloatLimitMode === undefined ? tunedMixedMasks : packedFloatLimitMode === "1";
   const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
   const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
     ? tunedMixedMasks
