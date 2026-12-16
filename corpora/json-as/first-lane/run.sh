@@ -12,6 +12,7 @@ profiles="branch packed"
 control=control
 rebuild_native=0
 events=${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}
+arch=${AS_SIMD_FIRST_LANE_ARCH:-arm64}
 phases=all
 phase_flags=--validate
 phase_rows=3
@@ -36,8 +37,16 @@ if [ "$events" = escape-owned ]; then
   profiles="owned"
 fi
 if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ] || [ "$events" = tiles ] ||
-  [ "$events" = escape-resume ] || [ "$events" = number-prefix ]; then
-  if [ "$events" = escape-resume ]; then
+  [ "$events" = escape-resume ] || [ "$events" = number-prefix ] || [ "$events" = owned-events ]; then
+  if [ "$events" = owned-events ]; then
+    out="$root/owned-events-$arch"
+    profiles="owned-mask owned-nibbles"
+    setting=AS_SIMD_JSON_STRING_EVENTS
+    rebuild_native=1
+    phases=parse
+    phase_flags=--parse-only
+    phase_rows=1
+  elif [ "$events" = escape-resume ]; then
     out="$root/string-escape-resume"
     profiles=both
     setting=AS_SIMD_JSON_ESCAPE_RESUME
@@ -94,7 +103,7 @@ build() {
   if [ "$rebuild_native" = 1 ]; then debug=1; fi
   set -- --transform "$upstream/transform"
   if [ "$variant" != native ]; then set -- "$@" --transform ./transform; fi
-  if ! env "$setting=$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+  if ! env "$setting=$mode" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
     AS_SIMD_OPTIMIZE_DEBUG="$debug" \
     JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 \
     node_modules/.bin/asc "$models/$model.ts" --config none --enable simd --exportRuntime \
@@ -156,7 +165,7 @@ case "${1:-}" in
     if [ "$events" = resume ]; then pairs=""; wago_profiles="wago-$control"; fi
     for mode in $profiles; do
       pairs="$pairs $control:$mode"
-      if [ "$events" = 1 ] || [ "$events" = escape-owned ] || [ "$events" = escape-resume ]; then
+      if [ "$events" = 1 ] || [ "$events" = escape-owned ] || [ "$events" = escape-resume ] || [ "$events" = owned-events ]; then
         pairs="$pairs native:$mode"
       fi
       wago_profiles="$wago_profiles wago-$mode"

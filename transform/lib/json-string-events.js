@@ -67,6 +67,44 @@ export function scheduleJsonStringEvents(parser, mode) {
         const [entry, long, tail] = vector.ifTrue.statements;
         if (!(entry instanceof IfStatement) || !(long instanceof WhileStatement) || !(tail instanceof WhileStatement))
             return false;
+        if (mode === "owned-mask" || mode === "owned-nibbles") {
+            if (!(long.body instanceof BlockStatement))
+                return false;
+            const statements = long.body.statements;
+            const original = statements.at(-2);
+            if (!(original instanceof IfStatement))
+                return false;
+            const pack = mode === "owned-nibbles" ? `
+        // Moving the high byte down by four bits puts both flags in the
+        // low byte of each halfword. Gather those eight bytes into one word.
+        const pairs = i16x8.shr_u(special, 4);
+        const flags = i8x16.shuffle(pairs, pairs, 0, 2, 4, 6, 8, 10, 12, 14, 0, 2, 4, 6, 8, 10, 12, 14);
+        const mask = i64x2.extract_lane(flags, 0);
+        if (mask) return ptr + usize(ctz(mask) >> 1);
+      ` : `
+        const mask = i8x16.bitmask(special);
+        if (mask) return ptr + usize(ctz(mask) << 1);
+      `;
+            const source = new Source(0, owner.normalizedPath, `
+        function __asSimdOwnedEvents(): void { if (isBoolean<ExactLong>()) { ${pack} } }
+      `);
+            const previous = parser.currentSource;
+            parser.currentSource = owner;
+            try {
+                const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
+                if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement))
+                    return false;
+                const owned = fragment.body.statements[0];
+                if (!(owned instanceof IfStatement))
+                    return false;
+                owned.ifFalse = original;
+                statements[statements.length - 2] = owned;
+                return true;
+            }
+            finally {
+                parser.currentSource = previous;
+            }
+        }
         if (mode === "tiles" || mode === "tiles-gp") {
             const mixed = mode === "tiles-gp";
             const source = new Source(0, owner.normalizedPath, (mixed ? wordFlags : "") + eventTile(mixed));

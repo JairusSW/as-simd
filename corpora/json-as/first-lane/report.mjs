@@ -17,29 +17,32 @@ const exact = eventMode === "exact";
 const resume = eventMode === "resume";
 const tiles = eventMode === "tiles";
 const numberPrefix = eventMode === "number-prefix";
+const ownedEvents = eventMode === "owned-events";
+const arch = process.env.AS_SIMD_FIRST_LANE_ARCH ?? "arm64";
 assert.ok(selection === undefined || (exact && selection === "--matched-only"), selection);
-const fullClassic = eventMode === "long" || exact || closes || tiles || escapeResume || numberPrefix;
+const fullClassic = eventMode === "long" || exact || closes || tiles || escapeResume || numberPrefix || ownedEvents;
 const alternateCodegen = fullClassic || eventMode === "1" || resume || escapeMode;
 const control = ownedMode ? "1" : "control";
-const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
+const profiles = ownedEvents ? ["owned-mask", "owned-nibbles"] :
+  ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
   exact ? ["exact"] : resume ? ["resume"] : tiles ? ["tiles", "tiles-gp"] :
   closes ? ["run", "word"] : escapeResume ? ["both"] : numberPrefix ? ["word", "peel"] :
   eventMode === "1" ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = resume ? [[control, "resume"]] : selection === "--matched-only" ? [[control, "exact"]] :
   ownedMode ? [[control, "owned"], ["native", "owned"]] : escapeResume ? [[control, "both"], ["native", "both"]] :
   [["native", control], ...profiles.flatMap(profile =>
-  eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
+  eventMode === "1" || ownedEvents ? [["control", profile], ["native", profile]] : [["control", profile]])];
 const fixtures = fullClassic ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
   escapeMode || resume ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
   eventMode === "1" ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
-const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
+const modules = ownedEvents ? `owned-events-${arch}` : escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
   exact ? "string-events-exact" : resume ? "string-events-resume" : tiles ? "string-events-tiles" :
   closes ? "close-runs" : escapeResume ? "string-escape-resume" : numberPrefix ? "number-prefix" :
   eventMode === "1" ? "string-events" : "first-lane";
 const moduleDir = process.env.AS_SIMD_FIRST_LANE_OUT ?? join(root, modules);
-const phases = escapeResume ? ["serialize"] : ["parse", "serialize", "validate"];
+const phases = ownedEvents ? ["parse"] : escapeResume ? ["serialize"] : ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
   assert.equal(values.length, 9);
@@ -65,7 +68,7 @@ for (const fixture of fixtures) {
         const pairedRatios = [];
         const speeds = runs.map((rows, order) => {
           const row = rows[phaseIndex];
-          assert.equal(row.arch, "arm64");
+          assert.equal(row.arch, arch);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.inputSha256, inputSha256);
           assert.deepEqual(row.moduleSha256, order ? hashes.toReversed() : hashes);
@@ -76,7 +79,7 @@ for (const fixture of fixtures) {
         const [baselineMiBps, candidateMiBps] = [0, 1].map(i => rate(speeds[0][i], speeds[1][i]));
         console.log(JSON.stringify({ fixture, engine, phase, before, after, baselineMiBps, candidateMiBps,
           pairedRatio: rate(...pairedRatios), pairedRatios,
-          ...(escapeResume && { sameModule: hashes[0] === hashes[1] }) }));
+          ...((escapeResume || ownedEvents) && { sameModule: hashes[0] === hashes[1] }) }));
       }
     }
   }
@@ -97,7 +100,7 @@ for (const fixture of fixtures) {
         assert.equal(row.order, orders[i]);
         assert.equal(row.model, model);
         assert.equal(row.engine, "Wago");
-        assert.equal(row.arch, "arm64");
+        assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
         assert.equal(row.revision, revision);
         if (alternateCodegen) assert.deepEqual(row.codegen, {
           railIRDisabled: true, arm64X8PinDisabled: true,
@@ -109,7 +112,7 @@ for (const fixture of fixtures) {
         return size * row.calls * 1e9 / (1048576 * row.medianNS);
       });
       console.log(JSON.stringify({ fixture, engine: "wago", phase, profile, mibps: rate(...speeds),
-        ...(escapeResume && { orderMiBps: speeds, sameModuleAsControl: moduleSha256 === wasm(`wago-${control}`) }) }));
+        ...((escapeResume || ownedEvents) && { orderMiBps: speeds, sameModuleAsControl: moduleSha256 === wasm(`wago-${control}`) }) }));
     }
   }
 }

@@ -190,7 +190,8 @@ export default class AsSimdTransform extends Transform {
     const jsonStringEvents = process.env["AS_SIMD_JSON_STRING_EVENTS"];
     if (canSpecialize && (jsonStringEvents === "pair" || jsonStringEvents === "tail" || jsonStringEvents === "both" ||
         jsonStringEvents === "long" || jsonStringEvents === "long-gp" || jsonStringEvents === "exact" ||
-        jsonStringEvents === "resume" || jsonStringEvents === "tiles" || jsonStringEvents === "tiles-gp") &&
+        jsonStringEvents === "resume" || jsonStringEvents === "tiles" || jsonStringEvents === "tiles-gp" ||
+        jsonStringEvents === "owned-mask" || jsonStringEvents === "owned-nibbles") &&
         scheduleJsonStringEvents(parser, jsonStringEvents) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
       console.error("[as-simd] scheduled exact JSON cursor string events");
     const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] ?? (arm64 && engine === "wago" ? "bmp-entry" : undefined);

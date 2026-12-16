@@ -277,3 +277,37 @@ node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 For archive replay, point the reporter at the extracted `results`
 directory. Set `AS_SIMD_FIRST_LANE_RESUME=1` when continuing a partial
 run in the same directory with the same modules and settings.
+
+## Owned string event masks
+
+`AS_SIMD_JSON_STRING_EVENTS=owned-mask` uses the byte bitmask both to
+test for an event and to find its position in the owned 32-byte loop.
+`owned-nibbles` puts four bits per byte predicate into one 64-bit word.
+A halfword shift moves both flags into each halfword's low byte. A
+shuffle gathers those eight bytes for one vector-to-integer transfer
+and a trailing-zero count. Both schedules retain
+the two original SIMD loads, the short tail, and the discard scanner.
+
+To build and compare complete Classic parses, use the following from the
+repository root. Set `arch=x64` when staging the modules, model runner,
+and fixtures for a Ryzen capture. Wago uses the alternate code generation
+settings that let both the baseline and candidates run the complete corpus.
+
+```sh
+arch=arm64
+root=build/json-classic
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export AS_SIMD_CLASSIC_DIR="$root" AS_SIMD_FIRST_LANE_ARCH="$arch"
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=owned-events
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+atock -t build -- npm run build:transform
+atock -t test -- env AS_SIMD_JSON_EVENTS_CHECK_MODES=0,owned-mask,owned-nibbles \
+  node corpora/json-as/string-events/check.mjs
+atock -t build -- sh corpora/json-as/classic.sh prepare
+atock -t build -- sh corpora/json-as/first-lane/run.sh build
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago" corpora/json-as/window-scan/wago.go "$revision"
+out="$root/owned-events-$arch/results"
+atock -t bench -d 'as-simd: owned Classic string scans' -e 10m -- \
+  sh corpora/json-as/first-lane/run.sh measure "$out" "$root/wago/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```

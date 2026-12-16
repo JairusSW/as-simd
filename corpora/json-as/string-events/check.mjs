@@ -23,7 +23,7 @@ export function owned(start: usize, end: usize): usize { return plainStringEnd<b
 writeFileSync(out + "/entry.ts", 'export { discard, owned } from "./assembly/deserialize/cursor";\n');
 const modules = [];
 const modes = process.env.AS_SIMD_JSON_EVENTS_CHECK_MODES?.split(",") ??
-  ["0", "pair", "tail", "both", "long", "long-gp", "exact", "resume", "tiles", "tiles-gp"];
+  ["0", "pair", "tail", "both", "long", "long-gp", "exact", "resume", "tiles", "tiles-gp", "owned-mask", "owned-nibbles"];
 assert.equal(modes[0], "0");
 for (const mode of modes) {
   const file = out + "/" + mode + ".wasm";
@@ -85,6 +85,18 @@ for (let available = 1; available <= 161; ++available) {
         }
       }
     }
+  }
+}
+const nibbles = modules[modes.indexOf("owned-nibbles")];
+if (nibbles) {
+  const { base, view } = nibbles;
+  const events = [0, 34, 92];
+  view.setUint16(base + 33, 34, true);
+  for (let mask = 0; mask < 65536; ++mask) {
+    for (let lane = 0; lane < 16; ++lane)
+      view.setUint16(base + 1 + 2 * lane, mask & (1 << lane) ? events[lane % events.length] : 0xe041, true);
+    const expected = mask ? 1 + 2 * (31 - Math.clz32(mask & -mask)) : 33;
+    assert.equal(invoke(nibbles, "owned", 1, 35), expected, "packed event mask " + mask);
   }
 }
 console.log("JSON string-event schedules matched the UTF-16 event oracle and original trap order.");
