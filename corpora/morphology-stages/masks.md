@@ -63,7 +63,20 @@ x64 profiles keep that schedule by default.
 classifies an exact two-, four-, or eight-byte trailing load with packed
 integer arithmetic. Multiplication gathers the scalar comparison flags
 before the same packed stencil combines them with the vector mask.
-This schedule is opt-in.
+
+The M4 byte opening reached these rates at 1 MiB, in input MiB/s.
+
+| Runtime | vs. stock SIMD | vs. matched transform | vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 16,371 (1.14×) | 17,048 (0.87×) | 16,443 (1.15×) |
+| JavaScriptCore | 16,915 (1.22×) | 16,951 (1.01×) | 16,642 (1.33×) |
+| Wago | 10,551 (1.35×) | 10,551 (1.10×) | 10,551 (1.17×) |
+
+The Wago byte opening also reached 1.10× the matched transform at
+64 KiB. The three-neighbor byte test improved over the two-SIMD-mask
+schedule by 1.05× on Wago, 1.22× on V8, and 1.48× on JavaScriptCore at
+1 MiB, while trailing the matched transform on all three runtimes.
+[M4 scalar-tail samples and build hashes](mask-results/arm64-mixed.tar.gz).
 
 ## Reproduce
 
