@@ -39,6 +39,20 @@ The faster reduction also improved the supplementary fixture by
 Canada and Twitter stayed within 3% of the generic control.
 [M4 samples and manifest](results/arm64.tar.gz).
 
+## Ryzen 9 5950X
+
+| Engine | Packed SIMD reduction | Packed integer reduction | Shipped transform |
+| --- | ---: | ---: | ---: |
+| V8 | 15,092 (1.01×) | 9,754 (0.65×) | 15,081 (1.02×) |
+| JavaScriptCore | 15,067 (0.97×) | 9,945 (0.64×) | 16,050 (1.00×) |
+| Wago | 8,610 (1.04×) | 5,981 (0.72×) | 8,349 (1.00×) |
+
+The units, inputs, and comparisons match the M4 table. Packed SIMD
+improved supplementary sizing on Wago by 1.09×. Packed integer
+reduction slowed the supplementary fixture on all three engines.
+The generic rule remains opt-in.
+[Ryzen samples and manifest](results/x64.tar.gz).
+
 ## Reproduce
 
 The build reads utf-as at `ed2a0b277ac90850c644b6d5f99c4f6c139a0345`.
