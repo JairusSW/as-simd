@@ -22,8 +22,11 @@ export function signedSignInput(m, mask) {
     const negative = reverse ? cmp.op === lane.gt || cmp.op === lane.ge : cmp.op === lane.lt || cmp.op === lane.le;
     return { input, negative, width: lane.width };
 }
-export function signedSignThreshold(m, expr) {
-    const sign = signedSignInput(m, b.getExpressionInfo(expr));
+export function signedSignThreshold(m, expr, words = true) {
+    const mask = b.getExpressionInfo(expr);
+    if (!words && mask.op === b.BitmaskVecI32x4)
+        return expr;
+    const sign = signedSignInput(m, mask);
     if (!sign)
         return expr;
     const bits = (sign.width === 8 ? m.i8x16 : sign.width === 16 ? m.i16x8 : m.i32x4).bitmask(sign.input);

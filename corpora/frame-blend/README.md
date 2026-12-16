@@ -88,6 +88,22 @@ node corpora/frame-blend/report-paired-signs.mjs "$out"
 `AS_SIMD_SIGNED_SIGN_MASKS=1` enables sign folding for standalone
 bitmask consumers, including the odd tail in this corpus.
 
+Speed builds use these schedules automatically for the named targets.
+Set `AS_SIMD_PACK_SIGN_MASKS=0` to disable pairing or
+`AS_SIMD_SIGNED_SIGN_MASKS=0` to disable the standalone sign fold.
+
+| Target | Engine | 16-bit lanes | 32-bit lanes |
+| --- | --- | --- | --- |
+| ARM64 | V8 | Shuffle | Shuffle |
+| ARM64 | JavaScriptCore | Shuffle | Mixed |
+| ARM64 | Wago | Narrow | Mixed |
+| x64 | V8, JavaScriptCore | Narrow | Narrow |
+| x64 | Wago | Narrow | Original code |
+
+The default exports matched the corresponding measured schedules on all
+six profiles. The separate 24-program deployment cohort remained
+byte-identical on both targets, with and without SIMD.
+
 The strongest mixed case was the M4 32-bit residual bitmap.
 At 1 MiB per input span, JavaScriptCore reached **50,686 MiB/s**,
 **1.86× stock SIMD** and **1.52× handwritten SIMD** in separately

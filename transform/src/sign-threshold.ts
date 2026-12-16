@@ -23,8 +23,10 @@ export function signedSignInput(m: b.Module, mask: b.UnaryInfo) {
 }
 
 /** A sign test consumed only by bitmask already has the bits it needs. */
-export function signedSignThreshold(m: b.Module, expr: number): number {
-  const sign = signedSignInput(m, b.getExpressionInfo(expr) as b.UnaryInfo);
+export function signedSignThreshold(m: b.Module, expr: number, words = true): number {
+  const mask = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (!words && mask.op === b.BitmaskVecI32x4) return expr;
+  const sign = signedSignInput(m, mask);
   if (!sign) return expr;
   const bits = (sign.width === 8 ? m.i8x16 : sign.width === 16 ? m.i16x8 : m.i32x4).bitmask(sign.input);
   return sign.negative ? bits : m.i32.xor(bits, m.i32.const(2 ** (128 / sign.width) - 1));

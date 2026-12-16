@@ -4,6 +4,6 @@ export declare function signedSignInput(m: b.Module, mask: b.UnaryInfo): {
     negative: boolean;
     width: 8 | 16 | 32;
 } | undefined;
-export declare function signedSignThreshold(m: b.Module, expr: number): number;
+export declare function signedSignThreshold(m: b.Module, expr: number, words?: boolean): number;
 export declare function signThreshold(m: b.Module, expr: number): number;
 export declare function recoverSignThreshold(m: b.Module, mask: b.UnaryInfo): number;

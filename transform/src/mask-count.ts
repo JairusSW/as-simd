@@ -35,7 +35,8 @@ const wordSignBytes = [3, 7, 11, 15, 19, 23, 27, 31, 0, 0, 0, 0, 0, 0, 0, 0];
 export type PackedSignMasks = "narrow" | "shuffle" | "mixed";
 
 /** Concatenate adjacent masks while keeping each input in evaluation order. */
-export function packSignMasks(m: b.Module, func: number, expr: number, schedule: PackedSignMasks): number {
+export function packSignMasks(m: b.Module, func: number, expr: number, schedule: PackedSignMasks,
+  wordSchedule: PackedSignMasks | false = schedule): number {
   const join = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (join.id !== b.BinaryId || (join.op !== b.OrInt32 && join.op !== b.XorInt32 && join.op !== b.AddInt32)) return expr;
   const lo = b.getExpressionInfo(join.left) as b.UnaryInfo;
@@ -47,6 +48,10 @@ export function packSignMasks(m: b.Module, func: number, expr: number, schedule:
   const words = lo.op === b.BitmaskVecI32x4;
   if (hi.id !== b.UnaryId || hi.op !== lo.op || distance.id !== b.ConstId ||
       distance.value !== (words ? 4 : 8)) return expr;
+  if (words) {
+    if (!wordSchedule) return expr;
+    schedule = wordSchedule;
+  }
   const signLo = signedSignInput(m, lo), signHi = signedSignInput(m, hi);
   const left = signLo?.negative ? signLo.input : lo.value;
   const right = signHi?.negative ? signHi.input : hi.value;

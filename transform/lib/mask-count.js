@@ -23,7 +23,7 @@ export function wideSignSchedule(engine = "") {
 const highHalfwords = [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31];
 const highBytes = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31];
 const wordSignBytes = [3, 7, 11, 15, 19, 23, 27, 31, 0, 0, 0, 0, 0, 0, 0, 0];
-export function packSignMasks(m, func, expr, schedule) {
+export function packSignMasks(m, func, expr, schedule, wordSchedule = schedule) {
     const join = b.getExpressionInfo(expr);
     if (join.id !== b.BinaryId || (join.op !== b.OrInt32 && join.op !== b.XorInt32 && join.op !== b.AddInt32))
         return expr;
@@ -39,6 +39,11 @@ export function packSignMasks(m, func, expr, schedule) {
     if (hi.id !== b.UnaryId || hi.op !== lo.op || distance.id !== b.ConstId ||
         distance.value !== (words ? 4 : 8))
         return expr;
+    if (words) {
+        if (!wordSchedule)
+            return expr;
+        schedule = wordSchedule;
+    }
     const signLo = signedSignInput(m, lo), signHi = signedSignInput(m, hi);
     const left = signLo?.negative ? signLo.input : lo.value;
     const right = signHi?.negative ? signHi.input : hi.value;

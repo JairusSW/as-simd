@@ -98,7 +98,9 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly countMasks;
     private readonly wideSignCounts;
     private readonly packedSignMasks?;
+    private readonly packedWordSignMasks?;
     private readonly signedSignMasks;
+    private readonly signedWordSignMasks;
     private readonly wordSignLoops;
     private readonly wordSignFallbacks;
     private readonly laneMagnitude;
