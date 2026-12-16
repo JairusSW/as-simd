@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const [modules, inputs, results, revision = "b5d7fd131a4080d465c56de1ddd0265849398e8e"] = process.argv.slice(2);
+const [modules, inputs, results, revision = "b5d7fd131a4080d465c56de1ddd0265849398e8e", ...selected] = process.argv.slice(2);
 assert.ok(modules && inputs && results, "usage: report-projected-json.mjs MODULES INPUTS RESULTS");
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const median = values => {
@@ -11,7 +11,7 @@ const median = values => {
 };
 console.log("| Model | Operation | Control MiB/s | Fused MiB/s | Speedup |");
 console.log("|---|---|---:|---:|---:|");
-for (const model of ["canada", "citm_catalog", "twitter"]) {
+for (const model of selected.length ? selected : ["canada", "citm_catalog", "twitter"]) {
   const inputSha256 = hash(`${inputs}/${model}.min.json`);
   const moduleHashes = ["0", "1"].map(profile => hash(`${modules}/${model}-${profile}.wasm`));
   const runs = ["forward", "reverse"].map(order => {
@@ -29,6 +29,7 @@ for (const model of ["canada", "citm_catalog", "twitter"]) {
     }
     return rows;
   });
+  for (const row of runs.flat()) assert.deepEqual(row.codegen, runs[0][0].codegen);
   for (const phase of ["parse", "serialize"]) {
     const paired = runs.flatMap(rows => {
       const control = rows.find(row => row.phase === phase && row.profile === "0");

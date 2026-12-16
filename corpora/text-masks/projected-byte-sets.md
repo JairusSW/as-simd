@@ -79,6 +79,13 @@ builds inspected, the projected classifier replaced part of the
 structural scan with a byte lookup.
 [Qualification module hashes](projected-byte-set-results/2eedc0ec/qualification.sha256).
 
+On M4 Max, the paired Wago ratios for complete typed parsing and
+serialization ranged from 0.996× to 1.000× across the three documents.
+The changed structural classifier produced no measurable throughput gain
+for the complete models. Both Twitter profiles used `WAGO_ARM64_NO_X8PIN=1`
+to run around a register-allocation failure in the control module.
+[Per-model rates and raw receipts](projected-byte-set-results/2eedc0ec/typed-json-arm64).
+
 ## Reproduce
 
 ```sh
@@ -105,14 +112,16 @@ utf-as validator, and the pinned json-as classic models, run
 
 Where the comparison reports changed Wasm for a Wago JSON profile, run
 the same modules through the paired typed-model benchmark. This benchmark
-uses Wago revision `b5d7fd131a4080d465c56de1ddd0265849398e8e`, which
-contains an ARM64 register-pressure fix. The earlier Wago revision from
-the classifier benchmark rejected the built Twitter control module.
+uses Wago revision `b5d7fd131a4080d465c56de1ddd0265849398e8e`.
 
 ```sh
 arch=arm64
 atock -t build -- sh corpora/text-masks/measure-projected-json.sh build "$arch"
-atock -t bench -- sh corpora/text-masks/measure-projected-json.sh measure "$arch"
+atock -t bench -- sh -ec '
+  script=corpora/text-masks/measure-projected-json.sh
+  sh "$script" measure "$1" canada citm_catalog
+  WAGO_ARM64_NO_X8PIN=1 sh "$script" measure "$1" twitter
+' sh "$arch"
 dir="build/projected-byte-sets/qualification/$arch/wago"
 inputs=build/corpora/json-window/upstream/assembly/__benches__/payloads
 node corpora/text-masks/report-projected-json.mjs "$dir" "$inputs" "$dir/results"
