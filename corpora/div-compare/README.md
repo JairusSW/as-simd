@@ -1,10 +1,13 @@
 # Exact comparisons on rounded quotients
 
-With `AS_SIMD_DIV_COMPARISONS=1`, the transform can replace
-`x / d < c` and the other five floating-point comparisons with tests
-on the dividend. The divisor and threshold must be compile-time
-constants. FP32 and FP64 support different constants per SIMD lane.
-The scalar transform can also apply the rule.
+The transform can replace `x / d < c` and the other five
+floating-point comparisons with tests on the dividend. The divisor
+and threshold must be compile-time constants. FP32 and FP64 support
+different constants per SIMD lane.
+
+Native speed profiles enable the rule for V8, JavaScriptCore, and
+Wago on ARM64 and x64. Set `AS_SIMD_DIV_COMPARISONS=0` to disable it
+or `AS_SIMD_DIV_COMPARISONS=1` to also enable scalar comparisons.
 
 The compiler takes the midpoint between the two rounded quotients
 where the comparison changes. It scales the exact midpoint by the
@@ -41,6 +44,8 @@ node corpora/div-compare/report.mjs "$out/phase-1" "$out" 1
 Use `arch=x64` on AMD64. Phase 0 aligns the buffers. Phase 1 shifts them
 by one byte. The script's `modules` action builds and checks the Wasm
 fixtures without building Wago.
+`sh corpora/div-compare/run.sh verify "$arch"` checks that the
+default emits the measured native modules.
 
 Run `sh corpora/div-compare/archive.sh "$arch"` after both phases to
 save the reports, input and module hashes, and compressed raw samples.

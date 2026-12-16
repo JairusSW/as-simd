@@ -629,6 +629,8 @@ For a same-host build, set `AS_SIMD_TARGET=native` to select the architecture of
 
 The native speed profiles for V8, JavaScriptCore, and Wago replace SIMD square roots in constant-threshold comparisons with exact comparisons on the input. The transform handles FP32 and FP64 and preserves rounding at the cutoff. Set `AS_SIMD_SQRT_COMPARISONS=0` to disable the pass. [Square-root gate benchmarks and reproduction](corpora/sqrt-compare).
 
+The same profiles remove SIMD divisions by finite nonzero constants when the quotient is used in a constant-threshold comparison. The transform computes the exact cutoff for each lane, including mixed positive and negative divisors. Set `AS_SIMD_DIV_COMPARISONS=0` to disable the pass. [Division gate benchmarks and reproduction](corpora/div-compare).
+
 The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
 
 Whole-record equality counts in the ARM64 speed profile pack each group's matches into SIMD lanes and reduce the counters after the loop. Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass. [Record count benchmarks](corpora/vector-equality/native.md).

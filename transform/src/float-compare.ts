@@ -164,6 +164,7 @@ export class FloatComparisons extends ExpressionRewriter {
     squareRoots?: boolean;
     vectorRootsOnly?: boolean;
     divisions?: boolean;
+    vectorDivisionsOnly?: boolean;
   } = {}) {
     super(module);
   }
@@ -247,7 +248,7 @@ export class FloatComparisons extends ExpressionRewriter {
     const match = comparisons.get(pair.op);
     if (!match) return expr;
     const { family } = match;
-    if (this.options.divisions) {
+    if (this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector)) {
       const division = this.lowerDivision(pair, family, match.predicate, func);
       if (division !== undefined) return division;
     }

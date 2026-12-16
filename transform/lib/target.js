@@ -20,12 +20,16 @@ export function weightedSumsEnabled(speedBuild) {
 }
 export function sqrtComparisonsEnabled(speedBuild) {
     const setting = process.env["AS_SIMD_SQRT_COMPARISONS"];
-    if (setting !== undefined)
-        return setting === "1";
+    return setting === undefined ? speedBuild && nativeFloatComparisons() : setting === "1";
+}
+export function divisionComparisonsEnabled(speedBuild) {
+    const setting = process.env["AS_SIMD_DIV_COMPARISONS"];
+    return setting === undefined ? speedBuild && nativeFloatComparisons() : setting === "1";
+}
+function nativeFloatComparisons() {
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    return speedBuild && (target === "arm64" || target === "x64") &&
-        (engine === "v8" || engine === "jsc" || engine === "wago");
+    return (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
 }
 export function firRollingWidth(speedBuild) {
     if (!speedBuild)

@@ -9,6 +9,7 @@ export declare class FloatComparisons extends ExpressionRewriter {
         squareRoots?: boolean;
         vectorRootsOnly?: boolean;
         divisions?: boolean;
+        vectorDivisionsOnly?: boolean;
     });
     protected rewrite(expr: number): number;
     private cutoff;

@@ -247,7 +247,7 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!match)
             return expr;
         const { family } = match;
-        if (this.options.divisions) {
+        if (this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector)) {
             const division = this.lowerDivision(pair, family, match.predicate, func);
             if (division !== undefined)
                 return division;
