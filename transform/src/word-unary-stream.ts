@@ -244,15 +244,19 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const cursorAll = cursorSetting === "all";
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const cursorHalfwordDifference = wordWidth !== 0 && cursorSetting === undefined &&
+    simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
   const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
   const selectedWide = wordWidth !== 0 && (wideSetting === "selected" ||
     wideSetting === undefined && indexed !== false && indexed !== "all");
   const wide = wordWidth !== 0 && (wideSetting === "1" || selectedWide);
-  const stageMulti = process.env["AS_SIMD_ENGINE"] === "wago";
+  const stageMulti = engine === "wago";
   const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
   const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
   const loops = wordWidth || floatWidth || hasShuffle ? wordStreamLoops(fn, 2, hasShuffle) : [];
-  if (binaryWidth || cursorArithmetic || cursorBulk) loops.push(...wordStreamLoops(fn, 3));
+  if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference)
+    loops.push(...wordStreamLoops(fn, 3));
   if (wide || cursorBulk || cursorArithmetic && (cursorAll || specializeEqual)) loops.push(...wordStreamLoops(fn, 4));
   if (wide) loops.push(...wordStreamLoops(fn, 5));
   const indexedCandidates = indexed || hasShuffle && shuffleStreams.indexed;
@@ -273,13 +277,16 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     if (!(expr instanceof CallExpression)) continue;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
     const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
-    const multiCandidate = !shuffle && wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : cursorArithmetic || cursorBulk || mayUseWide)
+    const halfwordDifference = cursorHalfwordDifference && !forLoop && lane(expr) === "sub<i16>" &&
+      expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
+    const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference;
+    const multiCandidate = !shuffle && wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
       ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve,
         forLoop ? !tryMulti : !cursorAll, specializeEqual, mayUseWide) : undefined;
     const wideCandidate = multiCandidate?.sources.length === 4;
     // The cursor tail must advance every original input cursor exactly once.
     const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
-      (cursorArithmetic || wideCandidate ||
+      (cursorArithmetic || halfwordDifference || wideCandidate ||
         multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
       new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
     const method = forLoop ? lane(expr) : undefined;
@@ -349,7 +356,9 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       expr.args.map(resolve).every(arg => arg instanceof CallExpression &&
         (vector(arg) === "load" || lane(arg) === "splat<f32>"));
     const inPlaceBitwise = multi !== undefined && multi.bitwiseOnly && sources.length === 3 && sources.includes(stream.dst);
-    const layout = wordCursorLayout(pairedFloat || inPlaceBitwise);
+    // Keep the two input displacements fixed across the grouped subtraction.
+    const preferredLayout = halfwordDifference && multi ? "relative" : undefined;
+    const layout = wordCursorLayout(pairedFloat || inPlaceBitwise) ?? preferredLayout;
     function emit(inputs: readonly string[], dst: string, bytes: number, backwards: boolean): string {
       if (shuffle?.schedule.endsWith("-serial") && !backwards)
         return Array.from({ length: bytes / 8 }, (_, i) => {

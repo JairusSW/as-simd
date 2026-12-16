@@ -1,0 +1,16 @@
+{
+  "commit": "f243b1267d5df7d8566c827fd2f4eda50997dd1c",
+  "asc": "Version 0.28.20",
+  "arch": "arm64",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "sha256": {
+    "v8-default": "82aad4c7a4cc1367d13a0f5f56942f4a82c786469460223533351f28b4ebdf98",
+    "jsc-default": "e18161dbc1412cd70b9c012b1bbcf761be03a9eba31c3777fb0a9bbaabd41995",
+    "jsc-end": "fcbd3fa7b234abd1e1ba66e79aaec07dc24915ae6555b6cd2bd8b7d132e94cf6",
+    "jsc-forward": "63d06b30db1d2af983c9b9c0f854884e68d41eef1b9c947a5a9cac6417459f8a",
+    "jsc-relative": "c1188a14a80f754cc1ffe008c70fec708f7e1f6cbbaf772a96f24034c63458a5",
+    "v8-end": "9f8be2ce50006a6e95e312cdd0d951ab19b39ffc7f434d250628a7aa0364a35f",
+    "v8-forward": "0a327c7b95a1a911b444595d3d9891387ba448a6cd54fd7eb24ac7468a2f4491",
+    "v8-relative": "db694c263c720d718ba077ff2deea0f81bf72528c65f4444fa092759aecce752"
+  }
+}

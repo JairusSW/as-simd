@@ -80,6 +80,52 @@ for arch in arm64 x64; do
 done
 ```
 
+## Packed subtraction in streaming maps
+
+On ARM64, the SIMD-free V8 and JavaScriptCore profiles now group
+wrapping halfword subtraction over two advancing input pointers.
+The hot loop advances one destination cursor and derives the source
+addresses from two fixed displacements. The optimizer checks whole
+spans before grouping loads and stores. The ordered loop handles
+tails, potential traps, and overlap with a later input read.
+
+The following multipliers compare the relative-cursor experiment
+against the previous optimized SWAR build. Rates combine both
+module orders and cover 64 KiB and 1 MiB at both byte placements.
+
+| Runtime | Halfword subtraction | Rounded byte average |
+| --- | ---: | ---: |
+| V8 | 1.21–1.30× | 0.69–0.73× |
+| JavaScriptCore | 1.10–1.33× | 0.62–0.76× |
+
+Forward and end-relative cursors also improved halfword subtraction,
+and both slowed rounded byte average. The default selects only
+the measured two-input halfword subtraction form. Its exported
+body matches the timed relative-cursor variant in both runtimes.
+The 24-program x64 builds and the other ARM64 module profiles
+match the earlier binaries byte for byte. The gain here is over
+prior SWAR, and stock SIMD still leads on this kernel.
+[Wasm hashes and raw paired samples](results/cursor-arithmetic-arm64).
+
+Build the tuned cohort at the recorded revision to reproduce the
+default modules. At that same revision, compile the sweep variants
+using `AS_SIMD_WORD_CURSOR_ARITHMETIC=1` and set
+`AS_SIMD_WORD_CURSOR_LAYOUT` to `forward`, `end`, or `relative`.
+For example, the relative V8 variant uses the following command.
+
+```sh
+atock -t build -- env AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 \
+  AS_SIMD_WORD_CURSOR_ARITHMETIC=1 AS_SIMD_WORD_CURSOR_LAYOUT=relative \
+  node_modules/.bin/asc corpora/applications/index.ts --config none \
+  --disable simd -O3 --exportRuntime --transform ./transform -o build/v8-relative.wasm
+```
+
+The paired command is `node corpora/applications/run.mjs BASELINE CANDIDATE
+PAYLOAD SIZE 8388608`, with Bun for JavaScriptCore and
+`AS_SIMD_BUFFER_PHASE` set to `0` or `1`. Swap the modules for the
+reverse order. Set `AS_SIMD_WORD_CURSOR_ARITHMETIC=0` to disable the
+new default.
+
 ## Compact end-relative pipeline
 
 `AS_SIMD_END_PIPELINE_LAYOUT=compact` shares the grouped loop body with
