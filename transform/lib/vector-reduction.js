@@ -62,6 +62,12 @@ for (const [less, greater, min, max, bits, signed] of [
 }
 extremum.set(b.SubSatUVecI8x16, b.MaxUVecI8x16);
 extremum.set(b.SubSatUVecI16x8, b.MaxUVecI16x8);
+const pseudoExtremum = new Map([
+    [b.LtVecF32x4, [b.PMinVecF32x4, b.PMaxVecF32x4]],
+    [b.GtVecF32x4, [b.PMaxVecF32x4, b.PMinVecF32x4]],
+    [b.LtVecF64x2, [b.PMinVecF64x2, b.PMaxVecF64x2]],
+    [b.GtVecF64x2, [b.PMaxVecF64x2, b.PMinVecF64x2]],
+]);
 const raw = b;
 function sameThreshold(a, c) {
     const x = b.getExpressionInfo(a), y = b.getExpressionInfo(c);
@@ -169,6 +175,19 @@ function matchesSaved(arm, operand) {
         read.id === b.LocalGetId &&
         saved.index === read.index);
 }
+function floatExtremum(m, select, cmp, ops, expr) {
+    const direct = matchesSaved(select.a, cmp.left) && matchesSaved(select.b, cmp.right);
+    if (!direct && !(matchesSaved(select.a, cmp.right) && matchesSaved(select.b, cmp.left)))
+        return expr;
+    const taken = direct ? cmp.left : cmp.right;
+    if (!preserves(select.b, taken))
+        return expr;
+    const op = ops[direct ? 0 : 1];
+    if (b.getExpressionId(select.a) === b.LocalSetId) {
+        return m.block(null, [m.drop(select.a), raw._BinaryenBinary(m.ptr, op, select.b, taken)], b.v128);
+    }
+    return raw._BinaryenBinary(m.ptr, op, select.b, select.a);
+}
 function adjacentBound(m, select, compare, expr) {
     const { bits, signed, greater, inclusive } = integerComparisons.get(compare.op);
     const constantOnTrue = integerSplat(m, select.a, bits) !== undefined;
@@ -204,7 +223,8 @@ export function maskedExtremum(m, expr) {
         return expr;
     const compareFirst = first.op !== b.XorVec128;
     const comparison = compareFirst ? first.op : second.op;
-    if ((compareFirst && second.op !== b.XorVec128) || !reversedExtremum.has(comparison))
+    const pseudo = pseudoExtremum.get(comparison);
+    if ((compareFirst && second.op !== b.XorVec128) || (!pseudo && !reversedExtremum.has(comparison)))
         return expr;
     for (const [read, y] of [[first.left, first.right], [first.right, first.left]]) {
         if (!matchesSaved(outer.left, read) || !preserves(y, read))
@@ -213,7 +233,8 @@ export function maskedExtremum(m, expr) {
         if (!xOnLeft && !(sameThreshold(read, second.right) && matchesSaved(y, second.left)))
             continue;
         const xComparedFirst = compareFirst ? read === first.left : xOnLeft;
-        const op = (xComparedFirst ? reversedExtremum : extremum).get(comparison);
+        const op = pseudo ? pseudo[xComparedFirst ? 1 : 0] :
+            (xComparedFirst ? reversedExtremum : extremum).get(comparison);
         return raw._BinaryenBinary(m.ptr, op, outer.left, y);
     }
     return expr;
@@ -328,7 +349,12 @@ export class VectorReductionRewriter {
         if (select.op !== b.BitselectVec128)
             return expr;
         const compare = b.getExpressionInfo(select.c);
-        if (compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
+        if (compare.id !== b.BinaryId)
+            return expr;
+        const pseudo = pseudoExtremum.get(compare.op);
+        if (pseudo)
+            return floatExtremum(this.module, select, compare, pseudo, expr);
+        if (!reversedExtremum.has(compare.op))
             return expr;
         let op;
         if (matchesSaved(select.a, compare.left) &&
