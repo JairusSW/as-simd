@@ -437,6 +437,58 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago end-relative pipeline'
 sh corpora/buffer-addressing/end-pipeline.sh report
 ```
 
+## Compact ordered stores
+
+`AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=1` uses the
+destination cursor to end a four-vector group. Loads and stores stay in
+program order. The 32-bit cursor advances by 64 bytes per backedge, and
+each group uses Wasm memory offsets for its four iterations.
+
+The compact schedule checks the page count instead of checking each
+span. Below 4 GiB a cursor traps before it can wrap through the top of
+memory. At 4 GiB the original loop handles wrapping accesses. The
+generic unroller also retains its original loop at that boundary
+because later compiler passes can fold a copied cursor add into a
+nonwrapping memory offset. Tests compare the full-memory destination
+and source wrap cases against stock SIMD. The corpus checks also cover
+unaligned buffers, overlapping spans, and bytes written before a trap.
+
+The tuned and experimental modules ran across the 24-program cohort in
+both orders. Eight function bodies differed between the guarded ordered
+and compact schedules. At 1 MiB the compact schedule achieved these
+geometric mean ratios versus the tuned profile on those eight kernels.
+
+| Host | Buffer phase | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: | ---: |
+| M4 Max | 0 | 0.90× | 0.99× | 0.81× |
+| M4 Max | 1 | 0.79× | 1.04× | 0.88× |
+| Ryzen 5950X | 0 | 1.00× | 1.00× | 1.03× |
+| Ryzen 5950X | 1 | 0.99× | 1.00× | 1.12× |
+
+On Ryzen Wago at phase one, bitmap difference rose from 14,450 to
+22,321 MiB/s and RAID parity from 13,123 to 18,657 MiB/s at 1 MiB.
+The compact schedule beat the tuned profile for both functions in each
+module order. The raw samples include both input sizes and placements.
+[M4 captures](ordered-compact-results/d2dc1196/arm64) ·
+[Ryzen captures](ordered-compact-results/d2dc1196/x64).
+
+Build and replay with AssemblyScript 0.28.20 and the pinned Wago runner.
+
+```sh
+arch=arm64
+root=build/ordered-compact
+mkdir -p "$root"
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > "$root/input.json"
+atock -t build -- sh -ec 'npm run build:transform; sh corpora/buffer-addressing/compact-ordered.sh build "$1"' _ "$arch"
+atock -t bench -d 'as-simd: compact ordered stores' -- sh corpora/buffer-addressing/compact-ordered.sh measure "$arch" "$WAGO_STREAM_RUNNER"
+sh corpora/buffer-addressing/compact-ordered.sh report "$arch"
+```
+
+To replay the archived samples, rebuild the `d2dc1196` profiles and
+extract `samples.tar.gz` into `build/ordered-compact/results/$arch`.
+The report verifies the hashes of the rebuilt modules and both run
+orders against the samples.
+
 ## Ordered stores with constant offsets
 
 An ordered group advances its cursors once per backedge. Each vector
