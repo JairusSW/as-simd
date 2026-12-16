@@ -402,6 +402,35 @@ export function groupVectorStores(
     process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
   const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
   if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad)) return 0;
+  if (ordered && process.env["AS_SIMD_ORDERED_COMPACT"] === "1") {
+    const i = m.i32;
+    const get = (index: number) => m.local.get(index, b.i32);
+    const step = width * 16;
+    const minimum = Math.max(width, minBlocksOverride ?? 256);
+    // Keep the end cursor less than one complete address-space traversal away.
+    const limit = Math.min(0x0fffffff, maxBlocks ?? 0x0fffffff);
+    if (minimum > limit) return 0;
+    let valid = i.and(i.ge_u(get(count), i.const(minimum)), i.le_u(get(count), i.const(limit)));
+    if (alignedStore) valid = i.and(valid, i.eqz(i.and(get(dst), i.const(15))));
+    const maxPages = m.getMemoryInfo().max;
+    if (!(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
+      // With less than 4 GiB, every access reaching the last 16 bytes of
+      // the address space traps before a +16 cursor can wrap. Keeping
+      // memory operations in order lets us use offsets without checking
+      // each span, including when a later access traps after earlier stores.
+      valid = i.and(valid, i.lt_u(m.memory.size(), i.const(65536)));
+    }
+    const operations = Array.from({ length: width }, (_, index) =>
+      new StreamOffsets(m, index * 16).copy(body[0]));
+    const advance = [...strides.keys()].map(index => m.local.set(index, i.add(get(index), i.const(step))));
+    return m.if(valid, m.block(null, [
+      m.local.set(savedCount, i.add(get(dst), i.shl(i.and(get(count), i.const(-width)), i.const(4)))),
+      m.local.set(count, i.and(get(count), i.const(width - 1))),
+      m.loop(label, m.block(null, [
+        ...operations, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
+      ])),
+    ]));
+  }
   const exitSparse = label + "-dense";
   const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
   const alias = update?.alias;
