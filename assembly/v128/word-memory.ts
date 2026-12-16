@@ -458,6 +458,28 @@ export namespace FloatOps {
   return ((different & b) | (~different & ~difference)) & top;
 }
 
+@inline function repairedLessWord<T, CheckLeft, Truth, Invert>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const lowLess = ~((a | top) - (b & ~top));
+  // With the checked operand's high bit clear, its position in the
+  // narrow order is known. Only the other high bit and low-bit borrow matter.
+  const less = isBoolean<CheckLeft>()
+    ? (isSigned<T>() ? ~b & lowLess : b | lowLess)
+    : (isSigned<T>() ? a | lowLess : ~a & lowLess);
+  const checked = isBoolean<CheckLeft>() ? a : b;
+  const repaired = isBoolean<Truth>() ? less | checked : less & ~checked;
+  return expandLaneFlags<T>((isBoolean<Invert>() ? ~repaired : repaired) & top);
+}
+
+@inline export function repairedLess<T, CheckLeft, Truth, Invert>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+): u64 {
+  return publishLanePair<T>(
+    repairedLessWord<T, CheckLeft, Truth, Invert>(aLo, bLo),
+    repairedLessWord<T, CheckLeft, Truth, Invert>(aHi, bHi),
+  );
+}
+
 @inline function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const difference = (a | top) - (b & ~top);

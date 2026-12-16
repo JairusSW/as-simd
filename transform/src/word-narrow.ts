@@ -16,6 +16,29 @@ function pureAddress(expr: Expression): boolean {
 
 type Method = (expr: CallExpression) => string | undefined;
 
+/** Match a narrow ordered comparison whose result is overridden by one input's sign. */
+export function wordRepairedCompare(root: CallExpression, op: string | undefined, lane: Method, shift: Method) {
+  if ((op !== "or" && op !== "andnot") || root.args.length !== 2) return;
+  const [comparison, sign] = root.args;
+  if (!(comparison instanceof CallExpression) || !(sign instanceof CallExpression) ||
+      comparison.args.length !== 2 || sign.args.length !== 2) return;
+  const ordered = /^(lt|le|gt|ge)<([iu])(8|16)>$/.exec(lane(comparison) ?? "");
+  const [left, right] = comparison.args;
+  const [checked, amount] = sign.args;
+  if (!ordered || !(left instanceof IdentifierExpression) || !(right instanceof IdentifierExpression) ||
+      !(checked instanceof IdentifierExpression) || (checked.text !== left.text && checked.text !== right.text)) return;
+  const [, relation, signedness, width] = ordered;
+  const bits = Number(width);
+  const signBound = lane(sign) === `lt<i${width}>` && wordBiasLiteral(amount, bits, lane) === 0;
+  const signShift = shift(sign) === `shr<i${width}>` && amount instanceof IntegerLiteralExpression &&
+    i64_to_f64(amount.value) === bits - 1;
+  if (!signBound && !signShift) return;
+  const swap = relation === "gt" || relation === "le";
+  const invert = relation === "ge" || relation === "le";
+  const checkLeft = (checked.text === left.text) !== swap;
+  return { left, right, type: signedness + width, swap, flags: [checkLeft, (op === "or") !== invert, invert] };
+}
+
 /** Recover the lane bias and rounding of a twice-averaged packed blend. */
 export function packedQuarter(expr: CallExpression, operation: Method, lane: Method) {
   function unmask(input: Expression) {

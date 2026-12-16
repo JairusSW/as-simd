@@ -7,7 +7,7 @@ import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
 import { emitWordIntegerAffine, emitWordIntegerProduct, packedProductScale, wordIntegerAffine, wordIntegerProductSum, wordProductScale } from "./word-integer-affine.js";
-import { foldWordNarrowing, packedQuarter } from "./word-narrow.js";
+import { foldWordNarrowing, packedQuarter, wordRepairedCompare } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
 import { floatNarrowPack } from "./word-float-narrow.js";
@@ -1018,6 +1018,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
     const capturedShifts = process.env["AS_SIMD_WORD_CAPTURED_SHIFTS"] !== "0";
+    const repairedComparisons = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_REPAIRED_COMPARE"] === "1";
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
         (tunedWords ? "1" : "0")) === "1";
     const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
@@ -2118,6 +2119,21 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     mapLoads = undefined;
                 if (op !== "load" && !load)
                     vectorOps++;
+                const repair = repairedComparisons && wordRepairedCompare(expr, op, laneMethod, call => wordShift(call, injected));
+                if (repair) {
+                    const left = match(repair.left, bindings);
+                    const right = left && match(repair.right, bindings);
+                    if (!left || !right)
+                        return;
+                    const types = [repair.type, ...repair.flags.map(flag => flag ? "bool" : "i32")];
+                    const words = repair.swap ? [right, left] : [left, right];
+                    const args = words.flatMap(word => [word + "lo", word + "hi"]);
+                    const name = "w" + steps.length;
+                    mapLoads = undefined;
+                    steps.push(`const ${name}lo = ${prefix}.repairedLess<${types.join(", ")}>(${args.join(", ")}); ` +
+                        `const ${name}hi = ${prefix}.lane.take_hi();`);
+                    return name;
+                }
                 if (wordQuarter && injected.includes("v128") &&
                     (op === "not" || op === "xor" || lane?.[0].startsWith("avgr<"))) {
                     const blend = packedQuarter(expr, operation, laneMethod);
