@@ -120,7 +120,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
         this.qualifiedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
             target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
-        this.stencilRoll = this.qualifiedStencilRoll ? 4 : Number(stencilRoll);
+        this.stencilRoll = this.qualifiedStencilRoll || stencilRoll === "4" ? 4 :
+            stencilRoll === "1" ? 1 : stencilRoll === "packed" ? "packed" : undefined;
         const measuredPackedGain = (target === "arm64" || target === "x64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -408,7 +409,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
-        if (this.speedBuild && (this.stencilRoll === 1 || this.stencilRoll === 4) &&
+        if (this.speedBuild && this.stencilRoll &&
             expr && b.getExpressionId(expr) === b.LoopId) {
             const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll, this.qualifiedStencilRoll);
             if (rolling) {

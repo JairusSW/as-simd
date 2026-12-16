@@ -22,7 +22,7 @@ import { fuseFractionalQ15 } from "./fractional-q15.js";
 import { byteFloatBlendEnabled, floatBlendSchedule, fuseFloatBlend } from "./float-blend.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
-import { foldStencilMask } from "./stencil-mask.js";
+import { foldStencilMask, type StencilRoll } from "./stencil-mask.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
@@ -87,7 +87,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
     (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "arm64-wago" : undefined);
   private readonly qualifiedStencilRoll: boolean;
-  private readonly stencilRoll: number;
+  private readonly stencilRoll?: StencilRoll;
   private readonly readOnlyAdlerGroups: boolean;
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
   private readonly packedSentinel: boolean;
@@ -126,7 +126,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
     this.qualifiedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
       target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
-    this.stencilRoll = this.qualifiedStencilRoll ? 4 : Number(stencilRoll);
+    this.stencilRoll = this.qualifiedStencilRoll || stencilRoll === "4" ? 4 :
+      stencilRoll === "1" ? 1 : stencilRoll === "packed" ? "packed" : undefined;
     const measuredPackedGain = (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -423,7 +424,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
-    if (this.speedBuild && (this.stencilRoll === 1 || this.stencilRoll === 4) &&
+    if (this.speedBuild && this.stencilRoll &&
         expr && b.getExpressionId(expr) === b.LoopId) {
       const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll, this.qualifiedStencilRoll);
       if (rolling) {

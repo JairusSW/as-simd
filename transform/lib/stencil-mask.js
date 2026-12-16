@@ -104,14 +104,16 @@ function stencilPlan(m, expr) {
     const classify = (input) => test(input, lane.splat(m.i32.const(plan.cutoff)));
     return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer, addresses };
 }
-function renderMask(m, stencil, start, laneBytes, packed) {
+function renderMask(m, stencil, start, laneBytes, packed, wide = false) {
+    const word = wide ? m.i64 : m.i32;
+    const type = wide ? b.i64 : b.i32;
     if (typeof stencil === "number") {
         const shift = (stencil - start) / laneBytes;
-        const word = m.local.get(packed, b.i32);
-        return shift ? m.i32.shr_u(word, m.i32.const(shift)) : word;
+        const bits = m.local.get(packed, type);
+        return shift ? word.shr_u(bits, word.const(shift)) : bits;
     }
-    const combine = stencil.all ? m.i32.and : m.i32.or;
-    return combine(renderMask(m, stencil.left, start, laneBytes, packed), renderMask(m, stencil.right, start, laneBytes, packed));
+    const combine = stencil.all ? word.and : word.or;
+    return combine(renderMask(m, stencil.left, start, laneBytes, packed, wide), renderMask(m, stencil.right, start, laneBytes, packed, wide));
 }
 export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly = false) {
     const match = func ? stencilPlan(m, expr) : undefined;
@@ -157,7 +159,7 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
     return m.block(null, [m.local.set(slot, bits),
         m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
-export function rollStencilMask(m, func, body, count, saved, label, width, qualifiedOnly) {
+export function rollStencilMask(m, func, body, count, saved, label, schedule, qualifiedOnly) {
     if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
         m.getFeatures() & b.Features.CustomPageSizes)
         return 0;
@@ -172,6 +174,7 @@ export function rollStencilMask(m, func, body, count, saved, label, width, quali
     if (!match)
         return 0;
     const { base: src, start, span, laneBytes, lane, classify, factored } = match;
+    const width = schedule === "packed" ? 4 : schedule;
     if (qualifiedOnly) {
         const { byte, plan, stencil, addresses } = match;
         const fiveTaps = factored !== stencil && (byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
@@ -204,20 +207,51 @@ export function rollStencilMask(m, func, body, count, saved, label, width, quali
     const end = (cursor, stride) => m.i64.add(wide(cursor), m.i64.mul(wide(count), m.i64.const(stride)));
     const ready = m.i32.and(m.i64.le_u(m.local.get(inputEnd, b.i64), m.local.get(limit, b.i64)), m.i32.and(m.i64.le_u(end(dst, 2), m.local.get(limit, b.i64)), m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(m.local.get(inputEnd, b.i64), wide(dst)))));
     const lanes = 16 / laneBytes;
-    const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
-    const word = slot(b.i32);
-    const load = (index) => m.local.set(flags[index], lane.bitmask(classify(m.v128.load(start + index * 16, 1, get(src)))));
-    const group = flags.slice(1).map((_, i) => load(i + 1));
-    for (let i = 0; i < width; i++) {
-        group.push(m.local.set(word, m.i32.or(get(flags[i]), m.i32.shl(get(flags[i + 1]), m.i32.const(lanes)))));
-        const bits = renderMask(m, factored, start, laneBytes, word);
-        group.push(m.i32.store16(i * 2, store.align, get(dst), lanes === 16 ? bits : m.i32.and(bits, m.i32.const(255))));
+    const carry = slot(b.i32);
+    const predicate = (index) => classify(m.v128.load(start + index * 16, 1, get(src)));
+    const seed = m.local.set(carry, lane.bitmask(predicate(0)));
+    const group = [];
+    if (schedule === "packed") {
+        const word = slot(b.i64);
+        if (lanes === 8) {
+            const pairs = [slot(b.i32), slot(b.i32)];
+            for (let i = 0; i < pairs.length; i++) {
+                const a = predicate(i * 2 + 1), c = predicate(i * 2 + 2);
+                group.push(m.local.set(pairs[i], m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(a, c))));
+            }
+            group.push(m.local.set(word, m.i64.or(wide(carry), m.i64.or(m.i64.shl(wide(pairs[0]), m.i64.const(8)), m.i64.shl(wide(pairs[1]), m.i64.const(24))))));
+            const bits = () => m.local.get(word, b.i64);
+            const spread = (shift, mask) => m.i64.and(m.i64.or(bits(), m.i64.shl(bits(), m.i64.const(shift))), m.i64.const(mask));
+            group.push(m.local.set(word, m.i64.extend_u(m.i32.wrap(renderMask(m, factored, start, laneBytes, word, true)))), m.local.set(word, spread(16, 0x0000ffff0000ffffn)), m.i64.store(0, store.align, get(dst), spread(8, 0x00ff00ff00ff00ffn)), m.local.set(carry, m.i32.shr_u(get(pairs[1]), m.i32.const(8))));
+        }
+        else {
+            const flags = [carry, slot(b.i32), slot(b.i32), slot(b.i32), slot(b.i32)];
+            for (let i = 1; i < flags.length; i++)
+                group.push(m.local.set(flags[i], lane.bitmask(predicate(i))));
+            for (let i = 0; i < width; i += 2) {
+                const pair = m.i64.or(wide(flags[i]), m.i64.or(m.i64.shl(wide(flags[i + 1]), m.i64.const(16)), m.i64.shl(wide(flags[i + 2]), m.i64.const(32))));
+                group.push(m.local.set(word, pair), m.i32.store(i * 2, store.align, get(dst), m.i32.wrap(renderMask(m, factored, start, laneBytes, word, true))));
+            }
+            group.push(m.local.set(carry, get(flags[width])));
+        }
+    }
+    else {
+        const flags = [carry, ...Array.from({ length: width }, () => slot(b.i32))];
+        const word = slot(b.i32);
+        for (let i = 1; i <= width; i++)
+            group.push(m.local.set(flags[i], lane.bitmask(predicate(i))));
+        for (let i = 0; i < width; i++) {
+            group.push(m.local.set(word, m.i32.or(get(flags[i]), m.i32.shl(get(flags[i + 1]), m.i32.const(lanes)))));
+            const bits = renderMask(m, factored, start, laneBytes, word);
+            group.push(m.i32.store16(i * 2, store.align, get(dst), lanes === 16 ? bits : m.i32.and(bits, m.i32.const(255))));
+        }
+        group.push(m.local.set(carry, get(flags[width])));
     }
     const hasGroup = () => m.i32.gt_u(get(count), m.i32.const(width));
-    group.push(m.local.set(flags[0], get(flags[width])), m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16))), m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))), m.local.set(count, m.i32.sub(get(count), m.i32.const(width))), m.br(label, hasGroup()));
+    group.push(m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16))), m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))), m.local.set(count, m.i32.sub(get(count), m.i32.const(width))), m.br(label, hasGroup()));
     return m.if(hasGroup(), m.block(null, [
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
         m.local.set(inputEnd, m.i64.add(end(src, 16), m.i64.const(start + span))),
-        m.if(ready, m.block(null, [load(0), m.loop(label, m.block(null, group))])),
+        m.if(ready, m.block(null, [seed, m.loop(label, m.block(null, group))])),
     ]));
 }

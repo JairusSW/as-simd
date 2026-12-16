@@ -96,14 +96,18 @@ function stencilPlan(m: b.Module, expr: number) {
   return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer, addresses };
 }
 
-function renderMask(m: b.Module, stencil: Stencil, start: number, laneBytes: number, packed: number): number {
+function renderMask(m: b.Module, stencil: Stencil, start: number, laneBytes: number, packed: number,
+  wide = false): number {
+  const word = wide ? m.i64 : m.i32;
+  const type = wide ? b.i64 : b.i32;
   if (typeof stencil === "number") {
     const shift = (stencil - start) / laneBytes;
-    const word = m.local.get(packed, b.i32);
-    return shift ? m.i32.shr_u(word, m.i32.const(shift)) : word;
+    const bits = m.local.get(packed, type);
+    return shift ? word.shr_u(bits, word.const(shift)) : bits;
   }
-  const combine = stencil.all ? m.i32.and : m.i32.or;
-  return combine(renderMask(m, stencil.left, start, laneBytes, packed), renderMask(m, stencil.right, start, laneBytes, packed));
+  const combine = stencil.all ? word.and : word.or;
+  return combine(renderMask(m, stencil.left, start, laneBytes, packed, wide),
+    renderMask(m, stencil.right, start, laneBytes, packed, wide));
 }
 
 /** Move an ordered threshold across a lane-wise min/max tree. Classify the
@@ -149,9 +153,11 @@ export function foldStencilMask(
     m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
 
+export type StencilRoll = 1 | 4 | "packed";
+
 /** Classify adjacent blocks once and carry their packed mask into the next group. */
 export function rollStencilMask(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, width: 1 | 4, qualifiedOnly: boolean): number {
+  label: string, schedule: StencilRoll, qualifiedOnly: boolean): number {
   if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
       m.getFeatures() & b.Features.CustomPageSizes) return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -163,6 +169,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const match = stencilPlan(m, value);
   if (!match) return 0;
   const { base: src, start, span, laneBytes, lane, classify, factored } = match;
+  const width = schedule === "packed" ? 4 : schedule;
   if (qualifiedOnly) {
     const { byte, plan, stencil, addresses } = match;
     const fiveTaps = factored !== stencil && (
@@ -196,19 +203,54 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
     m.i32.and(m.i64.le_u(end(dst, 2), m.local.get(limit, b.i64)),
       m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(m.local.get(inputEnd, b.i64), wide(dst)))));
   const lanes = 16 / laneBytes;
-  const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
-  const word = slot(b.i32);
-  const load = (index: number) => m.local.set(flags[index], lane.bitmask(classify(m.v128.load(start + index * 16, 1, get(src)))));
-  // Split the loads from the GP work to expose independent comparisons.
-  const group = flags.slice(1).map((_, i) => load(i + 1));
-  for (let i = 0; i < width; i++) {
-    group.push(m.local.set(word, m.i32.or(get(flags[i]), m.i32.shl(get(flags[i + 1]), m.i32.const(lanes)))));
-    const bits = renderMask(m, factored, start, laneBytes, word);
-    group.push(m.i32.store16(i * 2, store.align, get(dst), lanes === 16 ? bits : m.i32.and(bits, m.i32.const(255))));
+  const carry = slot(b.i32);
+  const predicate = (index: number) => classify(m.v128.load(start + index * 16, 1, get(src)));
+  const seed = m.local.set(carry, lane.bitmask(predicate(0)));
+  const group: number[] = [];
+  if (schedule === "packed") {
+    const word = slot(b.i64);
+    if (lanes === 8) {
+      const pairs = [slot(b.i32), slot(b.i32)];
+      for (let i = 0; i < pairs.length; i++) {
+        const a = predicate(i * 2 + 1), c = predicate(i * 2 + 2);
+        group.push(m.local.set(pairs[i], m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(a, c))));
+      }
+      group.push(m.local.set(word, m.i64.or(wide(carry),
+        m.i64.or(m.i64.shl(wide(pairs[0]), m.i64.const(8)), m.i64.shl(wide(pairs[1]), m.i64.const(24))))));
+      // Scatter four byte masks into the low bytes of four u16 outputs.
+      // Discard halo bits before extending the two pairs and then each byte.
+      const bits = () => m.local.get(word, b.i64);
+      const spread = (shift: number, mask: bigint) =>
+        m.i64.and(m.i64.or(bits(), m.i64.shl(bits(), m.i64.const(shift))), m.i64.const(mask));
+      group.push(m.local.set(word, m.i64.extend_u(m.i32.wrap(renderMask(m, factored, start, laneBytes, word, true)))),
+        m.local.set(word, spread(16, 0x0000ffff0000ffffn)),
+        m.i64.store(0, store.align, get(dst), spread(8, 0x00ff00ff00ff00ffn)),
+        m.local.set(carry, m.i32.shr_u(get(pairs[1]), m.i32.const(8))));
+    } else {
+      const flags = [carry, slot(b.i32), slot(b.i32), slot(b.i32), slot(b.i32)];
+      for (let i = 1; i < flags.length; i++) group.push(m.local.set(flags[i], lane.bitmask(predicate(i))));
+      for (let i = 0; i < width; i += 2) {
+        const pair = m.i64.or(wide(flags[i]), m.i64.or(
+          m.i64.shl(wide(flags[i + 1]), m.i64.const(16)), m.i64.shl(wide(flags[i + 2]), m.i64.const(32))));
+        group.push(m.local.set(word, pair),
+          m.i32.store(i * 2, store.align, get(dst), m.i32.wrap(renderMask(m, factored, start, laneBytes, word, true))));
+      }
+      group.push(m.local.set(carry, get(flags[width])));
+    }
+  } else {
+    const flags = [carry, ...Array.from({ length: width }, () => slot(b.i32))];
+    const word = slot(b.i32);
+    // Split the loads from the GP work to expose independent comparisons.
+    for (let i = 1; i <= width; i++) group.push(m.local.set(flags[i], lane.bitmask(predicate(i))));
+    for (let i = 0; i < width; i++) {
+      group.push(m.local.set(word, m.i32.or(get(flags[i]), m.i32.shl(get(flags[i + 1]), m.i32.const(lanes)))));
+      const bits = renderMask(m, factored, start, laneBytes, word);
+      group.push(m.i32.store16(i * 2, store.align, get(dst), lanes === 16 ? bits : m.i32.and(bits, m.i32.const(255))));
+    }
+    group.push(m.local.set(carry, get(flags[width])));
   }
   const hasGroup = () => m.i32.gt_u(get(count), m.i32.const(width));
-  group.push(m.local.set(flags[0], get(flags[width])),
-    m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16))),
+  group.push(m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16))),
     m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))),
     m.local.set(count, m.i32.sub(get(count), m.i32.const(width))),
     m.br(label, hasGroup()));
@@ -217,6 +259,6 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   return m.if(hasGroup(), m.block(null, [
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
     m.local.set(inputEnd, m.i64.add(end(src, 16), m.i64.const(start + span))),
-    m.if(ready, m.block(null, [load(0), m.loop(label, m.block(null, group))])),
+    m.if(ready, m.block(null, [seed, m.loop(label, m.block(null, group))])),
   ]));
 }

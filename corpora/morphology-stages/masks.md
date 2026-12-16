@@ -134,6 +134,16 @@ profile matches its timed four-block module byte for byte. Each x64
 profile matches its prior module. Set `AS_SIMD_STENCIL_ROLL=0` to
 recover the previous scheduling.
 
+## Packing several output masks per store
+
+`AS_SIMD_STENCIL_ROLL=packed` uses the same guarded four-block loop.
+For byte inputs it joins three consecutive classification masks in
+one integer, evaluates two stencils together, and stores a pair of
+16-bit outputs with one 32-bit store. For halfword inputs it narrows
+two classified vectors before each bitmask extraction, evaluates four
+stencils together, and spreads the resulting bytes into one 64-bit
+store. The output layout and the ordered tail remain the same.
+
 ## Reproduce
 
 ```sh
@@ -169,4 +179,14 @@ atock -t bench -d 'as-simd: rolling stencil classification' -e 2m -- \
   env AS_SIMD_PAIRED_BASELINES='plain default hand' \
   sh corpora/measure-paired-streams.sh "$out" morphology-stencil-roll "$revision" roll1 roll4
 node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" rolling
+```
+
+```sh
+out="build/stencil-packing/$arch"
+atock -t test -- sh corpora/morphology-stages/build-masks.sh "$arch" "$out" packing
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: packed stencil output groups' -e 2m -- \
+  env AS_SIMD_PAIRED_BASELINES='plain default hand' \
+  sh corpora/measure-paired-streams.sh "$out" morphology-stencil-packing "$revision" packed-roll
+node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" packing
 ```

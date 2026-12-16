@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { type BoxAverageInputs } from "./packed-arithmetic.js";
+import { type StencilRoll } from "./stencil-mask.js";
 type MaskedRecordSchedule = "factor" | "unfactored";
 export declare class RecordEqualityBatches extends ExpressionRewriter {
     private readonly width;
@@ -44,7 +45,7 @@ export declare class VectorLoopUnroller {
     private endsWithLoop;
     private outlineOrderedTail;
     private peelBinaryLoop;
-    rollStencil(expr: number, func: number, width: 1 | 4, qualifiedOnly: boolean): number;
+    rollStencil(expr: number, func: number, schedule: StencilRoll, qualifiedOnly: boolean): number;
     private rewriteLoop;
 }
 export {};

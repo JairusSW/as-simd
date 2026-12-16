@@ -702,7 +702,7 @@ export class VectorLoopUnroller {
             side: "shared", aliasMode: "disjoint", phaseMinimums,
         }, fallback, () => groupVectorStores(this.module, func, body, count, saved, label + "-interior", width, peel[1] === "pairs" ? "end-pairs-desc" : "end-pipeline", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, width * 2));
     }
-    rollStencil(expr, func, width, qualifiedOnly) {
+    rollStencil(expr, func, schedule, qualifiedOnly) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return 0;
@@ -713,7 +713,7 @@ export class VectorLoopUnroller {
         const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
         if (!control || !work || jump?.name !== loop.name || jump.condition || jump.value)
             return 0;
-        return rollStencilMask(this.module, func, work.children.slice(0, -1), control.counter, control.saved, loop.name + "-as-simd-rolling-stencil", width, qualifiedOnly);
+        return rollStencilMask(this.module, func, work.children.slice(0, -1), control.counter, control.saved, loop.name + "-as-simd-rolling-stencil", schedule, qualifiedOnly);
     }
     rewriteLoop(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true, align = true, banks, packedSum) {
         const loop = node(expr, b.LoopId);

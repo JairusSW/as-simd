@@ -17,12 +17,16 @@ const kernels = [
   ["openHeightMask", 2, 2, 8, [Math.min, Math.max], x => x <= -17],
   ["darkNeighborhoodMask", 1, 1, 2, [Math.max], x => x < 32],
 ];
-for (const file of files.filter(file => /\/roll(?:1|4)\.wasm$/.test(file))) {
+for (const file of files.filter(file => /\/(?:roll[14]|packed-roll)\.wasm$/.test(file))) {
   const module = b.readBinary(readFileSync(file));
   for (const [name] of kernels) {
     const symbol = b.getExportInfo(module.getExport(name)).value;
     const { body } = b.getFunctionInfo(module.getFunction(symbol));
-    assert.match(b.emitText(body), /\(memory\.size(?:\s|\))/, file + " " + name + " rolling guard");
+    const code = b.emitText(body);
+    assert.match(code, /\(memory\.size(?:\s|\))/, file + " " + name + " rolling guard");
+    if (file.endsWith("/packed-roll.wasm"))
+      assert.match(code, name === "openHeightMask" ? /\(i64\.store\b/ :
+        /\((?:i32\.store|i64\.store32|i64\.store)\b/, file + " " + name + " packed write");
   }
   module.dispose();
 }

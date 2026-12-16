@@ -7,6 +7,7 @@ mode=${3:-both-simd}
 profiles="plain control hand bits packed"
 if [ "$mode" = mixed ]; then profiles="$profiles mixed"; fi
 if [ "$mode" = rolling ]; then profiles="plain default hand roll1 roll4"; fi
+if [ "$mode" = packing ]; then profiles="plain default hand packed-roll"; fi
 node corpora/morphology-stages/check-mask-rule.mjs
 for engine in v8 jsc wago; do
   dir="$out/$engine"
@@ -21,19 +22,25 @@ for engine in v8 jsc wago; do
       hand)
         src=corpora/morphology-stages/masks-hand.ts
         if [ "$mode" = rolling ]; then src=corpora/morphology-stages/masks-roll-hand.ts; fi
+        if [ "$mode" = packing ]; then src=corpora/morphology-stages/masks-packed-roll-hand.ts; fi
         set -- ;;
       bits|packed|mixed) mask=$profile ;;
       roll1|roll4) roll=${profile#roll} ;;
+      packed-roll) roll=packed ;;
     esac
-    if [ "$mode" = rolling ]; then unset AS_SIMD_STENCIL_MASKS; else export AS_SIMD_STENCIL_MASKS="$mask"; fi
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_STENCIL_ROLL="$roll" \
+    case "$mode" in
+      rolling|packing) unset AS_SIMD_STENCIL_MASKS ;;
+      *) export AS_SIMD_STENCIL_MASKS="$mask" ;;
+    esac
+    if [ "$mode/$profile" = packing/default ]; then unset AS_SIMD_STENCIL_ROLL; else export AS_SIMD_STENCIL_ROLL="$roll"; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     wasm-tools validate "$dir/$profile.wasm"
   done
   set --
   for profile in $profiles; do
     baseline=control
-    if [ "$mode" = rolling ]; then baseline=default; fi
+    if [ "$mode" = rolling ] || [ "$mode" = packing ]; then baseline=default; fi
     if [ "$profile" != "$baseline" ] && [ "$profile" != plain ] && [ "$profile" != hand ] &&
         cmp -s "$dir/$baseline.wasm" "$dir/$profile.wasm"; then
       echo "The $profile stencil schedule made no change for $arch/$engine." >&2

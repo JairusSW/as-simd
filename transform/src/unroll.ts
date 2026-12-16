@@ -26,7 +26,7 @@ import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { reuseBoxRows } from "./box-windows.js";
 import { wagoSpan } from "./wago-span.js";
-import { rollStencilMask } from "./stencil-mask.js";
+import { rollStencilMask, type StencilRoll } from "./stencil-mask.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -774,7 +774,7 @@ export class VectorLoopUnroller {
       "paired-binary", undefined, width * 2));
   }
 
-  rollStencil(expr: number, func: number, width: 1 | 4, qualifiedOnly: boolean): number {
+  rollStencil(expr: number, func: number, schedule: StencilRoll, qualifiedOnly: boolean): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return 0;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -784,7 +784,7 @@ export class VectorLoopUnroller {
     const jump = work && node<b.BreakInfo>(work.children.at(-1) ?? 0, b.BreakId);
     if (!control || !work || jump?.name !== loop.name || jump.condition || jump.value) return 0;
     return rollStencilMask(this.module, func, work.children.slice(0, -1), control.counter, control.saved,
-      loop.name + "-as-simd-rolling-stencil", width, qualifiedOnly);
+      loop.name + "-as-simd-rolling-stencil", schedule, qualifiedOnly);
   }
 
   private rewriteLoop(
