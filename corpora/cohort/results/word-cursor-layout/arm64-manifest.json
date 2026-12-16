@@ -1,0 +1,130 @@
+{
+  "arch": "arm64",
+  "engines": {
+    "v8": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "82aad4c7a4cc1367d13a0f5f56942f4a82c786469460223533351f28b4ebdf98",
+        "forward": "77df5b19172e150fdb78122587e323bb519d8f42d3816965c4119040d66360f7",
+        "end": "34fa6d4c199202127cc963b9cf0ff507af446467209b13d6d61b8146d0d45cec",
+        "relative": "9bcf6700eed4035793e37efd413228c04a2a2da1fc914b0392c60cc8cfd75fae"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "jsc": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "e18161dbc1412cd70b9c012b1bbcf761be03a9eba31c3777fb0a9bbaabd41995",
+        "forward": "9230cf9df0a1a029d0248098762c7b1caf4b589b90e5eaddfd9c57c97020a8f0",
+        "end": "44b0210bfcae3fb5646dc0199ef2b9e2479668848f05e34ad3fd89c71f9066e2",
+        "relative": "d15877e8776e5e07d765f12a84bd2db081a9e6dc831f8fda3a30e388b28b1f8d"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "wago": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "ede399178f52f40503420e506d32e4a080fe3044eed2131e790bc409c840e7e4",
+        "forward": "926043b4d2dc6ed69d0ffd8cc27ad34e05b43ac874126df479c06d24cde516df",
+        "end": "1428c42b631ad47307a34dc7437b2c718f6b797a78128832b7d955804079969b",
+        "relative": "1d03945ce6570ec084e3e85eb4daf0a37e873b8e4b192725ecaa1c8492c338b5"
+      },
+      "changed": {
+        "forward": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ],
+        "end": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ],
+        "relative": [
+          "pcmMix",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "thresholdImage",
+          "raidParity",
+          "vectorGain",
+          "vectorBias"
+        ]
+      }
+    }
+  },
+  "asc": "Version 0.28.20",
+  "commit": "081da1257fe67652e3f8a816cb70b0732f967f66"
+}
