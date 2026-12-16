@@ -113,3 +113,16 @@ control. These four kernels favor hardware SIMD at both sizes.
 
 [Per-kernel results](results/word/arm64.md) ·
 [Raw samples](results/word/arm64-samples.tar.gz).
+
+### Scratch localization control
+
+`AS_SIMD_TERNARY_VARIANT=word-scratch` enables Boolean synthesis in
+both packed modules. Only the automatic module uses the transform's
+`AS_SIMD_WORD_SCRATCH=private` profile, which replaces internal scratch
+globals with function locals when every read is dominated by a write
+in the same straight-line region. All four resulting packed loops
+have zero scratch-global accesses. The build checks the same aliasing
+and trap cases as the other profiles.
+
+Run the packed commands above with `word-scratch` in place of `word`
+and set `out="build/ternary-logic-word-scratch/$arch"` for the report.

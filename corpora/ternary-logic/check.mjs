@@ -4,7 +4,7 @@ import b from "assemblyscript/binaryen";
 import { booleanRecipes } from "../../transform/lib/boolean-recipes.js";
 import { synthesizeTernaryLogic } from "../../transform/lib/ternary-logic.js";
 
-const [dir, fastSelect, variant] = process.argv.slice(2);
+const [dir, fastSelect, variant = "native"] = process.argv.slice(2);
 const selectCost = fastSelect === "1" ? 1 : 3;
 const kernels = {
   consensusMask: (a, b, c) => a + b + c >= 2,
@@ -112,12 +112,17 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
   for (const name of Object.keys(kernels)) {
     const { value } = b.getExportInfo(module.getExport(name));
     const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
-    if (variant === "word" && (profile === "control" || profile === "auto")) {
-      const ops = body.match(/i(?:32|64)\.(?:and|or|xor)\b/g)?.length ?? 0;
+    if (variant !== "native" && (profile === "control" || profile === "auto")) {
+      const metric = variant === "word-scratch" ? /global\.(?:get|set)\b/g : /i(?:32|64)\.(?:and|or|xor)\b/g;
+      const ops = body.match(metric)?.length ?? 0;
       assert.doesNotMatch(body, /v128\./);
       if (profile === "control") reference[name] = ops;
       else {
-        console.log(`${name}: ${reference[name]} → ${ops} packed Boolean instruction sites`);
+        console.log(`${name}: ${reference[name]} → ${ops} ${variant === "word-scratch" ? "scratch accesses" : "packed Boolean instruction sites"}`);
+        if (variant === "word-scratch") {
+          assert.ok(reference[name] > 0, "the control must use the scratch global");
+          assert.equal(ops, 0, "privatized scratch must not access the global");
+        }
         if (ops < reference[name]) wordImprovements++;
       }
       continue;
@@ -136,7 +141,7 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
   });
   // Initialize AssemblyScript's allocator before reserving the raw page used
   // for the trap cases. Its first allocation writes at the current memory end.
-  if (variant === "word" && (profile === "control" || profile === "auto")) exports.__new(16, 1);
+  if (variant !== "native" && (profile === "control" || profile === "auto")) exports.__new(16, 1);
   const base = (exports.memory.grow(1) + 1) * 65536 - size;
   const observed = new Uint8Array(exports.memory.buffer, base, size);
   for (const [name, evaluateBit] of Object.entries(kernels)) {

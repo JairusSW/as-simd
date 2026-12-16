@@ -5,7 +5,11 @@ action=${1:?build, verify, verify-default or measure}
 arch=${2:?arm64 or x64}
 out=build/ternary-logic/$arch
 variant=${AS_SIMD_TERNARY_VARIANT:-native}
-if [ "$variant" = word ]; then out=build/ternary-logic-word/$arch; fi
+case "$variant" in
+  native) ;;
+  word|word-scratch) out="build/ternary-logic-$variant/$arch" ;;
+  *) echo "unknown ternary variant: $variant" >&2; exit 2 ;;
+esac
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 if [ "$action" = verify-default ]; then
   test "$variant" = native
@@ -39,11 +43,16 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         hand) source=hand; set -- ;;
         auto) fusion=1 ;;
       esac
-      if [ "$variant" = word ] && { [ "$profile" = control ] || [ "$profile" = auto ]; }; then
+      unset AS_SIMD_WORD_SCRATCH
+      if [ "$variant" != native ] && { [ "$profile" = control ] || [ "$profile" = auto ]; }; then
         simd=--disable
         wordFusion=$fusion
         wordLocals=1
         fusion=0
+        if [ "$variant" = word-scratch ]; then
+          wordFusion=1
+          if [ "$profile" = auto ]; then export AS_SIMD_WORD_SCRATCH=private; fi
+        fi
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_TERNARY_LOGIC="$fusion" WAGO_PLUGINS= \
         AS_SIMD_WORD_TERNARY_LOGIC="$wordFusion" \
