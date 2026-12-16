@@ -19,6 +19,27 @@ formula at both alignments, and compares overlaps and writes before
 traps. The matched control uses the prior widened integer SIMD lowering.
 The handwritten baseline uses packed Q15 in stock ASC.
 
+## Apple M4 Max
+
+Rates below are input MiB/s at 1 MiB and phase zero against stock SIMD.
+Ratios are geometric means across 64 KiB and 1 MiB at both alignments.
+
+| Runtime | Kernel | Packed MiB/s | vs. stock | vs. widened integer SIMD | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Half-up audio gain | 56,670 | 4.32× | 1.96× | 1.03× |
+| V8 | Nearest-even audio gain | 40,160 | 2.25× | 2.57× | 1.61× |
+| V8 | Sensor calibration | 40,438 | 2.56× | 2.57× | 1.45× |
+| JavaScriptCore | Half-up audio gain | 54,578 | 3.94× | 2.86× | 1.22× |
+| JavaScriptCore | Nearest-even audio gain | 40,601 | 1.96× | 2.62× | 1.01× |
+| JavaScriptCore | Sensor calibration | 40,152 | 1.97× | 2.61× | 1.00× |
+| Wago | Half-up audio gain | 44,118 | 2.29× | 1.67× | 1.48× |
+| Wago | Nearest-even audio gain | 31,657 | 1.55× | 1.99× | 1.64× |
+| Wago | Sensor calibration | 31,667 | 1.65× | 2.00× | 1.55× |
+
+[Paired timings and hashes](fractional-q15-results/4dfa2049/arm64).
+
+## Reproduce
+
 ```sh
 arch=arm64
 export AS_SIMD_Q15_CORPUS=1
