@@ -66,6 +66,23 @@ Capturing the shift inputs left the existing 24-program cohort byte-identical
 across all six ARM64 and x64 SWAR profiles. The Ryzen runner uses Wago at
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676` and Go 1.27.1.
 
+At 1 MiB on Ryzen, these ranges cover aligned buffers and buffers shifted
+by one byte. Speedups are geometric means across the two mixed-sign
+kernels.
+
+| Runtime | vs. boxed SWAR | Share of stock SIMD throughput |
+| --- | ---: | ---: |
+| V8 | 18.09–18.10× | 13–17% |
+| JavaScriptCore | 19.85–21.17× | 22–23% |
+| Wago | 24.78–25.47× | 34–36% |
+
+Wago's aligned `lumaMixedGate` rose from 108 to 2,604 MiB/s, a
+paired speedup of 26.37×. JavaScriptCore reached 3,667 MiB/s on that
+kernel with aligned buffers.
+[Aligned results](results/captured-shifts/x64-phase-0.md) ·
+[Shifted results](results/captured-shifts/x64-phase-1.md) ·
+[Raw samples and hashes](results/captured-shifts).
+
 ```sh
 arch=x64
 atock -t build -- sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
