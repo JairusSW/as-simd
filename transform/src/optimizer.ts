@@ -101,6 +101,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly ternaryMemory: boolean;
   private readonly composedSwizzles: boolean;
   private readonly nativeQ15: "prove" | "repair" | undefined;
+  private readonly dyadicFloat: boolean | "unsigned-ceil";
   private readonly selectCost: 1 | 3;
 
   constructor(module: b.Module, private readonly speedBuild = false,
@@ -109,6 +110,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const dyadic = process.env["AS_SIMD_DYADIC_FLOAT"];
+    this.dyadicFloat = dyadic !== undefined ? dyadic === "1" :
+      target === "x64" && (engine === "jsc" ? "unsigned-ceil" : engine === "v8" || engine === "wago");
     const floatPack = process.env["AS_SIMD_UNSIGNED_FLOAT_PACK"];
     if (floatPack === "bits" || floatPack === "relaxed") {
       this.floatPack = { kind: floatPack };
@@ -228,7 +232,6 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
   private readonly floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
   private readonly exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
-  private readonly dyadicFloat = process.env["AS_SIMD_DYADIC_FLOAT"] === "1";
   private readonly floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
   private readonly floatPack: FloatPackSchedule | undefined;
   private readonly popcountInputs: Parameters<typeof lanePopcount>[3] = new Map();

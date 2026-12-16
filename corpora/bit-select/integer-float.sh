@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?verify, build or measure}
+action=${1:?verify, build, verify-selected or measure}
 arch=${2:?arm64 or x64}
 suite=integer-float
 dyadic=0
@@ -39,6 +39,20 @@ case "$action" in
     if [ "$action" = build ]; then
       sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
     fi
+    ;;
+  verify-selected)
+    test "$suite" = dyadic-float
+    test "$arch" = x64
+    unset AS_SIMD_DYADIC_FLOAT AS_SIMD_EXACT_FLOAT_INTEGER
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/bit-select/dyadic-float.ts \
+        --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use HAND=0 \
+        --transform ./transform -o "$dir/selected.wasm"
+      node corpora/bit-select/verify-dyadic-profile.mjs "$dir" "$engine"
+      node corpora/bit-select/check-dyadic-float.mjs "$out/input.bin" "$dir/selected.wasm"
+      node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/selected.wasm"
+    done
     ;;
   measure)
     for phase in 0 1; do

@@ -95,6 +95,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     ternaryMemory;
     composedSwizzles;
     nativeQ15;
+    dyadicFloat;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -103,6 +104,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const dyadic = process.env["AS_SIMD_DYADIC_FLOAT"];
+        this.dyadicFloat = dyadic !== undefined ? dyadic === "1" :
+            target === "x64" && (engine === "jsc" ? "unsigned-ceil" : engine === "v8" || engine === "wago");
         const floatPack = process.env["AS_SIMD_UNSIGNED_FLOAT_PACK"];
         if (floatPack === "bits" || floatPack === "relaxed") {
             this.floatPack = { kind: floatPack };
@@ -226,7 +230,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
-    dyadicFloat = process.env["AS_SIMD_DYADIC_FLOAT"] === "1";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;
     popcountInputs = new Map();

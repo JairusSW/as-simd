@@ -168,14 +168,15 @@ function roundFraction(m: b.Module, func: number, integer: IntegerValue, roundin
 
 /** Bound each fixed-point numerator so binary32 arithmetic is exact.
  * A nonzero supported fraction is normal, and all results fit i32. */
-export function lowerExactFloatInteger(m: b.Module, expr: number, func = 0, fractional = false): number {
+export function lowerExactFloatInteger(m: b.Module, expr: number, func = 0, fractional: boolean | "unsigned-ceil" = false): number {
   const { op, value } = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (op !== b.TruncSatSVecF32x4ToVecI32x4 && op !== b.TruncSatUVecF32x4ToVecI32x4) return expr;
   const round = b.getExpressionInfo(value) as b.UnaryInfo;
   const rounding = round.id === b.UnaryId && rounds.has(round.op) ? round.op : 0;
-  const integer = exactInteger(m, rounding ? round.value : value, { remaining: 24, maxFraction: fractional ? maxFraction : 0 });
-  if (!integer) return expr;
   const unsigned = op === b.TruncSatUVecF32x4ToVecI32x4;
+  const allowFraction = fractional === true || (fractional === "unsigned-ceil" && unsigned && rounding === b.CeilVecF32x4);
+  const integer = exactInteger(m, rounding ? round.value : value, { remaining: 24, maxFraction: allowFraction ? maxFraction : 0 });
+  if (!integer) return expr;
   const integral = roundFraction(m, func, integer, rounding, unsigned);
   if (!integral) return expr;
   return !unsigned || integer.range[0] >= 0 ? integral :

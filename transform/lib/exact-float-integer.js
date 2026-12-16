@@ -182,10 +182,11 @@ export function lowerExactFloatInteger(m, expr, func = 0, fractional = false) {
         return expr;
     const round = b.getExpressionInfo(value);
     const rounding = round.id === b.UnaryId && rounds.has(round.op) ? round.op : 0;
-    const integer = exactInteger(m, rounding ? round.value : value, { remaining: 24, maxFraction: fractional ? maxFraction : 0 });
+    const unsigned = op === b.TruncSatUVecF32x4ToVecI32x4;
+    const allowFraction = fractional === true || (fractional === "unsigned-ceil" && unsigned && rounding === b.CeilVecF32x4);
+    const integer = exactInteger(m, rounding ? round.value : value, { remaining: 24, maxFraction: allowFraction ? maxFraction : 0 });
     if (!integer)
         return expr;
-    const unsigned = op === b.TruncSatUVecF32x4ToVecI32x4;
     const integral = roundFraction(m, func, integer, rounding, unsigned);
     if (!integral)
         return expr;

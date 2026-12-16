@@ -15,7 +15,8 @@ half-denominator bias adjusted by the parity of the floor, so it handles
 ties on both sides of zero. Unsigned output still clamps negative results
 to zero.
 
-Set `AS_SIMD_DYADIC_FLOAT=1` to enable the experiment. The corpus includes
+Set `AS_SIMD_DYADIC_FLOAT=1` to use the full rewrite on any profile, or
+`0` to disable fractional lowering. The corpus includes
 a 3:1 dry/wet audio mix, signed sensor calibration, and a depth map rounded
 up for conservative depth testing. The test covers every 16-bit sample,
 all eight low-bit patterns of the wet channel for rounding ties, both
@@ -40,6 +41,31 @@ are geometric means across 64 KiB and 1 MiB at both alignments.
 
 The pass remains opt-in on ARM64 based on these results.
 [Paired timings and hashes](dyadic-float-results/2aa1b663/arm64).
+
+## Ryzen 9 5950X
+
+The AMD64 V8 and Wago profiles use the full rewrite. The AMD64
+JavaScriptCore profile uses it for ceiling-rounded unsigned output,
+which gained 2.57× over its prior transform. The signed truncation
+schedule lost 6% in JavaScriptCore. The table reports the full
+experimental pass for all three engines.
+
+| Runtime | Kernel | Fixed-point MiB/s | vs. stock | vs. prior transform | vs. handwritten integer SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Dry/wet mix | 9,280 | 1.92× | 1.53× | 1.80× |
+| V8 | Sensor calibration | 13,141 | 2.09× | 1.48× | 2.31× |
+| V8 | Conservative depth | 14,750 | 3.13× | 2.66× | 2.30× |
+| JavaScriptCore | Dry/wet mix | 6,632 | 1.10× | 1.10× | 0.95× |
+| JavaScriptCore | Sensor calibration | 8,355 | 0.95× | 0.94× | 1.00× |
+| JavaScriptCore | Conservative depth | 10,658 | 2.58× | 2.57× | 0.92× |
+| Wago | Dry/wet mix | 7,615 | 1.76× | 1.63× | 1.20× |
+| Wago | Sensor calibration | 11,214 | 1.75× | 1.68× | 1.37× |
+| Wago | Conservative depth | 12,801 | 3.39× | 3.30× | 1.50× |
+
+Rates and ratios use the same sizes and alignments as the Apple capture.
+The `verify-selected` action compares the AMD64 default function bodies
+with the measured variants and reruns the scalar oracle and trap tests.
+[Paired timings and hashes](dyadic-float-results/2aa1b663/x64).
 
 ## Reproduce
 
