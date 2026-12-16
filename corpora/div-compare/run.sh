@@ -161,18 +161,24 @@ JS
         "corpora/$corpus/index.ts" --config none --enable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
       if [ "$corpus" = float-range ]; then
-        node corpora/float-range/verify.mjs "$dir"
+        node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" validatedGain symmetricLimit depthWindow
+      elif [ "$corpus/$arch/$engine" = round-compare/x64/jsc ]; then
+        node corpora/div-compare/verify-functions.mjs "$corpus" "$dir" quantizedGain
       else
         cmp "$dir/$measured.wasm" "$dir/default.wasm"
       fi
     done
-    if [ "$corpus" != div-compare ]; then exit; fi
+    case "$corpus" in
+      div-compare) scalar32=div; scalar64=div ;;
+      round-compare) scalar32=nearest; scalar64=ceil ;;
+      *) exit ;;
+    esac
     for simd in enable disable; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 node_modules/.bin/asc \
-        corpora/div-compare/scalar.ts --config none "--$simd" simd --exportRuntime \
+        "corpora/$corpus/scalar.ts" --config none "--$simd" simd --exportRuntime \
         -O3 --transform ./transform -t "$out/scalar-default-$simd.wat"
-      rg -q '\bf32\.div\b' "$out/scalar-default-$simd.wat"
-      rg -q '\bf64\.div\b' "$out/scalar-default-$simd.wat"
+      rg -q "\bf32\.$scalar32\b" "$out/scalar-default-$simd.wat"
+      rg -q "\bf64\.$scalar64\b" "$out/scalar-default-$simd.wat"
     done
     ;;
   *) exit 2 ;;
