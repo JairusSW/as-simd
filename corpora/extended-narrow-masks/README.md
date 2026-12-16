@@ -14,28 +14,41 @@ part of the same rewrite. The SIMD-free transform folds mixed signed
 and unsigned comparisons before lowering the resulting narrow comparison
 and sign mask to integer words.
 
-## M4 Max measurements
+## Measurements
 
 Each range covers the two buffer alignments at 1 MiB. The native columns
 use the geometric mean across all five kernels. The SWAR columns use the two
 mixed-sign kernels because those are the ones the new word pass changes.
 
-| Runtime | Native vs. stock SIMD | Native vs. control | Native vs. handwritten | SWAR vs. control | SWAR vs. handwritten |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| V8 | 1.95–2.11× | 1.21–1.31× | 1.20–1.27× | 1.06× | 2.42–2.43× |
-| JavaScriptCore | 1.39–1.56× | 1.31–1.35× | 0.97–1.07× | 1.11× | 2.46–2.47× |
-| Wago | 1.62–1.86× | 1.29–1.47× | 1.40–1.60× | 1.25× | 2.37× |
+| Host | Runtime | Native vs. stock SIMD | Native vs. control | Native vs. handwritten | SWAR vs. control | SWAR vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 1.95–2.11× | 1.21–1.31× | 1.20–1.27× | 1.06× | 2.42–2.43× |
+| M4 Max | JavaScriptCore | 1.39–1.56× | 1.31–1.35× | 0.97–1.07× | 1.11× | 2.46–2.47× |
+| M4 Max | Wago | 1.62–1.86× | 1.29–1.47× | 1.40–1.60× | 1.25× | 2.37× |
+| Ryzen 9 5950X | V8 | 2.37–2.41× | 1.25–1.33× | 1.39–1.43× | 1.11–1.13× | 2.40–2.45× |
+| Ryzen 9 5950X | JavaScriptCore | 1.41–1.56× | 1.22–1.34× | 1.09–1.14× | 1.13–1.16× | 2.41× |
+| Ryzen 9 5950X | Wago | 2.31–2.35× | 1.58–1.62× | 1.59–2.16× | 1.22–1.23× | 2.36–2.40× |
 
 For aligned 1 MiB buffers, V8's native `signedPixelFlags` rose from
 16,592 to 53,632 MiB/s, a paired speedup of 3.20×. Wago's native
 `pcmChannelLimits` rose from 21,904 to 54,315 MiB/s, or 2.48×.
-The transformed mixed-sign SWAR kernels still box the two loaded
-vectors. Their M4 rates ranged from 231 to 349 MiB/s.
+On Ryzen, V8 ran that PCM kernel at 34,431 MiB/s, up from 8,265
+MiB/s and 4.15× in the paired comparison. The timed SWAR modules box
+both loaded vectors in the mixed-sign kernels. Their rates ranged from
+231 to 349 MiB/s on M4 and from 96 to 205 MiB/s on Ryzen.
 
-[Native aligned](results/arm64-phase-0.md) ·
-[Native shifted](results/arm64-phase-1.md) ·
-[SWAR aligned](results/swar/arm64-phase-0.md) ·
-[SWAR shifted](results/swar/arm64-phase-1.md) ·
+Enabling the rule left all 18 builds of the existing 24-program cohort
+byte-identical to their disabled controls.
+
+[M4 native aligned](results/arm64-phase-0.md) ·
+[M4 native shifted](results/arm64-phase-1.md) ·
+[M4 SWAR aligned](results/swar/arm64-phase-0.md) ·
+[M4 SWAR shifted](results/swar/arm64-phase-1.md).
+
+[Ryzen native aligned](results/x64-phase-0.md) ·
+[Ryzen native shifted](results/x64-phase-1.md) ·
+[Ryzen SWAR aligned](results/swar/x64-phase-0.md) ·
+[Ryzen SWAR shifted](results/swar/x64-phase-1.md) ·
 [Raw samples and hashes](results).
 
 ## Reproduce
