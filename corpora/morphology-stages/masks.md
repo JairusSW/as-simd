@@ -205,6 +205,23 @@ The corpus includes byte dilation and erosion and a signed halfword
 depth mask. The four-input benchmark reports MiB/s using the length of
 one row span, matching the base stream runner's rate convention.
 
+The balanced reduction reached these geometric means across the four
+1 MiB workloads.
+
+| Host | Runtime | vs. stock SIMD | vs. prior transform | vs. handwritten |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 4.09× | 4.17× | 1.08× |
+| M4 Max | JavaScriptCore | 3.86× | 3.88× | 1.01× |
+| M4 Max | Wago | 3.21× | 3.12× | 0.91× |
+| Ryzen 9 5950X | V8 | 3.13× | 3.00× | 1.22× |
+| Ryzen 9 5950X | JavaScriptCore | 3.26× | 3.12× | 1.19× |
+| Ryzen 9 5950X | Wago | 3.20× | 3.01× | 1.60× |
+
+The 4×9 byte erosion reached 17,919 MiB/s on M4 V8 and 14,675 MiB/s
+on Ryzen V8 in the stock pairs, or 6.75× and 5.06× stock SIMD.
+[M4 samples and build hashes](mask-results/arm64-rows.tar.gz) ·
+[Ryzen samples and build hashes](mask-results/x64-rows.tar.gz).
+
 ## Reproduce
 
 ```sh
