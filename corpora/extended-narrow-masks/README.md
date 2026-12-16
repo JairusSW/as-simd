@@ -14,6 +14,30 @@ part of the same rewrite. The SIMD-free transform folds mixed signed
 and unsigned comparisons before lowering the resulting narrow comparison
 and sign mask to integer words.
 
+## M4 Max measurements
+
+Each range covers the two buffer alignments at 1 MiB. The native columns
+use the geometric mean across all five kernels. The SWAR columns use the two
+mixed-sign kernels because those are the ones the new word pass changes.
+
+| Runtime | Native vs. stock SIMD | Native vs. control | Native vs. handwritten | SWAR vs. control | SWAR vs. handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1.95–2.11× | 1.21–1.31× | 1.20–1.27× | 1.06× | 2.42–2.43× |
+| JavaScriptCore | 1.39–1.56× | 1.31–1.35× | 0.97–1.07× | 1.11× | 2.46–2.47× |
+| Wago | 1.62–1.86× | 1.29–1.47× | 1.40–1.60× | 1.25× | 2.37× |
+
+For aligned 1 MiB buffers, V8's native `signedPixelFlags` rose from
+16,592 to 53,632 MiB/s, a paired speedup of 3.20×. Wago's native
+`pcmChannelLimits` rose from 21,904 to 54,315 MiB/s, or 2.48×.
+The transformed mixed-sign SWAR kernels still box the two loaded
+vectors. Their M4 rates ranged from 231 to 349 MiB/s.
+
+[Native aligned](results/arm64-phase-0.md) ·
+[Native shifted](results/arm64-phase-1.md) ·
+[SWAR aligned](results/swar/arm64-phase-0.md) ·
+[SWAR shifted](results/swar/arm64-phase-1.md) ·
+[Raw samples and hashes](results).
+
 ## Reproduce
 
 ```sh

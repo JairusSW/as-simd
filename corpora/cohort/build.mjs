@@ -30,6 +30,7 @@ const floatRanges = process.env.AS_SIMD_FLOAT_RANGES;
 const roundComparisons = process.env.AS_SIMD_ROUND_COMPARISONS;
 const integerConversions = process.env.AS_SIMD_INT_FLOAT_COMPARISONS;
 const integerOperandPairs = process.env.AS_SIMD_INT_FLOAT_PAIRS;
+const extendedNarrowMasks = process.env.AS_SIMD_EXTENDED_NARROW_MASKS;
 const laneIntervals = process.env.AS_SIMD_LANE_INTERVALS;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
@@ -65,6 +66,7 @@ for (const profile of profiles) {
     ...(roundComparisons === undefined ? {} : { AS_SIMD_ROUND_COMPARISONS: roundComparisons }),
     ...(integerConversions === undefined ? {} : { AS_SIMD_INT_FLOAT_COMPARISONS: integerConversions }),
     ...(integerOperandPairs === undefined ? {} : { AS_SIMD_INT_FLOAT_PAIRS: integerOperandPairs }),
+    ...(extendedNarrowMasks === undefined ? {} : { AS_SIMD_EXTENDED_NARROW_MASKS: extendedNarrowMasks }),
     ...(laneIntervals === undefined ? {} : { AS_SIMD_LANE_INTERVALS: laneIntervals }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
