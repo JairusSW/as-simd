@@ -182,8 +182,10 @@ export function fuseLaneIntervals(m: b.Module, expr: number): number {
     });
     return m.v128.const([...bytes]);
   };
-  const constant = (truth: boolean) => m.block(null, [m.drop(a.input),
-    vector ? m.v128.const(Array(16).fill(truth ? 255 : 0)) : m.i32.const(Number(truth))], vector ? b.v128 : b.i32);
+  const zeroExtends = extend === b.ExtendLowUVecI32x4ToVecI64x2 || extend === b.ExtendHighUVecI32x4ToVecI64x2;
+  const constant = (truth: boolean) => m.block(null, [m.drop(a.input), vector ?
+    m.v128.const(Array.from({ length: 16 }, (_, i) => truth && (!zeroExtends || i % 8 < 4) ? 255 : 0)) :
+    m.i32.const(Number(truth))], vector ? b.v128 : b.i32);
   if (lengths.every(part => part.length === 0n)) return constant(false);
   if (lengths.every(part => part.length === size)) return constant(true);
 

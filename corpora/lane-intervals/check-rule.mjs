@@ -61,7 +61,10 @@ for (const { width, vector, signed, unsigned, eq } of [
     const low = Array.from({ length: lanes }, (_, i) => lo + (varying ? BigInt(i % 3) : 0n));
     const high = Array.from({ length: lanes }, (_, i) => hi - (varying ? BigInt(i % 3) : 0n));
     for (const reverse of [false, true]) {
-      for (const extend of vector && width === 32 ? [null, "low", "high"] : [null]) {
+      for (const widen of vector && width === 32 ? [
+        null, m.i64x2.extend_low_i32x4_s, m.i64x2.extend_high_i32x4_s,
+        m.i64x2.extend_low_i32x4_u, m.i64x2.extend_high_i32x4_u,
+      ] : [null]) {
         const name = "interval" + fixtures.length;
         const value = vector ? m.v128.load(0, 1, load()) :
           width === 32 ? m.i32.load(0, 1, load()) : m.i64.load(0, 1, load());
@@ -70,8 +73,7 @@ for (const { width, vector, signed, unsigned, eq } of [
           ? binary(ops ? ops[rel ^ 2] : eq, imm(cutoff), variable)
           : binary(ops ? ops[rel] : eq, variable, imm(cutoff));
         let left = make(lops, lr, first, low), right = make(rops, rr, second, high);
-        if (extend) {
-          const widen = extend === "low" ? m.i64x2.extend_low_i32x4_s : m.i64x2.extend_high_i32x4_s;
+        if (widen) {
           left = widen(left);
           right = widen(right);
         }
