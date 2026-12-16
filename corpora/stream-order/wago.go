@@ -1362,9 +1362,6 @@ func main() {
 	if hashFallback || horizontalExtrema || fullEquality || deltaCount || wideStreams || qwordProducts || windowFanout || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic || fourInputLogic || mixedSeeds || populationStream || scanExtrema {
 		calls = 4194304 / length
 	}
-	if scanExtrema && length < 1024 {
-		calls = 262144 / length
-	}
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}

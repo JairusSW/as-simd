@@ -130,7 +130,7 @@ function scanBody(work) {
         again: third,
     };
 }
-export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly = false) {
+export function groupFirstMatch(m, expr, func, armSchedule, requestedExtrema) {
     const loop = as(expr, b.LoopId);
     if (!loop || loop.type !== b.none)
         return expr;
@@ -167,6 +167,11 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
     if (body.exit && !armSchedule && body.exit.name !== work?.name)
         return expr;
     const { condition, hit, advance, again } = body;
+    const immediate = as(hit, b.ReturnId);
+    const guardedLayout = immediate && scalarReturn(immediate.value) && !windowed && !body.resume && bound.op === b.LtUInt32;
+    const extrema = requestedExtrema?.guardedOnly && !guardedLayout ? undefined : requestedExtrema;
+    if (requestedExtrema?.only && !extrema)
+        return expr;
     const jump = as(again, b.BreakId);
     const step = as(advance, b.LocalSetId);
     if (!jump ||
@@ -277,7 +282,7 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
     const packed = !windowed && process.env["AS_SIMD_PACK_SCANS"] !== "0"
         ? packScanNeedles(m, mask, p, group)
         : undefined;
-    if (extremaOnly && packed)
+    if (extrema?.only && packed)
         return expr;
     const scheduleExtrema = !packed && extrema !== undefined;
     const predicate = scheduleExtrema ? recoverSignThreshold(m, mask) || mask.value : mask.value;
@@ -301,8 +306,10 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
     }
     const combined = vectors[0];
     const folded = scheduleExtrema ? foldThresholdUnion(m, combined, writtenLocals) : 0;
-    if (extremaOnly && !folded)
+    if (extrema?.only && !folded)
         return expr;
+    if (extrema?.guardedOnly && !folded)
+        return groupFirstMatch(m, expr, func, armSchedule);
     const union = folded || combined;
     const test = as(mask.value, b.BinaryId);
     const groupMask = packed ||
@@ -322,7 +329,7 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
             ].includes(test.op))
         ? b.BitmaskVecI8x16
         : mask.op;
-    const canTestAny = folded && extrema === "any" ||
+    const canTestAny = folded && extrema?.mask === "any" ||
         armSchedule && predicateWidth(mask.value) >= (maskLaneBytes.get(mask.op) ?? 16);
     const noMatch = m.i32.eqz(canTestAny ? m.v128.any_true(union) : raw._BinaryenUnary(m.ptr, groupMask, union));
     const ptr = () => m.local.get(p, b.i32), limit = () => m.local.get(end, b.i32);
@@ -338,9 +345,7 @@ export function groupFirstMatch(m, expr, func, armSchedule, extrema, extremaOnly
     const enough = m.i32.le_u(ptr(), m.i32.sub(limit(), m.i32.const(span)));
     const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const valid = m.i32.and(m.i32.ge_u(limit(), m.i32.const(span)), m.i64.le_u(m.i64.extend_u(limit()), bytes));
-    const immediate = as(hit, b.ReturnId);
-    if (folded && immediate && scalarReturn(immediate.value) && !windowed && !body.resume &&
-        bound.op === b.LtUInt32 && process.env["AS_SIMD_SCAN_EXTREMA_LAYOUT"] === "guarded") {
+    if (folded && guardedLayout && extrema?.guarded) {
         const finish = loop.name + "-as-simd-scan-finished";
         const groupLabel = loop.name + "-as-simd-scan-guarded";
         const stillScanning = () => m.i32.lt_u(ptr(), limit());

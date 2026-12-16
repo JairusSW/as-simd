@@ -41,12 +41,16 @@ NODE
   exit
 fi
 if [ "$action" = verify-profile ]; then
-  unset AS_SIMD_GROUP_SCANS
-  expected=extrema
-  if [ "$arch" = arm64 ]; then expected=any; fi
+  unset AS_SIMD_GROUP_SCANS AS_SIMD_SCAN_EXTREMA_LAYOUT
   for engine in v8 jsc wago; do
     dir="$out/$engine"
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_EXTREMA=auto WAGO_PLUGINS= \
+    expected=legacy
+    export AS_SIMD_SCAN_EXTREMA=auto
+    if [ "$engine" = wago ]; then
+      expected=guarded
+      unset AS_SIMD_SCAN_EXTREMA
+    fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
       node_modules/.bin/asc corpora/scan-extrema/index.ts --config none --enable simd \
         --exportRuntime -O3 --transform ./transform -o "$dir/selected.wasm"
     cmp "$dir/selected.wasm" "$dir/$expected.wasm"

@@ -30,10 +30,23 @@ the grouped control.
 [M4 rates](results/arm64.md) · [M4 samples](results/arm64-samples.tar.gz) ·
 [Ryzen rates](results/x64.md) · [Ryzen samples](results/x64-samples.tar.gz).
 
-The M4 early-hit sweep also measured 16- and 64-byte inputs. Losses reached
-23% on V8 for a 16-byte miss and 14% on JavaScriptCore for a 64-byte miss.
-The schedule is opt-in while those cases are being tuned.
+The original layout lost up to 23% on 16-byte misses and 14% on 64-byte
+misses in the M4 JavaScript engines. The guarded layout tests the
+remaining span before reading the memory limit and uses a single test
+at the grouped loop backedge. On M4 Wago, full-span misses reached
+1.62–2.17× stock and 1.05–1.08× handwritten SIMD. On Ryzen Wago, they
+reached 2.37–3.75× stock and 1.16–1.26× handwritten SIMD. The 16- and
+64-byte Wago misses stayed within 1.5% of stock across both hosts.
+The ARM64 and AMD64 Wago speed profiles now select the guarded layout
+for matching scans with an immediate scalar return. V8 and
+JavaScriptCore still have short cases below stock.
 [Early-hit samples](results/arm64-early-hits.tar.gz).
+[M4 guarded full-span rates](results/arm64-layout.md) ·
+[M4 guarded short and early-hit rates](results/arm64-layout-short.md) ·
+[M4 guarded samples](results/arm64-layout-samples.tar.gz).
+[Ryzen guarded full-span rates](results/x64-layout.md) ·
+[Ryzen guarded short and early-hit rates](results/x64-layout-short.md) ·
+[Ryzen guarded samples](results/x64-layout-samples.tar.gz).
 
 ```sh
 arch=arm64
@@ -45,13 +58,20 @@ out="build/scan-extrema/$arch"
 node corpora/scan-extrema/report.mjs "$out/results" "$out"
 ```
 
+Use `measure-layout` in place of `measure` to collect paired guarded
+comparisons, short scans and early hits in one benchmark slot. Pass
+`layout` as the last argument to `report.mjs` for the full-span report,
+and run `node corpora/scan-extrema/report-short.mjs "$out/results" "$out"`
+for the short and early-hit report.
+
 Set `AS_SIMD_SCAN_EXTREMA=auto` for the measured ARM64 any-bit or AMD64
 lane-bitmask schedule. Set `AS_SIMD_TARGET` to `arm64` or `x64` for a
 known deployment, or to `native` for a same-host build. You can also
 force `1` for lane bitmasks or `any` for any-bit tests. This setting
 enables grouping for matching threshold scans. The matched control enables
 general grouping with `AS_SIMD_GROUP_SCANS=1` and disables threshold folding with
-`AS_SIMD_SCAN_EXTREMA=0`.
+`AS_SIMD_SCAN_EXTREMA=0`. Use `AS_SIMD_SCAN_EXTREMA_LAYOUT=guarded` to try
+the guarded layout with an explicitly enabled threshold schedule.
 
 Run `sh corpora/scan-extrema/run.sh verify-profile "$arch"` to check that
 the automatic selection emits the measured Wasm. To reproduce the

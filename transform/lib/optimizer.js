@@ -136,14 +136,17 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
         const eventScans = process.env["AS_SIMD_ARM_EVENT_SCANS"];
         const extrema = process.env["AS_SIMD_SCAN_EXTREMA"];
-        if (extrema === "1" || extrema === "any")
-            this.scanExtrema = extrema;
-        else if (extrema === "auto" && speedBuild) {
-            if (target === "arm64")
-                this.scanExtrema = "any";
-            if (target === "x64")
-                this.scanExtrema = "1";
-        }
+        const extremaLayout = process.env["AS_SIMD_SCAN_EXTREMA_LAYOUT"];
+        const defaultExtrema = speedBuild && engine === "wago" && (target === "arm64" || target === "x64");
+        const selectExtrema = extrema === "auto" && speedBuild || extrema === undefined && defaultExtrema;
+        const mask = extrema === "1" || extrema === "any" ? extrema :
+            selectExtrema && target === "arm64" ? "any" : selectExtrema && target === "x64" ? "1" : undefined;
+        if (mask)
+            this.scanExtrema = {
+                mask,
+                guarded: extremaLayout === "guarded" || extremaLayout === undefined && defaultExtrema && selectExtrema,
+                guardedOnly: extrema === undefined && extremaLayout === undefined,
+            };
         if (speedBuild && target === "arm64")
             this.armEventScans = eventScans === "1" ? "group" : eventScans === "probe" ? "probe" : undefined;
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
@@ -712,7 +715,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten === expr) {
                     const groupScans = this.scan || this.armEventScans;
                     if (groupScans || this.scanExtrema && process.env["AS_SIMD_GROUP_SCANS"] !== "0")
-                        rewritten = groupFirstMatch(this.module, expr, this.currentFunction, this.armEventScans, this.scanExtrema, !groupScans);
+                        rewritten = groupFirstMatch(this.module, expr, this.currentFunction, this.armEventScans, this.scanExtrema && { ...this.scanExtrema, only: !groupScans });
                 }
                 if (rewritten === expr && this.asciiRuns) {
                     rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
