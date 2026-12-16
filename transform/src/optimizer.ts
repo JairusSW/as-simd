@@ -84,7 +84,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly widenChannels: boolean;
   private readonly quadChannels: boolean;
   private readonly cleanMagnitude: boolean;
-  private readonly stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"];
+  private readonly stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
+    (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "halfword-morphology" : undefined);
   private readonly readOnlyAdlerGroups: boolean;
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
   private readonly packedSentinel: boolean;
@@ -416,9 +417,11 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
-    if (this.speedBuild && expr && (this.stencilMasks === "bits" || this.stencilMasks === "packed") &&
+    if (this.speedBuild && expr &&
+        (this.stencilMasks === "bits" || this.stencilMasks === "packed" || this.stencilMasks === "halfword-morphology") &&
         b.getExpressionId(expr) === b.UnaryId) {
-      const stencil = foldStencilMask(this.module, this.currentFunction, expr, this.stencilMasks === "packed");
+      const stencil = foldStencilMask(this.module, this.currentFunction, expr, this.stencilMasks === "packed",
+        this.stencilMasks === "halfword-morphology");
       if (stencil !== expr) {
         this.rewrites++;
         return super.visit(stencil);

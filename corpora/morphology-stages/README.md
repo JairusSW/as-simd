@@ -1,5 +1,7 @@
 # SIMD opening and closing
 
+[Thresholded opening and closing with packed SIMD and GP masks](masks.md)
+
 A three-tap erosion followed by a three-tap dilation can remove a
 small bright feature. The reverse sequence can fill a small dark
 gap. The corpus covers adjacent byte samples, one channel in

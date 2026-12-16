@@ -19,6 +19,31 @@ stencil needs. It keeps the original store order. The checker uses a
 scalar min/max oracle and verifies the final readable byte and writes
 before a trap. The handwritten profile uses the same SIMD and GP split.
 
+## M4 Max
+
+These are input MiB/s for the signed halfword opening at 1 MiB.
+Each column comes from its own pair. Parentheses show the speedup
+against the named baseline.
+
+| Runtime | vs. stock SIMD | vs. matched transform | vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 21,559 (1.31×) | 22,253 (0.96×) | 22,310 (1.17×) |
+| JavaScriptCore | 18,655 (1.19×) | 18,437 (0.97×) | 18,655 (1.15×) |
+| Wago | 12,675 (1.50×) | 12,675 (1.17×) | 12,675 (1.14×) |
+
+Wago reached 1.42× stock SIMD at 64 KiB. The byte opening and
+interleaved channel closing on Wago were within 3% of the previous
+transform at 1 MiB. The three-neighbor byte test reached 0.59–0.86×
+the previous transform across the three engines.
+[M4 samples and build hashes](mask-results/arm64.tar.gz).
+
+ARM64 Wago selects the bitwise schedule for halfword opening and closing
+over five adjacent lanes. Set `AS_SIMD_STENCIL_MASKS=0` to recover the
+previous schedule. The default emits the measured body for the halfword
+case. The other three benchmark kernels retain their control bodies.
+
+## Reproduce
+
 ```sh
 arch=arm64                    # x64 on Ryzen
 out="build/stencil-masks/$arch"

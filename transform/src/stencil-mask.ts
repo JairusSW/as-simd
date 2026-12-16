@@ -29,11 +29,14 @@ function factor(root: Stencil): Stencil {
 
 /** Move an ordered threshold across a lane-wise min/max tree. Classify the
  * input window with SIMD, then evaluate the stencil on packed GP bits. */
-export function foldStencilMask(m: b.Module, func: number, expr: number, packed: boolean): number {
+export function foldStencilMask(
+  m: b.Module, func: number, expr: number, packed: boolean, halfwordMorphologyOnly = false,
+): number {
   const mask = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (!func || mask.id !== b.UnaryId || (mask.op !== b.BitmaskVecI8x16 && mask.op !== b.BitmaskVecI16x8)) return expr;
   const plan = packedComparisonThreshold(m, mask.value);
   const byte = mask.op === b.BitmaskVecI8x16;
+  if (byte && halfwordMorphologyOnly) return expr;
   const width = byte ? 8 : 16;
   if (!plan || plan.bits !== width || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything)) return expr;
@@ -69,9 +72,12 @@ export function foldStencilMask(m: b.Module, func: number, expr: number, packed:
   };
   const stencil = read(plan.input);
   if (stencil === undefined || addresses.size < 3) return expr;
+  const factored = factor(stencil);
+  if (halfwordMorphologyOnly && factored === stencil) return expr;
   const start = Math.min(...addresses);
   const last = Math.max(...addresses);
   const span = last - start;
+  if (halfwordMorphologyOnly && span !== 8) return expr;
   const laneBytes = width / 8;
   if (![2, 4, 8, 16].includes(span) || last > 0xffffffff - 16 ||
       [...addresses].some(address => (address - start) % laneBytes !== 0)) return expr;
@@ -99,5 +105,5 @@ export function foldStencilMask(m: b.Module, func: number, expr: number, packed:
     return combine(render(value.left), render(value.right));
   };
   return m.block(null, [m.local.set(slot, bits),
-    m.i32.and(render(factor(stencil)), m.i32.const((1 << lanes) - 1))], b.i32);
+    m.i32.and(render(factored), m.i32.const((1 << lanes) - 1))], b.i32);
 }

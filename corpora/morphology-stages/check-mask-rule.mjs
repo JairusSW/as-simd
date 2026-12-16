@@ -12,6 +12,7 @@ for (const shared of [false, true]) {
   const mask = classify(lane.max_u(lane.max_u(load(0), load(1)), load(2)));
   const func = m.addFunction("scan", b.createType([b.i32, b.i32]), b.i32, [], mask);
   assert.equal(foldStencilMask(m, func, mask, false) !== mask, !shared);
+  assert.equal(foldStencilMask(m, func, mask, false, true), mask);
   if (!shared) {
     for (const unchanged of [
       classify(lane.max_u(lane.max_u(load(0), load(1)), load(2, 1))),
