@@ -1,8 +1,8 @@
 import b from "assemblyscript/binaryen";
-import { integerSplat } from "./integer-splat.js";
+import { immutableConstantInput, integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
 const instructions = b;
 function comparisons(bits) {
     const vector = `VecI${bits}x${128 / bits}`;
@@ -15,11 +15,64 @@ function comparisons(bits) {
     return ops;
 }
 const wideComparisons = { 16: comparisons(16), 32: comparisons(32) };
-function mergeComparisonMasks(m, bits, low, high, extensions, reuse, budget = { remaining: 48 }) {
+function packedThreshold(m, bits, low, high, signedExtension, signed, relation) {
+    const wide = bits === 8 ? 16 : 32;
+    const lanes = (expr) => {
+        const splat = integerSplat(m, expr, wide);
+        if (splat !== undefined)
+            return Array(128 / wide).fill(splat);
+        const n = b.getExpressionInfo(immutableConstantInput(m, expr));
+        if (n.id !== b.ConstId || !Array.isArray(n.value))
+            return;
+        const view = new DataView(Uint8Array.from(n.value).buffer);
+        return Array.from({ length: 128 / wide }, (_, lane) => bits === 8 ? view.getUint16(lane * 2, true) : view.getUint32(lane * 4, true));
+    };
+    const a = lanes(low), c = lanes(high);
+    if (!a || !c)
+        return;
+    const span = 2 ** bits, sign = span / 2, wideSpan = span * span;
+    const threshold = [], always = [], never = [];
+    for (const value of [...a, ...c]) {
+        const exact = narrowComparisonConstant(bits, signedExtension, value);
+        let limit = exact ?? 0;
+        let truth;
+        if (exact === undefined) {
+            if (relation === "eq" || relation === "ne")
+                truth = relation === "ne";
+            else if (signedExtension && !signed) {
+                limit = relation === "lt" || relation === "ge" ? sign : sign - 1;
+            }
+            else {
+                const ordered = signed && value >= wideSpan / 2 ? value - wideSpan : value;
+                const belowDomain = ordered < (signedExtension ? -sign : 0);
+                const above = relation === "gt" || relation === "ge";
+                truth = belowDomain === above;
+            }
+        }
+        threshold.push(limit);
+        always.push(truth === true ? span - 1 : 0);
+        never.push(truth === false ? span - 1 : 0);
+    }
+    const literal = (values) => m.v128.const(bits === 8 ? values :
+        values.flatMap(value => [value & 255, value >>> 8]));
+    return {
+        bound: literal(threshold),
+        finish(mask) {
+            if (always.some(Boolean))
+                mask = m.v128.or(mask, literal(always));
+            if (never.some(Boolean))
+                mask = m.v128.andnot(mask, literal(never));
+            return mask;
+        },
+    };
+}
+function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, floats, budget = { remaining: 48 }) {
     if (--budget.remaining < 0)
         return 0;
-    const a = b.getExpressionInfo(low);
-    const c = b.getExpressionInfo(high);
+    if (b.getExpressionId(low) !== b.BinaryId || b.getExpressionId(high) !== b.BinaryId)
+        return 0;
+    const a = b.getExpressionInfo(floats?.lower(low, 0) ?? low);
+    const c = b.getExpressionInfo(floats?.lower(high, 0) ?? high);
     if (a.id !== b.BinaryId || c.id !== b.BinaryId)
         return 0;
     const wide = bits === 8 ? 16 : 32;
@@ -28,8 +81,8 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, budget = { 
     if (!ao || !co) {
         if (a.op !== c.op || (a.op !== b.AndVec128 && a.op !== b.OrVec128 && a.op !== b.XorVec128))
             return 0;
-        const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, budget);
-        const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, budget);
+        const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, extended, floats, budget);
+        const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, extended, floats, budget);
         if (!right)
             return 0;
         return a.op === b.AndVec128 ? m.v128.and(left, right) :
@@ -42,16 +95,26 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, budget = { 
     };
     const leftA = extension(a.left, extensions.low), leftC = extension(c.left, extensions.high);
     const rightA = extension(a.right, extensions.low), rightC = extension(c.right, extensions.high);
-    const pair = (x, y) => x && y && x.signed === y.signed ? reuse(x.input, y.input) : 0;
+    const pair = (x, y, keepAssignment = false) => x && y && x.signed === y.signed ? reuse(x.input, y.input, keepAssignment) : 0;
     let relation = ao.relation;
-    let signedExtension;
+    let signedCompare;
     let left, right;
+    let finish;
     if (leftA && leftC && rightA && rightC) {
-        if (a.op !== c.op || leftA.signed !== rightA.signed)
+        if (a.op !== c.op)
             return 0;
-        left = pair(leftA, leftC);
-        right = left && pair(rightA, rightC);
-        signedExtension = leftA.signed;
+        const mixed = leftA.signed !== rightA.signed;
+        if (mixed && !extended)
+            return 0;
+        const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao.signed);
+        left = pair(leftA, leftC, mixed && checkLeft);
+        right = left && pair(rightA, rightC, mixed && !checkLeft);
+        signedCompare = ao.signed && (mixed || leftA.signed);
+        if (mixed && left && right) {
+            const input = b.getExpressionInfo(checkLeft ? left : right);
+            const sign = small.shr_s(m.local.get(input.index, b.v128), m.i32.const(bits - 1));
+            finish = mask => truthWhenHigh ? m.v128.or(mask, sign) : m.v128.andnot(mask, sign);
+        }
     }
     else {
         const first = leftA ?? rightA, second = leftC ?? rightC;
@@ -60,21 +123,25 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, budget = { 
         relation = leftA ? ao.relation : reverseLaneRelation[ao.relation];
         if (relation !== (leftC ? co.relation : reverseLaneRelation[co.relation]))
             return 0;
-        const bound = integerSplat(m, leftA ? a.right : a.left, wide);
-        if (bound === undefined || bound !== integerSplat(m, leftC ? c.right : c.left, wide))
-            return 0;
-        signedExtension = first.signed;
-        const threshold = narrowComparisonConstant(bits, signedExtension, bound);
-        if (threshold === undefined)
+        const low = leftA ? a.right : a.left, high = leftC ? c.right : c.left;
+        const bound = integerSplat(m, low, wide);
+        const signedExtension = first.signed;
+        signedCompare = ao.signed && signedExtension;
+        const threshold = bound === undefined || bound !== integerSplat(m, high, wide) ? undefined :
+            narrowComparisonConstant(bits, signedExtension, bound);
+        const packed = threshold === undefined && extended ? packedThreshold(m, bits, low, high, signedExtension, ao.signed, relation) : undefined;
+        if (threshold === undefined && !packed)
             return 0;
         left = pair(first, second);
-        right = small.splat(m.i32.const(threshold));
+        right = packed ? packed.bound : small.splat(m.i32.const(threshold));
+        finish = packed?.finish;
     }
     if (!left || !right)
         return 0;
-    if (relation === "eq" || relation === "ne")
-        return small[relation](left, right);
-    return small[`${relation}_${ao.signed && signedExtension ? "s" : "u"}`](left, right);
+    const compare = relation === "eq" || relation === "ne" ? small[relation] :
+        small[`${relation}_${signedCompare ? "s" : "u"}`];
+    const mask = compare(left, right);
+    return finish ? finish(mask) : mask;
 }
 export function packBoundedNarrow(m, expr, swizzle) {
     const narrow = b.getExpressionInfo(expr);
@@ -151,7 +218,7 @@ function reuseHalf(first, second, seen, maskLocal) {
     seen.add(hi.index);
     return first;
 }
-export function fuseNarrowMasks(m, expr, func) {
+export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats) {
     const narrow = b.getExpressionInfo(expr);
     const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
         narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
@@ -166,9 +233,9 @@ export function fuseNarrowMasks(m, expr, func) {
     };
     const seen = new Set();
     let reads;
-    return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions, (a, c) => {
+    return mergeComparisonMasks(m, bits, narrow.left, narrow.right, extensions, (a, c, keepAssignment) => {
         const value = reuseHalf(a, c, seen);
-        if (!value || !func || b.getExpressionId(value) !== b.LocalSetId)
+        if (!value || !func || keepAssignment || b.getExpressionId(value) !== b.LocalSetId)
             return value;
         if (!reads) {
             reads = new LocalReadCounts(m);
@@ -176,7 +243,7 @@ export function fuseNarrowMasks(m, expr, func) {
         }
         const tee = b.getExpressionInfo(value);
         return reads.complete && reads.counts.get(tee.index) === 1 ? tee.value : value;
-    }) || expr;
+    }, extended, floats) || expr;
 }
 export function fuseWrappingNarrow(m, expr, func) {
     const narrow = b.getExpressionInfo(expr);

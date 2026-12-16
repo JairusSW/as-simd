@@ -1,7 +1,7 @@
 import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, Node, ReturnStatement, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, reverseLaneRelation } from "./compare-width.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 function pureAddress(expr) {
     return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
@@ -375,6 +375,7 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
 }
 function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) {
     const range = root.range, wide = bits * 2, span = 2 ** bits;
+    const mixedMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
     const comparator = (expr) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
     const extension = (expr, part) => {
         const call = resolve(expr);
@@ -418,12 +419,18 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) 
         let relation = ao[1];
         let signed;
         let left, right;
+        let highMask;
         if (leftA && leftC && rightA && rightC) {
-            if (relation !== co[1] || leftA.signed !== rightA.signed)
+            const mixed = leftA.signed !== rightA.signed;
+            if (relation !== co[1] || mixed && !mixedMasks)
                 return;
             left = pair(leftA, leftC);
             right = pair(rightA, rightC);
-            signed = leftA.signed;
+            signed = mixed || leftA.signed;
+            if (mixed) {
+                const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao[2] === "i");
+                highMask = { input: (checkLeft ? leftA : rightA).input.text, truth: truthWhenHigh };
+            }
         }
         else {
             const first = leftA ?? rightA, second = leftC ?? rightC;
@@ -447,7 +454,12 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs) 
         if (!left || !right)
             return;
         const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && signed ? "i" : "u";
-        return intrinsic(range, "v128", relation, [left, right], kind + bits);
+        const mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
+        if (!highMask)
+            return mask;
+        const zero = intrinsic(range, "v128", "splat", [Node.createIntegerLiteralExpression(i64_new(0), range)], "i" + bits);
+        const negative = intrinsic(range, "v128", "lt", [Node.createIdentifierExpression(highMask.input, range), zero], "i" + bits);
+        return intrinsic(range, "v128", highMask.truth ? "or" : "andnot", [mask, negative]);
     }
     return merge(root.args[0], root.args[1]);
 }

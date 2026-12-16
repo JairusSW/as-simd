@@ -126,6 +126,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     private readonly popcountLoads?: "all" | "single" | "expose",
     private readonly interleaved?: Set<number>) {
     super(module);
+    if (speedBuild && this.extendedNarrowMasks) this.packedFloatComparisons = new FloatComparisons(module, {
+      squareRoots: false, integerConversions: true, integerOperandPairs: true,
+    });
     this.factorProducts = integerProductFactoring(speedBuild);
     this.weightedSums = weightedSumsEnabled(speedBuild);
     const squareRoots = sqrtComparisonsEnabled(speedBuild);
@@ -414,6 +417,13 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
   private readonly narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
+  private readonly extendedNarrowMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
+  private readonly packedFloatComparisons?: FloatComparisons;
+
+  private packNarrowMasks(expr: number): number {
+    const func = this.narrowMaskLocals ? this.currentFunction : undefined;
+    return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons);
+  }
   private readonly narrowPack = process.env["AS_SIMD_NARROW_PACK"];
   private readonly stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";
   private readonly sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
@@ -567,7 +577,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       }
     }
     if (this.speedBuild && this.narrowMasks && expr && b.getExpressionId(expr) === b.BinaryId) {
-      const packed = fuseNarrowMasks(this.module, expr, this.narrowMaskLocals ? this.currentFunction : undefined);
+      const packed = this.packNarrowMasks(expr);
       if (packed !== expr) {
         this.rewrites++;
         return super.visit(packed);
@@ -842,7 +852,7 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);
         if (rewritten !== expr) break;
         if (this.speedBuild && this.narrowMasks)
-          rewritten = fuseNarrowMasks(this.module, expr, this.narrowMaskLocals ? this.currentFunction : undefined);
+          rewritten = this.packNarrowMasks(expr);
         if (rewritten !== expr) break;
         if (this.speedBuild && (this.stereoAverage === "pairwise" || this.stereoAverage === "packed"))
           rewritten = fuseSignedPairAverage(

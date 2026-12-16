@@ -5,7 +5,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { narrowComparisonConstant, reverseLaneRelation, type LaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, reverseLaneRelation, type LaneRelation } from "./compare-width.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 
 function pureAddress(expr: Expression): boolean {
@@ -371,6 +371,7 @@ function matchNarrowing(
 function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
   resolve: (expr: Expression) => CallExpression | undefined, operation: Method, lane: Method, inputs: Set<string>) {
   const range = root.range, wide = bits * 2, span = 2 ** bits;
+  const mixedMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
   const comparator = (expr: CallExpression) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
   const extension = (expr: Expression, part: "low" | "high") => {
     const call = resolve(expr);
@@ -408,11 +409,17 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     let relation = ao[1] as LaneRelation;
     let signed: boolean;
     let left: Expression | undefined, right: Expression | undefined;
+    let highMask: { input: string; truth: boolean } | undefined;
     if (leftA && leftC && rightA && rightC) {
-      if (relation !== co[1] || leftA.signed !== rightA.signed) return;
+      const mixed = leftA.signed !== rightA.signed;
+      if (relation !== co[1] || mixed && !mixedMasks) return;
       left = pair(leftA, leftC);
       right = pair(rightA, rightC);
-      signed = leftA.signed;
+      signed = mixed || leftA.signed;
+      if (mixed) {
+        const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao[2] === "i");
+        highMask = { input: (checkLeft ? leftA : rightA).input.text, truth: truthWhenHigh };
+      }
     } else {
       const first = leftA ?? rightA, second = leftC ?? rightC;
       if (!first || !second) return;
@@ -431,7 +438,11 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     }
     if (!left || !right) return;
     const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && signed ? "i" : "u";
-    return intrinsic(range, "v128", relation, [left, right], kind + bits);
+    const mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
+    if (!highMask) return mask;
+    const zero = intrinsic(range, "v128", "splat", [Node.createIntegerLiteralExpression(i64_new(0), range)], "i" + bits);
+    const negative = intrinsic(range, "v128", "lt", [Node.createIdentifierExpression(highMask.input, range), zero], "i" + bits);
+    return intrinsic(range, "v128", highMask.truth ? "or" : "andnot", [mask, negative]);
   }
   return merge(root.args[0], root.args[1]);
 }

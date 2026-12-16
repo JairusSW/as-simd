@@ -120,6 +120,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
+        if (speedBuild && this.extendedNarrowMasks)
+            this.packedFloatComparisons = new FloatComparisons(module, {
+                squareRoots: false, integerConversions: true, integerOperandPairs: true,
+            });
         this.factorProducts = integerProductFactoring(speedBuild);
         this.weightedSums = weightedSumsEnabled(speedBuild);
         const squareRoots = sqrtComparisonsEnabled(speedBuild);
@@ -405,6 +409,12 @@ export class VectorOptimizer extends ExpressionRewriter {
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
     narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
+    extendedNarrowMasks = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1";
+    packedFloatComparisons;
+    packNarrowMasks(expr) {
+        const func = this.narrowMaskLocals ? this.currentFunction : undefined;
+        return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons);
+    }
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
     stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
@@ -546,7 +556,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
         }
         if (this.speedBuild && this.narrowMasks && expr && b.getExpressionId(expr) === b.BinaryId) {
-            const packed = fuseNarrowMasks(this.module, expr, this.narrowMaskLocals ? this.currentFunction : undefined);
+            const packed = this.packNarrowMasks(expr);
             if (packed !== expr) {
                 this.rewrites++;
                 return super.visit(packed);
@@ -867,7 +877,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten !== expr)
                     break;
                 if (this.speedBuild && this.narrowMasks)
-                    rewritten = fuseNarrowMasks(this.module, expr, this.narrowMaskLocals ? this.currentFunction : undefined);
+                    rewritten = this.packNarrowMasks(expr);
                 if (rewritten !== expr)
                     break;
                 if (this.speedBuild && (this.stereoAverage === "pairwise" || this.stereoAverage === "packed"))
