@@ -93,6 +93,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     fourInputs;
     ternaryMemory;
     composedSwizzles;
+    nativeQ15;
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -101,6 +102,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const q15 = process.env["AS_SIMD_Q15_NATIVE"];
+        const measuredQ15 = target !== "x64" ? undefined :
+            engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;
+        this.nativeQ15 = q15 === undefined ? measuredQ15 : q15 === "1" ? "repair" : q15 === "prove" ? "prove" : undefined;
         const composedSwizzles = process.env["AS_SIMD_COMPOSED_SWIZZLES"];
         this.composedSwizzles = composedSwizzles === "1" || composedSwizzles === undefined &&
             speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
@@ -208,7 +213,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
-    nativeQ15 = process.env["AS_SIMD_Q15_NATIVE"] === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     popcountInputs = new Map();
@@ -661,7 +665,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                     break;
                 rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0, this.speedBuild, this.boxWindows);
                 if (this.nativeQ15 && this.speedBuild)
-                    rewritten = lowerNativeQ15(this.module, this.currentFunction, rewritten);
+                    rewritten = lowerNativeQ15(this.module, this.currentFunction, rewritten, this.nativeQ15 === "repair");
                 if (rewritten !== expr)
                     break;
                 if (this.wrappingNarrow)

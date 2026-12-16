@@ -56,7 +56,7 @@ function minimumLanes(m, expr, budget) {
     }
     return all;
 }
-export function lowerNativeQ15(m, func, expr) {
+export function lowerNativeQ15(m, func, expr, repair = true) {
     const n = b.getExpressionInfo(expr);
     if (n.id !== b.BinaryId || n.op !== b.Q15MulrSatSVecI16x8)
         return expr;
@@ -68,6 +68,8 @@ export function lowerNativeQ15(m, func, expr) {
     if (!(m.getFeatures() & b.Features.RelaxedSIMD))
         return expr;
     const possible = minimumLanes(m, left, { remaining: 16 }) & minimumLanes(m, right, { remaining: 16 });
+    if (possible && !repair)
+        return expr;
     const multiply = raw._BinaryenBinary(m.ptr, b.RelaxedQ15MulrSVecI16x8, left, right);
     if (!possible)
         return multiply;

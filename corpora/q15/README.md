@@ -105,10 +105,30 @@ exact repair. The scalar oracle covers all signed input values,
 overflow pairs, overlapping buffers, unaligned buffers, and writes
 before a trap.
 
+AMD64 V8 and JavaScriptCore speed builds select the proven cases and
+saturating negation. Wago also uses the repaired multiply for arbitrary
+inputs. These Ryzen 5950X results show input MiB/s at 1 MiB and the
+speedup versus the same transform with the new pass disabled. The
+ratios combine both sizes, execution orders, and buffer alignments.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo gain | 32,672 · 1.21× | 32,965 · 1.42× | 30,671 · 1.60× |
+| Nonnegative window | 22,034 · 1.09× | 22,777 · 1.20× | 20,923 · 1.37× |
+| Phase reversal | 33,129 · 1.22× | 35,006 · 1.48× | 33,209 · 1.69× |
+
+Wago's variable window and saturating mix ran at 19,691 and
+14,022 MiB/s, or 2.54× and 1.78× their stock SIMD builds.
+Wago's phase reversal reached 2.77× stock SIMD. JavaScriptCore's
+variable window varied substantially by placement, so the JS
+profiles retain strict Q15 for inputs without a range proof.
+[Replayed reports, Wasm hashes, and raw sample pairs](native-results/d866f4bd/x64).
+
 ```sh
 arch=x64
 atock -t build -- npm run build:transform
 atock -t test -- sh corpora/q15/native.sh build "$arch"
+atock -t test -- sh corpora/q15/native.sh verify-profile "$arch"
 atock -t bench -d 'as-simd: exact native Q15' -- sh corpora/q15/native.sh measure "$arch"
 out="build/native-q15/$arch"
 for phase in 0 1; do
@@ -116,6 +136,9 @@ for phase in 0 1; do
 done
 ```
 
-Set `AS_SIMD_Q15_NATIVE=1` to try the rewrite with ordinary
-AssemblyScript Q15 or widened multiply-and-pack source. The pass
-uses relaxed instructions only when that Wasm feature is enabled.
+Set `AS_SIMD_Q15_NATIVE=0` to restore the prior profile, `prove`
+to enable only the range-proven cases and negation, or `1` to try
+all variants. The pass uses relaxed instructions only when that
+Wasm feature is enabled. The capture used AssemblyScript 0.28.20,
+Node 26.4.0, Bun 1.4.0, and Wago `227dfd64`. Extract the sample
+archive into the rebuilt output directory to replay the reports.
