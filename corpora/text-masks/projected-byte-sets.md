@@ -82,3 +82,15 @@ against the archived samples.
 To compare this rewrite on the 24-program application cohort, the pinned
 utf-as validator, and the pinned json-as classic models, run
 `atock -t test -- sh corpora/text-masks/qualify-projected-byte-sets.sh`.
+
+Where the comparison reports changed Wasm for a Wago JSON profile, run
+the same modules through the paired typed-model benchmark:
+
+```sh
+arch=arm64
+atock -t build -- sh corpora/text-masks/measure-projected-json.sh build "$arch"
+atock -t bench -- sh corpora/text-masks/measure-projected-json.sh measure "$arch"
+dir="build/projected-byte-sets/qualification/$arch/wago"
+inputs=build/corpora/json-window/upstream/assembly/__benches__/payloads
+node corpora/text-masks/report-projected-json.mjs "$dir" "$inputs" "$dir/results"
+```
