@@ -61,7 +61,7 @@ import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRoutin
 import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows,
   type RowWordWindow, type WordWindow } from "./word-window-stream.js";
 import { matchWordSaturation, saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
-import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
+import { foldWordExtremaThresholds, foldWordSaturatedThresholds, foldWordSelectedLabelThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
 import { wordStreamName, type WordStreamSetup } from "./word-stream-loop.js";
@@ -1348,6 +1348,8 @@ export function lowerWordExpressions(
     source.text.includes("?") && localsMode !== "0" && process.env["AS_SIMD_WORD_CONDITIONAL_LOCALS"] !== "0";
   const foldExtremaThreshold = speedBuild && !observableScratch && process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0" &&
     /\b(?:v128|i8x16|i16x8|i32x4)\s*\.\s*(?:min|max)\b|\bi(?:8x16|16x8|32x4)\s*\.\s*(?:min|max)_[su]\b/.test(source.text);
+  const foldSelectedLabelThreshold = !observableScratch && injected.includes("v128") &&
+    process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0" && source.text.includes("bitselect");
   for (const fn of functions) {
     let laneLocals = false;
     if (laneMemory && localsMode !== "0") walk(fn.body!, node => {
@@ -1458,6 +1460,8 @@ export function lowerWordExpressions(
       separateShadowedVectors(fn.body, seen, prefix, vectorDeclaration, scalarReads);
     let nested = false;
     const scopes = new WeakMap<Node, Node>();
+    const labelPredicates = foldSelectedLabelThreshold
+      ? new Map<string, { decl: VariableDeclaration; scope: Node }>() : undefined;
     walk(fn.body!, (n, parent) => {
       const scope =
         n instanceof BlockStatement || n instanceof ForStatement
@@ -1468,6 +1472,10 @@ export function lowerWordExpressions(
       if (n instanceof VariableDeclaration) {
         const name = n.name.text;
         const init = n.initializer;
+        if (labelPredicates && scope instanceof BlockStatement && parent instanceof VariableStatement &&
+            scope.statements.includes(parent) && init && (n.flags & CommonFlags.Const) &&
+            (!n.type || simpleType(n.type, "v128")))
+          labelPredicates.set(name, { decl: n, scope });
         if (productCaptures && n.flags & CommonFlags.Const && init) productCaptures.set(name, n);
         const conditional = splitConditionalLocals && init instanceof TernaryExpression;
         if (conditional) conditionalLocals.push(n);
@@ -1519,6 +1527,12 @@ export function lowerWordExpressions(
       }
     });
     if (nested) continue;
+    if (labelPredicates) foldWordSelectedLabelThresholds(fn, laneMethod, operation, value => {
+      const binding = labelPredicates.get(value.text);
+      if (!binding || ambiguous.has(value.text) || value.range.start < binding.decl.range.end ||
+          value.range.end > binding.scope.range.end) return;
+      return binding.decl.initializer ?? undefined;
+    });
     const affineSafe = integerAffine && !injected.some(name => seen.has(name));
     if (declarations && vectorHelpers) {
       for (const [name, decl] of declarations) {

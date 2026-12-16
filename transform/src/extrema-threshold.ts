@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { predicateWidth } from "./threshold-reduction.js";
 
 type Width = 8 | 16 | 32;
 type Relation = "lt" | "le" | "gt" | "ge";
@@ -9,6 +10,33 @@ function lane(bits: Width, signed: boolean, raw: number): number {
   const modulo = 2 ** bits;
   const value = (raw >>> 0) % modulo;
   return signed && value >= modulo / 2 ? value - modulo : value;
+}
+
+/** A comparison of two possible labels either recovers or inverts the mask. */
+export function selectedLabelPredicate(bits: Width, signed: boolean, relation: Relation | Equality,
+  reversed: boolean, on: number, off: number, cutoff: number): "identity" | "invert" | undefined {
+  const bound = lane(bits, signed, cutoff);
+  const test = (label: number) => {
+    const value = lane(bits, signed, label);
+    const lhs = reversed ? bound : value;
+    const rhs = reversed ? value : bound;
+    switch (relation) {
+      case "eq": return lhs === rhs;
+      case "ne": return lhs !== rhs;
+      case "lt": return lhs < rhs;
+      case "le": return lhs <= rhs;
+      case "gt": return lhs > rhs;
+      case "ge": return lhs >= rhs;
+    }
+  };
+  const whenTrue = test(on);
+  // Equal outcomes would discard a mask that could have effects or trap.
+  if (whenTrue === test(off)) return;
+  return whenTrue ? "identity" : "invert";
+}
+
+export function labelsDifferInSignBit(bits: Width, on: number, off: number): boolean {
+  return ((on ^ off) >>> 0) % 2 ** bits === 2 ** (bits - 1);
 }
 
 /** Equality at a clipping rail selects a half-line. Past the rail the
@@ -98,4 +126,31 @@ export function foldExtremaThreshold(m: b.Module, expr: number): number {
   if (value === original) return expr;
   // Only pure splats were removed or reordered. The input still runs once.
   return raw._BinaryenBinary(m.ptr, op, reversed ? limit : value, reversed ? value : limit);
+}
+
+export function foldSelectedLabelThreshold(m: b.Module, expr: number): number {
+  const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const ordered = comparisons.get(cmp.op);
+  const match = ordered ?? equalities.get(cmp.op);
+  if (!match) return expr;
+  const { bits, relation } = match;
+  const reversed = b.getExpressionId(cmp.left) !== b.SIMDTernaryId;
+  const candidate = reversed ? cmp.right : cmp.left;
+  if (b.getExpressionId(candidate) !== b.SIMDTernaryId) return expr;
+  const select = b.getExpressionInfo(candidate) as b.SIMDTernaryInfo;
+  if (select.op !== b.BitselectVec128) return expr;
+  const cutoff = integerSplat(m, reversed ? cmp.left : cmp.right, bits);
+  if (cutoff === undefined) return expr;
+  const on = integerSplat(m, select.a, bits);
+  const off = integerSplat(m, select.b, bits);
+  if (on === undefined || off === undefined) return expr;
+  const plan = selectedLabelPredicate(bits, ordered?.signed ?? false, relation, reversed, on, off, cutoff);
+  if (!plan) return expr;
+  if (predicateWidth(select.c) * 8 >= bits)
+    return plan === "identity" ? select.c : m.v128.not(select.c);
+  // If only the sign bit differs, even a partial mask chooses one of the two labels.
+  if (!labelsDifferInSignBit(bits, on, off)) return expr;
+  const lanes = bits === 8 ? m.i8x16 : bits === 16 ? m.i16x8 : m.i32x4;
+  const zero = m.v128.const(Array(16).fill(0));
+  return plan === "identity" ? lanes.lt_s(select.c, zero) : lanes.ge_s(select.c, zero);
 }

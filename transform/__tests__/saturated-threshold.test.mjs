@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { foldSaturatedThreshold, packedComparisonThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
-import { foldExtremaThreshold } from "../lib/extrema-threshold.js";
+import { foldExtremaThreshold, foldSelectedLabelThreshold } from "../lib/extrema-threshold.js";
 import { VectorMapFusion } from "../lib/map-fusion.js";
 import { VectorOptimizer } from "../lib/optimizer.js";
 
@@ -57,6 +59,37 @@ for (const signed of [false, true]) {
 
 const splat = value => `(i8x16.splat (i32.const ${value}))`;
 const lane = "(local.get 0)";
+const byteMask = `(i8x16.gt_u ${lane} ${splat(23)})`;
+const halfwordMask = `(i16x8.gt_s ${lane} (i16x8.splat (i32.const 7)))`;
+for (const [label, compare, on, off, cutoff, mask, invert, fold] of [
+  ["unsigned", "gt_u", 230, 5, 127, byteMask, false, true],
+  ["signed", "lt_s", 230, 5, 0, byteMask, false, true],
+  ["inverted", "ne", 230, 5, 230, byteMask, true, true],
+  ["wider mask", "eq", 230, 5, 230, halfwordMask, false, true],
+  ["raw mask", "eq", 230, 5, 230, lane, false, false],
+  ["raw sign bit", "eq", 135, 7, 135, lane, false, true],
+  ["raw inverted sign bit", "ne", 135, 7, 135, lane, false, true],
+  ["same result", "gt_u", 230, 5, 0, byteMask, false, false],
+]) {
+  const expression = `(i8x16.${compare} (v128.bitselect ${splat(on)} ${splat(off)} ${mask}) ${splat(cutoff)})`;
+  const wasm = b.parseText(`(module (func $gate (param v128) (result v128) ${expression}))`);
+  const { body } = b.getFunctionInfo(wasm.getFunction("gate"));
+  const result = foldSelectedLabelThreshold(wasm, body);
+  assert.equal(result !== body, fold, label);
+  if (fold) {
+    assert.doesNotMatch(b.emitText(result), /bitselect/);
+    assert.equal(b.getExpressionId(result), invert ? b.UnaryId : b.BinaryId);
+  }
+  wasm.dispose();
+}
+{
+  const wasm = b.parseText(`(module (func $gate (param v128) (result v128)
+    (i16x8.eq (v128.bitselect (i16x8.splat (i32.const 7)) (i16x8.splat (i32.const 0)) ${byteMask})
+      (i16x8.splat (i32.const 7)))))`);
+  const { body } = b.getFunctionInfo(wasm.getFunction("gate"));
+  assert.equal(foldSelectedLabelThreshold(wasm, body), body, "byte masks cannot select whole halfwords");
+  wasm.dispose();
+}
 const clipped = `(i8x16.min_u ${splat(240)} (i8x16.max_u ${lane} ${splat(16)}))`;
 for (const [predicate, signed, cutoff, swapped, expected] of [
   ["eq", false, 240, false, "ge_u"],
@@ -172,3 +205,43 @@ for (const args of [[1024, 128, 512, 16], [129, 128, 512, 16], [1024, 65520, 512
   assert.deepEqual(...runs);
 }
 staged.dispose();
+
+// In SIMD-free mode, also check a captured predicate, a raw sign bit,
+// and a mixed-width mask that selects only part of a halfword.
+{
+  const dir = "build/label-threshold-tests";
+  mkdirSync(dir, { recursive: true });
+  const source = `${dir}/input.ts`;
+  writeFileSync(source, `
+    export function captured(dst: usize, src: usize, unused: usize, blocks: u32): void {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        const mask = i16x8.gt_s(v128.load(src + (i << 4)), i16x8.splat(0));
+        v128.store(dst + (i << 4), i8x16.eq(i8x16.splat(3),
+          v128.bitselect(i8x16.splat(3), i8x16.splat(9), mask)));
+      }
+    }
+    export function signOnly(dst: usize, src: usize, unused: usize, blocks: u32): void {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        v128.store(dst + (i << 4), i16x8.eq(i16x8.splat(-32761),
+          v128.bitselect(i16x8.splat(-32761), i16x8.splat(7), v128.load(src + (i << 4)))));
+      }
+    }
+    export function partial(dst: usize, src: usize, unused: usize, blocks: u32): void {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        const mask = i8x16.gt_s(v128.load(src + (i << 4)), i8x16.splat(0));
+        v128.store(dst + (i << 4), i16x8.eq(i16x8.splat(0x0101),
+          v128.bitselect(i16x8.splat(0x0101), i16x8.splat(0), mask)));
+      }
+    }
+  `);
+  const files = ["plain", "control", "folded"].map(name => `${dir}/${name}.wasm`);
+  const flags = [source, "--config", "none", "-O3", "--exportRuntime"];
+  execFileSync("node_modules/.bin/asc", [...flags, "--enable", "simd", "-o", files[0]]);
+  for (const [index, fold] of ["0", "1"].entries()) {
+    execFileSync("node_modules/.bin/asc", [...flags, "--disable", "simd", "--transform", "./transform", "-o", files[index + 1]], {
+      env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_SELECTED_LABEL_THRESHOLD: fold },
+    });
+  }
+  assert.notDeepEqual(readFileSync(files[1]), readFileSync(files[2]));
+  execFileSync(process.execPath, ["corpora/check.mjs", ...files], { stdio: "inherit" });
+}

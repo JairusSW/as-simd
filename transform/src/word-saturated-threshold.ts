@@ -1,5 +1,5 @@
 import {
-  AssertionExpression, CallExpression, Expression, FunctionDeclaration, IntegerLiteralExpression, Node,
+  AssertionExpression, CallExpression, Expression, FunctionDeclaration, IdentifierExpression, IntegerLiteralExpression, Node,
   PropertyAccessExpression, Token, UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
 import {
@@ -7,7 +7,7 @@ import {
   type SaturatedRelation,
 } from "./saturated-threshold.js";
 import { simpleType, walk } from "./source-tree.js";
-import { extremumEquality, irrelevantExtremumBound } from "./extrema-threshold.js";
+import { extremumEquality, irrelevantExtremumBound, labelsDifferInSignBit, selectedLabelPredicate } from "./extrema-threshold.js";
 
 export function wordBiasLiteral(expr: Expression, width: number, method: (call: CallExpression) => string | undefined) {
   if (!(expr instanceof CallExpression) || expr.args.length !== 1) return;
@@ -26,6 +26,76 @@ export function wordBiasLiteral(expr: Expression, width: number, method: (call: 
   const magnitude = 2 ** (signed ? width - 1 : width);
   const minimum = signed ? -magnitude : 0;
   return literal >= minimum && literal < magnitude ? literal : undefined;
+}
+
+function wordPredicateWidth(expr: Expression, lane: (call: CallExpression) => string | undefined,
+  vector: (call: CallExpression) => string | undefined,
+  local: (expr: IdentifierExpression) => Expression | undefined, budget = 6): number {
+  if (!budget) return 0;
+  if (expr instanceof IdentifierExpression) {
+    const init = local(expr);
+    return init ? wordPredicateWidth(init, lane, vector, local, budget - 1) : 0;
+  }
+  if (!(expr instanceof CallExpression)) return 0;
+  const op = vector(expr);
+  if (op === "not" && expr.args.length === 1) return wordPredicateWidth(expr.args[0], lane, vector, local, budget - 1);
+  if ((op === "and" || op === "or" || op === "xor" || op === "andnot") && expr.args.length === 2)
+    return Math.min(...expr.args.map(arg => wordPredicateWidth(arg, lane, vector, local, budget - 1)));
+  const comparison = expr.args.length === 2 && /^(?:lt|le|gt|ge|eq|ne)<[iuf](8|16|32|64)>$/.exec(lane(expr) ?? "");
+  return comparison ? Number(comparison[1]) : 0;
+}
+
+export function foldWordSelectedLabelThresholds(fn: FunctionDeclaration,
+  lane: (call: CallExpression) => string | undefined, vector: (call: CallExpression) => string | undefined,
+  local: (expr: IdentifierExpression) => Expression | undefined): void {
+  if (!fn.body) return;
+  walk(fn.body, (node, parent) => {
+    if (!(node instanceof CallExpression) || !parent || node.args.length !== 2) return;
+    const comparison = /^(gt|ge|lt|le|eq|ne)<([iu])(8|16|32)>$/.exec(lane(node) ?? "");
+    if (!comparison) return;
+    const bits = Number(comparison[3]) as 8 | 16 | 32;
+    const [left, right] = node.args;
+    const reversed = !(left instanceof CallExpression && vector(left) === "bitselect");
+    const select = reversed ? right : left;
+    if (!(select instanceof CallExpression) || select.args.length !== 3 ||
+        vector(select) !== "bitselect" || !(select.expression instanceof PropertyAccessExpression)) return;
+    const splat = (value: Expression) => wordBiasLiteral(value, bits, lane);
+    const cutoff = splat(reversed ? left : right);
+    if (cutoff === undefined) return;
+    const [onValue, offValue, mask] = select.args;
+    const on = splat(onValue), off = splat(offValue);
+    if (on === undefined || off === undefined) return;
+    const plan = selectedLabelPredicate(bits, comparison[2] === "i", comparison[1] as SaturatedRelation,
+      reversed, on, off, cutoff);
+    if (!plan) return;
+    const range = select.expression.range;
+    const namespace = select.expression.expression;
+    const member = (name: string) => Node.createPropertyAccessExpression(namespace,
+      Node.createIdentifierExpression(name, range), range);
+    if (wordPredicateWidth(mask, lane, vector, local) < bits) {
+      if (!labelsDifferInSignBit(bits, on, off)) return;
+      const type = () => Node.createNamedType(Node.createSimpleTypeName(`i${bits}`, range), null, false, range);
+      node.expression = member(plan === "identity" ? "lt" : "ge");
+      node.args = [mask, Node.createCallExpression(member("splat"), [type()],
+        [Node.createIntegerLiteralExpression(i64_new(0), range)], range)];
+      node.typeArguments = [type()];
+      return;
+    }
+    if (plan === "identity") {
+      // Keep a read of a captured predicate at its original use site.
+      for (const [key, value] of Object.entries(parent)) {
+        if (value === node) Reflect.set(parent, key, mask);
+        else if (Array.isArray(value)) {
+          const index = value.indexOf(node);
+          if (index >= 0) value[index] = mask;
+        }
+      }
+    } else {
+      node.expression = member("not");
+      node.args = [mask];
+      node.typeArguments = null;
+    }
+  });
 }
 
 function orderWordComparison(node: CallExpression, member: PropertyAccessExpression,

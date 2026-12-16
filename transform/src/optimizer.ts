@@ -28,7 +28,7 @@ import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrappi
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { foldSaturatedThreshold } from "./saturated-threshold.js";
-import { foldExtremaThreshold } from "./extrema-threshold.js";
+import { foldExtremaThreshold, foldSelectedLabelThreshold } from "./extrema-threshold.js";
 import { foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
@@ -345,6 +345,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
   private readonly saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   private readonly extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
+  private readonly selectedLabelThreshold = process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0";
   private readonly saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
@@ -625,6 +626,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         if (this.extremaThreshold && b.getExpressionType(expr) === b.v128) {
           rewritten = foldExtremaThreshold(this.module, expr);
+          if (rewritten !== expr) break;
+        }
+        if (this.selectedLabelThreshold && b.getExpressionType(expr) === b.v128) {
+          rewritten = foldSelectedLabelThreshold(this.module, expr);
           if (rewritten !== expr) break;
         }
         if (this.saturatedThreshold) {
