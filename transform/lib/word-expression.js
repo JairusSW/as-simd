@@ -771,7 +771,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const binaryWindow = Number(binaryWindowSetting ??
         (streamArm ? engine === "wago" ? "2" : "4" : x64ThresholdWindows ? "4" : "0"));
     let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
-    const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"];
+    const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"] ?? (streamArm ? "direct" : "");
     let streamMorphology = allowStream && (morphologySchedule === "rolling" || morphologySchedule === "direct") &&
         ![...morphologyNames, ...injected].some(name => globalAliases?.has(name));
     let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");

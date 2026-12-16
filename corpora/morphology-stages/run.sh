@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify, verify-swar, measure, build-packed, verify-packed or measure-packed}
+action=${1:?build, verify, verify-swar, measure, build-packed, verify-packed, verify-default-packed or measure-packed}
 arch=${2:?arm64 or x64}
 out=build/morphology-stages/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
@@ -24,6 +24,17 @@ writeFileSync(process.argv[2], pixels);
 NODE
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
 }
+if [ "$action" = verify-default-packed ]; then
+  unset AS_SIMD_WORD_MORPHOLOGY_STAGES
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+      node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --disable simd \
+      --runtime incremental --exportRuntime --transform ./transform -O3 -o "$dir/default.wasm"
+    cmp "$dir/default.wasm" "$dir/direct.wasm"
+  done
+  exit
+fi
 if [ "$action" = build-packed ] || [ "$action" = verify-packed ]; then
   runtime=incremental
   if [ "$action" = verify-packed ]; then runtime=stub; fi

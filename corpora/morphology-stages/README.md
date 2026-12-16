@@ -101,8 +101,13 @@ Each throughput range uses the stock-SIMD pairs.
 
 The large ratios are against the previous SIMD-free path, which
 materializes intermediate vectors. The new path keeps the stencil in
-packed words. Direct loads generally fared better than rolling words
-on this host. [M4 packed results](packed-results/arm64.md) ·
+packed words. For example, V8's prior byte-opening module contains five
+allocator calls per block. The direct packed module contains no calls
+in the exported kernel. Direct loads generally fared better than rolling words
+on this host. Tuned ARM64 SIMD-free speed builds select the direct
+schedule automatically. Use `AS_SIMD_WORD_MORPHOLOGY_STAGES=0` for the
+previous schedule or `rolling` to try shifted windows.
+[M4 packed results](packed-results/arm64.md) ·
 [M4 packed samples](packed-results/arm64-samples.tar.gz).
 
 ## Ryzen 9 5950X
