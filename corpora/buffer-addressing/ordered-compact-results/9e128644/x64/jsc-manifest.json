@@ -1,0 +1,13 @@
+{
+  "arch": "x64",
+  "commit": "9e128644a091a1055d957e0c33dd6eac7aebe441",
+  "asc": "Version 0.28.20",
+  "sha256": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "jsc": "2f2338eeed648f0d196e6089f4a29ee9f1d201dd7dde27b2d40430fd814b3734",
+    "ordered": "17f2486b952134a760bea0ddb4048fbd3f05df316d8714106294a57faf8571a9",
+    "compact": "7a8ded2420924b59baf405d611af0a4357afe9299eecf698fb149f89aa0eab24",
+    "relative": "c53d17bf12799c8cf7a63dffdd744d74adff343deb45f5a62310cfb68ba19f21"
+  }
+}

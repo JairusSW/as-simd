@@ -489,6 +489,33 @@ extract `samples.tar.gz` into `build/ordered-compact/results/$arch`.
 The report verifies the hashes of the rebuilt modules and both run
 orders against the samples.
 
+### Shared end-relative cursor
+
+`AS_SIMD_ORDERED_COMPACT=relative` moves the cursors to the tail before
+entering the ordered loop. All memory operations use one signed byte
+displacement from those end addresses. Adding 64 to the displacement
+both advances the cursors and supplies the loop condition.
+
+At 1 MiB, the geometric means across the eight changed kernels were:
+
+| Host | Phase | V8 vs. compact | JavaScriptCore vs. compact | Wago vs. compact |
+| --- | ---: | ---: | ---: | ---: |
+| M4 Max | 0 | 0.99× | 1.06× | 1.18× |
+| M4 Max | 1 | 0.96× | 1.06× | 1.14× |
+| Ryzen 5950X | 0 | 1.00× | 1.01× | 0.79× |
+| Ryzen 5950X | 1 | 1.00× | 1.00× | 0.79× |
+
+The relative schedule stayed below tuned V8 on M4. It improved the
+misaligned PCM magnitude and complex conjugation loops on M4 Wago, but
+lost to the tuned profile on aligned buffers. AMD64 keeps the existing
+schedules. The archive includes paired comparisons with stock and
+handwritten SIMD, the tuned profile, and both ordered variants.
+[M4 samples](ordered-compact-results/9e128644/arm64) ·
+[Ryzen samples](ordered-compact-results/9e128644/x64).
+
+To reproduce the comparison, set `AS_SIMD_ORDERED_RELATIVE=1` for the
+`compact-ordered.sh` build, measure, and report commands above.
+
 ### AMD64 Wago bitwise maps
 
 The AMD64 Wago profile selects compact ordering for two-input AND-NOT
