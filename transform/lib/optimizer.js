@@ -18,6 +18,7 @@ import { fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
+import { fuseFractionalQ15 } from "./fractional-q15.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
@@ -96,6 +97,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     composedSwizzles;
     nativeQ15;
     dyadicFloat;
+    fractionalQ15 = process.env["AS_SIMD_FRACTIONAL_Q15"] === "1";
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -409,6 +411,14 @@ export class VectorOptimizer extends ExpressionRewriter {
             if (replacement) {
                 this.rewrites++;
                 return super.visit(replacement);
+            }
+        }
+        if (this.fractionalQ15 && this.speedBuild && expr && b.getExpressionId(expr) === b.BinaryId &&
+            b.getExpressionType(expr) === b.v128) {
+            const packed = fuseFractionalQ15(this.module, this.currentFunction, expr);
+            if (packed !== expr) {
+                this.rewrites++;
+                return super.visit(packed);
             }
         }
         if (this.floatNarrow && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {

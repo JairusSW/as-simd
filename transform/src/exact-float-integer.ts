@@ -25,6 +25,18 @@ const rounds = new Set([b.NearestVecF32x4, b.FloorVecF32x4, b.CeilVecF32x4, b.Tr
 const bits = new DataView(new ArrayBuffer(4));
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
+export function constantF32Splat(m: b.Module, expr: number): number | undefined {
+  const node = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (node.id === b.UnaryId && node.op === b.SplatVecF32x4) {
+    const lane = b.getExpressionInfo(node.value) as b.ConstInfo;
+    return lane.id === b.ConstId && lane.type === b.f32 ? lane.value as number : undefined;
+  }
+  const splat = integerSplat(m, expr, 32);
+  if (splat === undefined) return;
+  bits.setUint32(0, splat, true);
+  return bits.getFloat32(0, true);
+}
+
 function sourceRange(m: b.Module, value: number, signed: boolean, depth = 4): Range | undefined {
   if (!depth) return;
   const n = b.getExpressionInfo(value);
@@ -117,18 +129,8 @@ function exactInteger(m: b.Module, src: number, budget: { remaining: number; max
     if (!inExactRange(range)) return;
     return { value: m.i32x4[integerOp](lhs.value, rhs.value), range, fraction };
   }
-  let constant: number;
-  if (node.id === b.UnaryId && (node as b.UnaryInfo).op === b.SplatVecF32x4) {
-    const lane = b.getExpressionInfo((node as b.UnaryInfo).value) as b.ConstInfo;
-    if (lane.id !== b.ConstId || lane.type !== b.f32) return;
-    constant = lane.value as number;
-  } else {
-    const splat = integerSplat(m, src, 32);
-    if (splat === undefined) return;
-    bits.setUint32(0, splat, true);
-    constant = bits.getFloat32(0, true);
-  }
-  if (!Number.isFinite(constant)) return;
+  let constant = constantF32Splat(m, src);
+  if (constant === undefined || !Number.isFinite(constant)) return;
   let fraction = 0;
   while (fraction < budget.maxFraction && !Number.isInteger(constant)) {
     constant *= 2;

@@ -6,6 +6,7 @@ arch=${2:?arm64 or x64}
 suite=integer-float
 dyadic=0
 if [ "${AS_SIMD_DYADIC_CORPUS:-0}" = 1 ]; then suite="dyadic-float"; dyadic=1; fi
+if [ "${AS_SIMD_Q15_CORPUS:-0}" = 1 ]; then suite="fractional-q15"; dyadic=1; fi
 out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
@@ -16,19 +17,29 @@ case "$action" in
       mkdir -p "$dir"
       for profile in plain control hand auto; do
         enabled=1
+        packed=0
         hand=0
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          control) enabled=0 ;;
+          control) if [ "$suite" != fractional-q15 ]; then enabled=0; fi ;;
           hand) hand=1; set -- ;;
+          auto) if [ "$suite" = fractional-q15 ]; then packed=1; fi ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXACT_FLOAT_INTEGER="$enabled" \
-          AS_SIMD_DYADIC_FLOAT="$dyadic" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
+          AS_SIMD_DYADIC_FLOAT="$dyadic" AS_SIMD_FRACTIONAL_Q15="$packed" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
           --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use "HAND=$hand" \
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
-      rg -q 'f32x4\.convert_i32x4' "$dir/control.wat"
+      if [ "$suite" = fractional-q15 ]; then
+        rg -q 'i16x8\.q15mulr_sat_s' "$dir/auto.wat"
+        if rg -q 'i16x8\.q15mulr_sat_s|f32x4\.|i32x4\.trunc_sat_f32x4_' "$dir/control.wat"; then
+          echo "The fractional control did not lower to widened integer lanes in $arch/$engine" >&2
+          exit 1
+        fi
+      else
+        rg -q 'f32x4\.convert_i32x4' "$dir/control.wat"
+      fi
       if rg -q 'f32x4\.|i32x4\.trunc_sat_f32x4_' "$dir/auto.wat"; then
         echo "A float operation escaped integer lowering in $arch/$engine" >&2
         exit 1

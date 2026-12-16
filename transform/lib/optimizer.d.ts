@@ -43,6 +43,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly composedSwizzles;
     private readonly nativeQ15;
     private readonly dyadicFloat;
+    private readonly fractionalQ15;
     private readonly selectCost;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;

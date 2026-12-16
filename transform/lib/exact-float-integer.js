@@ -18,6 +18,18 @@ const operations = new Map([
 const rounds = new Set([b.NearestVecF32x4, b.FloorVecF32x4, b.CeilVecF32x4, b.TruncVecF32x4]);
 const bits = new DataView(new ArrayBuffer(4));
 const raw = b;
+export function constantF32Splat(m, expr) {
+    const node = b.getExpressionInfo(expr);
+    if (node.id === b.UnaryId && node.op === b.SplatVecF32x4) {
+        const lane = b.getExpressionInfo(node.value);
+        return lane.id === b.ConstId && lane.type === b.f32 ? lane.value : undefined;
+    }
+    const splat = integerSplat(m, expr, 32);
+    if (splat === undefined)
+        return;
+    bits.setUint32(0, splat, true);
+    return bits.getFloat32(0, true);
+}
 function sourceRange(m, value, signed, depth = 4) {
     if (!depth)
         return;
@@ -120,21 +132,8 @@ function exactInteger(m, src, budget) {
             return;
         return { value: m.i32x4[integerOp](lhs.value, rhs.value), range, fraction };
     }
-    let constant;
-    if (node.id === b.UnaryId && node.op === b.SplatVecF32x4) {
-        const lane = b.getExpressionInfo(node.value);
-        if (lane.id !== b.ConstId || lane.type !== b.f32)
-            return;
-        constant = lane.value;
-    }
-    else {
-        const splat = integerSplat(m, src, 32);
-        if (splat === undefined)
-            return;
-        bits.setUint32(0, splat, true);
-        constant = bits.getFloat32(0, true);
-    }
-    if (!Number.isFinite(constant))
+    let constant = constantF32Splat(m, src);
+    if (constant === undefined || !Number.isFinite(constant))
         return;
     let fraction = 0;
     while (fraction < budget.maxFraction && !Number.isInteger(constant)) {
