@@ -125,9 +125,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         const affine = affineComparisonsEnabled(speedBuild);
         this.floatRanges = floatRangeMode(speedBuild);
         const rounding = roundComparisonsMode(speedBuild);
-        if (squareRoots || divisions || affine || rounding || this.floatRanges)
+        const integerConversions = process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
+        if (squareRoots || divisions || affine || rounding || integerConversions || this.floatRanges)
             this.floatComparisons = new FloatComparisons(module, {
-                squareRoots, divisions, affine, rounding, ranges: this.floatRanges,
+                squareRoots, divisions, affine, rounding, integerConversions, ranges: this.floatRanges,
                 vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
                 vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
                 vectorAffineOnly: process.env["AS_SIMD_AFFINE_COMPARISONS"] !== "1",

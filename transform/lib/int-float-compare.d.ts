@@ -1,0 +1,14 @@
+import b from "assemblyscript/binaryen";
+import { type Format } from "./float-bits.js";
+type Conversion = {
+    width: 32 | 64;
+    signed: boolean;
+    vector: boolean;
+};
+export declare function readIntegerConversion(ref: number): (Conversion & {
+    input: number;
+}) | undefined;
+export declare function emitIntegerFloatComparison(m: b.Module, format: Format, conversion: Conversion & {
+    input: number;
+}, constants: readonly bigint[], predicate: number): number;
+export {};

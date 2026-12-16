@@ -1,6 +1,8 @@
 import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit, type Format } from "./float-bits.js";
+import { emitIntegerFloatComparison, readIntegerConversion } from "./int-float-compare.js";
 
 const families = [
   { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
@@ -21,7 +23,6 @@ const families = [
     comparisons: [b.LtVecF64x2, b.LeVecF64x2, b.GtVecF64x2, b.GeVecF64x2, b.EqVecF64x2, b.NeVecF64x2] },
 ] as const;
 type Family = typeof families[number];
-type Format = Pick<Family, "width" | "fraction" | "bias">;
 type Arithmetic = "add" | "multiply" | "divide";
 const comparisons = new Map<number, { family: Family; predicate: number }>(
   families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }] as const)),
@@ -44,28 +45,6 @@ const raw = b as unknown as {
   _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
   SideEffects: { ReadsLocal: number };
 };
-
-function signBit(format: Format): bigint {
-  return 1n << BigInt(format.width - 1);
-}
-
-function infinity(format: Format): bigint {
-  return BigInt(2 * format.bias + 1) << BigInt(format.fraction);
-}
-
-function dyadic(bits: bigint, { fraction, bias }: Format) {
-  const implicit = 1n << BigInt(fraction);
-  const exponent = Number(bits >> BigInt(fraction));
-  return {
-    mantissa: (bits & (implicit - 1n)) | (exponent ? implicit : 0n),
-    exponent: Math.max(exponent, 1) - bias - fraction,
-  };
-}
-
-function signedDyadic(rank: bigint, format: Format) {
-  const value = dyadic(rank < 0n ? -rank : rank, format);
-  return { mantissa: rank < 0n ? -value.mantissa : value.mantissa, exponent: value.exponent };
-}
 
 /** The lowest input whose rounded result crosses the threshold.
  * Ranks are signed magnitudes with both zeros at rank zero. At either
@@ -167,14 +146,6 @@ function literal(m: b.Module, family: Family, bits: readonly bigint[]): number {
   }
   return family.vector ? m.v128.const([...bytes]) : family.width === 32 ?
     m.f32.const(view.getFloat32(0, true)) : m.f64.const(view.getFloat64(0, true));
-}
-
-function signedRank(bits: bigint, sign: bigint): bigint {
-  return bits >= sign ? -(bits & (sign - 1n)) : bits;
-}
-
-function bitsFromRank(rank: bigint, sign: bigint): bigint {
-  return rank < 0n ? sign | -rank : rank;
 }
 
 /** All four rounding operations are monotone on non-NaN inputs. Their
@@ -440,6 +411,8 @@ export class FloatComparisons extends ExpressionRewriter {
     ranges?: boolean | "scalar";
     rounding?: boolean | "directed";
     vectorRoundingOnly?: boolean;
+    integerConversions?: boolean;
+    vectorConversionsOnly?: boolean;
   } = {}) {
     super(module);
   }
@@ -634,6 +607,16 @@ export class FloatComparisons extends ExpressionRewriter {
     const match = comparisons.get(pair.op);
     if (!match) return expr;
     const { family } = match;
+    if (this.options.integerConversions && (!this.options.vectorConversionsOnly || family.vector)) {
+      const left = readIntegerConversion(pair.left);
+      const conversion = left ?? readIntegerConversion(pair.right);
+      if (conversion) {
+        const constants = constantBits(this.module, left ? pair.right : pair.left, family);
+        if (constants)
+          return emitIntegerFloatComparison(this.module, family, conversion, constants,
+            left ? match.predicate : reversed[match.predicate]);
+      }
+    }
     if (this.options.rounding && (!this.options.vectorRoundingOnly || family.vector)) {
       const rounding = this.lowerRounding(pair, family, match.predicate, func);
       if (rounding !== undefined) return rounding;

@@ -1,6 +1,8 @@
 import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit } from "./float-bits.js";
+import { emitIntegerFloatComparison, readIntegerConversion } from "./int-float-compare.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
         rounds: [b.FloorFloat32, b.CeilFloat32, b.TruncFloat32, b.NearestFloat32],
@@ -32,24 +34,6 @@ const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value) => {
         return value < 0 ? -nearest : nearest;
     }];
 const raw = b;
-function signBit(format) {
-    return 1n << BigInt(format.width - 1);
-}
-function infinity(format) {
-    return BigInt(2 * format.bias + 1) << BigInt(format.fraction);
-}
-function dyadic(bits, { fraction, bias }) {
-    const implicit = 1n << BigInt(fraction);
-    const exponent = Number(bits >> BigInt(fraction));
-    return {
-        mantissa: (bits & (implicit - 1n)) | (exponent ? implicit : 0n),
-        exponent: Math.max(exponent, 1) - bias - fraction,
-    };
-}
-function signedDyadic(rank, format) {
-    const value = dyadic(rank < 0n ? -rank : rank, format);
-    return { mantissa: rank < 0n ? -value.mantissa : value.mantissa, exponent: value.exponent };
-}
 function firstArithmeticTrue(format, threshold, constant, arithmetic, strict) {
     const inf = infinity(format), sign = signBit(format);
     const rank = signedRank(threshold, sign);
@@ -158,12 +142,6 @@ function literal(m, family, bits) {
     }
     return family.vector ? m.v128.const([...bytes]) : family.width === 32 ?
         m.f32.const(view.getFloat32(0, true)) : m.f64.const(view.getFloat64(0, true));
-}
-function signedRank(bits, sign) {
-    return bits >= sign ? -(bits & (sign - 1n)) : bits;
-}
-function bitsFromRank(rank, sign) {
-    return rank < 0n ? sign | -rank : rank;
 }
 function firstRoundedTrue(format, threshold, operation, strict) {
     const sign = signBit(format), inf = infinity(format);
@@ -631,6 +609,15 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!match)
             return expr;
         const { family } = match;
+        if (this.options.integerConversions && (!this.options.vectorConversionsOnly || family.vector)) {
+            const left = readIntegerConversion(pair.left);
+            const conversion = left ?? readIntegerConversion(pair.right);
+            if (conversion) {
+                const constants = constantBits(this.module, left ? pair.right : pair.left, family);
+                if (constants)
+                    return emitIntegerFloatComparison(this.module, family, conversion, constants, left ? match.predicate : reversed[match.predicate]);
+            }
+        }
         if (this.options.rounding && (!this.options.vectorRoundingOnly || family.vector)) {
             const rounding = this.lowerRounding(pair, family, match.predicate, func);
             if (rounding !== undefined)

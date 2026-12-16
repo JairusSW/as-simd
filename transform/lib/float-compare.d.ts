@@ -16,6 +16,8 @@ export declare class FloatComparisons extends ExpressionRewriter {
         ranges?: boolean | "scalar";
         rounding?: boolean | "directed";
         vectorRoundingOnly?: boolean;
+        integerConversions?: boolean;
+        vectorConversionsOnly?: boolean;
     });
     protected rewrite(expr: number): number;
     lowerRangeBlock(block: number): number;
