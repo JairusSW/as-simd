@@ -141,9 +141,13 @@ atock -t test -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
 The SIMD-free cutoff experiment builds three additional kernels from
 [`packed-limits.ts`](packed-limits.ts). They cover signed PCM thresholds
 outside the input range, impossible pixel keys, and unsigned comparisons
-against bounds in the gap created by sign extension. The candidate
-uses `AS_SIMD_WORD_PACKED_LIMITS=1` to pack the cutoffs and any constant
-result masks before lowering comparisons to integer words.
+against bounds in the gap created by sign extension. The tuned x64 SWAR
+profiles for V8, JavaScriptCore, and Wago pack the cutoffs and any
+constant result masks before lowering comparisons to integer words.
+Set `AS_SIMD_WORD_PACKED_LIMITS=0` to disable the rule or `1` to enable
+it in other SIMD-free profiles. All three x64 defaults reproduced the
+timed modules byte for byte. The 24-program cohort stayed byte-identical
+across all six ARM64 and x64 SWAR profiles.
 
 At 1 MiB on Ryzen, the geometric means across the three kernels varied
 with buffer alignment as follows.
@@ -168,6 +172,8 @@ atock -t build -- env AS_SIMD_CAPTURE_PACKED_LIMITS=1 \
 atock -t bench -d 'as-simd: packed cutoff masks' -e 90s -- \
   env AS_SIMD_CAPTURE_PACKED_LIMITS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
 sh corpora/div-compare/archive.sh "$arch" packed-limits
+atock -t test -- env AS_SIMD_CAPTURE_PACKED_LIMITS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
 ## Reproduce the original comparison

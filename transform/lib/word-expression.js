@@ -1021,7 +1021,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const tunedMixedMasks = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
     const mixedMaskMode = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"];
     const mixedMasks = mixedMaskMode === undefined && tunedMixedMasks ? "ordered" : mixedMaskMode === "1";
-    const packedLimits = process.env["AS_SIMD_WORD_PACKED_LIMITS"] === "1";
+    const packedLimitMode = process.env["AS_SIMD_WORD_PACKED_LIMITS"];
+    const packedLimits = packedLimitMode === undefined ? tunedMixedMasks : packedLimitMode === "1";
     const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
     const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
         ? tunedMixedMasks
