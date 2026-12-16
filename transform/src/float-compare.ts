@@ -28,6 +28,12 @@ const comparisons = new Map<number, { family: Family; predicate: number }>(
   families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }] as const)),
 );
 const reversed = [2, 3, 0, 1, 4, 5];
+
+export function isOrderedFloatComparison(op: number): boolean {
+  const comparison = comparisons.get(op);
+  return comparison !== undefined && comparison.predicate < 4;
+}
+
 const nearestRound = 3;
 const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value: number) => {
   if (!Number.isFinite(value)) return value;

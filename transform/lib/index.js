@@ -32,7 +32,7 @@ import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring
 import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
-import { LaneIntervalFusion } from "./lane-intervals.js";
+import { fuseExposedIntervals } from "./lane-intervals.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
@@ -940,19 +940,9 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] batched ${recordBatches} whole-record comparison loops`);
         }
         if (laneIntervalsEnabled(nativeSimd && speedBuild)) {
-            module.runPasses(["precompute-propagate", "simplify-locals"]);
             const integerIntervalPairs = nativeSimd ? integerFloatComparisonsMode(speedBuild) :
                 process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
-            if (integerIntervalPairs) {
-                const converted = new FloatComparisons(module, { squareRoots: false, integerIntervalPairs });
-                converted.run();
-                laneIntervals += converted.rewrites;
-            }
-            const intervals = new LaneIntervalFusion(module);
-            intervals.run();
-            laneIntervals += intervals.rewrites;
-            if (laneIntervals)
-                module.runPasses(["simplify-locals", ...CLEANUP_PASSES]);
+            laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES);
         }
         return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
             byteReductions + recordBatches +

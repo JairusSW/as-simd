@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { FloatComparisons, isOrderedFloatComparison } from "./float-compare.js";
 import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 const comparisons = new Map();
@@ -219,4 +220,67 @@ export class LaneIntervalFusion extends ExpressionRewriter {
             this.rewrites++;
         return out;
     }
+}
+class IntervalCandidates extends ExpressionRewriter {
+    convertedBounds;
+    boundCount = 0;
+    constructor(module, convertedBounds) {
+        super(module);
+        this.convertedBounds = convertedBounds;
+    }
+    hasBounds(func) {
+        this.boundCount = 0;
+        this.visit(b.getFunctionInfo(func).body);
+        return this.boundCount >= 2;
+    }
+    visit(expr) {
+        if (!expr || this.boundCount >= 2)
+            return expr;
+        if (b.getExpressionId(expr) === b.BinaryId) {
+            const { op } = b.getExpressionInfo(expr);
+            if (comparisons.has(op) || (this.convertedBounds && isOrderedFloatComparison(op)))
+                this.boundCount++;
+        }
+        return super.visit(expr);
+    }
+    rewrite(expr) {
+        return expr;
+    }
+}
+export function fuseExposedIntervals(module, integerIntervalPairs, cleanup) {
+    const candidates = new IntervalCandidates(module, !!integerIntervalPairs);
+    const converted = integerIntervalPairs && new FloatComparisons(module, { squareRoots: false, integerIntervalPairs });
+    const intervals = new LaneIntervalFusion(module);
+    const total = () => intervals.rewrites + (converted ? converted.rewrites : 0);
+    const exposeAndFuse = (func) => {
+        const before = total();
+        module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals"]);
+        if (converted)
+            converted.runFunction(func);
+        intervals.runFunction(func);
+        return total() - before;
+    };
+    let rewrites = 0;
+    let probe = "as-simd.interval-probe";
+    while (module.getFunction(probe))
+        probe += ".";
+    for (let i = 0, n = module.getNumFunctions(); i < n; i++) {
+        const func = module.getFunctionByIndex(i);
+        if (!candidates.hasBounds(func))
+            continue;
+        const { params, results, vars, body } = b.getFunctionInfo(func);
+        const trial = module.addFunction(probe, params, results, vars, module.copyExpression(body));
+        let matched;
+        try {
+            matched = exposeAndFuse(trial);
+        }
+        finally {
+            module.removeFunction(probe);
+        }
+        if (!matched)
+            continue;
+        rewrites += exposeAndFuse(func);
+        module.runPassesOnFunction(func, ["simplify-locals", ...cleanup]);
+    }
+    return rewrites;
 }

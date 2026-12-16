@@ -1,6 +1,38 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseLaneIntervals } from "../../transform/lib/lane-intervals.js";
+import { fuseExposedIntervals, fuseLaneIntervals } from "../../transform/lib/lane-intervals.js";
+
+{
+  const scope = new b.Module();
+  const params = b.createType([b.i32, b.i32]);
+  const get = index => scope.local.get(index, b.i32);
+  const constant = value => scope.i32.const(value);
+  const add = (name, upperInput) => scope.addFunction(name, params, b.i32, [b.i32, b.i32],
+    scope.block(null, [
+      scope.local.set(2, constant(12)),
+      scope.local.set(3, constant(20)),
+      scope.i32.and(scope.i32.ge_u(get(0), get(2)), scope.i32.lt_u(get(upperInput), get(3))),
+    ], b.i32));
+  const separate = add("separateInputs", 1);
+  add("sameInput", 0);
+  scope.addFunctionExport("separateInputs", "separateInputs");
+  scope.addFunctionExport("sameInput", "sameInput");
+  const body = func => b.getFunctionInfo(func).body;
+  const before = body(separate);
+  const stock = scope.emitBinary();
+  assert.equal(fuseExposedIntervals(scope, false, ["vacuum"]), 1);
+  assert.equal(body(separate), before, "a function without fusion retains its original body");
+  assert.doesNotMatch(scope.emitText(), /as-simd\.interval-probe/);
+  assert.ok(scope.validate());
+  const expected = (await WebAssembly.instantiate(stock)).instance.exports;
+  const actual = (await WebAssembly.instantiate(scope.emitBinary())).instance.exports;
+  for (const first of [0, 11, 12, 19, 20, -1])
+    for (const second of [0, 19, 20, -1]) {
+      assert.equal(actual.separateInputs(first, second), expected.separateInputs(first, second));
+      assert.equal(actual.sameInput(first, second), expected.sameInput(first, second));
+    }
+  scope.dispose();
+}
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
