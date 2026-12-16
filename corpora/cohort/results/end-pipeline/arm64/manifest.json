@@ -1,0 +1,47 @@
+{
+  "arch": "arm64",
+  "asc": "Version 0.28.20",
+  "commit": "bada19002656adc48bbf0b1986d3cc647d93122e",
+  "sha256": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "v8": "5e7c6eee44945e384d00dc54fd161b89e50ea51006491e6c2f66da269dd43b07",
+    "compact-v8": "7bb3de71d09ed916784730f4d5c40d7ceed5024205bddec30b7a2bef198198ad",
+    "jsc": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+    "compact-jsc": "6b4da32d05708767bf25199aa7fc6be86474d2623704dcaf9f284934710dba2a",
+    "wago": "ee05a61a25e54d4f899398661fb93878c097286ea0fd93233531acbd5113a88d",
+    "compact-wago": "dc83dee56fa1c12f99f9cd1ebab40fb54c2f17d0a42f8db21a00392491424c5e"
+  },
+  "code": {
+    "v8": {
+      "before": 24178,
+      "after": 23919,
+      "changed": [
+        "pcmMix",
+        "pcmResidual"
+      ]
+    },
+    "jsc": {
+      "before": 22689,
+      "after": 22689,
+      "changed": []
+    },
+    "wago": {
+      "before": 41730,
+      "after": 40019,
+      "changed": [
+        "pcmMix",
+        "pcmResidual",
+        "pcmMagnitude",
+        "lumaBrightness",
+        "lumaBlend",
+        "thresholdImage",
+        "bitmapDifference",
+        "raidParity",
+        "vectorGain",
+        "vectorBias",
+        "complexConjugate"
+      ]
+    }
+  }
+}

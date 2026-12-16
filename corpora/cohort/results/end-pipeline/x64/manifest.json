@@ -1,0 +1,50 @@
+{
+  "arch": "x64",
+  "asc": "Version 0.28.20",
+  "commit": "bada19002656adc48bbf0b1986d3cc647d93122e",
+  "sha256": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "v8": "6309476d517d5f5bc7759b7aa5402003a1c70c1513ff1d1b0f7d81e10ce00e19",
+    "compact-v8": "96322d11c787f510caec6260821f8fd300ed3c7eda859621be01e3d91529f9ae",
+    "jsc": "12834b8debb5f1f5fdebfd56e97a5bb9cc5ee0849b567e4d6945b17ac5f0df0e",
+    "compact-jsc": "d879f1b85168866f9b9d58a0cee3f4a37dd31293052e6ad3abf9da22c26f2e22",
+    "wago": "9ad22154bb6c04030b4a9ed11dfff2e620ba80047833156dd7a5b4b0b3d4ba9e",
+    "compact-wago": "1981d2aa8019d0870b26f6adf9037a01fe0e32499c2303f5667dd7bf350f7b74"
+  },
+  "code": {
+    "v8": {
+      "before": 14911,
+      "after": 14538,
+      "changed": [
+        "pcmMix",
+        "pcmResidual",
+        "lumaBlend",
+        "bitmapDifference",
+        "raidParity"
+      ]
+    },
+    "jsc": {
+      "before": 14607,
+      "after": 14234,
+      "changed": [
+        "pcmMix",
+        "pcmResidual",
+        "lumaBlend",
+        "bitmapDifference",
+        "raidParity"
+      ]
+    },
+    "wago": {
+      "before": 13356,
+      "after": 12983,
+      "changed": [
+        "pcmMix",
+        "pcmResidual",
+        "lumaBlend",
+        "bitmapDifference",
+        "raidParity"
+      ]
+    }
+  }
+}
