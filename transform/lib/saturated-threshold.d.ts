@@ -18,6 +18,7 @@ type ThresholdPlan = {
     compare(value: number): number;
 };
 export declare function packedComparisonThreshold(m: b.Module, expr: number): Omit<ThresholdPlan, "compare"> | undefined;
+export declare function wordThresholdFlags(m: b.Module, read: () => number, { bits, signed, cutoff, greater }: Pick<ThresholdPlan, "bits" | "signed" | "cutoff" | "greater">, lanes?: number): number;
 export declare function saturatedThreshold(m: b.Module, expr: number, forwarded?: number): ThresholdPlan | undefined;
 export declare function foldSaturatedThreshold(m: b.Module, expr: number): number;
 export {};

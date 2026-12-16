@@ -1,10 +1,11 @@
 import { reportStreams } from "../report-paired-streams.mjs";
 
-const build = process.argv[2];
-reportStreams(process.argv[3] ?? `${build}/results`, {
+const [build, results = `${build}/results`, mode] = process.argv.slice(2);
+const mixed = mode === "mixed";
+reportStreams(results, {
   build,
-  baselines: ["plain", "control", "hand"],
-  candidates: ["bits", "packed"],
-  profiles: ["plain", "control", "hand", "bits", "packed"],
+  baselines: mixed ? ["plain", "control", "hand", "bits", "packed"] : ["plain", "control", "hand"],
+  candidates: mixed ? ["mixed"] : ["bits", "packed"],
+  profiles: ["plain", "control", "hand", "bits", "packed", ...(mixed ? ["mixed"] : [])],
   kernels: ["openByteMask", "closeChannelMask", "openHeightMask", "darkNeighborhoodMask"],
 });

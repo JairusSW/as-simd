@@ -5,7 +5,7 @@ import { matchWordByteRotate } from "./byte-rotate.js";
 import { exactMapSchedule, simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
-import { packedComparisonThreshold, saturatedThreshold } from "./saturated-threshold.js";
+import { packedComparisonThreshold, saturatedThreshold, wordThresholdFlags } from "./saturated-threshold.js";
 import { HoistVectorLoads } from "./grouped-stores.js";
 import { byteMapChain, replicatedByteWords } from "./byte-map-chain.js";
 function node(expr, id) {
@@ -798,21 +798,12 @@ function splitExtrema(m, replace, reductions, slot, width) {
         finish: () => [...plans].map(([tail, plan]) => m.local.set(tail.accumulator, plan.registers.map(vector).reduce((left, right) => combine(plan.op, left, right)))),
     };
 }
-function batchWordThreshold(m, tail, { bits, signed, cutoff, greater }, sum) {
+function batchWordThreshold(m, tail, plan, sum) {
     const k = (value) => m.i64.const(BigInt.asIntN(64, value));
-    const half = 2 ** (bits - 1);
-    const repeat = 0xffffffffffffffffn / (BigInt(2 * half) - 1n);
-    const top = BigInt(half) * repeat;
-    const bound = cutoff + (signed ? half : 0);
-    const bias = BigInt(half - 1 - (bound & (half - 1))) * repeat;
     const get = () => m.local.get(sum, b.i64);
     const flags = (value, lane) => {
         const word = () => m.i64x2.extract_lane(m.copyExpression(value), lane);
-        const high = signed ? m.i64.xor(word(), k(top)) : word();
-        const low = m.i64.add(m.i64.and(word(), k(~top)), k(bias));
-        const test = bound < half ? m.i64.or(high, low) : m.i64.and(high, low);
-        const marked = m.i64.and(test, k(top));
-        return m.i64.shr_u(greater ? marked : m.i64.xor(marked, k(top)), m.i64.const(bits - 1));
+        return m.i64.shr_u(wordThresholdFlags(m, word, plan), m.i64.const(plan.bits - 1));
     };
     return {
         registers: [sum],
@@ -822,7 +813,7 @@ function batchWordThreshold(m, tail, { bits, signed, cutoff, greater }, sum) {
         },
         flush() {
             const lowBytes = 0x00ff00ff00ff00ffn;
-            const halves = bits === 16 ? get() : m.i64.add(m.i64.and(get(), k(lowBytes)), m.i64.and(m.i64.shr_u(get(), m.i64.const(8)), k(lowBytes)));
+            const halves = plan.bits === 16 ? get() : m.i64.add(m.i64.and(get(), k(lowBytes)), m.i64.and(m.i64.shr_u(get(), m.i64.const(8)), k(lowBytes)));
             const total = m.i32.wrap(m.i64.shr_u(m.i64.mul(halves, k(0x0001000100010001n)), m.i64.const(48)));
             return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), total));
         },

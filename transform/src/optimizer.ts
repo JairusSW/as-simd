@@ -417,10 +417,11 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
+    const maskSchedule = this.stencilMasks === "halfword-morphology" ? "bits" : this.stencilMasks;
     if (this.speedBuild && expr &&
-        (this.stencilMasks === "bits" || this.stencilMasks === "packed" || this.stencilMasks === "halfword-morphology") &&
+        (maskSchedule === "bits" || maskSchedule === "packed" || maskSchedule === "mixed") &&
         b.getExpressionId(expr) === b.UnaryId) {
-      const stencil = foldStencilMask(this.module, this.currentFunction, expr, this.stencilMasks === "packed",
+      const stencil = foldStencilMask(this.module, this.currentFunction, expr, maskSchedule,
         this.stencilMasks === "halfword-morphology");
       if (stencil !== expr) {
         this.rewrites++;

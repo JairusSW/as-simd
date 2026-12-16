@@ -169,6 +169,25 @@ export function packedComparisonThreshold(m: b.Module, expr: number): Omit<Thres
     greater: relation === "gt" || relation === "ge" };
 }
 
+/** One flag at the top of each packed word lane. The input must be reusable. */
+export function wordThresholdFlags(m: b.Module, read: () => number,
+  { bits, signed, cutoff, greater }: Pick<ThresholdPlan, "bits" | "signed" | "cutoff" | "greater">,
+  lanes = 64 / bits): number {
+  const k = (value: bigint) => m.i64.const(BigInt.asIntN(64, value));
+  const half = 2 ** (bits - 1);
+  const repeat = ((1n << BigInt(lanes * bits)) - 1n) / (BigInt(2 * half) - 1n);
+  const top = BigInt(half) * repeat;
+  const bound = cutoff + (signed ? half : 0);
+  const bias = BigInt(half - 1 - (bound & (half - 1))) * repeat;
+  // Carry into the guard bits compares the low bits. The high bits
+  // decide the lanes in the other half of the range.
+  const high = signed ? m.i64.xor(read(), k(top)) : read();
+  const low = m.i64.add(m.i64.and(read(), k(~top)), k(bias));
+  const test = bound < half ? m.i64.or(high, low) : m.i64.and(high, low);
+  const marked = m.i64.and(test, k(top));
+  return greater ? marked : m.i64.xor(marked, k(top));
+}
+
 function railComparison(m: b.Module, cmp: b.BinaryInfo, forwarded?: number): number | undefined {
   const bytes = cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16;
   if (!bytes && cmp.op !== b.EqVecI16x8 && cmp.op !== b.NeVecI16x8) return;

@@ -402,10 +402,11 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
+        const maskSchedule = this.stencilMasks === "halfword-morphology" ? "bits" : this.stencilMasks;
         if (this.speedBuild && expr &&
-            (this.stencilMasks === "bits" || this.stencilMasks === "packed" || this.stencilMasks === "halfword-morphology") &&
+            (maskSchedule === "bits" || maskSchedule === "packed" || maskSchedule === "mixed") &&
             b.getExpressionId(expr) === b.UnaryId) {
-            const stencil = foldStencilMask(this.module, this.currentFunction, expr, this.stencilMasks === "packed", this.stencilMasks === "halfword-morphology");
+            const stencil = foldStencilMask(this.module, this.currentFunction, expr, maskSchedule, this.stencilMasks === "halfword-morphology");
             if (stencil !== expr) {
                 this.rewrites++;
                 return super.visit(stencil);

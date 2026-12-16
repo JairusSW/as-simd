@@ -57,6 +57,14 @@ The matched transform also led at 64 KiB in all three runtimes. The
 x64 profiles keep that schedule by default.
 [Ryzen samples and build hashes](mask-results/x64.tar.gz).
 
+## Scalar tail experiment
+
+`AS_SIMD_STENCIL_MASKS=mixed` classifies the main vector with SIMD and
+classifies an exact two-, four-, or eight-byte trailing load with packed
+integer arithmetic. Multiplication gathers the scalar comparison flags
+before the same packed stencil combines them with the vector mask.
+This schedule is opt-in.
+
 ## Reproduce
 
 ```sh
@@ -69,4 +77,17 @@ node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
 atock -t bench -d 'as-simd: thresholded image stencils' -e 2m -- \
   sh corpora/measure-paired-streams.sh "$out" morphology-stencil-masks "$revision" bits packed
 node corpora/morphology-stages/report-masks.mjs "$out"
+```
+
+To compare the scalar-tail schedule on the same inputs, pass `mixed`
+to the build and report scripts and include the two SIMD classification
+schedules among the paired baselines.
+
+```sh
+atock -t test -- sh corpora/morphology-stages/build-masks.sh "$arch" "$out" mixed
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: classify stencil tails using GP registers' -e 2m -- \
+  env AS_SIMD_PAIRED_BASELINES='plain control hand bits packed' \
+  sh corpora/measure-paired-streams.sh "$out" morphology-stencil-mixed "$revision" mixed
+node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" mixed
 ```

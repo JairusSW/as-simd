@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
-import { packedComparisonThreshold } from "./saturated-threshold.js";
+import { packedComparisonThreshold, wordThresholdFlags } from "./saturated-threshold.js";
 const raw = b;
 function factor(root) {
     if (typeof root === "number")
@@ -27,7 +27,18 @@ function factor(root) {
         return root;
     return factoredMorphology(inputs, (left, right) => ({ all: !root.all, left, right }), (left, right) => ({ all: root.all, left, right }));
 }
-export function foldStencilMask(m, func, expr, packed, halfwordMorphologyOnly = false) {
+function wordTailMask(m, func, load, lanes, plan) {
+    const slot = raw._BinaryenFunctionAddVar(func, b.i64);
+    const flags = wordThresholdFlags(m, () => m.local.get(slot, b.i64), plan, lanes);
+    const step = plan.bits - 1;
+    let gather = 0n;
+    for (let lane = 0; lane < lanes; lane++)
+        gather |= 1n << BigInt(lane * step);
+    const packed = m.i32.wrap(m.i64.shr_u(m.i64.mul(flags, m.i64.const(gather)), m.i64.const(lanes * step)));
+    return m.block(null, [m.local.set(slot, load),
+        m.i32.and(packed, m.i32.const((1 << lanes) - 1))], b.i32);
+}
+export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly = false) {
     const mask = b.getExpressionInfo(expr);
     if (!func || mask.id !== b.UnaryId || (mask.op !== b.BitmaskVecI8x16 && mask.op !== b.BitmaskVecI16x8))
         return expr;
@@ -87,6 +98,8 @@ export function foldStencilMask(m, func, expr, packed, halfwordMorphologyOnly = 
     const span = last - start;
     if (halfwordMorphologyOnly && span !== 8)
         return expr;
+    if (schedule === "mixed" && span > 8)
+        return expr;
     const laneBytes = width / 8;
     if (![2, 4, 8, 16].includes(span) || last > 0xffffffff - 16 ||
         [...addresses].some(address => (address - start) % laneBytes !== 0))
@@ -98,9 +111,18 @@ export function foldStencilMask(m, func, expr, packed, halfwordMorphologyOnly = 
     const test = plan.signed ? (plan.greater ? lane.gt_s : lane.le_s) : (plan.greater ? lane.gt_u : lane.le_u);
     const classify = (input) => test(input, lane.splat(m.i32.const(plan.cutoff)));
     const lo = classify(m.v128.load(start, 1, pointer));
-    const hi = classify(tail(start + 16, 1, m.copyExpression(pointer)));
-    const bits = packed && !byte ? m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(lo, hi)) :
-        m.i32.or(lane.bitmask(lo), m.i32.shl(lane.bitmask(hi), m.i32.const(lanes)));
+    const tailPtr = m.copyExpression(pointer);
+    let bits;
+    if (schedule === "mixed") {
+        const load = span === 2 ? m.i64.load16_u : span === 4 ? m.i64.load32_u : m.i64.load;
+        const hi = wordTailMask(m, func, load(start + 16, 1, tailPtr), span / laneBytes, plan);
+        bits = m.i32.or(lane.bitmask(lo), m.i32.shl(hi, m.i32.const(lanes)));
+    }
+    else {
+        const hi = classify(tail(start + 16, 1, tailPtr));
+        bits = schedule === "packed" && !byte ? m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(lo, hi)) :
+            m.i32.or(lane.bitmask(lo), m.i32.shl(lane.bitmask(hi), m.i32.const(lanes)));
+    }
     const slot = raw._BinaryenFunctionAddVar(func, b.i32);
     const render = (value) => {
         if (typeof value === "number") {
