@@ -78,7 +78,8 @@ for (const stem of ["tone", "loud", "noise"]) {
   const [a, b] = orders.map(order => read(`wago-${stem}-${order}`));
   const keys = rows => new Set(rows.map(row => `${row.kernel}/${row.name}`));
   if (streaming) {
-    const profiles = adaptive ? ["plain", "control", "adaptive"] : [...modes, "control"];
+    const profiles = adaptive ? ["plain", "control", "adaptive"] :
+      splitStream ? ["plain", "control", "split-word", "split-staged"] : [...modes, "control"];
     if (units) profiles.push("wago-adaptive");
     const expected = new Set(["mix16", "difference16", "mix8", "difference8"]
       .flatMap(kernel => profiles.map(profile => `${kernel}/${profile}`)));

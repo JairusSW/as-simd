@@ -1005,7 +1005,7 @@ func main() {
 				profiles = []string{"plain", "control", "bound", "hybrid", "mantissa"}
 			}
 			if suite == "packed-saturation-split" {
-				profiles = []string{"plain", "control", "split-word", "split-staged", "split-pair", "split-wide"}
+				profiles = []string{"plain", "control", "split-word", "split-staged"}
 			}
 			if suite == "packed-saturation-indexed-x64" {
 				profiles = []string{"plain", "control", "ordered", "bound", "staged"}

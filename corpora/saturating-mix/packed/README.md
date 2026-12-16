@@ -533,8 +533,10 @@ clamp masks and storing either result. `split-pair` and
 before storing. The stock SIMD module provides the native reference.
 
 The sweep uses tone, amplified tone, and full-range noise at 64 KiB and
-1 MiB. It runs both module orders on V8, JavaScriptCore, and Wago. The
-build also checks byte and halfword results and compares memory and traps
+1 MiB. It runs both module orders on V8 and JavaScriptCore. Wago measures
+the two schedules that keep at most one vector live. The pinned Wago
+revision exhausted its GP registers while compiling `split-pair` on ARM64.
+The build also checks byte and halfword results and compares memory and traps
 against the native module. Set `AS_SIMD_SAT_PHASE=1` to shift the buffers
 by one byte.
 
