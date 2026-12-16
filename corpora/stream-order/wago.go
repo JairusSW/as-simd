@@ -1085,6 +1085,9 @@ func main() {
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode",
 				"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode", "fp16Decode"}
+		case "float-formats-round-grid":
+			profiles = []string{"plain", "control", "hand", "shift", "mul"}
+			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode"}
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
@@ -1440,7 +1443,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && os.Args[5] == "image-moments" {
+	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid") {
 		calls = max(1, 4194304/length)
 	}
 	if (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||

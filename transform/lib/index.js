@@ -485,6 +485,13 @@ export default class AsSimdTransform extends Transform {
                 source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_COMPACT_INTEGER_DECODE", "1");
         }
+        const floatGrid = process.env["AS_SIMD_MINIFLOAT_GRID"];
+        if (speedProfile && canSpecialize && (floatGrid === "shift" || floatGrid === "mul") &&
+            !options.globalAliases?.has("AS_SIMD_MINIFLOAT_GRID") &&
+            parser.sources.some(source => source.internalPath === "assembly/float/vector" ||
+                source.internalPath === "~lib/as-simd/assembly/float/vector")) {
+            (options.globalAliases ??= new Map()).set("AS_SIMD_MINIFLOAT_GRID", floatGrid === "mul" ? "2" : "1");
+        }
         if (privateMemory && !canSpecialize &&
             (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {
             const owner = fp4Source(parser);

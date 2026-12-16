@@ -205,6 +205,28 @@ import { FloatFormat } from "./formats";
   }
 }
 
+@inline function roundMiniFloatGrid(magnitude: v128, exponentBits: i32, fractionBits: i32, bias: i32): v128 {
+  const shift = 23 - fractionBits;
+  const first = 128 - bias;
+  const last = 127 + (1 << exponentBits) - bias;
+  // Clamp above the final encoding bin before choosing the grid exponent.
+  // The caller clamps the resulting code and handles NaNs from the original bits.
+  const bounded = i32x4.min_u(magnitude, i32x4.splat(last << 23));
+  const exponent = i32x4.max_u(i32x4.shr_u(bounded, 23), i32x4.splat(first));
+  const grid = i32x4.shl(i32x4.add(exponent, i32x4.splat(shift)), 23);
+  // One ulp of the grid is one destination step. For subnormals, use
+  // the first normal exponent so the same addition rounds both paths.
+  const sum = f32x4.add(bounded, grid);
+  if (isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID == 2) {
+    const scale = (1 << fractionBits) - (1 << 23);
+    const biasBits = -(shift << 23) - (first << fractionBits);
+    const offset = i32x4.add(i32x4.mul(exponent, i32x4.splat(scale)), i32x4.splat(biasBits));
+    return i32x4.add(sum, offset);
+  }
+  const offset = i32x4.shl(i32x4.sub(exponent, i32x4.splat(first)), fractionBits);
+  return i32x4.add(i32x4.sub(sum, grid), offset);
+}
+
 @inline function encodeMiniFloats(
   values: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, saturate: bool, finite: bool,
 ): v128 {
@@ -212,18 +234,22 @@ import { FloatFormat } from "./formats";
   const signPosition = exponentBits + fractionBits;
   const magnitude = v128.and(values, i32x4.splat(0x7fffffff));
   const signs = i32x4.shl(i32x4.shr_u(values, 31), signPosition);
-  const roundedBias = i32x4.add(i32x4.splat((1 << (shift - 1)) - 1),
-    v128.and(i32x4.shr_u(magnitude, shift), i32x4.splat(1)));
-  const normal = i32x4.add(i32x4.shr_u(i32x4.add(magnitude, roundedBias), shift),
-    i32x4.splat((bias - 127) << fractionBits));
+  let result: v128;
+  if (isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID != 0) {
+    result = roundMiniFloatGrid(magnitude, exponentBits, fractionBits, bias);
+  } else {
+    const roundedBias = i32x4.add(i32x4.splat((1 << (shift - 1)) - 1),
+      v128.and(i32x4.shr_u(magnitude, shift), i32x4.splat(1)));
+    const normal = i32x4.add(i32x4.shr_u(i32x4.add(magnitude, roundedBias), shift),
+      i32x4.splat((bias - 127) << fractionBits));
 
-  // An FP32 ulp at this bias is one compact subnormal unit. The addition
-  // rounds directly to that grid, with the next code carrying into normals.
-  const minNormal = i32x4.splat((128 - bias) << 23);
-  const subnormal = i32x4.lt_u(magnitude, minNormal);
-  const grid = i32x4.splat((151 - bias - fractionBits) << 23);
-  const fraction = i32x4.sub(f32x4.add(magnitude, grid), grid);
-  const result = v128.bitselect(fraction, normal, subnormal);
+    // An FP32 ulp at this bias is one compact subnormal unit.
+    const minNormal = i32x4.splat((128 - bias) << 23);
+    const subnormal = i32x4.lt_u(magnitude, minNormal);
+    const grid = i32x4.splat((151 - bias - fractionBits) << 23);
+    const fraction = i32x4.sub(f32x4.add(magnitude, grid), grid);
+    result = v128.bitselect(fraction, normal, subnormal);
+  }
 
   const lastCode = (1 << signPosition) - 1;
   const infinity = lastCode ^ ((1 << fractionBits) - 1);
@@ -261,6 +287,7 @@ import { FloatFormat } from "./formats";
     case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true, finite);
     case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate, finite);
     case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate, finite);
-    default: return encodeHalfVector(values);
+    default: return isDefined(AS_SIMD_MINIFLOAT_GRID) && AS_SIMD_MINIFLOAT_GRID != 0
+      ? encodeMiniFloats(values, 5, 10, 15, 2, false, finite) : encodeHalfVector(values);
   }
 }
