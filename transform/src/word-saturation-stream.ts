@@ -186,6 +186,34 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
   `;
 }
 
+function orderedSaturationLoop({ bits, subtract }: Saturation, prefix: string): string {
+  const type = `i${bits}, ${subtract ? "bool" : "i32"}`;
+  return `
+    while (blocks--) {
+      const a0 = load<u64>(src), a1 = load<u64>(src, 8);
+      const b0 = load<u64>(mix), b1 = load<u64>(mix, 8);
+      // Check the high half before writing either half when the store
+      // straddles the end of linear memory.
+      store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a1, b1), 8);
+      store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a0, b0));
+      dst += 16;
+      src += 16;
+      mix += 16;
+    }
+  `;
+}
+
+function groupedSaturationPrefix(helper: string): string {
+  return `
+    const done = ${helper}(dst, src, mix, blocks);
+    const span = usize(done) << 4;
+    dst += span;
+    src += span;
+    mix += span;
+    blocks -= done;
+  `;
+}
+
 /** Check spans once before interleaving independent loads and grouping overflow tests. */
 export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, definitions: string[],
@@ -205,7 +233,17 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
     if (!selected) continue;
     const helper = `${prefix}SatStream${definitions.length}`;
     definitions.push(wordSaturationBody(sat, helper, prefix, selected));
-    result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
+    const complete = aliases.size > 0 || cursors.size === 2;
+    const ordered = helper + "Ordered";
+    if (complete) definitions.push(`
+      function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): u32 {
+        const total = blocks;
+        ${groupedSaturationPrefix(helper)}
+        ${orderedSaturationLoop(sat, prefix)}
+        return total;
+      }
+    `);
+    result.push(wordStreamSetup(stream, [sat.a, sat.b], complete ? ordered : helper, statement, complete));
   }
   return result;
 }
@@ -229,24 +267,10 @@ export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: str
     const ordered = `${helper}Ordered`;
     const grouped = schedule !== "ordered";
     if (grouped) definitions.push(wordSaturationBody(sat, helper, prefix, "bound", schedule === "staged"));
-    const type = `i${sat.bits}, ${sat.subtract ? "bool" : "i32"}`;
     definitions.push(`
       function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): void {
-        ${grouped ? `const done = ${helper}(dst, src, mix, blocks);
-          const span = usize(done) << 4;
-          dst += span;
-          src += span;
-          mix += span;
-          blocks -= done;` : ""}
-        while (blocks--) {
-          const a0 = load<u64>(src), a1 = load<u64>(src, 8);
-          const b0 = load<u64>(mix), b1 = load<u64>(mix, 8);
-          store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a1, b1), 8);
-          store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a0, b0));
-          dst += 16;
-          src += 16;
-          mix += 16;
-        }
+        ${grouped ? groupedSaturationPrefix(helper) : ""}
+        ${orderedSaturationLoop(sat, prefix)}
       }
     `);
     result.push(wordIndexedSetup(stream, [sat.a, sat.b], helper, statement, ordered));

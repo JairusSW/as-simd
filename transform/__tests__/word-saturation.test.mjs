@@ -193,5 +193,14 @@ const namedVariants = ["split-word", "split-staged", "split-pair", "split-wide"]
 });
 execFileSync(process.execPath, [
   "corpora/stream-order/traps.mjs", "--large-groups",
-  "--kernels=namedMix,inPlaceDifference,mixWithUnusedLoad", namedNative, ...namedVariants,
+  "--kernels=namedMix,inPlaceDifference", namedNative, ...namedVariants,
 ], { stdio: "inherit" });
+for (const wasm of [namedNative, ...namedVariants]) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(wasm));
+  const base = api.memory.grow(1) * 65536;
+  // Both operands fit, but the unused load goes past the end.
+  const destination = new Uint8Array(api.memory.buffer, base, 16);
+  destination.fill(0x55);
+  assert.throws(() => api.mixWithUnusedLoad(base, base + 65504, base + 128, 1), WebAssembly.RuntimeError);
+  assert.ok(destination.every(byte => byte === 0x55));
+}
