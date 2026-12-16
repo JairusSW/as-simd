@@ -23,10 +23,11 @@ function number(bits, width) {
 
 const module = new b.Module();
 const division = process.argv.includes("--division");
+const affine = process.argv.includes("--affine");
 module.setFeatures(b.Features.SIMD128);
 module.setMemory(1, 1, "memory");
 module.addFunctionImport("record", "env", "record", b.i32, b.i32);
-const transform = new FloatComparisons(module, { squareRoots: !division, divisions: division });
+const transform = new FloatComparisons(module, { squareRoots: !division, divisions: division || affine, affine });
 const tests = [];
 let state = 0x17afe4a5;
 function next() {
@@ -83,7 +84,15 @@ for (const width of [32, 64]) {
             const polarity = (offset / count + predicate) % 7;
             return polarity === 0 ? bits | sign : polarity === 1 ? bits & (sign - 1n) : bits;
           });
-          const lhs = divisors ? ops.div(input, literal(divisors)) : ops.sqrt(input);
+          const affineKind = (offset / count + predicate * 7 + Number(reverse)) % 6;
+          const coefficients = affine && Array.from({ length: count }, (_, lane) =>
+            denominators[(offset + lane + predicate * 3) % denominators.length]);
+          const expressions = [
+            (a, c) => ops.mul(a, c), (a, c) => ops.mul(c, a), (a, c) => ops.add(a, c),
+            (a, c) => ops.add(c, a), (a, c) => ops.sub(a, c), (a, c) => ops.sub(c, a),
+          ];
+          const lhs = coefficients ? expressions[affineKind](input, literal(coefficients)) :
+            divisors ? ops.div(input, literal(divisors)) : ops.sqrt(input);
           const rhs = literal(constants);
           const value = reverse ? cmp(rhs, lhs) : cmp(lhs, rhs);
           const stock = module.copyExpression(value);
@@ -94,9 +103,37 @@ for (const width of [32, 64]) {
           b._BinaryenFunctionSetBody(optimized, out(folded));
           module.addFunctionExport(name, name);
           module.addFunctionExport(name + "Stock", name + "Stock");
-          tests.push({ name, width, count, constants, divisors });
+          tests.push({ name, width, count, constants, divisors, coefficients, affineKind });
         }
       }
+    }
+    if (affine) {
+      const type = vector ? b.v128 : width === 32 ? b.f32 : b.f64;
+      const constant = value => literal(Array(count).fill(raw(value, width)));
+      for (const [inputEdge, nominal, build] of [
+        [4, 2, (x, bound) => ops.gt(ops.div(ops.add(ops.mul(ops.sqrt(x), constant(3)), constant(4)), constant(5)), bound)],
+        [1.2, 9, (x, bound) => ops.le(ops.sub(constant(7), ops.mul(ops.div(x, constant(-3)), constant(5))), bound)],
+      ]) {
+        const thresholds = [raw(nominal, width), 0n, sign, 1n, sign | 1n, inf - 1n, inf, inf | sign, inf + 1n];
+        for (const threshold of thresholds) {
+          const name = `chain${tests.length}`;
+          const ptr = module.call("record", [module.i32.const(0)], b.i32);
+          const input = vector ? module.v128.load(0, 1, ptr) : ops.load(0, 1, ptr);
+          const value = build(input, literal(Array(count).fill(threshold)));
+          module.addFunction(name + "Stock", b.none, b.none, [], out(module.copyExpression(value)));
+          const optimized = module.addFunction(name, b.none, b.none, [type], module.nop());
+          const folded = transform.lower(value, optimized);
+          const info = b.getExpressionInfo(folded);
+          assert.equal(info.left, input, `${name} should compare the original input`);
+          assert.equal(b.getExpressionId(info.right), b.ConstId);
+          b._BinaryenFunctionSetBody(optimized, out(folded));
+          module.addFunctionExport(name, name);
+          module.addFunctionExport(name + "Stock", name + "Stock");
+          tests.push({ name, width, count, constants: Array(count).fill(threshold === raw(nominal, width) ?
+            raw(inputEdge, width) : threshold), chain: true });
+        }
+      }
+      continue;
     }
     if (division) continue;
     const name = `square${tests.length}`;
@@ -132,12 +169,17 @@ function evaluate(name, size) {
   assert.equal(calls, 1, name);
   return Buffer.from(new Uint8Array(api.memory.buffer, 16, size));
 }
-for (const { name, width, count, constants, divisors } of tests) {
+for (const { name, width, count, constants, divisors, coefficients, affineKind, chain } of tests) {
   const sign = 1n << BigInt(width - 1), inf = raw(Infinity, width), mask = 2n * sign - 1n;
   for (let i = 0; i < 48; i++) {
     for (const [lane, threshold] of constants.entries()) {
       const root = number(threshold, width);
-      const edge = raw(root * (divisors ? number(divisors[lane], width) : root), width);
+      let approximate = root * (divisors ? number(divisors[lane], width) : root);
+      if (coefficients) {
+        const c = number(coefficients[lane], width);
+        approximate = affineKind < 2 ? root / c : affineKind < 4 ? root - c : affineKind === 4 ? root + c : c - root;
+      }
+      const edge = raw(chain ? root : approximate, width);
       const random = (BigInt(next()) << BigInt(width - 32)) | BigInt(width === 64 ? next() : 0);
       const edges = [0n, sign, 1n, sign | 1n, inf, inf | sign, inf + 1n, inf | sign | 1n, inf - 1n, random];
       const bits = i < edges.length ? edges[i] : i < 29 ? (edge + BigInt(i - 19)) & mask : random & mask;
@@ -152,4 +194,4 @@ for (const { name, width, count, constants, divisors } of tests) {
   assert.equal(calls, 1);
   trap = false;
 }
-console.log(`${tests.length} scalar and vector comparisons matched Wasm ${division ? "division" : "sqrt"} for mixed thresholds, boundary inputs, and trapping operands.`);
+console.log(`${tests.length} scalar and vector comparisons matched Wasm ${affine ? "affine expressions" : division ? "division" : "sqrt"} for mixed thresholds, boundary inputs, and trapping operands.`);

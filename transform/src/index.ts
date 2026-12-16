@@ -735,8 +735,9 @@ export default class AsSimdTransform extends Transform {
       rewriteScalarByteLoops(module, speedBuild);
       const squareRoots = process.env["AS_SIMD_SQRT_COMPARISONS"] === "1";
       const divisions = process.env["AS_SIMD_DIV_COMPARISONS"] === "1";
-      if (squareRoots || divisions) {
-        const gates = new FloatComparisons(module, { squareRoots, divisions });
+      const affine = process.env["AS_SIMD_AFFINE_COMPARISONS"] === "1";
+      if (squareRoots || divisions || affine) {
+        const gates = new FloatComparisons(module, { squareRoots, divisions, affine });
         gates.run();
         scalarFloatComparisons = gates.rewrites;
       }

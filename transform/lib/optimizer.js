@@ -121,9 +121,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.weightedSums = weightedSumsEnabled(speedBuild);
         const squareRoots = sqrtComparisonsEnabled(speedBuild);
         const divisions = divisionComparisonsEnabled(speedBuild);
-        if (squareRoots || divisions)
+        const affine = process.env["AS_SIMD_AFFINE_COMPARISONS"] === "1";
+        if (squareRoots || divisions || affine)
             this.floatComparisons = new FloatComparisons(module, {
-                squareRoots, divisions,
+                squareRoots, divisions, affine,
                 vectorRootsOnly: process.env["AS_SIMD_SQRT_COMPARISONS"] !== "1",
                 vectorDivisionsOnly: process.env["AS_SIMD_DIV_COMPARISONS"] !== "1",
             });

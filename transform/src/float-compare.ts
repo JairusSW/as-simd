@@ -4,20 +4,21 @@ import { ExpressionRewriter } from "./visitor.js";
 
 const families = [
   { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
-    add: b.AddFloat32, mul: b.MulFloat32, div: b.DivFloat32,
+    add: b.AddFloat32, sub: b.SubFloat32, mul: b.MulFloat32, div: b.DivFloat32,
     comparisons: [b.LtFloat32, b.LeFloat32, b.GtFloat32, b.GeFloat32, b.EqFloat32, b.NeFloat32] },
   { width: 64, fraction: 52, bias: 1023, vector: false, sqrt: b.SqrtFloat64, abs: b.AbsFloat64,
-    add: b.AddFloat64, mul: b.MulFloat64, div: b.DivFloat64,
+    add: b.AddFloat64, sub: b.SubFloat64, mul: b.MulFloat64, div: b.DivFloat64,
     comparisons: [b.LtFloat64, b.LeFloat64, b.GtFloat64, b.GeFloat64, b.EqFloat64, b.NeFloat64] },
   { width: 32, fraction: 23, bias: 127, vector: true, sqrt: b.SqrtVecF32x4, abs: b.AbsVecF32x4,
-    add: b.AddVecF32x4, mul: b.MulVecF32x4, div: b.DivVecF32x4, splat: b.SplatVecF32x4,
+    add: b.AddVecF32x4, sub: b.SubVecF32x4, mul: b.MulVecF32x4, div: b.DivVecF32x4, splat: b.SplatVecF32x4,
     comparisons: [b.LtVecF32x4, b.LeVecF32x4, b.GtVecF32x4, b.GeVecF32x4, b.EqVecF32x4, b.NeVecF32x4] },
   { width: 64, fraction: 52, bias: 1023, vector: true, sqrt: b.SqrtVecF64x2, abs: b.AbsVecF64x2,
-    add: b.AddVecF64x2, mul: b.MulVecF64x2, div: b.DivVecF64x2, splat: b.SplatVecF64x2,
+    add: b.AddVecF64x2, sub: b.SubVecF64x2, mul: b.MulVecF64x2, div: b.DivVecF64x2, splat: b.SplatVecF64x2,
     comparisons: [b.LtVecF64x2, b.LeVecF64x2, b.GtVecF64x2, b.GeVecF64x2, b.EqVecF64x2, b.NeVecF64x2] },
 ] as const;
 type Family = typeof families[number];
 type Format = Pick<Family, "width" | "fraction" | "bias">;
+type Arithmetic = "add" | "multiply" | "divide";
 const comparisons = new Map<number, { family: Family; predicate: number }>(
   families.flatMap(family => family.comparisons.map((op, predicate) => [op, { family, predicate }] as const)),
 );
@@ -46,27 +47,39 @@ function signedDyadic(rank: bigint, format: Format) {
   return { mantissa: rank < 0n ? -value.mantissa : value.mantissa, exponent: value.exponent };
 }
 
-/** The lowest dividend whose rounded quotient crosses the threshold.
+/** The lowest input whose rounded result crosses the threshold.
  * Ranks are signed magnitudes with both zeros at rank zero. At either
  * overflow boundary, decoding the infinity rank gives the hypothetical
  * next finite value used to compute the rounding midpoint. */
-function firstDividedTrue(format: Format, threshold: bigint, divisor: bigint, strict: boolean): bigint {
+function firstArithmeticTrue(format: Format, threshold: bigint, constant: bigint, arithmetic: Arithmetic, strict: boolean): bigint {
   const inf = infinity(format), sign = signBit(format), magnitude = threshold & (sign - 1n);
   const rank = threshold >= sign ? -magnitude : magnitude;
   if (strict && rank === inf) return inf + 1n;
   const upper = strict ? rank + 1n : rank;
   if (upper === -inf) return -inf;
   const a = signedDyadic(upper - 1n, format), c = signedDyadic(upper, format);
-  const d = dyadic(divisor, format);
+  const operand = signedDyadic(constant >= sign ? -(constant & (sign - 1n)) : constant, format);
   const exponent = Math.min(a.exponent, c.exponent);
   const sum = (a.mantissa << BigInt(a.exponent - exponent)) + (c.mantissa << BigInt(c.exponent - exponent));
-  const boundary = sum * d.mantissa;
-  const boundaryExponent = exponent - 1 + d.exponent;
+  let boundary = sum, boundaryExponent = exponent - 1;
+  if (arithmetic === "divide") {
+    boundary *= operand.mantissa;
+    boundaryExponent += operand.exponent;
+  } else if (arithmetic === "add") {
+    const common = Math.min(boundaryExponent, operand.exponent);
+    boundary = (boundary << BigInt(boundaryExponent - common)) -
+      (operand.mantissa << BigInt(operand.exponent - common));
+    boundaryExponent = common;
+  }
   const inclusive = (upper & 1n) === 0n;
   let low = -inf + 1n, high = inf;
   while (low < high) {
     const middle = (low + high) >> 1n;
     const input = signedDyadic(middle, format);
+    if (arithmetic === "multiply") {
+      input.mantissa *= operand.mantissa;
+      input.exponent += operand.exponent;
+    }
     const common = Math.min(input.exponent, boundaryExponent);
     const x = input.mantissa << BigInt(input.exponent - common);
     const edge = boundary << BigInt(boundaryExponent - common);
@@ -157,7 +170,7 @@ function nonnegative(expr: number, family: Family, depth = 5): boolean {
 
 export class FloatComparisons extends ExpressionRewriter {
   private readonly bounds = new Map<string, bigint>();
-  private readonly divisionBounds = new Map<string, bigint>();
+  private readonly arithmeticBounds = new Map<string, bigint>();
   rewrites = 0;
 
   constructor(module: b.Module, private readonly options: {
@@ -165,6 +178,7 @@ export class FloatComparisons extends ExpressionRewriter {
     vectorRootsOnly?: boolean;
     divisions?: boolean;
     vectorDivisionsOnly?: boolean;
+    affine?: boolean;
   } = {}) {
     super(module);
   }
@@ -190,46 +204,74 @@ export class FloatComparisons extends ExpressionRewriter {
     return literal(this.module, family, bits);
   }
 
-  private divisionCutoff(family: Family, thresholds: readonly bigint[], divisors: readonly bigint[],
-    strict: boolean, less: boolean): number {
+  private arithmeticCutoff(family: Family, thresholds: readonly bigint[], constants: readonly bigint[], arithmetic: Arithmetic,
+    strict: boolean, less: boolean): bigint[] {
     const inf = infinity(family), sign = signBit(family);
     const nan = inf | (1n << BigInt(family.fraction - 1));
-    const bits = thresholds.map((threshold, lane) => {
+    return thresholds.map((threshold, lane) => {
       if ((threshold & (sign - 1n)) > inf) return nan;
-      const divisor = divisors[lane] & (sign - 1n);
-      const key = `${family.width}:${threshold}:${divisor}:${strict}`;
-      let first = this.divisionBounds.get(key);
+      const constant = constants[lane];
+      const key = `${family.width}:${arithmetic}:${threshold}:${constant}:${strict}`;
+      let first = this.arithmeticBounds.get(key);
       if (first === undefined) {
-        first = firstDividedTrue(family, threshold, divisor, strict);
-        this.divisionBounds.set(key, first);
+        first = firstArithmeticTrue(family, threshold, constant, arithmetic, strict);
+        this.arithmeticBounds.set(key, first);
       }
       const rank = less ? first - 1n : first;
       if (rank < -inf || rank > inf) return nan;
       return rank < 0n ? sign | -rank : rank;
     });
-    return literal(this.module, family, bits);
   }
 
-  private lowerDivision(pair: b.BinaryInfo, family: Family, comparison: number, func: number): number | undefined {
-    const left = b.getExpressionInfo(pair.left) as b.BinaryInfo;
-    const reversedOperands = left.id !== b.BinaryId || left.op !== family.div;
-    const division = reversedOperands ? b.getExpressionInfo(pair.right) as b.BinaryInfo : left;
-    if (division.id !== b.BinaryId || division.op !== family.div) return;
-    const divisors = constantBits(this.module, division.right, family);
-    if (!divisors) return;
-    const sign = signBit(family), inf = infinity(family);
-    if (divisors.some(value => (value & (sign - 1n)) === 0n || (value & (sign - 1n)) >= inf)) return;
-    const thresholds = constantBits(this.module, reversedOperands ? pair.left : pair.right, family);
-    if (!thresholds) return;
+  private lowerArithmetic(pair: b.BinaryInfo, family: Family, comparison: number, func: number, divisions: boolean): number | undefined {
     const m = this.module;
+    const operation = (info: b.ExpressionInfo): Arithmetic | undefined => {
+      if (info.id !== b.BinaryId) return;
+      const { op } = info as b.BinaryInfo;
+      if (divisions && op === family.div) return "divide";
+      if (!this.options.affine) return;
+      if (op === family.mul) return "multiply";
+      if (op === family.add || op === family.sub) return "add";
+      return;
+    };
+    const left = b.getExpressionInfo(pair.left);
+    const reversedOperands = !operation(left);
+    const node = (reversedOperands ? b.getExpressionInfo(pair.right) : left) as b.BinaryInfo;
+    const arithmetic = operation(node);
+    if (!arithmetic) return;
+    const rightConstant = constantBits(m, node.right, family);
+    const constants = rightConstant ?? (arithmetic !== "divide" ? constantBits(m, node.left, family) : undefined);
+    if (!constants) return;
+    const sign = signBit(family), inf = infinity(family);
+    if (constants.some(value => {
+      const magnitude = value & (sign - 1n);
+      return magnitude >= inf || (arithmetic !== "add" && magnitude === 0n);
+    })) return;
+    const thresholds = constantBits(m, reversedOperands ? pair.left : pair.right, family);
+    if (!thresholds) return;
     const ops = family.vector ? family.width === 32 ? m.f32x4 : m.f64x2 : family.width === 32 ? m.f32 : m.f64;
     const predicate = reversedOperands ? reversed[comparison] : comparison;
-    let input = division.left;
-    if (divisors.every(divisor => divisor >= sign)) input = ops.neg(input);
-    else if (divisors.some(divisor => divisor >= sign))
-      input = m.v128.xor(input, literal(m, family, divisors.map(divisor => divisor & sign)));
-    if (predicate < 2) return ops.le(input, this.divisionCutoff(family, thresholds, divisors, predicate === 1, true));
-    if (predicate < 4) return ops.ge(input, this.divisionCutoff(family, thresholds, divisors, predicate === 2, false));
+    let input = rightConstant ? node.left : node.right;
+    const negative = arithmetic === "add" ?
+      constants.map(() => node.op === family.sub && !rightConstant ? sign : 0n) : constants.map(value => value & sign);
+    const signedConstants = arithmetic === "add" ?
+      constants.map(value => node.op === family.sub && rightConstant ? value ^ sign : value) :
+      constants.map(value => value & (sign - 1n));
+    const allNegative = negative.every(value => value === sign);
+    // A homogeneous sign reversal can move through the comparison. That
+    // leaves the input available for another round of boundary propagation.
+    if (allNegative && this.options.affine && predicate < 4) {
+      const less = predicate < 2;
+      const bits = this.arithmeticCutoff(family, thresholds, signedConstants, arithmetic, predicate === 1 || predicate === 2, less)
+        .map(value => value ^ sign);
+      return less ? ops.ge(input, literal(m, family, bits)) : ops.le(input, literal(m, family, bits));
+    }
+    if (allNegative) input = ops.neg(input);
+    else if (negative.some(value => value === sign)) input = m.v128.xor(input, literal(m, family, negative));
+    const cutoff = (strict: boolean, less: boolean) =>
+      literal(m, family, this.arithmeticCutoff(family, thresholds, signedConstants, arithmetic, strict, less));
+    if (predicate < 2) return ops.le(input, cutoff(predicate === 1, true));
+    if (predicate < 4) return ops.ge(input, cutoff(predicate === 2, false));
 
     const type = family.vector ? b.v128 : family.width === 32 ? b.f32 : b.f64;
     const direct = b.getExpressionId(input) === b.LocalGetId;
@@ -237,20 +279,31 @@ export class FloatComparisons extends ExpressionRewriter {
     const first = direct ? input : m.local.tee(slot, input, type);
     const second = m.local.get(slot, type);
     const join = family.vector ? m.v128.and : m.i32.and;
-    const equal = join(ops.ge(first, this.divisionCutoff(family, thresholds, divisors, false, false)),
-      ops.le(second, this.divisionCutoff(family, thresholds, divisors, true, true)));
+    const equal = join(ops.ge(first, cutoff(false, false)), ops.le(second, cutoff(true, true)));
     if (predicate === 4) return equal;
     return family.vector ? m.v128.not(equal) : m.i32.eqz(equal);
   }
 
   lower(expr: number, func: number): number {
+    let result = this.lowerOne(expr, func);
+    if (!this.options.affine) return result;
+    // Each rewritten comparison is the next operation's exact predicate.
+    for (let depth = 1; depth < 8 && result !== expr && b.getExpressionId(result) === b.BinaryId; depth++) {
+      expr = result;
+      result = this.lowerOne(result, func);
+    }
+    return result;
+  }
+
+  private lowerOne(expr: number, func: number): number {
     const pair = b.getExpressionInfo(expr) as b.BinaryInfo;
     const match = comparisons.get(pair.op);
     if (!match) return expr;
     const { family } = match;
-    if (this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector)) {
-      const division = this.lowerDivision(pair, family, match.predicate, func);
-      if (division !== undefined) return division;
+    const divisions = !!this.options.divisions && (!this.options.vectorDivisionsOnly || family.vector);
+    if (divisions || this.options.affine) {
+      const arithmetic = this.lowerArithmetic(pair, family, match.predicate, func, divisions);
+      if (arithmetic !== undefined) return arithmetic;
     }
     if (this.options.squareRoots === false || (this.options.vectorRootsOnly && !family.vector)) return expr;
     const rootInput = (ref: number) => {
