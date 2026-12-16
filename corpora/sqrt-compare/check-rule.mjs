@@ -59,6 +59,18 @@ for (const width of [32, 64]) {
       module.i32.store(0, 1, module.i32.const(16), v);
     const denominators = [raw(3, width), raw(-3, width), 1n, sign | 1n, inf - 1n, (inf - 1n) | sign,
       raw(0.1, width), raw(-1, width), raw(1023, width), raw(-255, width), raw(1, width)];
+    if (division) {
+      const type = vector ? b.v128 : width === 32 ? b.f32 : b.f64;
+      const input = module.local.get(0, type);
+      const runtimeDivisor = module.local.get(1, type);
+      const threshold = literal(Array(count).fill(raw(0.5, width)));
+      const unsupported = [runtimeDivisor, ...[0n, sign, inf, inf | sign, inf + 1n].map(bits =>
+        literal(Array.from({ length: count }, (_, lane) => lane === 0 ? bits : raw(3, width))))];
+      for (const divisor of unsupported) {
+        const comparison = ops.gt(ops.div(input, divisor), threshold);
+        assert.equal(transform.lower(comparison, 0), comparison, "only finite, nonzero constant divisors qualify");
+      }
+    }
     for (let offset = 0; offset < cutoffs.length; offset += count) {
       const constants = Array.from({ length: count }, (_, i) => cutoffs[(offset + i) % cutoffs.length]);
       for (const [predicate, cmp] of compare(ops).entries()) {
@@ -66,8 +78,11 @@ for (const width of [32, 64]) {
           const name = `case${tests.length}`;
           const ptr = () => module.call("record", [module.i32.const(0)], b.i32);
           const input = vector ? module.v128.load(0, 1, ptr()) : ops.load(0, 1, ptr());
-          const divisors = division && Array.from({ length: count }, (_, lane) =>
-            denominators[(offset + lane + predicate * 3 + Number(reverse)) % denominators.length]);
+          const divisors = division && Array.from({ length: count }, (_, lane) => {
+            const bits = denominators[(offset + lane + predicate * 3 + Number(reverse)) % denominators.length];
+            const polarity = (offset / count + predicate) % 7;
+            return polarity === 0 ? bits | sign : polarity === 1 ? bits & (sign - 1n) : bits;
+          });
           const lhs = divisors ? ops.div(input, literal(divisors)) : ops.sqrt(input);
           const rhs = literal(constants);
           const value = reverse ? cmp(rhs, lhs) : cmp(lhs, rhs);
