@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { recoverSignThreshold, signThreshold } from "../lib/sign-threshold.js";
-import { foldHighLaneMask } from "../lib/vector-range.js";
+import { foldHighLaneMask, fuseVectorRange } from "../lib/vector-range.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -39,6 +39,7 @@ for (const width of [8, 16]) {
   }
 }
 const rangeCases = [];
+const outsideCases = [];
 for (const [width, lanes] of [[8, m.i8x16], [16, m.i16x8], [32, m.i32x4]]) {
   const limit = 2 ** width;
   for (const threshold of [2, 2 ** (width - 2), limit / 2]) {
@@ -55,7 +56,34 @@ for (const [width, lanes] of [[8, m.i8x16], [16, m.i16x8], [32, m.i32x4]]) {
       rangeCases.push({ name, width, mask, op, expected, threshold });
     }
   }
+  for (const signed of [true, false]) {
+    const min = signed ? -limit / 2 : 0;
+    const suffix = signed ? "s" : "u";
+    for (const reversed of [false, true]) for (const inclusive of [false, true]) {
+      const lower = min + 3;
+      const upper = min + limit - 5;
+      const low = lanes.splat(m.i32.const(lower)), high = lanes.splat(m.i32.const(upper));
+      const value = () => m.local.get(1, b.v128);
+      const init = m.local.tee(1, lanes.splat(m.local.get(0, b.i32)), b.v128);
+      const lt = lanes[(inclusive ? "le_" : "lt_") + suffix];
+      const gt = lanes[(inclusive ? "ge_" : "gt_") + suffix];
+      const test = reversed ? m.v128.or(gt(low, init), lt(high, value()))
+        : m.v128.or(lt(init, low), gt(value(), high));
+      const folded = fuseVectorRange(m, test, true, 8);
+      assert.notEqual(folded, test);
+      const name = `outside${outsideCases.length}`;
+      m.addFunction(name, b.i32, b.i32, [b.v128], lanes.bitmask(folded));
+      m.addFunctionExport(name, name);
+      outsideCases.push({ name, width, min, limit, lower, upper, inclusive });
+    }
+  }
 }
+const left = m.local.get(0, b.v128), right = m.local.get(1, b.v128);
+const low = m.i8x16.splat(m.i32.const(10)), high = m.i8x16.splat(m.i32.const(20));
+for (const candidate of [
+  m.v128.or(m.i8x16.lt_u(left, low), m.i8x16.gt_u(right, high)),
+  m.v128.or(m.i8x16.lt_u(left, high), m.i8x16.gt_u(left, low)),
+]) assert.equal(fuseVectorRange(m, candidate, true, 8), candidate);
 const partialPrefix = m.i16x8.eq(m.v128.and(m.i16x8.splat(m.local.get(0, b.i32)),
   m.i16x8.splat(m.i32.const(0xff7f))), m.i16x8.splat(m.i32.const(0)));
 assert.equal(foldHighLaneMask(m, partialPrefix, "compare"), partialPrefix);
@@ -78,6 +106,15 @@ for (const { name, width, mask, op, expected, threshold } of rangeCases) {
   for (const x of samples) {
     const matches = ((mask & x) >>> 0) === expected;
     assert.equal(f(x), matches === (op === "eq") ? all : 0, `${width}-bit mask ${mask} at ${x}`);
+  }
+}
+for (const { name, width, min, limit, lower, upper, inclusive } of outsideCases) {
+  const f = api[name];
+  const samples = width <= 16 ? Array.from({ length: limit }, (_, i) => i + min)
+    : [min, min + 1, lower - 1, lower, lower + 1, upper - 1, upper, upper + 1, min + limit - 1];
+  for (const x of samples) {
+    const outside = inclusive ? x <= lower || x >= upper : x < lower || x > upper;
+    assert.equal(f(x), outside ? 2 ** (128 / width) - 1 : 0, name + " at " + x);
   }
 }
 m.dispose();

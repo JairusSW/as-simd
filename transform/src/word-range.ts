@@ -2,18 +2,9 @@ import {
   CallExpression,
   Expression,
   IdentifierExpression,
-  IntegerLiteralExpression,
-  Token,
-  UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
 import type { WordHelper } from "./word-helpers.js";
-
-function signedLiteral(expr: Expression): number | undefined {
-  if (expr instanceof IntegerLiteralExpression) return i64_to_f64(expr.value);
-  if (expr instanceof UnaryPrefixExpression && expr.operator === Token.Minus &&
-      expr.operand instanceof IntegerLiteralExpression) return -i64_to_f64(expr.operand.value);
-  return undefined;
-}
+import { wordBiasLiteral } from "./word-saturated-threshold.js";
 
 // Match two bounds on the same vector parameter.
 export function wordRange(
@@ -28,8 +19,11 @@ export function wordRange(
   const bitmask = reduction.startsWith("bitmask");
   const width = /^(?:all_true|bitmask)<[iu](8|16|32)>$/.exec(reduction)?.[1];
   if (bitmask && !allowGeneral) return;
-  if (!width || (helper && helper.params.length !== 1) ||
-      !(input instanceof CallExpression) || operation(input) !== "and" || input.args.length !== 2) return;
+  if (!width || (helper && helper.params.length !== 1) || !(input instanceof CallExpression) ||
+      input.args.length !== 2) return;
+  const op = operation(input);
+  const complement = op === "or";
+  if (op !== "and" && !complement) return;
   let operands = input.args;
   if (helper?.writes.length === 2) {
     const [a, b] = helper.writes;
@@ -38,7 +32,7 @@ export function wordRange(
     const names = operands.map(arg => (arg as IdentifierExpression).text);
     if (!(names.includes(a.name) && names.includes(b.name))) return;
     // The lane namespace's saved high word comes from the last comparison
-    // in statement order, even if AND reads the locals in reverse order.
+    // in statement order, even if their combination reads the locals in reverse order.
     operands = [a.value, b.value];
   } else if (helper?.writes.length) return;
 
@@ -52,13 +46,12 @@ export function wordRange(
     const inclusive = relation === "ge" || relation === "le";
     if (!allowGeneral && (!inclusive || reversed)) return;
     const [value, limit] = reversed ? [expr.args[1], expr.args[0]] : expr.args;
-    if (!(value instanceof IdentifierExpression) || (helper && value.text !== helper.params[0]) ||
-        !(limit instanceof CallExpression) || limit.args.length !== 1 ||
-        laneCall(limit)?.[0] !== `splat<i${width}>`) return;
-    const literal = signedLiteral(limit.args[0]);
+    if (!(value instanceof IdentifierExpression) || (helper && value.text !== helper.params[0])) return;
+    const literal = wordBiasLiteral(limit, Number(width), call => laneCall(call)?.[0]);
+    if (literal === undefined) return;
     const sign = 2 ** (Number(width) - 1);
-    if (literal === undefined || !Number.isInteger(literal) || literal < -sign || literal >= sign) return;
-    const n = !signed && literal < 0 ? literal + 2 * sign : literal;
+    const raw = (literal >>> 0) % (2 * sign);
+    const n = signed && raw >= sign ? raw - 2 * sign : raw;
     const lower = relation.startsWith("g") !== reversed;
     const normalized = inclusive ? n : n + (lower ? 1 : -1);
     const min = signed ? -sign : 0;
@@ -69,8 +62,10 @@ export function wordRange(
   const last = bound(operands[1]);
   if (!first || !last || first.signed !== last.signed ||
       first.lower === last.lower || first.value.text !== last.value.text) return;
-  const lower = first.lower ? first.n : last.n;
-  const upper = first.lower ? last.n : first.n;
+  const lowerBound = first.lower ? first.n : last.n;
+  const upperBound = first.lower ? last.n : first.n;
+  const lower = complement ? upperBound + 1 : lowerBound;
+  const upper = complement ? lowerBound - 1 : upperBound;
   const length = upper - lower + 1;
   const mask = Number.isInteger(Math.log2(length));
   if (length <= 0 || (!mask && !allowGeneral)) return;
@@ -90,5 +85,6 @@ export function wordRange(
     fn: bitmask ? "rangeMask" : mask ? "rangeAll" : "boundedRangeAll",
     outside: repeated(mask ? ~(length - 1) : length - 1),
     lastLimit: repeated(last.n),
+    complement,
   };
 }

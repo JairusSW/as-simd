@@ -102,6 +102,37 @@ The V8 and JavaScriptCore handwritten rates come from separate paired runs.
 The alternate compiler mode preserves scratch reads across calls and
 branches when analysis finds those reads. [Scratch samples](results/arm64-scratch).
 
+## Outside a lane window
+
+Two comparisons on the same SIMD value can reject values below or
+above an interval. The transform biases the interval to the start
+of the signed lane range and tests its complement with one SIMD
+comparison. The SIMD-free lowering applies the same rule to
+`all_true`, bitmasks, and mask popcounts. It keeps both the final
+lane comparison and the combined predicate visible to callers
+that read the fallback high words.
+
+The [AssemblyScript fixture](outside-ranges.ts) counts clips in
+signed PCM, rejected unsigned sensor samples, and blocks beyond
+fixed-point depth bounds. The tests cover strict and inclusive
+bounds, reversed operands, overlapping intervals, and the
+fallback high words.
+The builder includes stock SIMD, handwritten SIMD, and enabled
+and disabled optimizer controls in native and SIMD-free builds.
+
+```sh
+arch=arm64
+atock -t test -- sh corpora/mask-helpers/outside-ranges.sh build "$arch"
+atock -t bench -d 'as-simd: complement of paired lane bounds' -e 4m -- \
+  sh corpora/mask-helpers/outside-ranges.sh measure "$arch"
+for phase in 0 1; do
+  node corpora/mask-helpers/report-outside-ranges.mjs "build/outside-ranges/$arch" "$phase"
+done
+```
+
+Use `arch=x64` on AMD64. Both module orders measure 64 KiB and
+1 MiB input spans, aligned to 64 bytes and offset by one byte.
+
 ## Unsigned lane windows
 
 At `-O3`, all x64 profiles and the ARM64 Wago profile fuse eligible unsigned

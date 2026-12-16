@@ -28,8 +28,8 @@ for (const simd of [false, true]) {
 }
 for (const mode of [1, 2, 3, 4, 6, 7]) assert.notDeepEqual(variants[mode - 1].bytes, variants[mode].bytes);
 for (const mode of [8, 9]) assert.deepEqual(variants[7].bytes, variants[mode].bytes);
-const bitmaskExports = ["maskUnsignedBytes", "maskIrregularBytes", "maskIrregularSamples", "maskIrregularWords"];
-const countExports = ["countIrregularBytes", "countIrregularWords"];
+const bitmaskExports = ["maskUnsignedBytes", "maskIrregularBytes", "maskIrregularSamples", "maskIrregularWords", "maskRejectedSamples"];
+const countExports = ["countIrregularBytes", "countIrregularWords", "countRejectedSamples"];
 function bodies(bytes, names) {
   const wasm = b.readBinary(bytes);
   try {
@@ -63,7 +63,7 @@ for (const [i, name] of countExports.entries()) {
   assert.match(countFused[i], /\(i64.popcnt\b/, name);
   assert.doesNotMatch(countFused[i], /\(i32.popcnt\b/, name);
 }
-for (const [check, native, width, min, max, lastLower, start, end, bitmask, count] of [
+for (const [check, native, width, min, max, lastLower, start, end, bitmask, count, outside] of [
   ["checkBytes", "nativeBytes", 1, -100, -69, false, -128, 127],
   ["checkSamples", "nativeSamples", 2, -512, 511, true, -32768, 32767],
   ["checkWords", "nativeWords", 4, 4096, 8191, false, 4088, 8199],
@@ -73,6 +73,8 @@ for (const [check, native, width, min, max, lastLower, start, end, bitmask, coun
   ["checkIrregularBytes", "nativeIrregularBytes", 1, -110, 89, false, -128, 127, "maskIrregularBytes", "countIrregularBytes"],
   ["checkUnsignedIrregularSamples", "nativeIrregularSamples", 2, 30001, 35000, true, 0, 65535, "maskIrregularSamples"],
   ["checkUnsignedIrregularWords", "nativeIrregularWords", 4, 0x7ffff011, 0x80007003, false, 0x7ffff00a, 0x80007009, "maskIrregularWords", "countIrregularWords"],
+  ["checkClippedSamples", "nativeClippedSamples", 2, -512, 511, false, -32768, 32767, undefined, undefined, true],
+  ["checkUnsignedRejectedSamples", "nativeUnsignedRejectedSamples", 2, 30001, 35000, true, 0, 65535, "maskRejectedSamples", "countRejectedSamples", true],
 ]) {
   const lanes = 16 / width;
   const input = Buffer.alloc(16);
@@ -84,10 +86,11 @@ for (const [check, native, width, min, max, lastLower, start, end, bitmask, coun
     let expectedMask = 0;
     let expectedCount = 0;
     for (let lane = 0; lane < lanes; lane++) {
-      const sample = lane === varyingLane ? value : min;
+      const sample = lane === varyingLane ? value : min - Number(!!outside);
       if (check.startsWith("checkUnsigned")) input.writeUIntLE(sample, lane * width, width);
       else input.writeIntLE(sample, lane * width, width);
-      const valid = sample >= min && sample <= max;
+      const inside = sample >= min && sample <= max;
+      const valid = outside ? !inside : inside;
       expected &&= valid;
       if (valid) {
         expectedMask |= 1 << lane;
@@ -96,7 +99,8 @@ for (const [check, native, width, min, max, lastLower, start, end, bitmask, coun
       if (lane < lanes / 2) continue;
       const byte = (lane - lanes / 2) * width;
       if (valid) range.fill(255, byte, byte + width);
-      if (lastLower ? sample >= min : sample <= max) last.fill(255, byte, byte + width);
+      const lastInside = lastLower ? sample >= min : sample <= max;
+      if (lastInside !== !!outside) last.fill(255, byte, byte + width);
     }
     for (const { api, address, simd } of variants) {
       new Uint8Array(api.memory.buffer, address, 16).set(input);

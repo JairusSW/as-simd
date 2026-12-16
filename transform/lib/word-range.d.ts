@@ -7,4 +7,5 @@ export declare function wordRange(input: Expression, reduction: string, operatio
     fn: string;
     outside: string;
     lastLimit: string;
+    complement: boolean;
 } | undefined;

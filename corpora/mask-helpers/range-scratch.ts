@@ -95,6 +95,58 @@ export function nativeUnsignedBytes(p: usize): bool { return unsignedBytes(v128.
 export function nativeUnsignedSamples(p: usize): bool { return unsignedSamples(v128.load(p)); }
 export function nativeUnsignedWords(p: usize): bool { return unsignedWords(v128.load(p)); }
 
+function clippedSamples(x: v128): bool {
+  const below = i16x8.le_s(x, i16x8.splat(-513));
+  const above = i16x8.ge_s(x, i16x8.splat(512));
+  return i16x8.all_true(v128.or(above, below));
+}
+
+export function nativeClippedSamples(p: usize): bool { return clippedSamples(v128.load(p)); }
+
+export function checkClippedSamples(p: usize, out: usize): bool {
+  const result = clippedSamples(v128.load(p));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+function rejectedSamples(x: v128): bool {
+  const above = i16x8.ge_u(x, i16x8.splat(-30535));
+  const below = i16x8.le_u(x, i16x8.splat(30000));
+  return i16x8.all_true(v128.or(above, below));
+}
+
+export function nativeUnsignedRejectedSamples(p: usize): bool {
+  return rejectedSamples(v128.load(p));
+}
+
+export function checkUnsignedRejectedSamples(p: usize, out: usize): bool {
+  const result = rejectedSamples(v128.load(p));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+function rejectedSampleMask(x: v128): i32 {
+  const above = v128.ge<u16>(x, v128.splat<u16>(35001));
+  const below = v128.le<u16>(x, v128.splat<u16>(30000));
+  return i16x8.bitmask(v128.or(above, below));
+}
+
+export function maskRejectedSamples(p: usize, out: usize): i32 {
+  const result = rejectedSampleMask(v128.load(p));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function countRejectedSamples(p: usize, out: usize): i32 {
+  const result = popcnt(rejectedSampleMask(v128.load(p)));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
 function irregularBytes(x: v128): bool {
   const low = i8x16.lt_s(i8x16.splat(-111), x);
   const high = i8x16.gt_s(i8x16.splat(90), x);

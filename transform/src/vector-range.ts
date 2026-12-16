@@ -75,13 +75,17 @@ function bound(m: b.Module, expr: number, allowSigned: boolean, unsignedMinWidth
 
 export function fuseVectorRange(m: b.Module, expr: number, allowSigned: boolean, unsignedMinWidth: number): number {
   const { op, left, right } = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (op !== b.AndVec128) return expr;
+  const outside = op === b.OrVec128;
+  if (op !== b.AndVec128 && !outside) return expr;
   const a = bound(m, left, allowSigned, unsignedMinWidth);
   const c = bound(m, right, allowSigned, unsignedMinWidth);
   if (!a || !c || a.bits !== c.bits || a.unsigned !== c.unsigned ||
       a.index !== c.index || a.lower === c.lower || !c.readsLocal) return expr;
-  const lower = a.lower ? a.value : c.value;
-  const upper = a.lower ? c.value : a.value;
+  const lowerBound = a.lower ? a.value : c.value;
+  const upperBound = a.lower ? c.value : a.value;
+  // An OR of half-lines accepts the complement of the gap between them.
+  const lower = outside ? upperBound + 1 : lowerBound;
+  const upper = outside ? lowerBound - 1 : upperBound;
   const sign = 2 ** (a.bits - 1);
   const length = upper - lower + 1;
   const min = a.unsigned ? 0 : -sign;
@@ -94,5 +98,6 @@ export function fuseVectorRange(m: b.Module, expr: number, allowSigned: boolean,
   // Wrap the inclusive interval to start at the minimum signed lane.
   // One comparison then checks both source bounds.
   const biased = lower === -sign ? a.variable : lanes.add(a.variable, constant(-sign - lower));
-  return lanes.lt_s(biased, constant(length - sign));
+  const limit = constant(length - sign);
+  return outside ? lanes.ge_s(biased, limit) : lanes.lt_s(biased, limit);
 }

@@ -78,15 +78,18 @@ function bound(m, expr, allowSigned, unsignedMinWidth) {
 }
 export function fuseVectorRange(m, expr, allowSigned, unsignedMinWidth) {
     const { op, left, right } = b.getExpressionInfo(expr);
-    if (op !== b.AndVec128)
+    const outside = op === b.OrVec128;
+    if (op !== b.AndVec128 && !outside)
         return expr;
     const a = bound(m, left, allowSigned, unsignedMinWidth);
     const c = bound(m, right, allowSigned, unsignedMinWidth);
     if (!a || !c || a.bits !== c.bits || a.unsigned !== c.unsigned ||
         a.index !== c.index || a.lower === c.lower || !c.readsLocal)
         return expr;
-    const lower = a.lower ? a.value : c.value;
-    const upper = a.lower ? c.value : a.value;
+    const lowerBound = a.lower ? a.value : c.value;
+    const upperBound = a.lower ? c.value : a.value;
+    const lower = outside ? upperBound + 1 : lowerBound;
+    const upper = outside ? lowerBound - 1 : upperBound;
     const sign = 2 ** (a.bits - 1);
     const length = upper - lower + 1;
     const min = a.unsigned ? 0 : -sign;
@@ -98,5 +101,6 @@ export function fuseVectorRange(m, expr, allowSigned, unsignedMinWidth) {
         return m.v128.const(bytes);
     };
     const biased = lower === -sign ? a.variable : lanes.add(a.variable, constant(-sign - lower));
-    return lanes.lt_s(biased, constant(length - sign));
+    const limit = constant(length - sign);
+    return outside ? lanes.ge_s(biased, limit) : lanes.lt_s(biased, limit);
 }

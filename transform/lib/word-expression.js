@@ -2989,7 +2989,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }
             const window = !wide && windows && fullStore && result && wordWindow(node.args[1], injected);
             const rangeCall = range &&
-                `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
+                `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ` +
+                    `${range.bias}, ${range.outside}, ${range.lastLimit}${range.complement ? ", true" : ""})`;
             const laneSetCall = laneSet &&
                 `${prefix}.laneSetMask<${laneSet.types}, ${countType ? "bool" : "i32"}>(${result}lo, ${result}hi, ${laneSet.args.join(", ")})`;
             const scalarType = bitwise ? bitwiseHelper?.returnType : wordSum?.returnType ?? laneRead?.type;
