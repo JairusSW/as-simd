@@ -176,7 +176,7 @@ export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: str
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
-  for (const stream of wordIndexedStreams(fn, true, true, true)) {
+  for (const stream of wordIndexedStreams(fn, true, true, true, true)) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
     const resolve = indexedWordLocals(stream);
     if (!resolve) continue;

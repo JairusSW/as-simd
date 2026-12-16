@@ -28,6 +28,13 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = indexed-x64 ]; then
   comparisons="plain ordered bound staged"
   export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = native-indexed ]; then
+  root="$root-native-indexed"
+  suite=packed-saturation-native-indexed
+  profiles="plain control cursor compact staged pipeline"
+  comparisons="plain cursor compact staged pipeline"
+  export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
+fi
 if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = units ]; then
   root="$root-units"
   suite=packed-saturation-units
@@ -63,8 +70,24 @@ case "$action" in
           entry=indexed
           schedule=0
         fi
+        if [ "$suite" = packed-saturation-native-indexed ]; then
+          entry=indexed
+          schedule=0
+          set -- --enable simd --transform ./transform
+          if [ "$profile" = plain ]; then set -- --enable simd; fi
+        fi
         (
-          if [ "$entry" = indexed ]; then
+          if [ "$suite" = packed-saturation-native-indexed ]; then
+            unset AS_SIMD_NATIVE_INDEXED_STREAMS AS_SIMD_GROUPED_STORES AS_SIMD_ORDERED_COMPACT
+            case "$profile" in
+              cursor|compact|staged|pipeline) export AS_SIMD_NATIVE_INDEXED_STREAMS=saturation ;;
+            esac
+            case "$profile" in
+              compact) export AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=1 ;;
+              staged) export AS_SIMD_GROUPED_STORES=loads4r ;;
+              pipeline) export AS_SIMD_GROUPED_STORES=pipeline4c ;;
+            esac
+          elif [ "$entry" = indexed ]; then
             unset AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_ADAPTIVE
             export AS_SIMD_WORD_INDEXED_SATURATION=0
             if [ "$profile" = adaptive ]; then export AS_SIMD_WORD_INDEXED_SATURATION=1; fi
@@ -81,12 +104,15 @@ case "$action" in
           export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
           "$asc" "corpora/saturating-mix/packed/$entry.ts" --config none "$@" -O3 --exportRuntime \
             --use "PACKED_MODE=$packed" -o "$out/$profile.wasm" -t "$out/$profile.wat"
-          if [ "$suite" = packed-saturation-indexed-x64 ] && [ "$profile" != control ]; then
+          if { [ "$suite" = packed-saturation-indexed-x64 ] || [ "$suite" = packed-saturation-native-indexed ]; } &&
+              [ "$profile" != control ]; then
             "$asc" corpora/saturating-mix/packed/indexed-range.ts --config none "$@" -O3 \
               -o "$out/range-$profile.wasm"
           fi
         )
-        if [ "$profile" != plain ]; then
+        if [ "$suite" = packed-saturation-native-indexed ]; then
+          wasm-tools validate "$out/$profile.wasm"
+        elif [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
         if [ "$schedule" != 0 ] && { [ "$schedule" != current ] || [ "$suite" != packed-saturation-mantissa ]; }; then
@@ -139,6 +165,14 @@ case "$action" in
         node corpora/saturating-mix/packed/check-schedule.mjs "$out" indexed ordered bound staged
         node corpora/saturating-mix/packed/check-indexed-range.mjs \
           "$out/range-plain.wasm" "$out/range-ordered.wasm" "$out/range-bound.wasm" "$out/range-staged.wasm"
+      fi
+      if [ "$suite" = packed-saturation-native-indexed ]; then
+        node corpora/saturating-mix/packed/check-indexed-range.mjs \
+          "$out/range-plain.wasm" "$out/range-cursor.wasm" "$out/range-compact.wasm" \
+          "$out/range-staged.wasm" "$out/range-pipeline.wasm"
+        node corpora/saturating-mix/packed/check-indexed-range.mjs --full-memory \
+          "$out/range-plain.wasm" "$out/range-cursor.wasm" "$out/range-compact.wasm" \
+          "$out/range-staged.wasm" "$out/range-pipeline.wasm"
       fi
     done
     node corpora/saturating-mix/packed/pcm.mjs "$root/pcm"

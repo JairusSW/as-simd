@@ -10,14 +10,16 @@ const adaptive = experiment === "adaptive" || experiment === "indexed";
 const units = experiment === "units";
 const mantissa = experiment === "mantissa";
 const indexedX64 = experiment === "indexed-x64";
-const bufferPhase = mantissa || indexedX64 ? Number(process.env.AS_SIMD_SAT_PHASE ?? 0) : undefined;
+const nativeIndexed = experiment === "native-indexed";
+const bufferPhase = mantissa || indexedX64 || nativeIndexed ? Number(process.env.AS_SIMD_SAT_PHASE ?? 0) : undefined;
 const size = streaming ? Number(streamSize) : 65536;
 const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : units ? ["plain", "vector", "bound", "hybrid"] :
   mantissa ? ["plain", "bound", "hybrid", "mantissa"] :
   indexedX64 ? ["plain", "ordered", "bound", "staged"] :
+  nativeIndexed ? ["plain", "cursor", "compact", "staged", "pipeline"] :
   streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
   ["plain", "mask", "subtract", "predicted", "auto", "branch"];
-const moduleRoot = adaptive || units || mantissa || indexedX64 ? "build/packed-saturation-stream-" + experiment :
+const moduleRoot = adaptive || units || mantissa || indexedX64 || nativeIndexed ? "build/packed-saturation-stream-" + experiment :
   streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>

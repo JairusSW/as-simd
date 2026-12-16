@@ -112,7 +112,7 @@ export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statemen
     setup.ifFalse = advance;
     return { loop, setup, replace: true };
 }
-export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, allowByteStride = false) {
+export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, allowByteStride = false, allowSignedZero = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
@@ -125,7 +125,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
     for (const loop of fn.body.statements) {
         if (!(loop instanceof ForStatement))
             continue;
-        const form = wordFor(loop, true, allowRange, allowByteStride);
+        const form = wordFor(loop, true, allowRange, allowByteStride, allowSignedZero);
         if (!form || !simpleType(params.get(form.blocks), form.type) || params.has(form.i) ||
             (form.first !== undefined && !simpleType(params.get(form.first), form.type)) ||
             form.statements.length < 1 || form.statements.length > (allowLocals ? 9 : 2))
@@ -249,7 +249,7 @@ export function wordRangeCount(first, end) {
 export function wordIndexedSpan({ byteStride, blocks, first, type }) {
     if (!byteStride)
         return {
-            count: wordRangeCount(first, blocks),
+            count: wordRangeCount(type === "i32" ? first ?? "0" : first, blocks),
             displacement: first === undefined ? "" : ` + (usize(${first}) << 4)`,
             wrapLimit: undefined,
         };

@@ -916,7 +916,7 @@ func main() {
 				profiles = []string{"plain", "simd", "control", "hand", "packed", "banks", "scalar32", "direct", "direct32"}
 			}
 			kernels = []string{"minimumDepth", "pcmPeak", "maximumLuma"}
-		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units", "packed-saturation-mantissa", "packed-saturation-indexed-x64":
+		case "packed-saturation-stream", "packed-saturation-adaptive", "packed-saturation-units", "packed-saturation-mantissa", "packed-saturation-indexed-x64", "packed-saturation-native-indexed":
 			profiles = []string{"plain", "control", "predicted", "pair", "quad", "carry", "always"}
 			if suite == "packed-saturation-adaptive" {
 				profiles = []string{"plain", "control", "adaptive"}
@@ -929,6 +929,9 @@ func main() {
 			}
 			if suite == "packed-saturation-indexed-x64" {
 				profiles = []string{"plain", "control", "ordered", "bound", "staged"}
+			}
+			if suite == "packed-saturation-native-indexed" {
+				profiles = []string{"plain", "control", "cursor", "compact", "staged", "pipeline"}
 			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
 		case "float-formats":

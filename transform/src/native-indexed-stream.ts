@@ -11,7 +11,7 @@ const reserved = new Set(["v128", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
 const arithmetic = /^(?:abs|neg|splat|add|sub|mul|div|avgr_u|(?:add|sub)_sat_[su]|(?:lt|le|gt|ge)(?:_[su])?|eq|ne)$/;
 const extrema = /^(?:min|max)_[su]$/;
-export type NativeIndexedProfile = "all" | "v8" | "jsc" | "wago";
+export type NativeIndexedProfile = "all" | "v8" | "jsc" | "wago" | "saturation";
 type IndexedLoad = { base: string; offset: number };
 
 function intrinsic(call: CallExpression): [string, string] | undefined {
@@ -52,11 +52,12 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
   let prefix = "__as_simd_indexed";
   while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`))) prefix += "_";
   const byteStrideMode = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"];
-  const allowByteStride = byteStrideMode === "1" || byteStrideMode === undefined && profile === "wago";
+  const allowByteStride = byteStrideMode === "1" ||
+    byteStrideMode === undefined && (profile === "wago" || profile === "saturation");
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
-    for (const stream of wordIndexedStreams(fn, true, true, allowByteStride)) {
+    for (const stream of wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation")) {
       const { loop, call, dst, blocks, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
@@ -95,6 +96,11 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
         value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text)!;
       const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
+      if (profile === "saturation") {
+        const signedSaturation = /^(?:i8x16|i16x8)\.(?:add|sub)_sat_s$/.test(root ?? "");
+        if (!signedSaturation || reads.length !== 2 || reads[0].base === reads[1].base ||
+            reads.some(({ offset }) => offset !== 0)) continue;
+      }
       if (reads.some(({ offset }) => offset !== 0)) {
         const window = process.env["AS_SIMD_NATIVE_INDEXED_WINDOWS"];
         const taps = contiguousTaps(root ?? "", reads);
@@ -102,7 +108,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
           /^i(?:8|16)x/.test(root ?? "") && process.env["AS_SIMD_NATIVE_WINDOWS"] !== "0";
         if (!taps || !(window === "1" || (window === undefined && (profile === "all" || tuned)))) continue;
       } else if (loads.size > 3 || budget < 32) continue;
-      else if (profile !== "all") {
+      else if (profile !== "all" && profile !== "saturation") {
         const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
           root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
         const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s" ||

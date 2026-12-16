@@ -49,11 +49,12 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
     while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`)))
         prefix += "_";
     const byteStrideMode = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"];
-    const allowByteStride = byteStrideMode === "1" || byteStrideMode === undefined && profile === "wago";
+    const allowByteStride = byteStrideMode === "1" ||
+        byteStrideMode === undefined && (profile === "wago" || profile === "saturation");
     for (const fn of source.statements) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
-        for (const stream of wordIndexedStreams(fn, true, true, allowByteStride)) {
+        for (const stream of wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation")) {
             const { loop, call, dst, blocks, pointer, locals } = stream;
             const op = intrinsic(call);
             if (op?.[0] !== "v128" || op[1] !== "store")
@@ -104,6 +105,12 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             while (value instanceof ParenthesizedExpression || value instanceof IdentifierExpression)
                 value = value instanceof ParenthesizedExpression ? value.expression : declared.get(value.text);
             const root = value instanceof CallExpression ? intrinsic(value)?.join(".") : undefined;
+            if (profile === "saturation") {
+                const signedSaturation = /^(?:i8x16|i16x8)\.(?:add|sub)_sat_s$/.test(root ?? "");
+                if (!signedSaturation || reads.length !== 2 || reads[0].base === reads[1].base ||
+                    reads.some(({ offset }) => offset !== 0))
+                    continue;
+            }
             if (reads.some(({ offset }) => offset !== 0)) {
                 const window = process.env["AS_SIMD_NATIVE_INDEXED_WINDOWS"];
                 const taps = contiguousTaps(root ?? "", reads);
@@ -114,7 +121,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             }
             else if (loads.size > 3 || budget < 32)
                 continue;
-            else if (profile !== "all") {
+            else if (profile !== "all" && profile !== "saturation") {
                 const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
                     root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
                 const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s" ||

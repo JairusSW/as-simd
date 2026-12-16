@@ -436,7 +436,8 @@ export default class AsSimdTransform extends Transform {
         const nativeIndex = process.env["AS_SIMD_NATIVE_INDEXED_STREAMS"];
         const measuredNativeIndex = arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? engine : undefined;
         const nativeIndexProfile = canSpecialize && speedProfile
-            ? nativeIndex === "1" ? "all" : nativeIndex === undefined ? measuredNativeIndex : undefined
+            ? nativeIndex === "1" ? "all" : nativeIndex === "saturation" ? "saturation" :
+                nativeIndex === undefined ? measuredNativeIndex : undefined
             : undefined;
         const wordPrefix = process.env["AS_SIMD_WORD_PREFIX_CARRY"];
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&

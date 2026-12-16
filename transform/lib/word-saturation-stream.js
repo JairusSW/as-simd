@@ -140,7 +140,7 @@ export function streamWordSaturation(fn, prefix, schedule, match, definitions, s
 }
 export function streamIndexedWordSaturation(fn, prefix, select, vector, lane, definitions, statement) {
     const result = [];
-    for (const stream of wordIndexedStreams(fn, true, true, true)) {
+    for (const stream of wordIndexedStreams(fn, true, true, true, true)) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
             continue;
         const resolve = indexedWordLocals(stream);

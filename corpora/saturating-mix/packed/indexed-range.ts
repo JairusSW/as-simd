@@ -14,3 +14,10 @@ export function differenceRange(dst: usize, src: usize, mix: usize, first: i32, 
     v128.store(dst + offset, i16x8.sub_sat_s(left, right));
   }
 }
+
+export function mixImplicit(dst: usize, src: usize, mix: usize, end: i32): void {
+  for (let pos = 0; pos < end; ++pos) {
+    const offset = usize(pos) << 4;
+    v128.store(dst + offset, i16x8.add_sat_s(v128.load(src + offset), v128.load(mix + offset)));
+  }
+}

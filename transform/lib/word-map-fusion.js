@@ -39,7 +39,7 @@ function shiftedPointer(expr, index, shift, pointers, offset) {
     }
     return undefined;
 }
-export function wordFor(loop, allowSingleStore = false, allowRange = false, allowByteStride = false) {
+export function wordFor(loop, allowSingleStore = false, allowRange = false, allowByteStride = false, allowSignedZero = false) {
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement ||
         allowSingleStore && loop.body instanceof ExpressionStatement))
         return;
@@ -51,9 +51,11 @@ export function wordFor(loop, allowSingleStore = false, allowRange = false, allo
     const byteStride = allowByteStride && incrementor instanceof BinaryExpression &&
         incrementor.operator === 102 && name(incrementor.left) === i && literal(incrementor.right, 16);
     const first = allowRange ? name(index.initializer) : undefined;
+    const signedZero = allowSignedZero && literal(index.initializer, 0) &&
+        (!index.type || simpleType(index.type, "i32"));
     const type = simpleType(index.type ?? undefined, "u32") ? "u32" :
         byteStride && simpleType(index.type ?? undefined, "usize") ? "usize" :
-            (byteStride || first !== undefined) && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
+            signedZero || (byteStride || first !== undefined) && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
     if (!type || first === undefined && !literal(index.initializer, 0))
         return;
     if (!(condition instanceof BinaryExpression) || condition.operator !== 72 || name(condition.left) !== i ||
