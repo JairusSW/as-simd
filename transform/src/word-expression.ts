@@ -68,12 +68,14 @@ import { wordStreamName, type WordStreamSetup } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
+import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordUnary } from "./word-unary-stream.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
+const morphologyNames = new Set([...streamMemoryNames, "i8", "u8", "i16", "u16", "i32", "ASC_FEATURE_THREADS"]);
 const floatDotNames = new Set(["f32", "f64", "ASC_FEATURE_THREADS"]);
 
 // These lane operations can be reordered after guarding their input and output spans.
@@ -863,6 +865,9 @@ export function lowerWordExpressions(
   const binaryWindow = Number(binaryWindowSetting ??
     (streamArm ? engine === "wago" ? "2" : "4" : x64ThresholdWindows ? "4" : "0"));
   let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
+  const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"];
+  let streamMorphology = allowStream && (morphologySchedule === "rolling" || morphologySchedule === "direct") &&
+    ![...morphologyNames, ...injected].some(name => globalAliases?.has(name));
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
@@ -983,6 +988,11 @@ export function lowerWordExpressions(
         binaryMorphology = false;
         streamByteMap = false;
       }
+      if (streamMorphology && (
+        ((node instanceof DeclarationStatement || node instanceof ParameterNode) && morphologyNames.has(node.name.text)) ||
+        (node instanceof ImportStatement && (morphologyNames.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => morphologyNames.has(decl.name.text))))
+      )) streamMorphology = false;
       if ((streamFloatUnary || streamFloatBinary) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
@@ -1625,6 +1635,9 @@ export function lowerWordExpressions(
     });
     const slots = new Map<string, string>();
     const streamLoops: WordStreamSetup[] = [];
+    if (streamMorphology && statement)
+      streamLoops.push(...streamWordMorphologyStages(fn, prefix, morphologySchedule === "rolling",
+        operation, call => laneOperation(call, injected)?.[0], definitions, statement));
     if (streamWindows && statement) {
       const matchWindow = (call: CallExpression, resolve?: (expr: Expression) => Expression,
         pointer?: (expr: Expression) => string | undefined) => {

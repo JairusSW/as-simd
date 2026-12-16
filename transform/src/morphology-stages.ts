@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
 
 type Lane = "i8x16" | "i16x8" | "i32x4";
 type Extrema = { lane: Lane; opposite: number; signed: boolean; minimum: boolean };
@@ -82,16 +83,9 @@ export function fuseMorphologyStages(m: b.Module, func: number, expr: number, st
     groups.push(group);
   }
   if (inputs.size !== 5) return expr;
-  const center = [...groups[0]].find(key => groups[1].has(key) && groups[2].has(key));
-  if (center === undefined) return expr;
-  for (const group of groups) group.delete(center);
-  // The two edge pairs are disjoint. The third pair has one member of each.
-  const edges = groups.findIndex((group, i) => [...group].every(key => !groups[(i + 1) % 3].has(key)));
-  if (edges < 0) return expr;
-  const left = groups[edges], right = groups[(edges + 1) % 3], middle = groups[(edges + 2) % 3];
-  const [a, bKey] = [...left].sort((x, y) => Number(middle.has(x)) - Number(middle.has(y)));
-  const [e, d] = [...right].sort((x, y) => Number(middle.has(x)) - Number(middle.has(y)));
-  if (!middle.has(bKey) || !middle.has(d)) return expr;
+  const pattern = morphologyInputs(groups);
+  if (!pattern) return expr;
+  const [a, bKey, center, d, e] = pattern;
 
   const lane = m[kind.lane];
   const min = kind.signed ? lane.min_s : lane.min_u;
@@ -127,8 +121,6 @@ export function fuseMorphologyStages(m: b.Module, func: number, expr: number, st
     pivot = m.local.tee(slot, dValue, b.v128);
     repeated = m.local.get(slot, b.v128);
   }
-  // For dilation then erosion, this is max(max(c,min(a,d)),min(b,max(d,e))).
-  // Swapping min and max gives the erosion-then-dilation form.
-  const fused = inner(inner(ref(center), outer(ref(a), pivot)), outer(ref(bKey), inner(repeated, ref(e))));
+  const fused = factoredMorphology([ref(a), ref(bKey), ref(center), repeated, ref(e)], inner, outer, pivot);
   return prefix.length ? m.block(null, [...prefix, fused], b.v128) : fused;
 }

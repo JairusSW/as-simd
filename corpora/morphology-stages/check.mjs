@@ -19,7 +19,8 @@ const fixture = Uint8Array.from({ length: size }, () => {
 });
 for (const profile of requested.length ? requested : ["plain", "control", "hand", "auto"]) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
-  const scalar = profile === "polyfill" || profile === "swar";
+  const scalar = profile === "polyfill" || profile === "swar" ||
+    (process.env.AS_SIMD_MORPHOLOGY_VERIFY_SWAR === "1" && profile !== "plain");
   if (!scalar) {
     const wasm = b.readBinary(bytes);
     for (const name of Object.keys(kernels)) {

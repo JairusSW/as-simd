@@ -210,7 +210,7 @@ func main() {
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
-	morphologyStages := len(os.Args) == 6 && os.Args[5] == "morphology-stages"
+	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar")
 	thresholdWindows := len(os.Args) == 6 && os.Args[5] == "threshold-windows"
 	windowFanout := len(os.Args) == 6 && os.Args[5] == "window-fanout"
 	mapJoin := mapDiamond || windowFanout || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
@@ -273,8 +273,11 @@ func main() {
 		case "float-reciprocal", "float-reciprocal-runtime":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoPcm", "imageChannels", "unitConversion", "distanceBinning"}
-		case "morphology-stages":
+		case "morphology-stages", "morphology-stages-swar":
 			profiles = []string{"plain", "control", "hand", "auto"}
+			if suite == "morphology-stages-swar" {
+				profiles = []string{"plain", "control", "hand", "direct", "auto"}
+			}
 			kernels = []string{"openByte", "closePixelChannel", "openHeight", "closeDepth"}
 		case "threshold-windows":
 			profiles = []string{"plain", "polyfill", "control", "auto"}

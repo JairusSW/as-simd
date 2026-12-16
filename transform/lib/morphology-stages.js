@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
 const extrema = new Map();
 for (const [lane, pairS, pairU] of [
     ["i8x16", [b.MinSVecI8x16, b.MaxSVecI8x16], [b.MinUVecI8x16, b.MaxUVecI8x16]],
@@ -86,19 +87,10 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
     }
     if (inputs.size !== 5)
         return expr;
-    const center = [...groups[0]].find(key => groups[1].has(key) && groups[2].has(key));
-    if (center === undefined)
+    const pattern = morphologyInputs(groups);
+    if (!pattern)
         return expr;
-    for (const group of groups)
-        group.delete(center);
-    const edges = groups.findIndex((group, i) => [...group].every(key => !groups[(i + 1) % 3].has(key)));
-    if (edges < 0)
-        return expr;
-    const left = groups[edges], right = groups[(edges + 1) % 3], middle = groups[(edges + 2) % 3];
-    const [a, bKey] = [...left].sort((x, y) => Number(middle.has(x)) - Number(middle.has(y)));
-    const [e, d] = [...right].sort((x, y) => Number(middle.has(x)) - Number(middle.has(y)));
-    if (!middle.has(bKey) || !middle.has(d))
-        return expr;
+    const [a, bKey, center, d, e] = pattern;
     const lane = m[kind.lane];
     const min = kind.signed ? lane.min_s : lane.min_u;
     const max = kind.signed ? lane.max_s : lane.max_u;
@@ -134,6 +126,6 @@ export function fuseMorphologyStages(m, func, expr, stableMemory) {
         pivot = m.local.tee(slot, dValue, b.v128);
         repeated = m.local.get(slot, b.v128);
     }
-    const fused = inner(inner(ref(center), outer(ref(a), pivot)), outer(ref(bKey), inner(repeated, ref(e))));
+    const fused = factoredMorphology([ref(a), ref(bKey), ref(center), repeated, ref(e)], inner, outer, pivot);
     return prefix.length ? m.block(null, [...prefix, fused], b.v128) : fused;
 }

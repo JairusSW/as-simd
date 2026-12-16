@@ -58,6 +58,36 @@ This command uses `wasm-tools` to validate both builds with SIMD
 disabled. The check uses the stub runtime so its trap fixture at the
 end of linear memory stays clear of allocator metadata.
 
+## Packed morphology with SIMD disabled
+
+The SIMD-free optimizer recognizes the same three overlapping extrema
+in counted buffer loops. It computes each result with packed lane
+comparisons in two 64-bit words. The direct schedule reads the source
+words at their stencil offsets. The rolling schedule retains one or
+two source words between output vectors and reconstructs shifted words
+with integer shifts.
+
+The rolling path checks both complete spans and their overlap before
+reading ahead. It leaves the last vector to the direct schedule, which
+also handles potentially overlapping writes and trapping spans.
+The source-level pass preserves the original loop for threaded and
+memory64 builds.
+
+```sh
+arch=arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/morphology-stages/run.sh build-packed "$arch"
+atock -t bench -d 'as-simd: packed morphology' -e 3m -- \
+  env AS_SIMD_BUN="$(command -v bun)" sh corpora/morphology-stages/run.sh measure-packed "$arch"
+node corpora/morphology-stages/report.mjs "build/morphology-packed/$arch/results" packed
+```
+
+Packed measurements compare both schedules against stock SIMD, the
+existing SIMD-free transform, and handwritten packed code. The capture
+calls the rolling profile `auto`. The build checks all five profiles
+against the scalar oracle in the stub runtime and compiles the timed
+modules with the incremental runtime.
+
 ## Ryzen 9 5950X
 
 The table summarizes the four kernels at 1 MiB. Throughput is from the
