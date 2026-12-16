@@ -65,6 +65,35 @@ loads the horizontal-maximum window's two lookahead bytes into a GP
 register. The ARM64 checks require native lowering in Wago and compare
 all output bytes and the prefix written before a trap.
 
+### M4 Max measurements
+
+With `WAGO_PLUGINS=span-stream` on ARM64, as-simd selects the 128-byte
+NEON schedule for the PCM, blend, and bitmap loops. It selects the
+mixed GP/NEON schedule for horizontal morphology and keeps the
+existing Wago schedule for RAID parity. Explicit schedule overrides
+build each experimental variant.
+
+At 1 MiB, the paired comparisons measured the following:
+
+| Kernel | Aligned MiB/s | vs. stock SIMD | Offset by one byte MiB/s | vs. stock SIMD |
+|---|---:|---:|---:|---:|
+| PCM mix | 37,246 | 1.57× | 34,941 | 1.49× |
+| PCM residual | 40,763 | 1.70× | 34,928 | 1.47× |
+| PCM magnitude | 61,568 | 2.24× | 52,791 | 1.93× |
+| Luma blend | 38,799 | 1.62× | 35,107 | 1.48× |
+| Horizontal morphology | 55,798 | 4.16× | 50,820 | 3.79× |
+| Bitmap difference | 37,788 | 1.56× | 34,998 | 1.50× |
+| RAID parity | 28,239 | 1.41× | 29,060 | 1.53× |
+
+The GP lookahead improved horizontal morphology by 3–8% over paired
+NEON and 34–45% over the previous transform across both sizes and
+alignments. The mixed bitmap schedule reached 61–95% of paired NEON.
+The existing Wago parity schedule remained ahead when the buffers
+were offset by one byte.
+[Per-map results](results/m4-max-neon-span.md) ·
+[Raw samples](results/m4-max-neon-span-samples.tar.gz) ·
+[Build and runner hashes](results/m4-max-neon-span.json).
+
 ## Ryzen 9 5950X results
 
 The 64-byte schedule reached 1.50× stock SIMD in 10 of 28

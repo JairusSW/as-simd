@@ -30,6 +30,14 @@ if [ "$action" = build ]; then
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=wago AS_SIMD_WIDE_STREAM="$wide" AS_SIMD_WAGO_SPAN_SCHEDULE="$span" WAGO_PLUGINS="$plugins" \
       node_modules/.bin/asc "$source" --config none --enable simd -O3 --exportRuntime "$@" -o "$out/modules/$profile.wasm"
   done
+  if [ "$arch" = arm64 ]; then
+    (
+      unset AS_SIMD_WAGO_SPAN_SCHEDULE
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=wago WAGO_PLUGINS=span-stream \
+        node_modules/.bin/asc corpora/applications/buffers.ts --config none --enable simd -O3 \
+        --exportRuntime --transform ./transform -o "$out/modules/span-auto.wasm"
+    )
+  fi
   node corpora/wide-stream/check.mjs "$out/modules" "$arch"
   node --input-type=module - "$out/input.bin" <<'NODE'
 import { writeFileSync } from "node:fs";

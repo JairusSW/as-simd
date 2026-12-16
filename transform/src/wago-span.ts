@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { local } from "./byte-loop.js";
+import { simdTarget } from "./target.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -114,6 +115,10 @@ export function wagoSpan(
   if (dst === undefined) return 0;
   const plan = match(store.value, dst);
   if (!plan) return 0;
+  const schedule = process.env["AS_SIMD_WAGO_SPAN_SCHEDULE"];
+  const tuneNeon = schedule === undefined && simdTarget() === "arm64";
+  // Offset parity spans favored the standard ARM64 loop scheduler in both sizes.
+  if (tuneNeon && plan.name === "xor_update") return 0;
 
   const cursors = new Set<number>();
   for (const expr of body.slice(1)) {
@@ -168,8 +173,8 @@ export function wagoSpan(
     }
   }
   const arity = pointers.length + 1;
-  const schedule = process.env["AS_SIMD_WAGO_SPAN_SCHEDULE"];
-  const name = schedule === "memory" || schedule === "memory256" ? schedule + "." + plan.name : plan.name;
+  const variant = tuneNeon && plan.name === "u8.max3" ? "memory" : schedule;
+  const name = variant === "memory" || variant === "memory256" ? variant + "." + plan.name : plan.name;
   const helper = "__as_simd_span_" + name;
   if (!m.getFunction(helper))
     m.addFunctionImport(

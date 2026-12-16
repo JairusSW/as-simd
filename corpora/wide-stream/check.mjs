@@ -121,6 +121,40 @@ for (const [profile, prefix] of [["span", ""], ["span-memory", "memory."], ["spa
 
 }
 
+if (arch === "arm64") {
+  const load = profile => b.readBinary(readFileSync(`${dir}/${profile}.wasm`));
+  const auto = load("span-auto");
+  const span = load("span");
+  const mixed = load("span-memory");
+  const control = load("control");
+  class ResolveImports extends ExpressionRewriter {
+    imports = [];
+    rewrite(expr) {
+      if (b.getExpressionId(expr) !== b.CallId) return expr;
+      const { target } = b.getExpressionInfo(expr);
+      const imported = b.getFunctionInfo(this.module.getFunction(target));
+      if (imported.module === "as-simd-span") {
+        this.imports.push(imported.base);
+        const args = b.getExpressionInfo(expr).operands;
+        return this.module.call("span", args, b.i32);
+      }
+      return expr;
+    }
+  }
+  function snapshot(module, kernel) {
+    const rewriter = new ResolveImports(module);
+    const { value } = b.getExportInfo(module.getExport(kernel));
+    const fn = module.getFunction(value);
+    rewriter.runFunction(fn);
+    return { body: b.emitText(b.getFunctionInfo(fn).body), imports: rewriter.imports };
+  }
+  for (const kernel of kernels) {
+    const selected = kernel === "morphologyHorizontalMax" ? mixed : kernel === "raidParity" ? control : span;
+    assert.deepEqual(snapshot(auto, kernel), snapshot(selected, kernel), kernel);
+  }
+  for (const module of [auto, span, mixed, control]) module.dispose();
+}
+
 const schedules = ["", "memory.", "memory256."];
 const contract = b.parseText(`(module
   ${schedules.map((prefix, index) => `

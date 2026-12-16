@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { local } from "./byte-loop.js";
+import { simdTarget } from "./target.js";
 const raw = b;
 const binaryOps = new Map([
     [b.AddSatSVecI16x8, "i16.add_sat_s"],
@@ -97,6 +98,10 @@ export function wagoSpan(m, func, body, count, saved) {
     const plan = match(store.value, dst);
     if (!plan)
         return 0;
+    const schedule = process.env["AS_SIMD_WAGO_SPAN_SCHEDULE"];
+    const tuneNeon = schedule === undefined && simdTarget() === "arm64";
+    if (tuneNeon && plan.name === "xor_update")
+        return 0;
     const cursors = new Set();
     for (const expr of body.slice(1)) {
         const set = b.getExpressionInfo(expr);
@@ -134,8 +139,8 @@ export function wagoSpan(m, func, body, count, saved) {
         }
     }
     const arity = pointers.length + 1;
-    const schedule = process.env["AS_SIMD_WAGO_SPAN_SCHEDULE"];
-    const name = schedule === "memory" || schedule === "memory256" ? schedule + "." + plan.name : plan.name;
+    const variant = tuneNeon && plan.name === "u8.max3" ? "memory" : schedule;
+    const name = variant === "memory" || variant === "memory256" ? variant + "." + plan.name : plan.name;
     const helper = "__as_simd_span_" + name;
     if (!m.getFunction(helper))
         m.addFunctionImport(helper, "as-simd-span", name, b.createType(Array(arity).fill(b.i32)), b.i32);

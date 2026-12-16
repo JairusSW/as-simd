@@ -915,6 +915,9 @@ func main() {
 			profiles = []string{"plain", "hand", "control", "width32", "width64", "span", "span-memory", "span-memory256"}
 			if runtime.GOARCH == "arm64" {
 				profiles = []string{"plain", "hand", "control", "span", "span-memory", "span-memory256"}
+				if os.Args[3] == "check" {
+					profiles = append(profiles, "span-auto")
+				}
 			}
 			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "lumaBlend", "morphologyHorizontalMax", "bitmapDifference", "raidParity"}
 		case "integer-affine-scale-chains":
