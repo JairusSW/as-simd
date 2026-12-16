@@ -1,8 +1,0 @@
-benchmark lock acquired: as-simd: verify binary result pipelines
-All application kernels agree across block tails, unaligned pointers and overlapping spans.
-All application kernels agree across block tails, unaligned pointers and overlapping spans.
-Early loads preserve traps and all preceding writes at span boundaries.
-All application kernels agree across block tails, unaligned pointers and overlapping spans.
-Early loads preserve traps and all preceding writes at span boundaries.
-All application kernels agree across block tails, unaligned pointers and overlapping spans.
-Early loads preserve traps and all preceding writes at span boundaries.

@@ -1211,7 +1211,7 @@ and verifies them against the rebuilt binaries. On the aligned 1 MiB
 M4 corpus, the rates therefore still describe these binaries: 2.49×
 plain SIMD on V8, 2.75× on JavaScriptCore, and 3.17× on Wago. AMD64
 results are from the archived Ryzen capture.
-[Current manifests, hash comparisons, and replay](results/deployment/cc9d0c48).
+[Current manifests and hash comparisons](results/deployment/cc9d0c48).
 
 With revision `cc9d0c48` checked out, rebuild both target profiles and
 replay the archived timings against them:
