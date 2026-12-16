@@ -72,6 +72,7 @@ import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordUnary } from "./word-unary-stream.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
+import { globalWordSplats } from "./word-global-splats.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
@@ -1299,6 +1300,8 @@ export function lowerWordExpressions(
     return undefined;
   };
   const laneMethod = (call: CallExpression) => laneCall(call)?.[0];
+  const globalSplats = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_GLOBAL_SPLATS"] !== "0"
+    ? globalWordSplats(source, laneMethod) : undefined;
   const widenedGain = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_GAIN"] ??
     (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
   const wrappingShift = !observableScratch && (process.env["AS_SIMD_WORD_WRAPPING_SHIFTS"] ??
@@ -2026,7 +2029,19 @@ export function lowerWordExpressions(
       };
       const emit = (expr: Expression, bindings?: ReadonlyMap<string, string>): string | undefined => {
         if ((bindings ? --helperBudget : --budget) < 0) return;
-        if (bindings && expr instanceof IdentifierExpression) return bindings.get(expr.text);
+        if (expr instanceof IdentifierExpression) {
+          const bound = bindings?.get(expr.text);
+          if (bound) return bound;
+          const splat = globalSplats?.get(expr.text);
+          if (splat) {
+            const value = packedLiteral(splat.value, splat.width);
+            const name = "w" + steps.length;
+            steps.push(`const ${name}lo = ${value}; const ${name}hi = ${value};`);
+            ++vectorOps;
+            return name;
+          }
+          if (bindings) return;
+        }
         if (!bindings && affineSafe && packedProductConstants) {
           const value = resolveProductScale(expr);
           const literal = (expr instanceof IdentifierExpression && packedScales.has(expr.text) && value !== expr ||

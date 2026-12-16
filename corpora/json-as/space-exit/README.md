@@ -27,6 +27,53 @@ It also builds the mask version with
 guarded comparison-to-zero and bitmask with the GP lane search, without
 the JSON-specific `word` profile.
 
+## Allocation-free splats in the json-as whitespace scanner
+
+The general SIMD-free optimizer can embed lazy integer vector constants
+with literal splats as packed words. That allows it to fuse a
+scalar-returning mask helper with the load that feeds it. Shadowed
+bindings and calls in lazy initializers retain their original evaluation.
+
+This fixture compiles `skipPrettyWhitespace_SIMD` directly from
+json-as at `4bbe5d86`. The wrapper runs that scanner over UTF-16
+indentation runs followed by delimiters. It checks whitespace and
+non-whitespace at scalar and vector boundaries, then instruments
+the Wasm allocator with the lazy constants already initialized.
+Enabling the pass takes the SIMD-free scanner from 20,875 vector
+allocations to zero per 64 KiB of indentation.
+[AssemblyScript wrapper](constant-splats.ts).
+
+At 1 MiB with aligned buffers, the scanner measured the following
+MiB/s of input. Each multiplier compares the two SIMD-free builds.
+
+| Host | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| M4 Max | 3,671 (32.74×) | 3,799 (28.03×) | 2,806 (30.73×) |
+| Ryzen 9 5950X | 2,057 (52.04×) | 2,063 (44.92×) | 1,705 (55.81×) |
+
+Across 64 KiB and 1 MiB and both input placements, optimized
+SWAR reached 0.30–0.33× upstream SIMD on the M4 and 0.13–0.22× on
+Ryzen. These timings cover indentation scanning on the pinned
+source, with a deterministic mixture of short and long UTF-16 runs.
+[M4 samples and module hashes](results/constant-splats/arm64) ·
+[Ryzen samples and module hashes](results/constant-splats/x64).
+
+```sh
+arch=arm64
+atock -t test -- sh -ec 'npm run build:transform && sh corpora/json-as/space-exit/constant-splats.sh build "$1"' sh "$arch"
+atock -t bench -d 'as-simd: json-as indentation splats' -e 3m -- \
+  sh corpora/json-as/space-exit/constant-splats.sh measure "$arch"
+for phase in 0 1; do
+  node corpora/json-as/space-exit/report-constant-splats.mjs "build/json-constant-splats/$arch" "$phase"
+done
+```
+
+Use `arch=x64` on AMD64. The profiles compare upstream SIMD, as-simd
+with this rule disabled, and the default SIMD-free optimization. To
+replay the archived timings, rebuild from the revision in the
+manifest, extract `samples.tar.gz` into the build directory, and run
+the report commands.
+
 ## Classic models
 
 The pretty Twitter fixture has 12,506 lines indented by at least
