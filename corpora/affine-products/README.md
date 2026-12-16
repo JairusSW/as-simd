@@ -43,17 +43,29 @@ compiler. Use `1` to try factoring narrower SIMD products or lane-specific
 scales in portable source. The portable pass handles literal splats and
 lane constructors, including constants reused through local variables.
 It can carry a factored result in two words into a later vector operation.
-The same setting also factors wrapping
-32- and 64-bit scalar products after lowering. Run
+The same setting also factors wrapping 32- and 64-bit scalar products
+after lowering. Run
 `atock -t test -- sh corpora/affine-products/run.sh verify-portable "$arch"`
 to compare the portable SIMD polyfill with and without factoring. This
 check also validates that the Wasm contains no SIMD instructions. It
 counts multiplies through helper calls, so an outlined product and an
-inlined product count equally. The portable counter residual drops from
-four to two GP multiplication sites, and the PCM difference drops from
-sixteen to four. The counter merge drops from four to two, and the sensor
-sum drops from eight to four. The portable test covers valid overlapping spans, and
-the native test also covers writes before traps.
+inlined product count equally. Both portable counter kernels drop from
+four to two GP multiplication sites. The sensor sum drops from eight to
+four, and the PCM difference drops from sixteen to four. The portable
+test covers valid overlapping spans, and the native test also covers
+writes before traps.
+
+To benchmark portable factoring, build the stock SIMD, boxed polyfill,
+prior SIMD-free transform, and factored SIMD-free profiles together:
+
+```sh
+arch=arm64
+atock -t build -- sh corpora/affine-products/run.sh build-portable "$arch"
+atock -t bench -- sh corpora/affine-products/run.sh measure-portable "$arch"
+for phase in 0 1; do
+  node corpora/affine-products/report.mjs "build/affine-products/portable-$arch" "$phase" portable
+done
+```
 
 ## Paired results
 
@@ -79,3 +91,16 @@ kernels. The 16- and 32-bit kernels often matched the existing transform.
 results for all four kernels, two buffer sizes, and both module orders.
 Rebuild `cd8a3299`, extract the archive into the matching build output,
 and run the reporter to check the input and module hashes.
+
+### Portable factoring at `1d1ca0ae`
+
+At 1 MiB, factoring reached 1.54–3.53× the previous SIMD-free transform
+on M4 Max and 2.49–3.63× on Ryzen. The best stock-SIMD comparison was
+1.29× (JavaScriptCore on M4, counter residual). The counter merge and
+sensor sum still allocated boxed inputs in their inner loops on M4.
+The Ryzen builds still boxed inputs in all four loops. That allocation
+kept those cases near 1–3% of stock SIMD throughput.
+
+[M4 portable captures](results/1d1ca0ae/arm64) and
+[Ryzen portable captures](results/1d1ca0ae/x64) include the direct boxed
+polyfill and stock SIMD pairs. Rebuild `1d1ca0ae` to replay them.
