@@ -53,8 +53,16 @@ function complementedMask(expr: number): number {
 /** Compile unions and intersections of byte comparisons into nibble lookups. */
 export class ByteSetRewriter {
   private readonly rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
-  private readonly project = process.env["AS_SIMD_PROJECT_BYTE_SETS"] === "1";
-  constructor(private readonly module: b.Module, private readonly compactRotated = false) {}
+  private readonly project: "off" | "ranges" | "full";
+  constructor(
+    private readonly module: b.Module,
+    private readonly compactRotated = false,
+    projectedDefault: "off" | "ranges" | "full" = "off",
+  ) {
+    const setting = process.env["AS_SIMD_PROJECT_BYTE_SETS"];
+    this.project = setting === undefined ? projectedDefault :
+      setting === "1" ? "full" : setting === "ranges" ? "ranges" : "off";
+  }
 
   rewrite(expr: number): number {
     if (expr && b.getExpressionId(expr) === b.BinaryId) {
@@ -64,7 +72,8 @@ export class ByteSetRewriter {
           root.op,
         )
       ) {
-        const table = this.compileSet(root, expr, false) || (this.project && this.compileSet(root, expr, true));
+        const table = this.compileSet(root, expr, false) ||
+          (this.project !== "off" && this.compileSet(root, expr, true));
         if (table) return table;
       }
     }
@@ -80,6 +89,7 @@ export class ByteSetRewriter {
     let comparisons = 0;
     let transforms = 0;
     let assignments = 0;
+    let rawBounds = 0;
     const project = (input: number): Uint8Array | undefined => {
       if (--budget < 0) return;
       const node = b.getExpressionInfo(input);
@@ -159,6 +169,7 @@ export class ByteSetRewriter {
         if (!from) return;
         // Keep the original order of loads and local definitions.
         if (assignments !== before) operands.push(input);
+        if (from === byteIdentity && p.op !== b.EqVecI8x16 && p.op !== b.NeVecI8x16) rawBounds++;
         comparisons++;
         return Array.from(from, byte => rhs === undefined ? predicate(constant, byte) : predicate(byte, constant));
       }
@@ -221,11 +232,15 @@ export class ByteSetRewriter {
     if (
       !classified &&
       cost >= 4 &&
+      // When a source range already fits one comparison, folding its
+      // neighbors can merely replace one bias or mask with another.
+      (!projected || this.project === "full" || rawBounds >= 2) &&
       (projected || (commonBytePredicates() &&
         (simdTarget() !== "arm64" || process.env["AS_SIMD_FOLDED_RANGES"] === "1"))) &&
       process.env["AS_SIMD_FOLDED_RANGES"] !== "0"
     )
       classified = classifyFoldedRanges(m, set, get);
+    if (!classified && projected && this.project === "ranges") return 0;
     if (!classified && cost < 3) return 0;
     if (
       !classified &&

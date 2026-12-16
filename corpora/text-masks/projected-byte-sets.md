@@ -13,6 +13,14 @@ assignment remains visible to its later readers. The rewrite rejects
 expressions that overwrite the raw vector or combine independent
 source vectors.
 
+The native ARM64 speed profiles for V8, JavaScriptCore, and Wago enable
+the full rewrite. The AMD64 speed profiles select compact comparisons
+and require two comparisons on the original byte before folding two
+ranges together. The build checks that the default emits the measured
+winning classifier bodies on both architectures. Set
+`AS_SIMD_PROJECT_BYTE_SETS=0` for the previous behavior, `ranges` for
+the compact forms, or `1` to test the full rewrite on another profile.
+
 The corpus counts ASCII and continuation bytes in UTF-8 input,
 ASCII hex digits, JSON number candidates, and token characters. It checks
 every byte in every lane at both alignments, verifies block tails, and
@@ -96,7 +104,10 @@ utf-as validator, and the pinned json-as classic models, run
 `atock -t test -- sh corpora/text-masks/qualify-projected-byte-sets.sh`.
 
 Where the comparison reports changed Wasm for a Wago JSON profile, run
-the same modules through the paired typed-model benchmark:
+the same modules through the paired typed-model benchmark. This benchmark
+uses Wago revision `b5d7fd131a4080d465c56de1ddd0265849398e8e`, which
+contains an ARM64 register-pressure fix. The earlier Wago revision from
+the classifier benchmark rejected the built Twitter control module.
 
 ```sh
 arch=arm64

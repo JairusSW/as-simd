@@ -1,18 +1,26 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build or measure}
+action=${1:?build, check or measure}
 arch=${2:?arm64 or x64}
 base=build/projected-byte-sets/qualification
 dir="$base/$arch/wago"
 inputs=build/corpora/json-window/upstream/assembly/__benches__/payloads
-rev=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+rev=${AS_SIMD_JSON_WAGO_REVISION:-b5d7fd131a4080d465c56de1ddd0265849398e8e}
 runner="$base/$arch/json-wago"
 case "$action" in
   build)
     sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/json-as/window-scan/wago.go "$rev"
+    printf '%s\n' "$rev" > "$runner/revision"
+    ;;
+  check)
+    test "$(cat "$runner/revision")" = "$rev"
+    for model in canada citm_catalog twitter; do
+      "$runner/wago" "$dir" "$inputs" check "$rev" "$model" 0 1
+    done
     ;;
   measure)
+    test "$(cat "$runner/revision")" = "$rev"
     out="$dir/results"
     mkdir -p "$out"
     for order in forward reverse; do

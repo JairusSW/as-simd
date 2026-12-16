@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { ByteSetRewriter } from "../../transform/lib/byte-set.js";
 
-const [fixture, ...paths] = process.argv.slice(2);
+const [fixture, arch, ...paths] = process.argv.slice(2);
 const input = Buffer.alloc(65536);
 const alphabet = Buffer.from('{"sensor_42": -1.25e+08, "RGBA": "FF_a3:_%2f"} \t\n', "utf8");
 let state = 0x4cf187ab;
@@ -51,7 +51,7 @@ for (const path of paths) {
 }
 
 if (paths.length) {
-  const [control, auto] = [paths[1], paths[3]].map(path => b.readBinary(readFileSync(path)));
+  const [control, auto, selected] = [paths[1], paths[3], paths[4]].map(path => b.readBinary(readFileSync(path)));
   const body = (mod, name) => {
     const { value } = b.getExportInfo(mod.getExport(name));
     return b.emitText(b.getFunctionInfo(mod.getFunction(value)).body);
@@ -59,6 +59,11 @@ if (paths.length) {
   const changed = Object.keys(kernels).filter(name => body(control, name) !== body(auto, name));
   assert.ok(changed.length, `${paths[3]} must change at least one kernel`);
   console.log(`${paths[3]} changed ${changed.join(", ")}`);
+  for (const name of Object.keys(kernels)) {
+    const measured = arch === "arm64" || name === "utf8NonLeading" || name === "hexCandidates";
+    assert.ok(body(selected, name) === body(measured ? auto : control, name), `${paths[4]}: ${name} default schedule`);
+  }
+  selected.dispose();
   control.dispose();
   auto.dispose();
 }

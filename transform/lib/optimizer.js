@@ -165,7 +165,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             ? configuredMinimum : tunedBoxWindow ? 4096 : 64;
         this.loops = new VectorLoopUnroller(module, speedBuild, this.boxWindows &&
             { inputs: this.boxWindows, width: boxWindowWidth, minimum });
-        this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
+        const tunedByteSets = speedBuild && (engine === "v8" || engine === "jsc" || engine === "wago");
+        this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"), tunedByteSets && target === "arm64" ? "full" : tunedByteSets && target === "x64" ? "ranges" : "off");
         const lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"];
         this.lateMaskCounts = lateMaskCounts === "1" || lateMaskCounts === undefined && speedBuild &&
             target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");

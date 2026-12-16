@@ -46,16 +46,20 @@ export class ByteSetRewriter {
     module;
     compactRotated;
     rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
-    project = process.env["AS_SIMD_PROJECT_BYTE_SETS"] === "1";
-    constructor(module, compactRotated = false) {
+    project;
+    constructor(module, compactRotated = false, projectedDefault = "off") {
         this.module = module;
         this.compactRotated = compactRotated;
+        const setting = process.env["AS_SIMD_PROJECT_BYTE_SETS"];
+        this.project = setting === undefined ? projectedDefault :
+            setting === "1" ? "full" : setting === "ranges" ? "ranges" : "off";
     }
     rewrite(expr) {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
             const root = b.getExpressionInfo(expr);
             if ([b.OrInt32, b.AndInt32, b.XorInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
-                const table = this.compileSet(root, expr, false) || (this.project && this.compileSet(root, expr, true));
+                const table = this.compileSet(root, expr, false) ||
+                    (this.project !== "off" && this.compileSet(root, expr, true));
                 if (table)
                     return table;
             }
@@ -71,6 +75,7 @@ export class ByteSetRewriter {
         let comparisons = 0;
         let transforms = 0;
         let assignments = 0;
+        let rawBounds = 0;
         const project = (input) => {
             if (--budget < 0)
                 return;
@@ -164,6 +169,8 @@ export class ByteSetRewriter {
                     return;
                 if (assignments !== before)
                     operands.push(input);
+                if (from === byteIdentity && p.op !== b.EqVecI8x16 && p.op !== b.NeVecI8x16)
+                    rawBounds++;
                 comparisons++;
                 return Array.from(from, byte => rhs === undefined ? predicate(constant, byte) : predicate(byte, constant));
             }
@@ -228,10 +235,13 @@ export class ByteSetRewriter {
             classified = classifyRotatedByteSet(m, members, get);
         if (!classified &&
             cost >= 4 &&
+            (!projected || this.project === "full" || rawBounds >= 2) &&
             (projected || (commonBytePredicates() &&
                 (simdTarget() !== "arm64" || process.env["AS_SIMD_FOLDED_RANGES"] === "1"))) &&
             process.env["AS_SIMD_FOLDED_RANGES"] !== "0")
             classified = classifyFoldedRanges(m, set, get);
+        if (!classified && projected && this.project === "ranges")
+            return 0;
         if (!classified && cost < 3)
             return 0;
         if (!classified &&

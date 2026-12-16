@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const [modules, inputs, results] = process.argv.slice(2);
+const [modules, inputs, results, revision = "b5d7fd131a4080d465c56de1ddd0265849398e8e"] = process.argv.slice(2);
 assert.ok(modules && inputs && results, "usage: report-projected-json.mjs MODULES INPUTS RESULTS");
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const median = values => {
@@ -21,7 +21,7 @@ for (const model of ["canada", "citm_catalog", "twitter"]) {
       assert.equal(row.model, model);
       assert.equal(row.order, order);
       assert.equal(row.engine, "Wago");
-      assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+      assert.equal(row.revision, revision);
       assert.equal(row.inputSha256, inputSha256);
       assert.equal(row.moduleSha256, moduleHashes[Number(row.profile)]);
       assert.equal(row.samplesNS.length, 9);
