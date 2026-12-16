@@ -23,7 +23,7 @@ type PairSchedule = "all" | "v8" | "jsc";
 const pairedMinimumBlocks = 4096;
 
 function rollingSteps({ tapStride, taps }: WordWindow, combine: string,
-  loadWord = (word: number) => `load<u64>(src, ${8 * word})`) {
+  loadWord = (word: number) => `load<u64>(src, ${8 * word})`, outputWords = 2) {
   const sizes = [taps];
   while (sizes[0] > 1) sizes.unshift(Math.ceil(sizes[0] / 2));
   const levels = sizes.length - 1;
@@ -33,7 +33,7 @@ function rollingSteps({ tapStride, taps }: WordWindow, combine: string,
   const carry: string[] = [];
   for (let level = 0; level <= levels; ++level) {
     const saved = levels - level;
-    for (let word = 0; word < saved + 2; ++word) {
+    for (let word = 0; word < saved + outputWords; ++word) {
       const output = slot(level, word);
       let value: string;
       if (level) {
@@ -44,13 +44,15 @@ function rollingSteps({ tapStride, taps }: WordWindow, combine: string,
       } else value = loadWord(word);
       if (word < saved) {
         seed.push(`let ${output} = ${value};`);
-        carry.push(`${output} = ${slot(level, word + 2)};`);
+        carry.push(`${output} = ${slot(level, word + outputWords)};`);
       } else {
         loop.push(`const ${output} = ${value};`);
       }
     }
   }
-  return { seed, loop, carry, lo: slot(levels, 0), hi: slot(levels, 1) };
+  return { seed, loop, carry, lo: slot(levels, 0), hi: slot(levels, 1),
+    results: Array.from({ length: outputWords }, (_, word) => slot(levels, word)),
+    inputWords: Array.from({ length: levels + outputWords }, (_, word) => slot(0, word)) };
 }
 
 function rowStreamBody(window: RowWordWindow, helper: string, prefix: string, balanced: boolean): string {
@@ -140,10 +142,43 @@ function wordExtremum({ lane, max }: WordWindow, prefix: string, borrow: string 
   return `${prefix}.${operation}`;
 }
 
+function windowTopBits({ laneBytes }: WordWindow): string {
+  const laneBits = BigInt(laneBytes * 8);
+  const highBits = (((1n << 64n) - 1n) / ((1n << laneBits) - 1n)) << (laneBits - 1n);
+  return `0x${highBits.toString(16)}`;
+}
+
+function halfRangeLoop(window: WordWindow, prefix: string, combine: string): string {
+  const narrow = `${prefix}.halfRangeExtremum<${window.lane}, ${window.max ? "bool" : "i32"}>`;
+  const full = rollingSteps(window, combine, undefined, 4);
+  const half = rollingSteps(window, narrow, undefined, 4);
+  // All four output words share a single proof. The carried raw words
+  // include every input used to construct the saved intermediate values.
+  const advance = (steps: typeof full) => `
+    ${steps.loop.slice(4).join("\n")}
+    ${prefix}.write(dst, ${steps.results[0]}, ${steps.results[1]});
+    ${prefix}.write(dst + 16, ${steps.results[2]}, ${steps.results[3]});
+    ${steps.carry.join("\n")}`;
+  return `
+    ${full.seed.join("\n")}
+    const highBits: u64 = ${windowTopBits(window)};
+    while (dst != stop) {
+      ${full.loop.slice(0, 4).join("\n")}
+      if (((${full.inputWords.join(" | ")}) & highBits) == 0 ||
+          ((${full.inputWords.join(" & ")}) & highBits) == highBits) {
+        ${advance(half)}
+      } else {
+        ${advance(full)}
+      }
+      src += 32;
+      dst += 32;
+    }`;
+}
+
 function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule): string {
   const { laneBytes, tapStride, start, taps } = window;
   const combine = wordExtremum(window, prefix, borrow);
-  function run({ seed, loop, carry, lo, hi }: ReturnType<typeof rollingSteps>): string {
+  function run({ seed, loop, carry, lo, hi }: ReturnType<typeof pairedSteps>): string {
     return `${seed.join("\n")}
       while (dst != stop) {
         ${loop.join("\n")}
@@ -156,12 +191,27 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
   const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 && tapStride === laneBytes : paired !== undefined && qualifiedPairedWindow(window);
   const rolling = () => run(rollingSteps(window, combine));
   const loop = usePairs ? run(pairedSteps(window, prefix, combine)) : rolling();
-  const dispatch = usePairs && paired === "v8"
+  const previous = usePairs && paired === "v8"
     ? `if (blocks >= ${pairedMinimumBlocks}) {
       ${loop}
     } else {
       ${rolling()}
     }` : loop;
+  const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"];
+  const halfRange = mode === "tile" || mode === "sample";
+  const probe = mode === "sample" ? `
+    let narrowCount: u32 = 0;
+    const stride = usize(blocks >> 2) << 4;
+    for (let probe: usize = 0; probe < 4; ++probe) {
+      const at = src + probe * stride;
+      const a = load<u64>(at), b = load<u64>(at, 8);
+      const top: u64 = ${windowTopBits(window)};
+      narrowCount += u32(((a | b) & top) == 0 || ((a & b) & top) == top);
+    }
+    const tiled = narrowCount >= 2;
+  ` : "const tiled = true;";
+  const dispatch = halfRange ? `if (tiled) { ${halfRangeLoop(window, prefix, combine)} }
+    ${mode === "sample" ? `else { ${previous} }` : ""}` : previous;
   const minimum = usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
   // Leave two original vectors for the tail. Four reduction levels need
   // at most four words of read-ahead beyond the last fast store.
@@ -175,7 +225,8 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
       if (srcEnd > limit || u64(dst) + span > limit ||
           (u64(dst) > srcStart && u64(dst) < srcEnd)) return 0;
       src = usize(srcStart);
-      const blocksDone = blocks - 2;
+      ${halfRange ? probe : ""}
+      const blocksDone = ${halfRange ? "(blocks - 2) & (tiled ? ~u32(1) : ~u32(0))" : "blocks - 2"};
       const stop = dst + (usize(blocksDone) << 4);
       ${dispatch}
       return blocksDone;

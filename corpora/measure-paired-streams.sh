@@ -6,8 +6,9 @@ revision=$3
 shift 3
 export AS_SIMD_BUFFER_PHASE="${AS_SIMD_PAIRED_PHASE:-0}"
 results=${AS_SIMD_PAIRED_RESULTS:-"$out/results"}
+input=${AS_SIMD_PAIRED_INPUT:-"$out/input.bin"}
 mkdir -p "$results"
-"$out/runner/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
+"$out/runner/wago" "$out/wago" "$input" check "$revision" "$suite"
 for length in 65536 1048576; do
   for order in forward reverse; do
     for engine in v8 jsc; do
@@ -19,11 +20,11 @@ for length in 65536 1048576; do
           second=$candidate
           if [ "$order" = reverse ]; then first=$candidate; second=$baseline; fi
           "$runtime" corpora/applications/run.mjs "$out/$engine/$first.wasm" "$out/$engine/$second.wasm" \
-            "$out/input.bin" "$length" 4194304 > "$results/$engine-$length-$baseline-$candidate-$order.jsonl"
+            "$input" "$length" 4194304 > "$results/$engine-$length-$baseline-$candidate-$order.jsonl"
         done
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$out/input.bin" "$order" "$revision" \
+    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$out/runner/wago" "$out/wago" "$input" "$order" "$revision" \
       "$suite" > "$results/wago-$length-$order.jsonl"
   done
 done

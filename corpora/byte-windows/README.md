@@ -747,6 +747,46 @@ done
 Set `AS_SIMD_WORD_EXTREMA_BORROW=0` for guarded lanes, `1` for
 multiplication, or `shift` for shift-and-subtract mask expansion.
 
+### Packed extrema inside one half of the lane range
+
+When two samples share their lane's top bit, their difference fits the
+signed lane range. One packed subtraction can therefore supply the
+ordering bits directly. A borrow from a neighboring lane changes the
+ordering only for ties, where either output is equivalent.
+
+`AS_SIMD_WORD_WINDOW_HALF_RANGE=tile` checks the input words for two
+vectors at a time. When every lane is in the same half of its range,
+the loop uses the cheaper comparison. Mixed tiles use the full
+comparison. `sample` additionally checks four spaced groups before
+selecting the tiled loop. Sampling only chooses the schedule, and the
+per-tile check still controls which comparison runs.
+
+The ordinary AssemblyScript source covers three-, five-, and seven-tap
+windows, byte minimum and maximum, and signed halfword maximum. The
+suite also includes an XOR window as a control. It compares stock
+SIMD, the matched packed rolling loop, and handwritten SWAR. Inputs
+cover the lower half, upper half, and full range. The correctness
+check also alternates bands within a span and compares overlapping
+buffers, exact tails, and writes before traps.
+
+```sh
+arch=arm64
+out="build/window-half-range/$arch"
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/byte-windows/half-range.sh build "$arch"
+atock -t bench -d 'as-simd: packed half-range extrema' -- \
+  sh corpora/byte-windows/half-range.sh measure "$arch"
+for fixture in low high full; do
+  for phase in 0 1; do
+    node corpora/byte-windows/half-range-report.mjs "$out" "$fixture" "$phase"
+  done
+done
+```
+
+Pass `x64` to select the AMD64 profile, and set
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0` on the build command
+when preparing the Linux Wago runner from another host.
+
 ### Thresholded binary morphology with packed flags
 
 The [AssemblyScript fixture](binary-morphology.ts) thresholds unsigned

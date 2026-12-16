@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, inputSpans, bufferPhase = 0, wagoBaselines = baselines }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, wagoBaselines = baselines }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-  const inputHash = build && hash(`${build}/input.bin`);
+  const inputHash = build && hash(input);
   const read = (base) =>
     readFileSync(`${dir}/${base}.jsonl`, "utf8")
       .trim()

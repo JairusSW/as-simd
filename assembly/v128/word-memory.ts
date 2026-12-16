@@ -526,6 +526,14 @@ export namespace FloatOps {
   return publishLanePair<T>(borrowExtremum<T, Max, ShiftMask>(aLo, bLo), borrowExtremum<T, Max, ShiftMask>(aHi, bHi));
 }
 
+/** Inputs share the top bit of every lane. An incoming borrow only
+ * affects a tie; the remaining differences fit the signed lane range. */
+@inline export function halfRangeExtremum<T, Max>(a: u64, b: u64): u64 {
+  const less = (a - b) & laneTop<T>();
+  const mask = (less << 1) - (less >> (sizeof<T>() * 8 - 1));
+  return (isBoolean<Max>() ? a : b) ^ ((a ^ b) & mask);
+}
+
 @inline export function adjacentLanePairs<T, Max>(word: u64): u64 {
   const shift = sizeof<T>() * 8;
   const even: u64 = sizeof<T>() == 1 ? 0x00ff00ff00ff00ff :

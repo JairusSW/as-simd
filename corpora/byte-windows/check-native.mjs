@@ -6,6 +6,8 @@ const wide = files[0] === "--wide";
 const rectangular = files[0] === "--rows-wide";
 const rows = rectangular || files[0] === "--rows";
 if (wide || rows) files.shift();
+const bands = files[0] === "--bands";
+if (bands) files.shift();
 const bounded = files[0] === "--bounded";
 const large = bounded || files[0] === "--large";
 if (large) files.shift();
@@ -42,13 +44,23 @@ for (const count of counts) {
   }
 }
 cases.push([0, size - 40, 0xffffffff], [size - 40, 0, 0xffffffff]);
+const inputs = [[initial, cases]];
+if (bands) {
+  const crossing = [
+    [17, 1027, 8], [17, 1027, 9], [17, 1027, 67],
+    [17, 17, 67], [18, 17, 67], [17, 18, 67],
+    [17, size - 16 * 67 - 12, 67], [size - 16 * 67 + 1, 17, 67],
+  ];
+  inputs.push([initial.map(byte => byte & 127), crossing], [initial.map(byte => byte | 128), crossing],
+    [initial.map((byte, i) => (byte & 127) | ((i >>> 7 & 1) << 7)), crossing]);
+}
 for (const name of Object.keys(apis[0]).filter(name =>
   typeof apis[0][name] === "function" && !name.startsWith("__"))) {
-  for (const [dst, src, count] of cases) {
+  for (const [input, positions] of inputs) for (const [dst, src, count] of positions) {
     const observed = apis.map((api, i) => {
       const base = api.memory.buffer.byteLength - size;
       const bytes = new Uint8Array(api.memory.buffer, base, size);
-      bytes.set(initial);
+      bytes.set(input);
       let trapped = false;
       let value;
       try {
