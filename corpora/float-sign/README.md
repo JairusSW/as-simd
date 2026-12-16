@@ -77,9 +77,25 @@ node corpora/alu-mix/native-instructions.mjs --register-transfers \
 - `gp8` stages eight products with two independent sign accumulators.
   The floating-point sum consumes those products in its original order.
 
-The experiment compares each schedule directly with stock SIMD and both
-four-vector transform schedules. Each capture includes both module
-orders and 64 KiB and 1 MiB streams at aligned and byte-shifted placements.
+The experiment compares each schedule directly with stock SIMD, the
+matched transform control, the handwritten kernel, and both four-vector
+transform schedules. Each capture includes both module orders and
+64 KiB and 1 MiB streams at aligned and byte-shifted placements.
+
+On M4 Max, these ranges compare with the existing GP schedule on the
+JavaScript engines and the existing SIMD schedule on Wago. The popcount
+column covers f32 because the f64 kernel uses the regular GP count.
+
+| Runtime | Packed popcount | GP extraction | Eight-vector GP |
+| --- | ---: | ---: | ---: |
+| V8 | 0.95–0.96× | 0.97–1.01× | 0.98–1.01× |
+| JavaScriptCore | 0.93–0.96× | 0.97–1.04× | 0.97–1.05× |
+| Wago | 0.95–1.01× | 0.93–0.99× | 0.93–0.98× |
+
+[M4 samples, module hashes, and throughput reports](results/schedules/c13b8ce4/arm64).
+For this capture, the JavaScript runs used stock and both four-vector
+schedules. Set `AS_SIMD_PAIRED_BASELINES="plain simd gp"` when replaying
+these samples.
 
 ```sh
 arch=arm64

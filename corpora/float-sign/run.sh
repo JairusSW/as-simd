@@ -71,7 +71,7 @@ if [ "$action" = measure-phases ]; then
 fi
 test "$action" = measure
 if [ "$suite" = float-sign-experiment ]; then
-  export AS_SIMD_PAIRED_BASELINES="plain simd gp"
+  export AS_SIMD_PAIRED_BASELINES="${AS_SIMD_PAIRED_BASELINES:-plain control hand simd gp}"
   exec sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" gp-popcnt gp-extract gp8
 fi
 exec sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" simd gp mixed

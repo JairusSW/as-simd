@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, inputSpans, bufferPhase = 0 }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, inputSpans, bufferPhase = 0, wagoBaselines = baselines }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const inputHash = build && hash(`${build}/input.bin`);
@@ -42,7 +42,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
         }
       }
       for (const candidate of candidates) {
-        for (const baseline of baselines) {
+        for (const baseline of wago ? wagoBaselines : baselines) {
           const runs =
             wago ??
             orders.map((order) =>
