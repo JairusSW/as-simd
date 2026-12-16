@@ -11,6 +11,75 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Full deployment capture at `f243b126`
+
+AssemblyScript 0.28.20 built all nine profiles. The full 24-program
+oracle checked outputs, tails, unaligned addresses, and overlap on both
+targets. Feature validation accepted the direct polyfill and all three
+optimized SWAR modules with SIMD and relaxed SIMD disabled.
+
+The 1 MiB results below are geometric means in MiB/s of input. Phase 0
+aligns the buffers to 64 bytes. Phase 1 shifts the base by one byte.
+Native pairs use 8 MiB of input per round, in both module orders.
+
+| M4 Max runtime | Phase | as-simd MiB/s | vs. stock SIMD | vs. handwritten SIMD | ≥1.5× stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 48,450 | 2.50× | 1.88× | 11/24 |
+| V8 | 1 | 46,532 | 2.47× | 2.01× | 11/24 |
+| JavaScriptCore | 0 | 48,951 | 2.65× | 1.80× | 11/24 |
+| JavaScriptCore | 1 | 47,841 | 2.65× | 1.78× | 11/24 |
+| Wago | 0 | 43,349 | 3.16× | 1.56× | 23/24 |
+| Wago | 1 | 39,963 | 2.98× | 1.47× | 21/24 |
+
+| Ryzen 9 5950X runtime | Phase | as-simd MiB/s | vs. stock SIMD | vs. handwritten SIMD | ≥1.5× stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 37,969 | 2.04× | 1.76× | 14/24 |
+| V8 | 1 | 34,235 | 2.06× | 1.70× | 14/24 |
+| JavaScriptCore | 0 | 38,098 | 2.03× | 1.17× | 16/24 |
+| JavaScriptCore | 1 | 32,873 | 1.88× | 1.19× | 11/24 |
+| Wago | 0 | 28,332 | 2.15× | 1.17× | 22/24 |
+| Wago | 1 | 24,543 | 2.61× | 1.15× | 24/24 |
+
+The direct SIMD-free comparison uses separate aligned pairs with
+1 MiB per round. Native rates in this table come from those pairs.
+
+| M4 Max runtime | Stock SIMD | Direct polyfill | Optimized SWAR | SWAR vs. stock SIMD | SWAR vs. polyfill |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,348 | 116 | 16,923 | 0.86× | 146.4× |
+| JavaScriptCore | 18,884 | 140 | 17,639 | 0.92× | 124.7× |
+| Wago | 13,051 | 94 | 11,345 | 0.87× | 120.6× |
+
+| Ryzen 9 5950X runtime | Stock SIMD | Direct polyfill | Optimized SWAR | SWAR vs. stock SIMD | SWAR vs. polyfill |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 15,868 | 41 | 5,852 | 0.38× | 109.3× |
+| JavaScriptCore | 17,638 | 46 | 6,424 | 0.41× | 139.2× |
+| Wago | 6,445 | 33 | 3,625 | 0.56× | 111.3× |
+
+The native geometric means clear 1.5× stock SIMD on both hosts across
+all runtime and layout combinations in the native pairs. The 1 MiB
+JavaScript runs reach 1.5× on 11–16 of 24 kernels. Several single-operation maps remain close
+to stock SIMD, including PCM residual and bitmap difference on V8.
+At 1 MiB the SIMD-free V8 PCM mix and residual reach 0.21× and
+0.20× stock SIMD. Their generated loops process one vector per
+iteration with two 64-bit results.
+
+The captures include 64 KiB results, module hashes, host snapshots,
+and measurements from both module orders. Both used Node 26.4.0,
+Bun 1.4.0, and Wago at `227dfd64`. The M4 Max ran on AC power.
+The Ryzen task ran on logical CPU 2 over the persistent remote
+connection. Its host snapshot recorded concurrent wasm.fyi processes.
+[M4 capture](results/deployment/f243b126/arm64) ·
+[Ryzen capture](results/deployment/f243b126/x64).
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+for arch in arm64 x64; do
+  capture="corpora/cohort/results/deployment/f243b126/$arch"
+  atock -t test -- node corpora/cohort/verify-current.mjs --capture="$capture" build/twitter.min.json
+done
+```
+
 ## Compact end-relative pipeline
 
 `AS_SIMD_END_PIPELINE_LAYOUT=compact` shares the grouped loop body with
