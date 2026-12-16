@@ -1,7 +1,7 @@
 import { CallExpression, FloatLiteralExpression, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { floatBinaryOperators, floatOperation } from "./float-words.js";
 import { wordStreamName } from "./word-stream-loop.js";
-export function floatStreamLiteral(literal, type) {
+export function floatLiteralValue(literal) {
     const negative = literal instanceof UnaryPrefixExpression && literal.operator === 82;
     const magnitude = negative ? literal.operand : literal;
     if (!(magnitude instanceof FloatLiteralExpression) && !(magnitude instanceof IntegerLiteralExpression))
@@ -10,7 +10,12 @@ export function floatStreamLiteral(literal, type) {
     if (!Number.isFinite(value) || magnitude instanceof IntegerLiteralExpression &&
         (!Number.isSafeInteger(value) || value > 0x7fffffff))
         return;
-    const number = negative ? -value : value;
+    return negative ? -value : value;
+}
+export function floatStreamLiteral(literal, type) {
+    const number = floatLiteralValue(literal);
+    if (number === undefined)
+        return;
     return `${type}(${Object.is(number, -0) ? "-0.0" : number})`;
 }
 const pseudoOp = /^(pmin|pmax)<(f32|f64)>$/;

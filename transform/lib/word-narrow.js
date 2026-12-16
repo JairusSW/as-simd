@@ -1,9 +1,10 @@
 import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, Node, ReturnStatement, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 import { narrowRightShift } from "./narrow-shift.js";
-import { mixedComparisonMask, narrowComparisonConstant, planPackedThreshold, reverseLaneRelation } from "./compare-width.js";
+import { mixedComparisonMask, narrowComparisonConstant, planPackedFloatThreshold, planPackedThreshold, reverseLaneRelation } from "./compare-width.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
+import { floatLiteralValue } from "./word-float-stream.js";
 function pureAddress(expr) {
     return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
         (expr instanceof BinaryExpression && [81, 82, 84,
@@ -174,7 +175,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
     });
     return { average, gain, wrapping: wrapped, saturation, weighted, masks };
 }
-function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false, packedLimits = false }, injected) {
+function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false, packedLimits = false, packedFloatLimits = false }, injected) {
     const reads = new Map();
     const used = new Set();
     function call(value, record = true) {
@@ -208,7 +209,7 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         if (!signed)
             return;
         const inputs = new Set();
-        const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs, mixedMasks, packedLimits ? injected : undefined);
+        const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs, mixedMasks, injected, packedLimits, packedFloatLimits);
         if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
             return { replacement, used };
         return;
@@ -399,7 +400,7 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         return;
     return { bytes, signed: low.signed, rounding: low.rounding, inputs: [low.a, low.b], used, gain: undefined };
 }
-function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, mixedMasks, literalNamespaces) {
+function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, mixedMasks, injected, packedLimits, packedFloatLimits) {
     const range = root.range, wide = bits * 2, span = 2 ** bits;
     const comparator = (expr) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
     const extension = (expr, part) => {
@@ -436,7 +437,7 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
             return Array(lanes).fill(splat);
         const type = `i${wide}x${lanes}`;
         if (!call || !(call.expression instanceof IdentifierExpression) || call.expression.text !== type ||
-            !literalNamespaces?.includes(type) || call.typeArguments?.length || call.args.length !== lanes)
+            !injected.includes(type) || call.typeArguments?.length || call.args.length !== lanes)
             return;
         const result = [];
         const magnitude = 2 ** (wide - 1);
@@ -448,6 +449,46 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
         }
         return result;
     };
+    function applyMasks(mask, packed) {
+        if (packed.always.some(Boolean))
+            mask = intrinsic(range, "v128", "or", [mask, vector(packed.always)]);
+        if (packed.never.some(Boolean))
+            mask = intrinsic(range, "v128", "andnot", [mask, vector(packed.never)]);
+        return mask;
+    }
+    function readFloatHalf(comparison, part) {
+        const predicate = /^(eq|ne|lt|le|gt|ge)<f32>$/.exec(lane(comparison) ?? "");
+        if (!predicate)
+            return;
+        for (const swap of [false, true]) {
+            const cast = resolve(comparison.args[swap ? 1 : 0]);
+            const kind = cast?.args.length === 1 && lane(cast);
+            if (!cast || (kind !== "convert<i32>" && kind !== "convert<u32>"))
+                continue;
+            const input = extension(cast.args[0], part);
+            if (!input || (input.signed && kind === "convert<u32>"))
+                continue;
+            const bound = resolve(comparison.args[swap ? 0 : 1]);
+            if (!bound)
+                return;
+            const splat = bound.args.length === 1 && lane(bound) === "splat<f32>";
+            const constructor = injected.includes("f32x4") && bound.expression instanceof IdentifierExpression &&
+                bound.expression.text === "f32x4" && !bound.typeArguments?.length && bound.args.length === 4;
+            if (!splat && !constructor)
+                return;
+            const values = [];
+            for (const arg of bound.args) {
+                const value = floatLiteralValue(arg);
+                if (value === undefined)
+                    return;
+                values.push(value);
+            }
+            const relation = predicate[1];
+            return { input, relation: swap ? reverseLaneRelation[relation] : relation,
+                values: splat ? Array(4).fill(values[0]) : values };
+        }
+        return undefined;
+    }
     let budget = 24;
     function merge(low, high) {
         if (--budget < 0)
@@ -457,6 +498,17 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
             return;
         const ao = comparator(a), co = comparator(c);
         if (!ao || !co) {
+            if (packedFloatLimits && bits === 16 && !ao && !co) {
+                const first = readFloatHalf(a, "low"), second = first && readFloatHalf(c, "high");
+                if (first && second && first.relation === second.relation) {
+                    const input = pair(first.input, second.input);
+                    if (input) {
+                        const packed = planPackedFloatThreshold([...first.values, ...second.values], first.input.signed, first.relation);
+                        const type = first.input.signed ? "i16" : "u16";
+                        return applyMasks(intrinsic(range, "v128", first.relation, [input, vector(packed.threshold)], type), packed);
+                    }
+                }
+            }
             const op = operation(a);
             if ((op !== "and" && op !== "or" && op !== "xor") || op !== operation(c))
                 return;
@@ -501,7 +553,7 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
                 right = intrinsic(range, "v128", "splat", [literal(raw, bits)], "i" + bits);
             }
             else {
-                if (!literalNamespaces)
+                if (!packedLimits)
                     return;
                 const lowLimits = limits(lowCall, bound), highLimits = limits(highCall, other);
                 if (!lowLimits || !highLimits)
@@ -515,11 +567,9 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
         if (!left || !right)
             return;
         const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && signed ? "i" : "u";
-        let mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
-        if (packed?.always.some(Boolean))
-            mask = intrinsic(range, "v128", "or", [mask, vector(packed.always)]);
-        if (packed?.never.some(Boolean))
-            mask = intrinsic(range, "v128", "andnot", [mask, vector(packed.never)]);
+        const mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
+        if (packed)
+            return applyMasks(mask, packed);
         if (!highMask)
             return mask;
         const zero = intrinsic(range, "v128", "splat", [Node.createIntegerLiteralExpression(i64_new(0), range)], "i" + bits);

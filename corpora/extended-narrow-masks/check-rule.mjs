@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
+import { planPackedFloatThreshold } from "../../transform/lib/compare-width.js";
 import { fuseNarrowMasks } from "../../transform/lib/wrapping-narrow.js";
 
 const m = new b.Module();
@@ -81,3 +82,27 @@ for (const { name, width, pair } of fixtures) {
   }
 }
 console.log(`${fixtures.length} packed comparison shapes matched stock Wasm, including traps and live operands.`);
+
+const cutoffs = [-Infinity, -1e50, -32769.5, -32768, -32767.999999, -2.5, -1.00000001,
+  -0.0, -1e-45, 1e-45, 1.0, 1.00000001, 32767.125, 32768, 65534.5, 65535, 65536, 1e50, Infinity, NaN];
+const comparisons = {
+  eq: (a, b) => a === b, ne: (a, b) => a !== b,
+  lt: (a, b) => a < b, le: (a, b) => a <= b,
+  gt: (a, b) => a > b, ge: (a, b) => a >= b,
+};
+for (const signed of [true, false]) {
+  const lane = value => signed && value >= 32768 ? value - 65536 : value;
+  for (const [relation, compare] of Object.entries(comparisons)) {
+    const { threshold, always, never } = planPackedFloatThreshold(cutoffs, signed, relation);
+    for (let bits = 0; bits < 65536; bits++) {
+      const value = lane(bits);
+      for (const [index, cutoff] of cutoffs.entries()) {
+        const actual = (always[index] !== 0 || compare(value, lane(threshold[index]))) && never[index] === 0;
+        const expected = compare(Math.fround(value), Math.fround(cutoff));
+        if (actual !== expected)
+          assert.fail(`${signed ? "i16" : "u16"} ${value} ${relation} f32(${cutoff}): expected ${expected}`);
+      }
+    }
+  }
+}
+console.log("Every signed and unsigned halfword matched f32 comparisons at the tested cutoffs.");

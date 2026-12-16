@@ -6,14 +6,19 @@ import { floatBinaryOperators, floatOperation } from "./float-words.js";
 import type { WordHelper } from "./word-helpers.js";
 import { wordStreamName } from "./word-stream-loop.js";
 
-export function floatStreamLiteral(literal: Expression, type: string): string | undefined {
+export function floatLiteralValue(literal: Expression): number | undefined {
   const negative = literal instanceof UnaryPrefixExpression && literal.operator === Token.Minus;
   const magnitude = negative ? literal.operand : literal;
   if (!(magnitude instanceof FloatLiteralExpression) && !(magnitude instanceof IntegerLiteralExpression)) return;
   const value = magnitude instanceof FloatLiteralExpression ? magnitude.value : i64_to_f64(magnitude.value);
   if (!Number.isFinite(value) || magnitude instanceof IntegerLiteralExpression &&
       (!Number.isSafeInteger(value) || value > 0x7fffffff)) return;
-  const number = negative ? -value : value;
+  return negative ? -value : value;
+}
+
+export function floatStreamLiteral(literal: Expression, type: string): string | undefined {
+  const number = floatLiteralValue(literal);
+  if (number === undefined) return;
   return `${type}(${Object.is(number, -0) ? "-0.0" : number})`;
 }
 

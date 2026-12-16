@@ -10,3 +10,8 @@ export declare function planPackedThreshold(bits: 8 | 16, values: readonly numbe
     always: number[];
     never: number[];
 };
+export declare function planPackedFloatThreshold(bounds: readonly number[], signed: boolean, relation: LaneRelation): {
+    threshold: number[];
+    always: number[];
+    never: number[];
+};

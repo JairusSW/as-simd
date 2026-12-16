@@ -61,3 +61,18 @@ export function planPackedThreshold(bits: 8 | 16, values: readonly number[],
   }
   return { threshold, always, never };
 }
+
+/** Every halfword has an exact f32 representation. Translate strict and
+ * inclusive bounds separately before projecting them onto the lane range. */
+export function planPackedFloatThreshold(bounds: readonly number[], signed: boolean, relation: LaneRelation) {
+  const min = signed ? -32768 : 0, max = signed ? 32767 : 65535;
+  const limits = bounds.map(bound => {
+    const value = Math.fround(bound);
+    if (Number.isNaN(value)) return (relation === "lt" || relation === "le" ? min - 1 : max + 1) >>> 0;
+    const cutoff = relation === "lt" || relation === "ge" ? Math.ceil(value) :
+      relation === "le" || relation === "gt" ? Math.floor(value) :
+      Number.isInteger(value) ? value : max + 1;
+    return Math.max(min - 1, Math.min(max + 1, cutoff)) >>> 0;
+  });
+  return planPackedThreshold(16, limits, signed, true, relation);
+}

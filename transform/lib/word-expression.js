@@ -1023,6 +1023,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const mixedMasks = mixedMaskMode === undefined && tunedMixedMasks ? "ordered" : mixedMaskMode === "1";
     const packedLimitMode = process.env["AS_SIMD_WORD_PACKED_LIMITS"];
     const packedLimits = packedLimitMode === undefined ? tunedMixedMasks : packedLimitMode === "1";
+    const packedFloatLimits = process.env["AS_SIMD_WORD_PACKED_FLOAT_LIMITS"] === "1";
     const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
     const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
         ? tunedMixedMasks
@@ -1237,7 +1238,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
             const quarter = widenedQuarter &&
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
-            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true, mixedMasks, packedLimits }).masks;
+            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true, mixedMasks, packedLimits, packedFloatLimits }).masks;
             foldedWrapping ||= wrapping;
             if ((gain || wrapping || saturation || quarter || masks) && source.statements.includes(fn))
                 folded.add(fn.name.text);
@@ -2073,7 +2074,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     !expr.typeArguments?.length &&
                     process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0") {
                     const ns = expr.expression.text;
-                    if (packedLimits && !observableScratch && ns === "v128" &&
+                    if ((packedLimits || packedFloatLimits) && !observableScratch && ns === "v128" &&
                         injected.includes(ns) && expr.args.length === 16) {
                         const bytes = expr.args.map(signedDotLiteral);
                         if (bytes.every(byte => byte !== undefined && byte >= -128 && byte <= 127)) {

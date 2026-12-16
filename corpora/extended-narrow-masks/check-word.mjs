@@ -39,9 +39,34 @@ for (const bits of [8, 16]) {
           a += 16; dst += 16;
         }
       }`);
+      if (bits !== 16 || suffix === "u") continue;
+      const floatName = `gate${names.size}`;
+      names.set(floatName, { bits, pair: false });
+      const cast = part => `f32x4.convert_i32x4_${extension}(i32x4.extend_${part}_i16x8_${extension}(x))`;
+      const high = extension === "s" ? "f32x4(-0.0, 0.0000001, 32767.0, 40000.5)" : "f32x4.splat(65534.5)";
+      source.push(`export function ${floatName}(dst: usize, a: usize, unused: usize, count: u32): void {
+        while (count--) {
+          const x = v128.load(a);
+          v128.store(dst, i16x8.narrow_i32x4_s(
+            f32x4.${predicate}(${cast("low")}, f32x4(-32769.5, -2.5, 0.0, 1.00000001)),
+            f32x4.${reverse[predicate]}(${high}, ${cast("high")})));
+          a += 16; dst += 16;
+        }
+      }`);
     }
   }
 }
+const unsignedFromSigned = `gate${names.size}`;
+names.set(unsignedFromSigned, { bits: 16, pair: false, keepsConversion: true });
+source.push(`export function ${unsignedFromSigned}(dst: usize, a: usize, unused: usize, count: u32): void {
+  while (count--) {
+    const x = v128.load(a);
+    v128.store(dst, i16x8.narrow_i32x4_s(
+      f32x4.eq(f32x4.convert_i32x4_u(i32x4.extend_low_i16x8_s(x)), f32x4.splat(4294967296.0)),
+      f32x4.eq(f32x4.convert_i32x4_u(i32x4.extend_high_i16x8_s(x)), f32x4.splat(4294967296.0))));
+    a += 16; dst += 16;
+  }
+}`);
 
 mkdirSync("build", { recursive: true });
 const root = mkdtempSync("build/packed-word-oracle-");
@@ -59,6 +84,7 @@ try {
         ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "v8",
         AS_SIMD_EXTENDED_NARROW_MASKS: enabled, AS_SIMD_WORD_REPAIRED_COMPARE: repaired,
         AS_SIMD_WORD_PACKED_LIMITS: repaired,
+        AS_SIMD_WORD_PACKED_FLOAT_LIMITS: repaired,
       },
     });
     return file;
@@ -97,9 +123,10 @@ try {
   assert.equal(optimizedBodies.size, names.size);
   assert.equal(fusedBodies.size, names.size);
   const boundaries = [0, 1, 32766, 32767, 32768, 32769, 65534, 65535];
-  for (const [name, { bits, pair, ordered }] of names) {
+  for (const [name, { bits, pair, ordered, keepsConversion }] of names) {
     if (pair) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
-    if (ordered || !pair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
+    if (keepsConversion) assert.match(fusedBodies.get(name), /\bf32\.convert_i32_u\b/, name);
+    else if (ordered || !pair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
     else assert.equal(fusedBodies.get(name), optimizedBodies.get(name), name);
     const length = bits === 8 ? 65536 : 8192;
     const run = ({ api, start }) => {
@@ -130,7 +157,7 @@ try {
     assert.deepEqual(run(optimized), expected, name);
     assert.deepEqual(run(fused), expected, name);
   }
-  console.log(`${names.size} mixed-sign and per-lane limit SWAR comparisons matched stock SIMD, including boundary traps.`);
+  console.log(`${names.size} mixed-sign and per-lane integer and float limit SWAR comparisons matched stock SIMD, including boundary traps.`);
 } finally {
   rmSync(root, { force: true, recursive: true });
 }
