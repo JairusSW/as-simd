@@ -731,6 +731,8 @@ On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs 
 
 On ARM64, `AS_SIMD_ENGINE=wago` selects four-vector end-relative addressing for eligible two- or three-input SIMD buffer loops starting at 64 KiB. The guarded loop shares a byte index across the buffers and keeps the existing schedule for short buffers and overlap that could affect later reads. Set `AS_SIMD_END_INDEX=0` to select the previous ARM64 Wago profile. [Buffer addressing benchmarks](corpora/buffer-addressing).
 
+The ARM64 Wago speed profile also selects an eight-vector pipeline for eligible binary residual, average, and bitwise maps when the destination starts far enough inside an input. At 1 MiB the six-program overlap fixture gained 10–22% over the prior profile. Set `AS_SIMD_GROUPED_FORWARD_OVERLAP=0` to disable the selection. [Overlap benchmarks and reproduction](corpora/overlap-streams).
+
 On ARM64, the V8, JavaScriptCore, and Wago profiles interleave independent SIMD blocks in eligible loops with alternating register-only rounds. The transform checks memory bounds and aliasing before doing work out of block order. At 1 MiB, ChaCha20 reached 1.48–1.49× the previous profile on V8 and JavaScriptCore and 2.00× on Wago, within 1% of the handwritten schedule. [ChaCha20 benchmarks](corpora/chacha20).
 
 The ARM64 V8 and JavaScriptCore speed profiles also interleave four-block SIMD ChaCha20 with packed GP Poly1305 in the recognized ChainSafe implementation. At 64 KiB, authenticated encryption reached 1.42× and 1.49× the matched serial kernel, respectively. ARM64 Wago selects the interleaved schedule and bulk staging when both stage optimizations and bulk memory are enabled. [Complete ChaCha20-Poly1305 results](corpora/chacha20-poly1305).
