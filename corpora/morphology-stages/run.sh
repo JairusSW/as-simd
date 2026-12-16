@@ -39,15 +39,13 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
     node corpora/morphology-stages/check.mjs "$dir"
-    if [ "$arch" = x64 ]; then
-      (
-        unset AS_SIMD_MORPHOLOGY_STAGES
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
-          node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --enable simd \
-          -O3 --exportRuntime --transform ./transform -o "$dir/default.wasm"
-        cmp "$dir/auto.wasm" "$dir/default.wasm"
-      )
-    fi
+    (
+      unset AS_SIMD_MORPHOLOGY_STAGES
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --enable simd \
+        -O3 --exportRuntime --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/auto.wasm" "$dir/default.wasm"
+    )
   done
   if [ "$action" = verify ]; then exit; fi
   node --input-type=module - "$out/input.bin" <<'NODE'

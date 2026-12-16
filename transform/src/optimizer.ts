@@ -99,7 +99,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
-    const tunedMorphology = speedBuild && target === "x64" &&
+    const tunedMorphology = speedBuild && (target === "x64" || target === "arm64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     this.morphologyStages = (process.env["AS_SIMD_MORPHOLOGY_STAGES"] ?? (tunedMorphology ? "1" : "0")) === "1";
     this.morphologyMemory = this.morphologyStages &&

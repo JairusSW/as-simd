@@ -34,10 +34,10 @@ buffers, in-place and partial overlap, zero iterations, and writes
 committed before a memory trap. The timed controls are stock SIMD,
 as-simd with the fusion disabled, and a handwritten five-extrema loop.
 
-Speed builds targeting AMD64 with V8, JavaScriptCore, or Wago enable
-the fusion automatically. Set `AS_SIMD_MORPHOLOGY_STAGES=0` to isolate
-its contribution. The optimized AMD64 defaults match the measured
-modules byte for byte.
+Speed builds targeting ARM64 or AMD64 with V8, JavaScriptCore, or Wago
+enable the fusion automatically. Set `AS_SIMD_MORPHOLOGY_STAGES=0` to
+isolate its contribution. The tuned defaults match the measured modules
+byte for byte.
 
 ```sh
 arch=arm64
@@ -70,3 +70,16 @@ direct pair with stock SIMD. Each speedup is the median of paired ratios.
 | Wago | 14,660–15,043 | 1.63–1.72× | 1.22–1.33× | 1.34–1.42× |
 
 [Ryzen results](results/x64-report.md) · [Ryzen samples](results/x64-samples.tar.gz).
+
+## M4 Max
+
+| Engine | Optimized MiB/s at 1 MiB | vs. stock SIMD | vs. matched transform | vs. handwritten |
+|---|---:|---:|---:|---:|
+| V8 | 26,709–29,439 | 1.07–1.09× | 1.07–1.11× | 1.00–1.01× |
+| JavaScriptCore | 30,918–32,793 | 1.18–1.23× | 1.11–1.15× | 1.11–1.13× |
+| Wago | 8,772–8,954 | 1.01–1.03× | 1.01–1.02× | 0.99–1.01× |
+
+At 64 KiB, JavaScriptCore gained 21–23% over the matched transform on
+all four kernels. The automatic V8 and Wago loop bodies match the
+handwritten five-extrema versions on M4 Max.
+[M4 results](results/arm64-report.md) · [M4 samples](results/arm64-samples.tar.gz).
