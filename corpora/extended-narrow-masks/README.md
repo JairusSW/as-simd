@@ -136,7 +136,7 @@ atock -t test -- env AS_SIMD_CAPTURE_REPAIRED_COMPARE=1 \
   sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
-## Reproduce
+## Per-lane limits
 
 The SIMD-free cutoff experiment builds three additional kernels from
 [`packed-limits.ts`](packed-limits.ts). They cover signed PCM thresholds
@@ -144,6 +144,22 @@ outside the input range, impossible pixel keys, and unsigned comparisons
 against bounds in the gap created by sign extension. The candidate
 uses `AS_SIMD_WORD_PACKED_LIMITS=1` to pack the cutoffs and any constant
 result masks before lowering comparisons to integer words.
+
+At 1 MiB on Ryzen, the geometric means across the three kernels varied
+with buffer alignment as follows.
+
+| Runtime | vs. previous SWAR | Share of stock SIMD throughput |
+| --- | ---: | ---: |
+| V8 | 5.68–6.22× | 63–66% |
+| JavaScriptCore | 6.15–6.67× | 38–39% |
+| Wago | 8.07–8.74× | 43% |
+
+Wago's aligned 64 KiB pixel flag kernel reached 6,511 MiB/s, up from
+439 MiB/s and 15.08× faster in the paired comparison. JavaScriptCore
+reached 10,696 MiB/s on the same kernel at 1 MiB.
+[Aligned results](results/packed-limits/x64-phase-0.md) ·
+[Shifted results](results/packed-limits/x64-phase-1.md) ·
+[Raw samples and hashes](results/packed-limits).
 
 ```sh
 arch=x64
@@ -154,8 +170,7 @@ atock -t bench -d 'as-simd: packed cutoff masks' -e 90s -- \
 sh corpora/div-compare/archive.sh "$arch" packed-limits
 ```
 
-The following commands rebuild and measure the original five-kernel
-comparison suite.
+## Reproduce the original comparison
 
 ```sh
 arch=arm64
