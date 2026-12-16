@@ -331,7 +331,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = stageLocals || kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
     const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
-    const ordered = kind === "ordered";
+    const misalignedBitwise = kind === "ordered-bitwise";
+    const ordered = kind === "ordered" || misalignedBitwise;
     if (locals.some(expr => !independent(vectorSet(expr).value)))
         return 0;
     if (interleaveInputs !== undefined)
@@ -396,7 +397,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
         return 0;
-    if (ordered && process.env["AS_SIMD_ORDERED_COMPACT"] === "1") {
+    if (misalignedBitwise || ordered && process.env["AS_SIMD_ORDERED_COMPACT"] === "1") {
+        if (misalignedBitwise) {
+            const andNot = value.id === b.BinaryId && value.op === b.AndNotVec128 && bitwiseLoads(store.value) === 2;
+            const parity = loadCount === 3 && reads.has(dst) && bitwiseLoads(store.value, true) === 3;
+            if ((!andNot && !parity) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0))
+                return 0;
+        }
         const i = m.i32;
         const get = (index) => m.local.get(index, b.i32);
         const step = width * 16;
@@ -407,6 +414,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         let valid = i.and(i.ge_u(get(count), i.const(minimum)), i.le_u(get(count), i.const(limit)));
         if (alignedStore)
             valid = i.and(valid, i.eqz(i.and(get(dst), i.const(15))));
+        if (misalignedBitwise) {
+            const lowBits = (index) => i.and(get(index), i.const(15));
+            valid = i.and(valid, i.ne(lowBits(dst), i.const(0)));
+            for (const source of reads.keys())
+                if (source !== dst)
+                    valid = i.and(valid, i.eq(lowBits(dst), lowBits(source)));
+        }
         const maxPages = m.getMemoryInfo().max;
         if (!(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
             valid = i.and(valid, i.lt_u(m.memory.size(), i.const(65536)));
