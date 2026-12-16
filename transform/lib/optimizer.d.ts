@@ -49,6 +49,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly floatClamps;
     private readonly floatRounding;
     private readonly exactFloatInteger;
+    private readonly dyadicFloat;
     private readonly floatNarrow;
     private readonly floatPack;
     private readonly popcountInputs;

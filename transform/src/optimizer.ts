@@ -228,6 +228,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
   private readonly floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
   private readonly exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
+  private readonly dyadicFloat = process.env["AS_SIMD_DYADIC_FLOAT"] === "1";
   private readonly floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
   private readonly floatPack: FloatPackSchedule | undefined;
   private readonly popcountInputs: Parameters<typeof lanePopcount>[3] = new Map();
@@ -579,7 +580,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         rewritten = this.reduction.rewrite(expr);
         if (this.exactFloatInteger && this.speedBuild && rewritten === expr)
-          rewritten = lowerExactFloatInteger(this.module, expr);
+          rewritten = lowerExactFloatInteger(this.module, expr, this.currentFunction, this.dyadicFloat);
         if (this.floatRounding && rewritten === expr) rewritten = eliminateFloatRounding(this.module, expr);
         if (this.byteDots && rewritten === expr)
           rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);

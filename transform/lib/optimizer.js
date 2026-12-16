@@ -226,6 +226,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
+    dyadicFloat = process.env["AS_SIMD_DYADIC_FLOAT"] === "1";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;
     popcountInputs = new Map();
@@ -562,7 +563,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 }
                 rewritten = this.reduction.rewrite(expr);
                 if (this.exactFloatInteger && this.speedBuild && rewritten === expr)
-                    rewritten = lowerExactFloatInteger(this.module, expr);
+                    rewritten = lowerExactFloatInteger(this.module, expr, this.currentFunction, this.dyadicFloat);
                 if (this.floatRounding && rewritten === expr)
                     rewritten = eliminateFloatRounding(this.module, expr);
                 if (this.byteDots && rewritten === expr)

@@ -216,7 +216,7 @@ func main() {
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
 	wideLaneCounts := len(os.Args) == 6 && os.Args[5] == "wide-lane-count"
-	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float")
+	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float" || os.Args[5] == "dyadic-float")
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
 	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar")
 	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
@@ -314,6 +314,9 @@ func main() {
 		case "integer-float":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"pcmMixGain", "pixelGain", "depthOffset"}
+		case "dyadic-float":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"dryWetMix", "sensorBias", "conservativeDepth"}
 		case "scan-extrema":
 			profiles = []string{"plain", "control", "hand", "extrema", "any"}
 			kernels = []string{"findControlByte", "findNegativePeak", "findHighCounter"}

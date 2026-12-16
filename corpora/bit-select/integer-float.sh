@@ -3,7 +3,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 action=${1:?verify, build or measure}
 arch=${2:?arm64 or x64}
-out="build/integer-float/$arch"
+suite=integer-float
+dyadic=0
+if [ "${AS_SIMD_DYADIC_CORPUS:-0}" = 1 ]; then suite="dyadic-float"; dyadic=1; fi
+out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
@@ -21,7 +24,7 @@ case "$action" in
           hand) hand=1; set -- ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXACT_FLOAT_INTEGER="$enabled" \
-          node_modules/.bin/asc corpora/bit-select/integer-float.ts \
+          AS_SIMD_DYADIC_FLOAT="$dyadic" node_modules/.bin/asc "corpora/bit-select/$suite.ts" \
           --config none --enable simd --disable relaxed-simd -O3 --exportRuntime --use "HAND=$hand" \
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
@@ -30,7 +33,7 @@ case "$action" in
         echo "A float operation escaped integer lowering in $arch/$engine" >&2
         exit 1
       fi
-      node corpora/bit-select/check-integer-float.mjs "$out/input.bin" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      node "corpora/bit-select/check-$suite.mjs" "$out/input.bin" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
     done
     if [ "$action" = build ]; then
@@ -40,7 +43,7 @@ case "$action" in
   measure)
     for phase in 0 1; do
       AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" \
-        sh corpora/measure-paired-streams.sh "$out" integer-float "$revision" auto
+        sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" auto
     done
     ;;
   *) exit 2 ;;

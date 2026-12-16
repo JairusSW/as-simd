@@ -2,9 +2,12 @@ import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 
 type Range = readonly [min: number, max: number];
-type IntegerValue = { value: number; range: Range };
+type IntegerValue = { value: number; range: Range; fraction: number };
 type Operation = "add" | "sub" | "mul" | "min_s" | "max_s";
 const exactLimit = 2 ** 24;
+// The largest rounding correction is 2^fraction - 1. Its sum with an
+// exact numerator must fit signed i32, and SIMD shifts use a modulo count.
+const maxFraction = 30;
 const signedHalf: Range = [-32768, 32767];
 const unsignedHalf: Range = [0, 65535];
 const extendRanges = new Map<number, Range>([
@@ -20,6 +23,7 @@ const operations = new Map<number, Operation>([
 ]);
 const rounds = new Set([b.NearestVecF32x4, b.FloorVecF32x4, b.CeilVecF32x4, b.TruncVecF32x4]);
 const bits = new DataView(new ArrayBuffer(4));
+const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 function sourceRange(m: b.Module, value: number, signed: boolean, depth = 4): Range | undefined {
   if (!depth) return;
@@ -71,15 +75,29 @@ function resultRange(op: Operation, [a, c]: Range, [x, y]: Range): Range {
   }
 }
 
-function exactInteger(m: b.Module, src: number, budget: { remaining: number }): IntegerValue | undefined {
+const inExactRange = (range: Range) => range[0] >= -exactLimit && range[1] <= exactLimit;
+
+function alignFraction(m: b.Module, value: IntegerValue, fraction: number): IntegerValue | undefined {
+  const shift = fraction - value.fraction;
+  if (!shift) return value;
+  const factor = 2 ** shift;
+  const range: Range = [value.range[0] * factor, value.range[1] * factor];
+  if (!inExactRange(range)) return;
+  return { value: m.i32x4.shl(value.value, m.i32.const(shift)), range, fraction };
+}
+
+function exactInteger(m: b.Module, src: number, budget: { remaining: number; maxFraction: number }): IntegerValue | undefined {
   if (--budget.remaining < 0) return;
   const node = b.getExpressionInfo(src);
   if (node.id === b.UnaryId) {
     const { op, value } = node as b.UnaryInfo;
-    if (rounds.has(op)) return exactInteger(m, value, budget);
+    if (rounds.has(op)) {
+      const input = exactInteger(m, value, budget);
+      return input?.fraction === 0 ? input : undefined;
+    }
     if (op === b.ConvertSVecI32x4ToVecF32x4 || op === b.ConvertUVecI32x4ToVecF32x4) {
       const range = sourceRange(m, value, op === b.ConvertSVecI32x4ToVecF32x4);
-      return range && { value, range };
+      return range && { value, range, fraction: 0 };
     }
   }
   if (node.id === b.BinaryId) {
@@ -89,9 +107,15 @@ function exactInteger(m: b.Module, src: number, budget: { remaining: number }): 
     const a = exactInteger(m, left, budget);
     const c = a && exactInteger(m, right, budget);
     if (!a || !c) return;
-    const range = resultRange(integerOp, a.range, c.range);
-    if (range[0] < -exactLimit || range[1] > exactLimit) return;
-    return { value: m.i32x4[integerOp](a.value, c.value), range };
+    const multiply = integerOp === "mul";
+    const fraction = multiply ? a.fraction + c.fraction : Math.max(a.fraction, c.fraction);
+    if (fraction > budget.maxFraction) return;
+    const lhs = multiply ? a : alignFraction(m, a, fraction);
+    const rhs = multiply ? c : alignFraction(m, c, fraction);
+    if (!lhs || !rhs) return;
+    const range = resultRange(integerOp, lhs.range, rhs.range);
+    if (!inExactRange(range)) return;
+    return { value: m.i32x4[integerOp](lhs.value, rhs.value), range, fraction };
   }
   let constant: number;
   if (node.id === b.UnaryId && (node as b.UnaryInfo).op === b.SplatVecF32x4) {
@@ -104,17 +128,56 @@ function exactInteger(m: b.Module, src: number, budget: { remaining: number }): 
     bits.setUint32(0, splat, true);
     constant = bits.getFloat32(0, true);
   }
+  if (!Number.isFinite(constant)) return;
+  let fraction = 0;
+  while (fraction < budget.maxFraction && !Number.isInteger(constant)) {
+    constant *= 2;
+    fraction++;
+  }
   if (!Number.isInteger(constant) || Math.abs(constant) > exactLimit) return;
-  return { value: m.i32x4.splat(m.i32.const(constant | 0)), range: [constant, constant] };
+  return { value: m.i32x4.splat(m.i32.const(constant | 0)), range: [constant, constant], fraction };
 }
 
-/** Integer endpoints and bounds on every intermediate prove FP32 arithmetic
- * exact. Integer conversion observes neither signed zero nor FP flags. */
-export function lowerExactFloatInteger(m: b.Module, expr: number): number {
+function roundFraction(m: b.Module, func: number, integer: IntegerValue, rounding: number, unsigned: boolean): number {
+  const { value, range, fraction } = integer;
+  if (!fraction) return value;
+  const lanes = m.i32x4;
+  const splat = (n: number) => lanes.splat(m.i32.const(n));
+  const floor = (n: number) => lanes.shr_s(n, m.i32.const(fraction));
+  const mask = (1 << fraction) - 1;
+  if (rounding === b.FloorVecF32x4) return floor(value);
+  if (rounding === b.CeilVecF32x4) return floor(lanes.add(value, splat(mask)));
+  if (rounding === b.NearestVecF32x4) {
+    if (!func) return 0;
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    const save = m.local.tee(slot, value, b.v128);
+    const parity = m.v128.and(floor(m.local.get(slot, b.v128)), splat(1));
+    // At a half tie, only an odd floor gets rounded up. The same bias
+    // works on either side of zero because the shift rounds down.
+    return floor(lanes.add(save, lanes.add(splat(mask >>> 1), parity)));
+  }
+  // A negative floor and a negative truncation both clamp to unsigned zero.
+  if (unsigned || range[0] >= 0) return floor(value);
+  if (range[1] <= 0) return floor(lanes.add(value, splat(mask)));
+  if (!func) return 0;
+  const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+  const save = m.local.tee(slot, value, b.v128);
+  const sign = lanes.shr_s(m.local.get(slot, b.v128), m.i32.const(31));
+  return floor(lanes.add(save, m.v128.and(sign, splat(mask))));
+}
+
+/** Bound each fixed-point numerator so binary32 arithmetic is exact.
+ * A nonzero supported fraction is normal, and all results fit i32. */
+export function lowerExactFloatInteger(m: b.Module, expr: number, func = 0, fractional = false): number {
   const { op, value } = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (op !== b.TruncSatSVecF32x4ToVecI32x4 && op !== b.TruncSatUVecF32x4ToVecI32x4) return expr;
-  const integer = exactInteger(m, value, { remaining: 24 });
+  const round = b.getExpressionInfo(value) as b.UnaryInfo;
+  const rounding = round.id === b.UnaryId && rounds.has(round.op) ? round.op : 0;
+  const integer = exactInteger(m, rounding ? round.value : value, { remaining: 24, maxFraction: fractional ? maxFraction : 0 });
   if (!integer) return expr;
-  return op === b.TruncSatSVecF32x4ToVecI32x4 || integer.range[0] >= 0 ? integer.value :
-    m.i32x4.max_s(integer.value, m.i32x4.splat(m.i32.const(0)));
+  const unsigned = op === b.TruncSatUVecF32x4ToVecI32x4;
+  const integral = roundFraction(m, func, integer, rounding, unsigned);
+  if (!integral) return expr;
+  return !unsigned || integer.range[0] >= 0 ? integral :
+    m.i32x4.max_s(integral, m.i32x4.splat(m.i32.const(0)));
 }
