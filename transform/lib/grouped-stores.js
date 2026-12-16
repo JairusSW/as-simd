@@ -140,10 +140,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const locals = body.slice(0, storeIndex);
     if (masked && !maskedBlend(store.value, exactBlend, locals))
         return 0;
-    if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary") {
+    const overlapOnly = selection === "forward-overlap";
+    const overlapXor = overlapOnly && bitwiseLoads(store.value, true) === 3;
+    if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary" || overlapOnly && !overlapXor) {
         const value = b.getExpressionInfo(store.value);
-        const supported = [b.SubVecI16x8, b.AddSatSVecI16x8];
-        if (selection === "paired-binary")
+        const supported = [b.SubVecI16x8];
+        if (!overlapOnly)
+            supported.push(b.AddSatSVecI16x8);
+        if (selection === "paired-binary" || overlapOnly)
             supported.push(b.AvgrUVecI8x16, b.AndNotVec128);
         if (value.id !== b.BinaryId ||
             !supported.includes(value.op) ||
@@ -351,6 +355,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     if (separate && reads.has(dst))
         return 0;
+    if (overlapXor && !reads.has(dst))
+        return 0;
     if (shiftedStream) {
         if (shiftedStream.mode === "xor-delta") {
             if (reads.size !== 3 || !reads.has(dst) || [...reads.values()].some(offset => offset !== 0) ||
@@ -481,10 +487,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let valid = inside(dst, 0);
     if (endIndexed)
         valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
-    const forwardOverlap = process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
+    const forwardOverlap = overlapOnly || process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
     const readAhead = width + (pipelined ? 2 : 0);
+    const overlappingInputs = [];
     for (const [src, offset] of reads) {
         valid = m.i32.and(valid, inside(src, offset));
+        if (overlapOnly && src !== dst) {
+            const start = m.i64.add(wide(src), m.i64.const(offset));
+            overlappingInputs.push(m.i32.and(m.i64.lt_u(start, wide(dst)), m.i64.lt_u(wide(dst), end(src, offset))));
+        }
         if (singleInput) {
             const addresses = m.i32.or(get(dst), m.i32.add(get(src), m.i32.const(offset)));
             valid = m.i32.and(valid, m.i32.eqz(m.i32.and(addresses, m.i32.const(15))));
@@ -939,12 +950,16 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
         loop,
     ]) : loop);
+    const memoryLimit = m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)));
+    const checked = aliasCopy && copySafe
+        ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
+        : grouped;
+    const guarded = overlapOnly ?
+        [m.if(overlappingInputs.reduce((a, b) => m.i32.or(a, b), m.i32.const(0)), m.block(null, [memoryLimit, checked]))] :
+        [memoryLimit, checked];
     return m.if(inRange, m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
-        m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-        aliasCopy && copySafe
-            ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
-            : grouped,
+        ...guarded,
     ]));
 }
 function fixedPointMap(m, expr) {

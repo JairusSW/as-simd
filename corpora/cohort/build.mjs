@@ -15,6 +15,7 @@ const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
 const shiftedUnary = process.env.AS_SIMD_UNARY_SHIFTED_STREAM;
 const shiftedBinary = process.env.AS_SIMD_BINARY_SHIFTED_STREAM;
 const peeledBinary = process.env.AS_SIMD_BINARY_PEEL;
+const forwardOverlap = process.env.AS_SIMD_GROUPED_FORWARD_OVERLAP;
 const parityStream = process.env.AS_SIMD_TERNARY_PARITY_STREAM;
 const laneEquality = process.env.AS_SIMD_LANE_EQUALITY;
 const integerAffine = process.env.AS_SIMD_INTEGER_AFFINE;
@@ -48,6 +49,7 @@ for (const profile of profiles) {
     ...(shiftedUnary === undefined ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: shiftedUnary }),
     ...(shiftedBinary === undefined ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: shiftedBinary }),
     ...(peeledBinary === undefined ? {} : { AS_SIMD_BINARY_PEEL: peeledBinary }),
+    ...(forwardOverlap === undefined ? {} : { AS_SIMD_GROUPED_FORWARD_OVERLAP: forwardOverlap }),
     ...(parityStream === undefined ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: parityStream }),
     ...(laneEquality === undefined ? {} : { AS_SIMD_LANE_EQUALITY: laneEquality }),
     ...(integerAffine === undefined ? {} : { AS_SIMD_INTEGER_AFFINE: integerAffine }),

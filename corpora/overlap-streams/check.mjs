@@ -31,6 +31,8 @@ for (const room of [0, 15, 16, 17, 63, 128, 163, 256]) {
   cases.push([span - room, 1024, 131072, 4097]);
   cases.push([1024, span - room, 131072, 4097]);
   cases.push([1024, 131072, span - room, 4097]);
+  cases.push([span - room, span - room - 256, 1024, 4097]);
+  cases.push([span - room, 1024, span - room - 256, 4097]);
 }
 
 for (const name of Object.keys(variants[0].api).filter(name => !name.startsWith("__") &&

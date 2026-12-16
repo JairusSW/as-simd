@@ -543,6 +543,7 @@ export class VectorLoopUnroller {
   private readonly resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
   private readonly resultPipelineFallbacks = new Set<number>();
   private readonly orderedMapFallbacks = new Set<number>();
+  private readonly forwardOverlapFallbacks = new Set<number>();
 
   constructor(private readonly module: b.Module, private readonly speedBuild = false,
     private readonly boxWindow?: { inputs: ReadonlyMap<number, BoxAverageInputs>; width: number; minimum: number }) {
@@ -922,6 +923,25 @@ export class VectorLoopUnroller {
       if (mixed || fast) return this.module.block(null, [...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
     }
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+    if (this.speedBuild && header && grouped && !tail && body.length && target === "arm64" && engine === "wago" &&
+        groupOption === undefined && process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] !== "0" &&
+        process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_END_PIPELINE"] === undefined &&
+        process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
+        !this.forwardOverlapFallbacks.has(expr)) {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-forward-overlap", 8, "end-pipeline",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        "forward-overlap", undefined, 4096);
+      if (fast) {
+        this.forwardOverlapFallbacks.add(expr);
+        try {
+          const fallback = this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, align, banks, packedSum);
+          return this.module.block(null, [fast, fallback]);
+        } finally {
+          this.forwardOverlapFallbacks.delete(expr);
+        }
+      }
+    }
     const localGroupSetting = process.env["AS_SIMD_GROUPED_LOCALS"];
     const defaultLocalGroup = localGroupSetting === undefined && groupOption === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&

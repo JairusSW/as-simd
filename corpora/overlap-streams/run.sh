@@ -5,12 +5,18 @@ action=${1:?build, modules or measure}
 arch=${2:?arm64 or x64}
 schedule=${3:-end8pipe}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
-case "$schedule" in end8pipe|pairs8m) ;; *) exit 2 ;; esac
+case "$schedule" in end8pipe|pairs8m|default) ;; *) exit 2 ;; esac
+engines="v8 jsc wago"
+if [ "$schedule" = default ]; then
+  test "$arch" = arm64
+  engines=wago
+  export AS_SIMD_PAIRED_JS_ENGINES=
+fi
 out="build/overlap-streams/$arch/$schedule"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
   build|modules)
-    for engine in v8 jsc wago; do
+    for engine in $engines; do
       dir="$out/$engine"
       mkdir -p "$dir"
       for profile in plain control hand auto; do
@@ -22,9 +28,16 @@ case "$action" in
           hand) name=hand; set -- ;;
           auto) overlap=1 ;;
         esac
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_GROUPED_STORES="$schedule" \
-          AS_SIMD_GROUPED_FORWARD_OVERLAP="$overlap" node_modules/.bin/asc "corpora/overlap-streams/$name.ts" \
-          --config none --enable simd --exportRuntime -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        (
+          export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+          export AS_SIMD_GROUPED_STORES="$schedule" AS_SIMD_GROUPED_FORWARD_OVERLAP="$overlap"
+          if [ "$schedule" = default ]; then
+            unset AS_SIMD_GROUPED_STORES
+            if [ "$profile" = auto ]; then unset AS_SIMD_GROUPED_FORWARD_OVERLAP; fi
+          fi
+          node_modules/.bin/asc "corpora/overlap-streams/$name.ts" --config none --enable simd --exportRuntime \
+            -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        )
         wasm-tools validate "$dir/$profile.wasm"
       done
       if cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then

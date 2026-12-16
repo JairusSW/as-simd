@@ -138,7 +138,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
     "i64-product-gp" | "i64-product-mixed" | "i64-product-auto",
   maxBlocks?: number,
@@ -175,10 +175,14 @@ export function groupVectorStores(
   const masked = exactBlend || selection === "masked-blend";
   const locals = body.slice(0, storeIndex);
   if (masked && !maskedBlend(store.value, exactBlend, locals)) return 0;
-  if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary") {
+  const overlapOnly = selection === "forward-overlap";
+  const overlapXor = overlapOnly && bitwiseLoads(store.value, true) === 3;
+  if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary" || overlapOnly && !overlapXor) {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
-    const supported = [b.SubVecI16x8, b.AddSatSVecI16x8];
-    if (selection === "paired-binary") supported.push(b.AvgrUVecI8x16, b.AndNotVec128);
+    const supported = [b.SubVecI16x8];
+    // The overlap dispatch slowed the small disjoint saturating-add loop.
+    if (!overlapOnly) supported.push(b.AddSatSVecI16x8);
+    if (selection === "paired-binary" || overlapOnly) supported.push(b.AvgrUVecI8x16, b.AndNotVec128);
     if (
       value.id !== b.BinaryId ||
       !supported.includes(value.op) ||
@@ -366,6 +370,7 @@ export function groupVectorStores(
   if (stageLocals && (!writesVectorLocal || operations > 10)) return 0;
   if (masked && loadCount !== 2 && !(exactBlend && loadCount === 1)) return 0;
   if (separate && reads.has(dst)) return 0;
+  if (overlapXor && !reads.has(dst)) return 0;
   if (shiftedStream) {
     if (shiftedStream.mode === "xor-delta") {
       if (reads.size !== 3 || !reads.has(dst) || [...reads.values()].some(offset => offset !== 0) ||
@@ -499,10 +504,15 @@ export function groupVectorStores(
   // the initial wrapped displacement, so leave that span to the fallback.
   if (endIndexed)
     valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
-  const forwardOverlap = process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
+  const forwardOverlap = overlapOnly || process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
   const readAhead = width + (pipelined ? 2 : 0);
+  const overlappingInputs: number[] = [];
   for (const [src, offset] of reads) {
     valid = m.i32.and(valid, inside(src, offset));
+    if (overlapOnly && src !== dst) {
+      const start = m.i64.add(wide(src), m.i64.const(offset));
+      overlappingInputs.push(m.i32.and(m.i64.lt_u(start, wide(dst)), m.i64.lt_u(wide(dst), end(src, offset))));
+    }
     if (singleInput) {
       // The Wago schedule favors aligned vector pairs. Run an unaligned
       // span through the original loop and its alignment handling.
@@ -974,17 +984,18 @@ export function groupVectorStores(
     m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
     loop,
   ]) : loop);
+  const memoryLimit = m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)));
+  const checked = aliasCopy && copySafe
+    ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
+    : grouped;
+  const guarded = overlapOnly ?
+    [m.if(overlappingInputs.reduce((a, b) => m.i32.or(a, b), m.i32.const(0)), m.block(null, [memoryLimit, checked]))] :
+    [memoryLimit, checked];
   return m.if(
     inRange,
     m.block(null, [
       m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
-      m.local.set(
-        limit,
-        m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
-      ),
-      aliasCopy && copySafe
-        ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
-        : grouped,
+      ...guarded,
     ]),
   );
 }

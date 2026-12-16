@@ -34,6 +34,7 @@ export declare class VectorLoopUnroller {
     private readonly resultPipeline;
     private readonly resultPipelineFallbacks;
     private readonly orderedMapFallbacks;
+    private readonly forwardOverlapFallbacks;
     constructor(module: b.Module, speedBuild?: boolean, boxWindow?: {
         inputs: ReadonlyMap<number, BoxAverageInputs>;
         width: number;
