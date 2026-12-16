@@ -516,6 +516,63 @@ handwritten SIMD, the tuned profile, and both ordered variants.
 To reproduce the comparison, set `AS_SIMD_ORDERED_RELATIVE=1` for the
 `compact-ordered.sh` build, measure, and report commands above.
 
+### ARM64 Wago unary maps
+
+The ARM64 Wago profile uses relative ordering for signed 16-bit
+magnitude and a single vector XOR with a loop-invariant operand. The
+loop must process at least 64 KiB and its input and output must share a
+nonzero phase modulo 16. Loads and stores stay in program order. At
+4 GiB, a misaligned cursor traps on its last vector before it can wrap.
+The boundary test compares all writes before that trap against stock
+SIMD.
+
+At 1 MiB, the two selected functions reached these rates on M4 Max.
+Each ratio compares with the prior Wago profile.
+
+| Shared phase | PCM magnitude | Complex conjugation |
+| ---: | ---: | ---: |
+| 1 | 51,530 MiB/s · 1.19× | 51,551 MiB/s · 1.19× |
+| 2 | 50,993 MiB/s · 1.09× | 50,733 MiB/s · 1.31× |
+| 4 | 50,403 MiB/s · 1.11× | 50,959 MiB/s · 1.30× |
+| 8 | 50,542 MiB/s · 1.08× | 49,820 MiB/s · 1.07× |
+| 15 | 51,489 MiB/s · 1.31× | 51,440 MiB/s · 1.31× |
+
+Across those phases, the selected bodies reached 1.84–1.91× stock
+SIMD and 1.32–1.34× handwritten SIMD. Both improved in both process
+orders at 64 KiB and 1 MiB. The aligned case uses the existing schedule.
+PCM subtraction had mixed results and remains an experiment.
+[ARM64 relative map capture](ordered-compact-results/681bdf7d/arm64).
+
+Set `AS_SIMD_ORDERED_RELATIVE_MAPS=0` for the prior profile. Set it to
+`1` to reproduce the measured candidate, which also includes the
+experimental PCM subtraction schedule. The default emits the exact
+measured unary function bodies and retains the other 22 corpus bodies.
+
+Build the `arm64` cohort and use the pinned payload and compiler from the
+compact-order experiment above. To replay:
+
+```sh
+root=build/ordered-compact
+capture=corpora/buffer-addressing/ordered-compact-results/681bdf7d/arm64
+export AS_SIMD_COHORT_DIR="$root/relative-maps" AS_SIMD_COHORT_ALTERNATIVES=selected
+export AS_SIMD_COHORT_ROUND_BYTES=8388608 AS_SIMD_COHORT_SWAR=0
+mkdir -p "$AS_SIMD_COHORT_DIR"
+cp "$root/arm64/wago/plain.wasm" "$root/arm64/wago/hand.wasm" "$AS_SIMD_COHORT_DIR"
+for profile in wago selected; do
+  flag=0
+  if [ "$profile" = selected ]; then flag=1; fi
+  atock -t build -- env AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=wago AS_SIMD_ORDERED_RELATIVE_MAPS="$flag" \
+    node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 \
+    --exportRuntime --transform ./transform -o "$AS_SIMD_COHORT_DIR/$profile.wasm"
+done
+cp "$capture/manifest.json" "$AS_SIMD_COHORT_DIR/manifest.json"
+tar -xzf "$capture/samples.tar.gz" -C "$AS_SIMD_COHORT_DIR"
+for phase in 0 1 2 4 8 15; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs arm64 \
+    "$root/input.json" "$AS_SIMD_COHORT_DIR/phase-$phase" wago
+done
+```
+
 ### AMD64 Wago bitwise maps
 
 The AMD64 Wago profile selects compact ordering for two-input AND-NOT

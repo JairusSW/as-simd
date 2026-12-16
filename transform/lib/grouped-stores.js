@@ -411,7 +411,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             const load = (expr) => b.getExpressionId(expr) === b.LoadId;
             const unary = b.getExpressionInfo(store.value);
             const magnitude = unary.id === b.UnaryId && unary.op === b.AbsVecI16x8 && load(unary.value);
-            const residual = value.id === b.BinaryId && value.op === b.SubVecI16x8 && load(value.left) && load(value.right);
+            const residual = process.env["AS_SIMD_ORDERED_RELATIVE_MAPS"] === "1" &&
+                value.id === b.BinaryId && value.op === b.SubVecI16x8 && load(value.left) && load(value.right);
             const xor = value.id === b.BinaryId && value.op === b.XorVec128 && loadCount === 1 && operations === 1;
             if ((!magnitude && !residual && !xor) || reads.size !== loadCount || [...reads.values()].some(offset => offset !== 0))
                 return 0;

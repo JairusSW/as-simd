@@ -919,7 +919,11 @@ export class VectorLoopUnroller {
                 this.orderedMapFallbacks.delete(expr);
             }
         };
-        if (target === "arm64" && engine === "wago" && process.env["AS_SIMD_ORDERED_RELATIVE_MAPS"] === "1") {
+        const relativeMaps = process.env["AS_SIMD_ORDERED_RELATIVE_MAPS"];
+        const tunedRelativeMaps = relativeMaps === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
+            process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] === undefined && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+            process.env["AS_SIMD_STREAM_FACTOR"] === undefined;
+        if (target === "arm64" && engine === "wago" && (relativeMaps === "1" || tunedRelativeMaps)) {
             const fast = orderedMap("ordered-relative");
             if (fast)
                 return fast;
