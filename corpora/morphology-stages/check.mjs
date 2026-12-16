@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [dir] = process.argv.slice(2);
+const [dir, ...requested] = process.argv.slice(2);
 const kernels = {
   openByte: ["Uint8", 1, 1, false],
   closePixelChannel: ["Uint8", 1, 4, true],
@@ -17,21 +17,27 @@ const fixture = Uint8Array.from({ length: size }, () => {
   seed ^= seed << 5;
   return seed;
 });
-for (const profile of ["plain", "control", "hand", "auto"]) {
+for (const profile of requested.length ? requested : ["plain", "control", "hand", "auto"]) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
-  const wasm = b.readBinary(bytes);
-  for (const name of Object.keys(kernels)) {
-    const { value } = b.getExportInfo(wasm.getExport(name));
-    const body = b.emitText(b.getFunctionInfo(wasm.getFunction(value)).body);
-    const extrema = body.match(/x(?:16|8|4)\.(?:min|max)_[su]/g).length;
-    const bodyStores = body.match(/v128\.store/g).length;
-    assert.equal(extrema, (profile === "auto" || profile === "hand" ? 5 : 8) * bodyStores, name);
+  const scalar = profile === "polyfill" || profile === "swar";
+  if (!scalar) {
+    const wasm = b.readBinary(bytes);
+    for (const name of Object.keys(kernels)) {
+      const { value } = b.getExportInfo(wasm.getExport(name));
+      const body = b.emitText(b.getFunctionInfo(wasm.getFunction(value)).body);
+      const extrema = body.match(/x(?:16|8|4)\.(?:min|max)_[su]/g).length;
+      const bodyStores = body.match(/v128\.store/g).length;
+      assert.equal(extrema, (profile === "auto" || profile === "hand" ? 5 : 8) * bodyStores, name);
+    }
+    wasm.dispose();
   }
-  wasm.dispose();
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("unexpected abort"); } },
   });
-  const base = (exports.memory.grow(1) + 1) * 65536 - size;
+  // The stub allocator can still allocate fallback vector objects. Keep
+  // their bump region away from the fixture at the last mapped page.
+  const extraPages = scalar ? 128 : 1;
+  const base = (exports.memory.grow(extraPages) + extraPages) * 65536 - size;
   const observed = new Uint8Array(exports.memory.buffer, base, size);
   for (const [name, [type, width, step, close]] of Object.entries(kernels)) {
     const inner = close ? Math.max : Math.min;

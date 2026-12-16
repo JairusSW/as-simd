@@ -84,18 +84,21 @@ export class VectorOptimizer extends ExpressionRewriter {
     sampledEquality;
     integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
     floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
-    morphologyStages = process.env["AS_SIMD_MORPHOLOGY_STAGES"] === "1";
+    morphologyStages;
     morphologyMemory;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
         this.interleaved = interleaved;
-        this.morphologyMemory = this.morphologyStages && module.hasMemory() &&
-            !module.getMemoryInfo().shared &&
-            !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything));
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const tunedMorphology = speedBuild && target === "x64" &&
+            (engine === "v8" || engine === "jsc" || engine === "wago");
+        this.morphologyStages = (process.env["AS_SIMD_MORPHOLOGY_STAGES"] ?? (tunedMorphology ? "1" : "0")) === "1";
+        this.morphologyMemory = this.morphologyStages &&
+            !(module.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) &&
+            module.hasMemory() && !module.getMemoryInfo().shared;
         this.laneEquality = laneEqualityMode(speedBuild);
         this.skipSmallLaneUnion = this.laneEquality === "halfwords" && target === "arm64" && engine === "wago";
         this.sampledEquality = sampledEqualityEnabled(speedBuild, true);

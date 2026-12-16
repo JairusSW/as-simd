@@ -1,10 +1,26 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, verify or measure}
+action=${1:?build, verify, verify-swar or measure}
 arch=${2:?arm64 or x64}
 out=build/morphology-stages/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
+if [ "$action" = verify-swar ]; then
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    mkdir -p "$dir"
+    for profile in polyfill swar; do
+      optimize=1
+      if [ "$profile" = polyfill ]; then optimize=0; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --disable simd \
+        --runtime stub --exportRuntime --transform ./transform -O3 -o "$dir/$profile.wasm"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+    done
+    node corpora/morphology-stages/check.mjs "$dir" polyfill swar
+  done
+  exit
+fi
 if [ "$action" = build ] || [ "$action" = verify ]; then
   for engine in v8 jsc wago; do
     dir="$out/$engine"
@@ -23,6 +39,15 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
     node corpora/morphology-stages/check.mjs "$dir"
+    if [ "$arch" = x64 ]; then
+      (
+        unset AS_SIMD_MORPHOLOGY_STAGES
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+          node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --enable simd \
+          -O3 --exportRuntime --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/auto.wasm" "$dir/default.wasm"
+      )
+    fi
   done
   if [ "$action" = verify ]; then exit; fi
   node --input-type=module - "$out/input.bin" <<'NODE'

@@ -34,6 +34,11 @@ buffers, in-place and partial overlap, zero iterations, and writes
 committed before a memory trap. The timed controls are stock SIMD,
 as-simd with the fusion disabled, and a handwritten five-extrema loop.
 
+Speed builds targeting AMD64 with V8, JavaScriptCore, or Wago enable
+the fusion automatically. Set `AS_SIMD_MORPHOLOGY_STAGES=0` to isolate
+its contribution. The optimized AMD64 defaults match the measured
+modules byte for byte.
+
 ```sh
 arch=arm64
 atock -t build -- npm run build:transform
@@ -46,6 +51,12 @@ node corpora/morphology-stages/report.mjs "build/morphology-stages/$arch/results
 For AMD64, cross-build with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`,
 then stage the modules, input, runner, and scripts on the benchmark
 host. The runner checks Wago against stock SIMD before sampling.
+
+Use `atock -t test -- sh corpora/morphology-stages/run.sh verify-swar "$arch"`
+to check the same source with the direct polyfill and optimized SWAR.
+This command uses `wasm-tools` to validate both builds with SIMD
+disabled. The check uses the stub runtime so its trap fixture at the
+end of linear memory stays clear of allocator metadata.
 
 ## Ryzen 9 5950X
 
