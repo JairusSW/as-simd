@@ -397,7 +397,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
         return 0;
-    if (misalignedBitwise || ordered && process.env["AS_SIMD_ORDERED_COMPACT"] === "1") {
+    const compactOrder = process.env["AS_SIMD_ORDERED_COMPACT"];
+    const relativeOrder = ordered && compactOrder === "relative";
+    if (misalignedBitwise || ordered && (compactOrder === "1" || relativeOrder)) {
         if (misalignedBitwise) {
             const andNot = value.id === b.BinaryId && value.op === b.AndNotVec128 && bitwiseLoads(store.value) === 2;
             const parity = loadCount === 3 && reads.has(dst) && bitwiseLoads(store.value, true) === 3;
@@ -425,11 +427,27 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         if (!(typeof maxPages === "number" && maxPages > 0 && maxPages < 65536)) {
             valid = i.and(valid, i.lt_u(m.memory.size(), i.const(65536)));
         }
-        const operations = Array.from({ length: width }, (_, index) => new StreamOffsets(m, index * 16).copy(body[0]));
+        const address = relativeOrder ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
+        const operations = Array.from({ length: width }, (_, index) => {
+            const operation = new StreamOffsets(m, index * 16).copy(body[0]);
+            return address ? address.rewriteStore(operation) : operation;
+        });
+        const groupedBytes = i.shl(i.and(get(count), i.const(-width)), i.const(4));
+        const tail = m.local.set(count, i.and(get(count), i.const(width - 1)));
+        if (relativeOrder) {
+            const cursorEnd = [...strides.keys()].map(index => m.local.set(index, i.sub(get(index), get(savedCount))));
+            return m.if(valid, m.block(null, [
+                m.local.set(savedCount, i.sub(i.const(0), groupedBytes)), ...cursorEnd, tail,
+                m.loop(label, m.block(null, [
+                    ...operations,
+                    m.br(label, m.local.tee(savedCount, i.add(get(savedCount), i.const(step)), b.i32)),
+                ])),
+            ]));
+        }
         const advance = [...strides.keys()].map(index => m.local.set(index, i.add(get(index), i.const(step))));
         return m.if(valid, m.block(null, [
-            m.local.set(savedCount, i.add(get(dst), i.shl(i.and(get(count), i.const(-width)), i.const(4)))),
-            m.local.set(count, i.and(get(count), i.const(width - 1))),
+            m.local.set(savedCount, i.add(get(dst), groupedBytes)),
+            tail,
             m.loop(label, m.block(null, [
                 ...operations, ...advance, m.br(label, i.ne(get(dst), get(savedCount))),
             ])),
