@@ -120,7 +120,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         const tunedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
             (target === "arm64" || target === "x64") && (engine === "v8" || engine === "jsc" || engine === "wago");
         const stencilWidth = Number(stencilRoll);
-        this.stencilRoll = tunedStencilRoll ? engine === "wago" ? "wago" : target === "arm64" ? "arm64-js" : "x64-js" :
+        this.stencilRoll = tunedStencilRoll ? `${target}-${engine === "wago" ? "wago" : "js"}` :
             stencilRoll === "packed" || stencilRoll === "rows" || stencilRoll === "rows-chain" || stencilRoll === "rows-index" ? stencilRoll :
                 stencilWidth === 1 || stencilWidth === 4 ? stencilWidth : undefined;
         const measuredPackedGain = (target === "arm64" || target === "x64") &&

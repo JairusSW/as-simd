@@ -234,7 +234,9 @@ ordered tail. On M4 Wago it reached **3.78× stock SIMD**, **1.17× the
 balanced schedule**, and **1.07× handwritten** across the four 1 MiB
 workloads. The signed halfword depth mask reached 14,437 MiB/s,
 4.59× stock SIMD and 1.11× handwritten. The indexed schedule led the
-handwritten comparison on every fixture at both sizes.
+handwritten comparison on every fixture at both sizes. M4 Wago now
+selects it for these shapes. The default build matched the indexed
+benchmark module byte for byte.
 [Shared cursor samples and build hashes](mask-results/arm64-rows-index.tar.gz).
 
 ## Reproduce

@@ -262,14 +262,16 @@ export function foldStencilMask(
     m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
 
-export type StencilRoll = 1 | 4 | "packed" | "rows" | "rows-chain" | "rows-index" | "arm64-js" | "x64-js" | "wago";
+export type StencilRoll = 1 | 4 | "packed" | "rows" | "rows-chain" | "rows-index" |
+  `${"arm64" | "x64"}-${"js" | "wago"}`;
 
 /** Classify adjacent blocks once and carry their packed mask into the next group. */
 export function rollStencilMask(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
   label: string, schedule: StencilRoll): number {
-  const indexed = schedule === "rows-index";
+  let indexed = schedule === "rows-index";
   const rectangular = schedule === "rows" || schedule === "rows-chain" || indexed;
-  const tuned = schedule === "arm64-js" || schedule === "x64-js" || schedule === "wago";
+  const tunedWago = schedule === "arm64-wago" || schedule === "x64-wago";
+  const tuned = schedule === "arm64-js" || schedule === "x64-js" || tunedWago;
   if ((rectangular || tuned ? body.length < 3 || body.length > 7 : body.length !== 3) ||
       b.getExpressionId(body[0]) !== b.StoreId ||
       m.getFeatures() & b.Features.CustomPageSizes) return 0;
@@ -297,6 +299,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
     const depthFilter = !byte && plan.signed && rows.length === 4 && taps === 5 && op === max;
     if (!((byteFilter || depthFilter) && stride === 1 && sources.length === rows.length) ||
         rows.some(row => row.start !== 0)) return 0;
+    indexed = schedule === "arm64-wago";
   }
   if (tuned && !rectangle) {
     const { byte, plan, stencil, factored, addresses } = match!;
@@ -310,7 +313,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
     const stride = span / (addresses.size - 1);
     if (start || !(fiveTaps || threeTaps && schedule !== "x64-js") ||
         [...addresses].some(address => address % stride)) return 0;
-    packed = fiveTaps || schedule === "wago";
+    packed = fiveTaps || tunedWago;
   }
   if (sources.includes(dst) || rows.some(row => row.start > 0xffffffff - 16 * width) ||
       [...sources, dst].some(cursor => cursor === count || cursor === saved)) return 0;
