@@ -4,6 +4,7 @@ import {
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
+import { simdTarget } from "./target.js";
 import { wordFor } from "./word-map-fusion.js";
 
 export function wordStreamName(expr: Expression): string | undefined {
@@ -23,9 +24,12 @@ export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Stat
 
 export type WordCursorLayout = "forward" | "end" | "relative";
 
-export function wordCursorLayout(): WordCursorLayout | undefined {
+export function wordCursorLayout(tuned = false): WordCursorLayout | undefined {
   const setting = process.env["AS_SIMD_WORD_CURSOR_LAYOUT"];
-  return setting === "forward" || setting === "end" || setting === "relative" ? setting : undefined;
+  if (setting === "forward" || setting === "end" || setting === "relative") return setting;
+  if (setting === undefined && tuned && simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago")
+    return "end";
+  return undefined;
 }
 
 /** The enclosing helper has already checked the source and destination

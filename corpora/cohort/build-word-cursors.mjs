@@ -4,8 +4,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [arch] = process.argv.slice(2);
+const [arch, action = "build"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
+assert.ok(action === "build" || action === "verify-profile");
 const out = "build/word-cursor-layout/" + arch;
 const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -35,14 +36,15 @@ for (const engine of ["v8", "jsc", "wago"]) {
   mkdirSync(dir, { recursive: true });
   const sha256 = {}, code = {};
   const candidates = ["forward", "end", "relative"];
-  const profiles = ["plain", "hand", "control", ...candidates];
+  const profiles = action === "build" ? ["plain", "hand", "control", ...candidates] : ["selected"];
+  const wasm = (name) => dir + "/" + name + ".wasm";
   for (const profile of profiles) {
     const swar = profile !== "plain" && profile !== "hand";
     const source = profile === "hand" ? "handwritten" : "applications";
-    const file = dir + "/" + profile + ".wasm";
+    const file = wasm(profile);
     const settings = swar ? {
       AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-      AS_SIMD_WORD_CURSOR_LAYOUT: profile === "control" ? "0" : profile,
+      ...(profile !== "selected" ? { AS_SIMD_WORD_CURSOR_LAYOUT: profile === "control" ? "0" : profile } : {}),
       // Qualify identical stream families together on AMD64, where these
       // helpers are normally selected by narrower operation profiles.
       ...(arch === "x64" ? {
@@ -61,17 +63,30 @@ for (const engine of ["v8", "jsc", "wago"]) {
       code[profile] = bodies(bytes);
     }
   }
+  if (action === "verify-profile") {
+    const control = readFileSync(wasm("control"));
+    if (engine === "wago" && arch === "arm64") {
+      const expected = bodies(control), end = bodies(readFileSync(wasm("end")));
+      for (const name of ["pcmMix", "raidParity", "vectorGain", "vectorBias"]) expected[name] = end[name];
+      assert.deepEqual(code.selected, expected);
+    } else {
+      assert.deepEqual(readFileSync(wasm("selected")), control, engine);
+    }
+    run(process.execPath, ["corpora/check.mjs", wasm("plain"), wasm("selected")]);
+    run(process.execPath, ["corpora/stream-order/traps.mjs", wasm("plain"), wasm("selected")]);
+    continue;
+  }
   const changed = {};
   for (const profile of candidates) {
     assert.deepEqual(Object.keys(code[profile]), Object.keys(code.control));
     changed[profile] = Object.keys(code.control).filter(name => code.control[name] !== code[profile][name]);
     assert.ok(changed[profile].length, engine + "/" + profile);
   }
-  const wasm = (name) => dir + "/" + name + ".wasm";
   run(process.execPath, ["corpora/check.mjs", ...profiles.map(wasm)]);
   run(process.execPath, ["corpora/stream-order/traps.mjs", ...["plain", "control", ...candidates].map(wasm)]);
   manifest.engines[engine] = { sha256, changed };
 }
+if (action === "verify-profile") process.exit(0);
 manifest.asc = execFileSync(asc, ["--version"], { encoding: "utf8" }).trim();
 manifest.commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 writeFileSync(out + "/manifest.json", JSON.stringify(manifest, null, 2) + "\n");

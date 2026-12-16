@@ -1,12 +1,17 @@
 import { AssertionExpression, BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, ForStatement, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPostfixExpression, UnaryPrefixExpression, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
+import { simdTarget } from "./target.js";
 import { wordFor } from "./word-map-fusion.js";
 export function wordStreamName(expr) {
     return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
-export function wordCursorLayout() {
+export function wordCursorLayout(tuned = false) {
     const setting = process.env["AS_SIMD_WORD_CURSOR_LAYOUT"];
-    return setting === "forward" || setting === "end" || setting === "relative" ? setting : undefined;
+    if (setting === "forward" || setting === "end" || setting === "relative")
+        return setting;
+    if (setting === undefined && tuned && simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago")
+        return "end";
+    return undefined;
 }
 export function emitWordCursorLoop(cursors, width, layout, emit) {
     const step = width * 16;

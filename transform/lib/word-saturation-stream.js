@@ -16,7 +16,7 @@ function rawWord(a, b, subtract) {
     return subtract ? `(${a} | top) - (${b} & ~top)` : `(${a} & ~top) + (${b} & ~top)`;
 }
 function saturationLoop(bits, subtract, prefix, width, schedule, stageWords) {
-    return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(), ([dst, src, mix]) => {
+    return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(bits === 16 && !subtract), ([dst, src, mix]) => {
         const prepare = [];
         const wrappedStores = [];
         const clampedStores = [];

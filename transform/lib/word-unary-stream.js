@@ -221,7 +221,6 @@ function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
 }
 export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule) {
     const result = [];
-    const layout = wordCursorLayout();
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
     const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
@@ -339,6 +338,12 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
         const scale = float && scaleSchedule && float.packed?.steps ? float.packed : undefined;
         const sign = float?.packed?.steps === 0 ? float.packed.sign : undefined;
+        const floatOperation = float && lane(expr);
+        const pairedFloat = packed && !scale && (floatOperation === "add<f32>" || floatOperation === "mul<f32>") &&
+            expr.args.map(resolve).every(arg => arg instanceof CallExpression &&
+                (vector(arg) === "load" || lane(arg) === "splat<f32>"));
+        const inPlaceBitwise = multi !== undefined && multi.bitwiseOnly && sources.length === 3 && sources.includes(stream.dst);
+        const layout = wordCursorLayout(pairedFloat || inPlaceBitwise);
         function emit(inputs, dst, bytes, backwards) {
             if (shuffle?.schedule.endsWith("-serial") && !backwards)
                 return Array.from({ length: bytes / 8 }, (_, i) => {
