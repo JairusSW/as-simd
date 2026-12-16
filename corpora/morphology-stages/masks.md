@@ -126,6 +126,14 @@ and the three-neighbor test reached 0.96× and 0.98× handwritten.
 [M4 samples and build hashes](mask-results/arm64-rolling.tar.gz) ·
 [Ryzen samples and build hashes](mask-results/x64-rolling.tar.gz).
 
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select the
+four-block schedule for equally spaced five-tap unsigned byte and
+signed halfword morphology, and for adjacent three-tap unsigned byte
+extrema with packed mask output. The default Wasm for each ARM64
+profile matches its timed four-block module byte for byte. Each x64
+profile matches its prior module. Set `AS_SIMD_STENCIL_ROLL=0` to
+recover the previous scheduling.
+
 ## Reproduce
 
 ```sh

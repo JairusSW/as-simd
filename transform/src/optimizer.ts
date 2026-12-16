@@ -86,7 +86,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly cleanMagnitude: boolean;
   private readonly stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
     (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "arm64-wago" : undefined);
-  private readonly stencilRoll = Number(process.env["AS_SIMD_STENCIL_ROLL"]);
+  private readonly qualifiedStencilRoll: boolean;
+  private readonly stencilRoll: number;
   private readonly readOnlyAdlerGroups: boolean;
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
   private readonly packedSentinel: boolean;
@@ -122,6 +123,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.factorProducts = integerProductFactoring(speedBuild);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const stencilRoll = process.env["AS_SIMD_STENCIL_ROLL"];
+    this.qualifiedStencilRoll = this.unroll && stencilRoll === undefined && process.env["AS_SIMD_STENCIL_MASKS"] === undefined &&
+      target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.stencilRoll = this.qualifiedStencilRoll ? 4 : Number(stencilRoll);
     const measuredPackedGain = (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const packedGain = process.env["AS_SIMD_FRACTIONAL_Q15"];
@@ -420,7 +425,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   protected visit(expr: number): number {
     if (this.speedBuild && (this.stencilRoll === 1 || this.stencilRoll === 4) &&
         expr && b.getExpressionId(expr) === b.LoopId) {
-      const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll);
+      const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll, this.qualifiedStencilRoll);
       if (rolling) {
         this.rewrites++;
         return this.module.block(null, [rolling, super.visit(expr)]);

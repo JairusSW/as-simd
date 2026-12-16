@@ -23,6 +23,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly quadChannels;
     private readonly cleanMagnitude;
     private readonly stencilMasks;
+    private readonly qualifiedStencilRoll;
     private readonly stencilRoll;
     private readonly readOnlyAdlerGroups;
     private readonly horizontalLanePopcounts;

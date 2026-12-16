@@ -93,7 +93,7 @@ function stencilPlan(m: b.Module, expr: number) {
   const lane = byte ? m.i8x16 : m.i16x8;
   const test = plan.signed ? (plan.greater ? lane.gt_s : lane.le_s) : (plan.greater ? lane.gt_u : lane.le_u);
   const classify = (input: number) => test(input, lane.splat(m.i32.const(plan.cutoff)));
-  return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer };
+  return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer, addresses };
 }
 
 function renderMask(m: b.Module, stencil: Stencil, start: number, laneBytes: number, packed: number): number {
@@ -151,7 +151,7 @@ export function foldStencilMask(
 
 /** Classify adjacent blocks once and carry their packed mask into the next group. */
 export function rollStencilMask(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, width: 1 | 4): number {
+  label: string, width: 1 | 4, qualifiedOnly: boolean): number {
   if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
       m.getFeatures() & b.Features.CustomPageSizes) return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -163,6 +163,18 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const match = stencilPlan(m, value);
   if (!match) return 0;
   const { base: src, start, span, laneBytes, lane, classify, factored } = match;
+  if (qualifiedOnly) {
+    const { byte, plan, stencil, addresses } = match;
+    const fiveTaps = factored !== stencil && (
+      byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
+    const threeTaps = byte && !plan.signed && span === 2 && addresses.size === 3 &&
+      typeof stencil !== "number" && [stencil.left, stencil.right].every(child =>
+        typeof child === "number" ||
+        child.all === stencil.all && typeof child.left === "number" && typeof child.right === "number") &&
+      (typeof stencil.left === "number") !== (typeof stencil.right === "number");
+    const stride = span / (addresses.size - 1);
+    if (start || !(fiveTaps || threeTaps) || [...addresses].some(address => address % stride)) return 0;
+  }
   if (src === dst || start > 0xffffffff - 16 * width ||
       [src, dst].some(cursor => cursor === count || cursor === saved)) return 0;
   const steps = new Map([[src, 16], [dst, 2]]);

@@ -102,7 +102,7 @@ function stencilPlan(m, expr) {
     const lane = byte ? m.i8x16 : m.i16x8;
     const test = plan.signed ? (plan.greater ? lane.gt_s : lane.le_s) : (plan.greater ? lane.gt_u : lane.le_u);
     const classify = (input) => test(input, lane.splat(m.i32.const(plan.cutoff)));
-    return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer };
+    return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer, addresses };
 }
 function renderMask(m, stencil, start, laneBytes, packed) {
     if (typeof stencil === "number") {
@@ -157,7 +157,7 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
     return m.block(null, [m.local.set(slot, bits),
         m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
-export function rollStencilMask(m, func, body, count, saved, label, width) {
+export function rollStencilMask(m, func, body, count, saved, label, width, qualifiedOnly) {
     if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
         m.getFeatures() & b.Features.CustomPageSizes)
         return 0;
@@ -172,6 +172,17 @@ export function rollStencilMask(m, func, body, count, saved, label, width) {
     if (!match)
         return 0;
     const { base: src, start, span, laneBytes, lane, classify, factored } = match;
+    if (qualifiedOnly) {
+        const { byte, plan, stencil, addresses } = match;
+        const fiveTaps = factored !== stencil && (byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
+        const threeTaps = byte && !plan.signed && span === 2 && addresses.size === 3 &&
+            typeof stencil !== "number" && [stencil.left, stencil.right].every(child => typeof child === "number" ||
+            child.all === stencil.all && typeof child.left === "number" && typeof child.right === "number") &&
+            (typeof stencil.left === "number") !== (typeof stencil.right === "number");
+        const stride = span / (addresses.size - 1);
+        if (start || !(fiveTaps || threeTaps) || [...addresses].some(address => address % stride))
+            return 0;
+    }
     if (src === dst || start > 0xffffffff - 16 * width ||
         [src, dst].some(cursor => cursor === count || cursor === saved))
         return 0;

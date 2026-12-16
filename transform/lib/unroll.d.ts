@@ -44,7 +44,7 @@ export declare class VectorLoopUnroller {
     private endsWithLoop;
     private outlineOrderedTail;
     private peelBinaryLoop;
-    rollStencil(expr: number, func: number, width: 1 | 4): number;
+    rollStencil(expr: number, func: number, width: 1 | 4, qualifiedOnly: boolean): number;
     private rewriteLoop;
 }
 export {};
