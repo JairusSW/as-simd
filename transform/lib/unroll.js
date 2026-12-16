@@ -27,6 +27,7 @@ import { signedQuarterHalfUp } from "./packed-arithmetic.js";
 import { reuseBoxRows } from "./box-windows.js";
 import { wagoSpan } from "./wago-span.js";
 import { rollStencilMask } from "./stencil-mask.js";
+import { rollFirLoads } from "./fir-stream.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -774,6 +775,12 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        const firWidth = Number(process.env["AS_SIMD_ROLLING_FIR"]);
+        if (this.speedBuild && header && grouped && !tail && [2, 4].includes(firWidth)) {
+            const rolled = rollFirLoads(this.module, func, body, counterIndex, savedIndex, loop.name, firWidth);
+            if (rolled)
+                return this.module.block(null, [rolled, expr]);
+        }
         if (header && grouped && !tail && this.boxWindow?.inputs.size && body.length) {
             for (let index = 0; index < body.length; index++) {
                 const store = node(body[index], b.StoreId);

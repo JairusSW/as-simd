@@ -37,6 +37,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly sampledEquality;
     private readonly integerAffine;
     private readonly factorProducts;
+    private readonly weightedSums;
     private readonly floatReciprocal;
     private readonly morphologyStages;
     private readonly morphologyMemory;

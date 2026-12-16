@@ -14,7 +14,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
-import { fuseIntegerAffine } from "./native-integer-affine.js";
+import { factorWeightedSum, fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp, type FloatPackSchedule } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
@@ -101,6 +101,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly sampledEquality: boolean;
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly factorProducts: IntegerProductFactoring | undefined;
+  private readonly weightedSums = process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"] === "1";
   private readonly floatReciprocal = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
@@ -469,6 +470,14 @@ export class VectorOptimizer extends ExpressionRewriter {
       if (fused !== expr) {
         this.rewrites++;
         return super.visit(fused);
+      }
+    }
+    if (this.speedBuild && this.weightedSums && expr && b.getExpressionId(expr) === b.BinaryId &&
+        b.getExpressionType(expr) === b.v128) {
+      const sum = factorWeightedSum(this.module, expr);
+      if (sum !== expr) {
+        this.rewrites++;
+        return super.visit(sum);
       }
     }
     if (this.saturatedBias && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {

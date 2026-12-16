@@ -161,6 +161,101 @@ function factorIntegerProducts(m: b.Module, expr: number, qwordOnly: boolean): n
   return lanes.mul(combined, vectorLiteral(m, width, left.constants));
 }
 
+const widening = new Set([
+  b.ExtendLowSVecI8x16ToVecI16x8, b.ExtendHighSVecI8x16ToVecI16x8,
+  b.ExtendLowUVecI8x16ToVecI16x8, b.ExtendHighUVecI8x16ToVecI16x8,
+  b.ExtendLowSVecI16x8ToVecI32x4, b.ExtendHighSVecI16x8ToVecI32x4,
+  b.ExtendLowUVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4,
+  b.ExtendLowSVecI32x4ToVecI64x2, b.ExtendHighSVecI32x4ToVecI64x2,
+  b.ExtendLowUVecI32x4ToVecI64x2, b.ExtendHighUVecI32x4ToVecI64x2,
+]);
+
+function stableAddress(expr: number): boolean {
+  const id = b.getExpressionId(expr);
+  if (id === b.LocalGetId || id === b.ConstId) return true;
+  if (id !== b.BinaryId) return false;
+  const { op, left, right } = b.getExpressionInfo(expr) as b.BinaryInfo;
+  return (op === b.AddInt32 || op === b.AddInt64) &&
+    [left, right].every(value => [b.LocalGetId, b.ConstId].includes(b.getExpressionId(value)));
+}
+
+function independentVector(expr: number, depth = 0): boolean {
+  const node = b.getExpressionInfo(expr);
+  if (node.id === b.LocalGetId || node.id === b.ConstId) return node.type === b.v128;
+  if (node.id === b.LoadId) {
+    const load = node as b.LoadInfo;
+    return !load.isAtomic && load.type === b.v128 && stableAddress(load.ptr);
+  }
+  if (node.id === b.SIMDLoadId) return stableAddress((node as b.SIMDLoadInfo).ptr);
+  if (node.id !== b.UnaryId || depth === 3) return false;
+  const unary = node as b.UnaryInfo;
+  return widening.has(unary.op) && independentVector(unary.value, depth + 1);
+}
+
+type SignedTerm = { value: number; negative: boolean };
+
+/** Group repeated and opposite weights across a wrapping sum. Loads may
+ * move past one another only when all terms are independent reads. */
+export function factorWeightedSum(m: b.Module, expr: number): number {
+  if (b.getExpressionId(expr) !== b.BinaryId) return expr;
+  const root = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const family = operations.get(root.op);
+  if (!family) return expr;
+  const [width, addition, subtraction, multiply] = family;
+  if (width === 8 || multiply === undefined || (root.op !== addition && root.op !== subtraction)) return expr;
+  if (m.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) return expr;
+  const minimum = -(1n << BigInt(width - 1));
+  const groups = new Map<string, { weights: bigint[]; terms: SignedTerm[] }>();
+  let products = 0, budget = 47;
+  function collect(value: number, negative: boolean): boolean {
+    if (--budget < 0) return false;
+    if (b.getExpressionId(value) === b.BinaryId) {
+      const pair = b.getExpressionInfo(value) as b.BinaryInfo;
+      if (pair.op === addition || pair.op === subtraction)
+        return collect(pair.left, negative) && collect(pair.right, negative !== (pair.op === subtraction));
+    }
+    const scaled = stage(m, value);
+    const scaledHere = scaled?.width === width && (scaled.op === "mul" || scaled.op === "shift");
+    const input = scaledHere ? scaled.input : value;
+    if (!independentVector(input)) return false;
+    let weights = scaledHere ? scaled.constants.map(weight => BigInt.asIntN(width, weight)) : repeat(width, 1n);
+    const sign = weights.find(weight => weight !== 0n && weight !== minimum);
+    if (sign !== undefined && sign < 0n) {
+      weights = weights.map(weight => BigInt.asIntN(width, -weight));
+      negative = !negative;
+    }
+    if (!weights.every(weight => weight === 1n)) products++;
+    const key = weights.join(",");
+    let group = groups.get(key);
+    if (!group) {
+      group = { weights, terms: [] };
+      groups.set(key, group);
+    }
+    group.terms.push({ value: input, negative });
+    return true;
+  }
+  if (!collect(expr, false)) return expr;
+  const scaledGroups = [...groups.values()].filter(({ weights }) => weights.some(weight => weight !== 1n));
+  if (products - scaledGroups.length < 2) return expr;
+  if (m.hasMemory() && m.getMemoryInfo().shared) return expr;
+
+  const lanes = width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;
+  function reduce(terms: readonly SignedTerm[]): SignedTerm {
+    if (terms.length === 1) return terms[0];
+    const mid = terms.length >> 1;
+    const a = reduce(terms.slice(0, mid)), c = reduce(terms.slice(mid));
+    if (a.negative === c.negative) return { value: lanes.add(a.value, c.value), negative: a.negative };
+    const difference = a.negative ? lanes.sub(c.value, a.value) : lanes.sub(a.value, c.value);
+    return { value: difference, negative: false };
+  }
+  const result = reduce([...groups.values()].map(({ weights, terms }) => {
+    const { value, negative } = reduce(terms);
+    const scaled = weights.some(weight => weight !== 1n) ? lanes.mul(value, vectorLiteral(m, width, weights)) : value;
+    return { value: scaled, negative };
+  }));
+  return result.negative ? lanes.neg(result.value) : result.value;
+}
+
 export function fuseIntegerAffine(m: b.Module, expr: number, factorProducts?: IntegerProductFactoring): number {
   if (factorProducts) {
     const factored = factorIntegerProducts(m, expr, factorProducts === "qword");

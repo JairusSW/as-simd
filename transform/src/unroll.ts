@@ -27,6 +27,7 @@ import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.
 import { reuseBoxRows } from "./box-windows.js";
 import { wagoSpan } from "./wago-span.js";
 import { rollStencilMask, type StencilRoll } from "./stencil-mask.js";
+import { rollFirLoads } from "./fir-stream.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -847,6 +848,11 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
+    const firWidth = Number(process.env["AS_SIMD_ROLLING_FIR"]);
+    if (this.speedBuild && header && grouped && !tail && [2, 4].includes(firWidth)) {
+      const rolled = rollFirLoads(this.module, func, body, counterIndex, savedIndex, loop.name, firWidth);
+      if (rolled) return this.module.block(null, [rolled, expr]);
+    }
     if (header && grouped && !tail && this.boxWindow?.inputs.size && body.length) {
       for (let index = 0; index < body.length; index++) {
         const store = node<b.StoreInfo>(body[index], b.StoreId);

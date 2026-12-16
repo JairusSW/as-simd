@@ -612,9 +612,11 @@ export default class AsSimdTransform extends Transform {
         }
         const i64Product = i64ProductProfile(speedBuild);
         const factoring = integerProductFactoring(speedBuild);
-        const exposeAllProducts = factoring === "all" || speedBuild && process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "expose";
+        const weightedSums = speedBuild && process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"] === "1";
+        const exposeAllProducts = factoring === "all" || weightedSums ||
+            speedBuild && process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "expose";
         if ((i64Product || factoring || exposeAllProducts) && (module.getFeatures() & binaryen.Features.SIMD128)) {
-            if (!i64Product || i64Product === "auto")
+            if (!i64Product || i64Product === "auto" || weightedSums)
                 exposeProductInputs(module, exposeAllProducts);
             else
                 module.runPasses(["precompute-propagate", "simplify-locals", "vacuum"]);

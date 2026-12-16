@@ -1,0 +1,161 @@
+import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
+import { ExpressionRewriter } from "./visitor.js";
+
+const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
+const wideningLoads = new Map<number, "load8x8_s" | "load8x8_u" | "load16x4_s" | "load16x4_u" | "load32x2_s" | "load32x2_u">([
+  [b.Load8x8SVec128, "load8x8_s"], [b.Load8x8UVec128, "load8x8_u"],
+  [b.Load16x4SVec128, "load16x4_s"], [b.Load16x4UVec128, "load16x4_u"],
+  [b.Load32x2SVec128, "load32x2_s"], [b.Load32x2UVec128, "load32x2_u"],
+] as const);
+type Load = { base: number; offset: number; op: number; bytes: number };
+
+function readLoad(expr: number): Load | undefined {
+  const node = b.getExpressionInfo(expr);
+  if (node.id !== b.LoadId && node.id !== b.SIMDLoadId) return;
+  const load = node as b.LoadInfo | b.SIMDLoadInfo;
+  if (node.id === b.LoadId && ((load as b.LoadInfo).isAtomic || (load as b.LoadInfo).bytes !== 16 ||
+      load.type !== b.v128)) return;
+  const op = node.id === b.SIMDLoadId ? (load as b.SIMDLoadInfo).op : -1;
+  if (op >= 0 && !wideningLoads.has(op)) return;
+  const add = binary(load.ptr, b.AddInt32);
+  const base = local(add?.left ?? load.ptr);
+  const delta = add && b.getExpressionInfo(add.right) as b.ConstInfo;
+  if (base === undefined || (delta && (delta.id !== b.ConstId || typeof delta.value !== "number" || delta.value < 0))) return;
+  const offset = (load.offset >>> 0) + (delta ? Number(delta.value) : 0);
+  if (offset < 0 || offset > 0xffffffff - 16) return;
+  return { base, offset, op, bytes: op >= 0 ? 8 : 16 };
+}
+
+class FilterLoads extends ExpressionRewriter {
+  readonly loads: Load[] = [];
+  products = 0;
+  valid = true;
+  private budget = 128;
+
+  collect(expr: number): void {
+    this.visit(expr);
+  }
+
+  replace(expr: number, use: (load: Load) => number): number {
+    this.use = use;
+    this.budget = 128;
+    return this.visit(this.module.copyExpression(expr));
+  }
+
+  private use?: (load: Load) => number;
+
+  protected visit(expr: number): number {
+    if (!this.valid || --this.budget < 0) {
+      this.valid = false;
+      return expr;
+    }
+    const id = b.getExpressionId(expr);
+    if (id === b.LoadId || id === b.SIMDLoadId) {
+      const load = readLoad(expr);
+      if (load) {
+        if (this.use) return this.use(load);
+        this.loads.push(load);
+        return expr;
+      }
+    }
+    if (id === b.ConstId || (id === b.LocalGetId && b.getExpressionType(expr) === b.v128)) return expr;
+    if (id === b.BinaryId) {
+      const { op } = b.getExpressionInfo(expr) as b.BinaryInfo;
+      if (op === b.MulVecI16x8 || op === b.MulVecI32x4 || op === b.MulVecI64x2) this.products++;
+    }
+    if (b.getExpressionType(expr) === b.v128 && (id === b.BinaryId || id === b.UnaryId || id === b.SIMDShiftId))
+      return super.visit(expr);
+    this.valid = false;
+    return expr;
+  }
+
+  protected rewrite(expr: number): number { return expr; }
+}
+
+const key = (op: number, offset: number) => `${op}:${offset}`;
+
+/** Carry already loaded taps between groups of a single-source FIR. */
+export function rollFirLoads(m: b.Module, func: number, body: readonly number[], count: number, saved: number, label: string,
+  width: number): number {
+  if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything))
+    return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  if (store.id !== b.StoreId || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
+  const dst = local(store.ptr);
+  const filter = new FilterLoads(m);
+  filter.collect(store.value);
+  const src = filter.loads[0]?.base;
+  if (!filter.valid || filter.products < 2 || dst === undefined || src === undefined || src === dst ||
+      src === count || dst === count || src === saved || dst === saved || filter.loads.some(load => load.base !== src)) return 0;
+  let stride = 0, advances = 0;
+  for (const expr of body.slice(1)) {
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    if (set.id !== b.LocalSetId || set.isTee) return 0;
+    const increment = binary(set.value, b.AddInt32);
+    if (!increment || local(increment.left) !== set.index) return 0;
+    if (set.index === dst && constant(increment.right, 16)) advances++;
+    else if (set.index === src && !stride) stride = constant(increment.right, 8) ? 8 : constant(increment.right, 16) ? 16 : 0;
+    else return 0;
+  }
+  if (!stride || advances !== 1) return 0;
+  const phases = new Map<string, Map<number, Load>>();
+  for (const load of filter.loads) {
+    const phase = key(load.op, load.offset % stride);
+    let positions = phases.get(phase);
+    if (!positions) {
+      positions = new Map();
+      phases.set(phase, positions);
+    }
+    positions.set(load.offset, load);
+  }
+  const runs = [...phases.values()].map(positions => [...positions.values()].sort((a, d) => a.offset - d.offset));
+  if (runs.reduce((n, run) => n + run.length - 1, 0) < 2 ||
+      runs.some(run => run.some((load, i) => load.offset !== run[0].offset + i * stride))) return 0;
+
+  const at = (slot: number) => m.local.get(slot, b.i32);
+  const i32 = m.i32, i64 = m.i64;
+  const wide = (slot: number) => i64.extend_u(at(slot));
+  const end = (start: number, rows: number, step: number, extra: number) =>
+    i64.add(wide(start), i64.add(i64.mul(rows, i64.const(step)), i64.const(extra)));
+  const srcEnd = raw._BinaryenFunctionAddVar(func, b.i64), dstEnd = raw._BinaryenFunctionAddVar(func, b.i64);
+  const limit = raw._BinaryenFunctionAddVar(func, b.i64);
+  const limitValue = () => m.local.get(limit, b.i64);
+  const savedEnd = (slot: number) => m.local.get(slot, b.i64);
+  const extent = Math.max(...filter.loads.map(load => load.offset + load.bytes));
+  const start = Math.min(...filter.loads.map(load => load.offset));
+  const safe = i32.and(i32.and(i64.le_u(savedEnd(srcEnd), limitValue()), i64.le_u(savedEnd(dstEnd), limitValue())),
+    i32.or(i64.le_u(savedEnd(dstEnd), i64.add(wide(src), i64.const(start))), i64.le_u(savedEnd(srcEnd), wide(dst))));
+
+  const seed: number[] = [], steps: number[] = [], rotate: number[] = [];
+  const lanes = new Map<string, number[]>();
+  const vector = (slot: number) => m.local.get(slot, b.v128);
+  for (const run of runs) {
+    const { offset, op } = run[0];
+    const carry = run.length - 1;
+    const slots = Array.from({ length: width + carry }, () => raw._BinaryenFunctionAddVar(func, b.v128));
+    for (const [i, slot] of slots.entries()) {
+      const address = offset + i * stride;
+      const value = op === -1 ? m.v128.load(address, 1, at(src)) : m.v128[wideningLoads.get(op)!](address, 1, at(src));
+      (i < carry ? seed : steps).push(m.local.set(slot, value));
+    }
+    for (const [i, load] of run.entries()) lanes.set(key(op, load.offset), slots.slice(i, i + width));
+    for (let i = 0; i < carry; ++i) rotate.push(m.local.set(slots[i], vector(slots[width + i])));
+  }
+  for (let i = 0; i < width; ++i)
+    steps.push(m.v128.store(16 * i, store.align, at(dst),
+      filter.replace(store.value, load => vector(lanes.get(key(load.op, load.offset))![i]))));
+  const labelName = label + "-as-simd-fir-rolling";
+  steps.push(...rotate,
+    m.local.set(src, i32.add(at(src), i32.const(width * stride))),
+    m.local.set(dst, i32.add(at(dst), i32.const(width * 16))),
+    m.local.set(count, i32.sub(at(count), i32.const(width))),
+    m.br(labelName, i32.gt_u(at(count), i32.const(width))));
+  return m.if(i32.ge_u(at(count), i32.const(32)), m.block(null, [
+    m.local.set(srcEnd, end(src, i64.extend_u(i32.sub(at(count), i32.const(1))), stride, extent)),
+    m.local.set(dstEnd, end(dst, wide(count), 16, 0)),
+    m.local.set(limit, i64.shl(i64.extend_u(m.memory.size()), i64.const(16))),
+    m.if(safe, m.block(null, [...seed, m.loop(labelName, m.block(null, steps))])),
+  ]));
+}
