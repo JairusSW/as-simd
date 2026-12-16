@@ -219,7 +219,7 @@ func main() {
 	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float" || os.Args[5] == "dyadic-float" || os.Args[5] == "fractional-q15" || os.Args[5] == "boost-q15" || os.Args[5] == "float-blend" || os.Args[5] == "byte-float-blend")
 	projectedByteSets := len(os.Args) == 6 && os.Args[5] == "projected-byte-sets"
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
-	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar")
+	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar" || os.Args[5] == "morphology-stencil-masks")
 	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
 	mixedSeeds := len(os.Args) == 6 && os.Args[5] == "mixed-seeds"
 	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores" || os.Args[5] == "population-store-schedules")
@@ -286,6 +286,9 @@ func main() {
 		case "float-reciprocal", "float-reciprocal-runtime":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoPcm", "imageChannels", "unitConversion", "distanceBinning"}
+		case "morphology-stencil-masks":
+			profiles = []string{"plain", "control", "hand", "bits", "packed"}
+			kernels = []string{"openByteMask", "closeChannelMask", "openHeightMask", "darkNeighborhoodMask"}
 		case "morphology-stages", "morphology-stages-swar":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			if suite == "morphology-stages-swar" {

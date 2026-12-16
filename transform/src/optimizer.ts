@@ -22,6 +22,7 @@ import { fuseFractionalQ15 } from "./fractional-q15.js";
 import { byteFloatBlendEnabled, floatBlendSchedule, fuseFloatBlend } from "./float-blend.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
+import { foldStencilMask } from "./stencil-mask.js";
 import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
@@ -83,6 +84,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly widenChannels: boolean;
   private readonly quadChannels: boolean;
   private readonly cleanMagnitude: boolean;
+  private readonly stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"];
   private readonly readOnlyAdlerGroups: boolean;
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
   private readonly packedSentinel: boolean;
@@ -414,6 +416,14 @@ export class VectorOptimizer extends ExpressionRewriter {
   };
 
   protected visit(expr: number): number {
+    if (this.speedBuild && expr && (this.stencilMasks === "bits" || this.stencilMasks === "packed") &&
+        b.getExpressionId(expr) === b.UnaryId) {
+      const stencil = foldStencilMask(this.module, this.currentFunction, expr, this.stencilMasks === "packed");
+      if (stencil !== expr) {
+        this.rewrites++;
+        return super.visit(stencil);
+      }
+    }
     if (this.narrowThresholdCounts && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.i32) {
       const count = fuseNarrowThresholdCounts(this.module, this.currentFunction, expr, this.narrowThresholdCounts === "mixed");
       if (count !== expr) {
