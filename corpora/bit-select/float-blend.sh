@@ -3,7 +3,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 action=${1:?verify, build, verify-selected or measure}
 arch=${2:?arm64 or x64}
-out="build/float-blend/$arch"
+suite="float-blend"
+bytes=0
+if [ "${AS_SIMD_BYTE_BLEND_CORPUS:-0}" = 1 ]; then suite="byte-float-blend"; bytes=1; fi
+out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
@@ -20,11 +23,22 @@ case "$action" in
           hand) hand=1; set -- ;;
           half-up|ceil) schedule=$profile ;;
         esac
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_DYADIC_FLOAT=1 AS_SIMD_FLOAT_BLEND="$schedule" \
-          node_modules/.bin/asc corpora/bit-select/float-blend.ts --config none --enable simd \
-          --disable relaxed-simd -O3 --exportRuntime --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        (
+          export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_DYADIC_FLOAT=1 AS_SIMD_FLOAT_BLEND="$schedule"
+          export AS_SIMD_BYTE_FLOAT_BLEND="$bytes"
+          if [ "$bytes" = 1 ] && [ "$profile" = control ]; then
+            unset AS_SIMD_FLOAT_BLEND
+            export AS_SIMD_BYTE_FLOAT_BLEND=expose
+          fi
+          node_modules/.bin/asc "corpora/bit-select/$suite.ts" --config none --enable simd \
+            --disable relaxed-simd -O3 --exportRuntime --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        )
       done
-      rg -q 'i32x4\.extend_low_i16x8_' "$dir/control.wat"
+      if [ "$bytes" = 1 ]; then
+        rg -q 'i16x8\.avgr_u' "$dir/control.wat"
+      else
+        rg -q 'i32x4\.extend_low_i16x8_' "$dir/control.wat"
+      fi
       if rg -q 'f32x4\.' "$dir/control.wat"; then
         echo "The control did not lower to widened integer lanes in $arch/$engine" >&2
         exit 1
@@ -52,7 +66,7 @@ case "$action" in
   measure)
     for phase in 0 1; do
       AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" \
-        sh corpora/measure-paired-streams.sh "$out" float-blend "$revision" half-up ceil
+        sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" half-up ceil
     done
     ;;
   *) exit 2 ;;

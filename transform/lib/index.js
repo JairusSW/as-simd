@@ -39,6 +39,7 @@ import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
+import { exposeByteFloatBlends } from "./float-blend.js";
 import { exposeFloatDivisors } from "./float-reciprocal.js";
 import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
@@ -646,6 +647,10 @@ export default class AsSimdTransform extends Transform {
         if (speedBuild && process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0" &&
             (module.getFeatures() & binaryen.Features.SIMD128))
             exposeFloatDivisors(module);
+        const byteBlend = process.env["AS_SIMD_BYTE_FLOAT_BLEND"];
+        if (speedBuild && (byteBlend === "1" || byteBlend === "expose") &&
+            (module.getFeatures() & binaryen.Features.SIMD128))
+            exposeByteFloatBlends(module);
         const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
         let mapsFused = 0;
         let widenedShuffles = 0;

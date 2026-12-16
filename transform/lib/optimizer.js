@@ -101,6 +101,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     fractionalQ15;
     q15Boost;
     floatBlend;
+    byteFloatBlend = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "1";
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -435,7 +436,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if ((packedGain || blend || this.floatNarrow) && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
             let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr, this.q15Boost) : expr;
             if (narrowed === expr && blend)
-                narrowed = fuseFloatBlend(this.module, this.currentFunction, expr, blend);
+                narrowed = fuseFloatBlend(this.module, this.currentFunction, expr, blend, this.byteFloatBlend);
             if (narrowed === expr && this.floatNarrow)
                 narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
             if (narrowed !== expr) {

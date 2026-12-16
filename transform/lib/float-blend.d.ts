@@ -1,3 +1,4 @@
 import b from "assemblyscript/binaryen";
 export type FloatBlendSchedule = "half-up" | "ceil" | "signed-half-up";
-export declare function fuseFloatBlend(m: b.Module, func: number, expr: number, schedule: FloatBlendSchedule): number;
+export declare function exposeByteFloatBlends(module: b.Module): void;
+export declare function fuseFloatBlend(m: b.Module, func: number, expr: number, schedule: FloatBlendSchedule, bytes?: boolean): number;
