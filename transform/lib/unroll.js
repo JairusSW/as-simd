@@ -26,6 +26,7 @@ import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp } from "./packed-arithmetic.js";
 import { reuseBoxRows } from "./box-windows.js";
 import { wagoSpan } from "./wago-span.js";
+import { rollStencilMask } from "./stencil-mask.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -700,6 +701,19 @@ export class VectorLoopUnroller {
             width, minBlocks: 4096, maxSources: 2, wideLanes: true, unaryOps: false,
             side: "shared", aliasMode: "disjoint", phaseMinimums,
         }, fallback, () => groupVectorStores(this.module, func, body, count, saved, label + "-interior", width, peel[1] === "pairs" ? "end-pairs-desc" : "end-pipeline", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, width * 2));
+    }
+    rollStencil(expr, func, width) {
+        const loop = node(expr, b.LoopId);
+        if (!loop || loop.type !== b.none)
+            return 0;
+        const header = node(loop.body, b.BlockId);
+        const guard = header && node(header.children[1], b.IfId);
+        const control = header && guard && decrementingCounter(header, guard);
+        const work = guard && node(guard.ifTrue, b.BlockId);
+        const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
+        if (!control || !work || jump?.name !== loop.name || jump.condition || jump.value)
+            return 0;
+        return rollStencilMask(this.module, func, work.children.slice(0, -1), control.counter, control.saved, loop.name + "-as-simd-rolling-stencil", width);
     }
     rewriteLoop(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true, align = true, banks, packedSum) {
         const loop = node(expr, b.LoopId);

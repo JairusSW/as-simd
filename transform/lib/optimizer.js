@@ -80,6 +80,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     cleanMagnitude;
     stencilMasks = process.env["AS_SIMD_STENCIL_MASKS"] ??
         (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "arm64-wago" : undefined);
+    stencilRoll = Number(process.env["AS_SIMD_STENCIL_ROLL"]);
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
     packedSentinel;
@@ -402,6 +403,14 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
+        if (this.speedBuild && (this.stencilRoll === 1 || this.stencilRoll === 4) &&
+            expr && b.getExpressionId(expr) === b.LoopId) {
+            const rolling = this.loops.rollStencil(expr, this.currentFunction, this.stencilRoll);
+            if (rolling) {
+                this.rewrites++;
+                return this.module.block(null, [rolling, super.visit(expr)]);
+            }
+        }
         const maskSchedule = this.stencilMasks === "halfword-morphology" ? "bits" : this.stencilMasks;
         if (this.speedBuild && expr &&
             (maskSchedule === "bits" || maskSchedule === "packed" || maskSchedule === "mixed" || maskSchedule === "arm64-wago") &&

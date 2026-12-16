@@ -89,6 +89,21 @@ On the Ryzen 9 5950X, the same byte opening reached 8,929 MiB/s on V8,
 The x64 deployment profiles retain their existing schedules.
 [Ryzen scalar-tail samples and build hashes](mask-results/x64-mixed.tar.gz).
 
+## Reusing classification across blocks
+
+`AS_SIMD_STENCIL_ROLL=1` classifies the next full block once and carries
+its mask into the following iteration. `AS_SIMD_STENCIL_ROLL=4` loads
+four independent blocks before evaluating four stencils in GP
+registers. A span check verifies the reads and output writes before
+the fast loop starts. The fast loop can write in place because its
+two-byte outputs stay behind the next sixteen-byte input block.
+Potential forward overlap, spans that could trap, and the final group
+use the original loop. The last stencil reads only its original halo.
+
+The rolling comparison builds stock SIMD, the shipping transform
+profile, an independent four-block rolling AssemblyScript
+implementation, and both automatic versions.
+
 ## Reproduce
 
 ```sh
@@ -114,4 +129,14 @@ atock -t bench -d 'as-simd: classify stencil tails using GP registers' -e 2m -- 
   env AS_SIMD_PAIRED_BASELINES='plain control hand bits packed' \
   sh corpora/measure-paired-streams.sh "$out" morphology-stencil-mixed "$revision" mixed
 node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" mixed
+```
+
+```sh
+out="build/stencil-roll/$arch"
+atock -t test -- sh corpora/morphology-stages/build-masks.sh "$arch" "$out" rolling
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: rolling stencil classification' -e 2m -- \
+  env AS_SIMD_PAIRED_BASELINES='plain default hand' \
+  sh corpora/measure-paired-streams.sh "$out" morphology-stencil-roll "$revision" roll1 roll4
+node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" rolling
 ```

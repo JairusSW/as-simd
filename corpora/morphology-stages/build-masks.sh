@@ -6,27 +6,36 @@ out=${2:?output directory}
 mode=${3:-both-simd}
 profiles="plain control hand bits packed"
 if [ "$mode" = mixed ]; then profiles="$profiles mixed"; fi
+if [ "$mode" = rolling ]; then profiles="plain default hand roll1 roll4"; fi
 node corpora/morphology-stages/check-mask-rule.mjs
 for engine in v8 jsc wago; do
   dir="$out/$engine"
   mkdir -p "$dir"
   for profile in $profiles; do
     mask=0
+    roll=0
     src=corpora/morphology-stages/masks.ts
     set -- --transform ./transform
     case "$profile" in
       plain) set -- ;;
-      hand) src=corpora/morphology-stages/masks-hand.ts; set -- ;;
+      hand)
+        src=corpora/morphology-stages/masks-hand.ts
+        if [ "$mode" = rolling ]; then src=corpora/morphology-stages/masks-roll-hand.ts; fi
+        set -- ;;
       bits|packed|mixed) mask=$profile ;;
+      roll1|roll4) roll=${profile#roll} ;;
     esac
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_STENCIL_MASKS="$mask" \
+    if [ "$mode" = rolling ]; then unset AS_SIMD_STENCIL_MASKS; else export AS_SIMD_STENCIL_MASKS="$mask"; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_STENCIL_ROLL="$roll" \
       node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     wasm-tools validate "$dir/$profile.wasm"
   done
   set --
   for profile in $profiles; do
-    if [ "$profile" != control ] && [ "$profile" != plain ] && [ "$profile" != hand ] &&
-        cmp -s "$dir/control.wasm" "$dir/$profile.wasm"; then
+    baseline=control
+    if [ "$mode" = rolling ]; then baseline=default; fi
+    if [ "$profile" != "$baseline" ] && [ "$profile" != plain ] && [ "$profile" != hand ] &&
+        cmp -s "$dir/$baseline.wasm" "$dir/$profile.wasm"; then
       echo "The $profile stencil schedule made no change for $arch/$engine." >&2
       exit 1
     fi

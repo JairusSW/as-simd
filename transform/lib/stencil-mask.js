@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
 import { factoredMorphology, morphologyInputs } from "./morphology-pattern.js";
 import { packedComparisonThreshold, wordThresholdFlags } from "./saturated-threshold.js";
 const raw = b;
@@ -38,20 +39,20 @@ function wordTailMask(m, func, load, lanes, plan) {
     return m.block(null, [m.local.set(slot, load),
         m.i32.and(packed, m.i32.const((1 << lanes) - 1))], b.i32);
 }
-export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly = false) {
+function stencilPlan(m, expr) {
+    if (b.getExpressionId(expr) !== b.UnaryId)
+        return;
     const mask = b.getExpressionInfo(expr);
-    if (!func || mask.id !== b.UnaryId || (mask.op !== b.BitmaskVecI8x16 && mask.op !== b.BitmaskVecI16x8))
-        return expr;
+    if (mask.op !== b.BitmaskVecI8x16 && mask.op !== b.BitmaskVecI16x8)
+        return;
     const plan = packedComparisonThreshold(m, mask.value);
     const byte = mask.op === b.BitmaskVecI8x16;
-    if (byte && halfwordMorphologyOnly)
-        return expr;
     const width = byte ? 8 : 16;
     if (!plan || plan.bits !== width || !m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything))
-        return expr;
+        return;
     if (plan.cutoff >= 2 ** (plan.signed ? width - 1 : width) - 1)
-        return expr;
+        return;
     const min = byte ? plan.signed ? b.MinSVecI8x16 : b.MinUVecI8x16 :
         plan.signed ? b.MinSVecI16x8 : b.MinUVecI16x8;
     const max = byte ? plan.signed ? b.MaxSVecI8x16 : b.MaxUVecI8x16 :
@@ -88,12 +89,37 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
         return;
     };
     const stencil = read(plan.input);
-    if (stencil === undefined || addresses.size < 3)
-        return expr;
+    if (stencil === undefined || addresses.size < 3 || base === undefined)
+        return;
     const factored = factor(stencil);
     const start = Math.min(...addresses);
     const last = Math.max(...addresses);
     const span = last - start;
+    const laneBytes = width / 8;
+    if (![2, 4, 8, 16].includes(span) || last > 0xffffffff - 16 ||
+        [...addresses].some(address => (address - start) % laneBytes !== 0))
+        return;
+    const lane = byte ? m.i8x16 : m.i16x8;
+    const test = plan.signed ? (plan.greater ? lane.gt_s : lane.le_s) : (plan.greater ? lane.gt_u : lane.le_u);
+    const classify = (input) => test(input, lane.splat(m.i32.const(plan.cutoff)));
+    return { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, base, pointer };
+}
+function renderMask(m, stencil, start, laneBytes, packed) {
+    if (typeof stencil === "number") {
+        const shift = (stencil - start) / laneBytes;
+        const word = m.local.get(packed, b.i32);
+        return shift ? m.i32.shr_u(word, m.i32.const(shift)) : word;
+    }
+    const combine = stencil.all ? m.i32.and : m.i32.or;
+    return combine(renderMask(m, stencil.left, start, laneBytes, packed), renderMask(m, stencil.right, start, laneBytes, packed));
+}
+export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly = false) {
+    const match = func ? stencilPlan(m, expr) : undefined;
+    if (!match)
+        return expr;
+    const { plan, byte, stencil, factored, start, span, laneBytes, lane, classify, pointer } = match;
+    if (byte && halfwordMorphologyOnly)
+        return expr;
     if (halfwordMorphologyOnly || schedule === "arm64-wago") {
         if (factored === stencil)
             return expr;
@@ -111,16 +137,9 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
     }
     if (schedule === "mixed" && span > 8)
         return expr;
-    const laneBytes = width / 8;
-    if (![2, 4, 8, 16].includes(span) || last > 0xffffffff - 16 ||
-        [...addresses].some(address => (address - start) % laneBytes !== 0))
-        return expr;
     const tail = span === 2 ? m.v128.load16_splat : span === 4 ? m.v128.load32_zero :
         span === 8 ? m.v128.load64_zero : m.v128.load;
-    const lane = byte ? m.i8x16 : m.i16x8;
     const lanes = 16 / laneBytes;
-    const test = plan.signed ? (plan.greater ? lane.gt_s : lane.le_s) : (plan.greater ? lane.gt_u : lane.le_u);
-    const classify = (input) => test(input, lane.splat(m.i32.const(plan.cutoff)));
     const lo = classify(m.v128.load(start, 1, pointer));
     const tailPtr = m.copyExpression(pointer);
     let bits;
@@ -135,15 +154,59 @@ export function foldStencilMask(m, func, expr, schedule, halfwordMorphologyOnly 
             m.i32.or(lane.bitmask(lo), m.i32.shl(lane.bitmask(hi), m.i32.const(lanes)));
     }
     const slot = raw._BinaryenFunctionAddVar(func, b.i32);
-    const render = (value) => {
-        if (typeof value === "number") {
-            const shift = (value - start) / laneBytes;
-            const word = m.local.get(slot, b.i32);
-            return shift ? m.i32.shr_u(word, m.i32.const(shift)) : word;
-        }
-        const combine = value.all ? m.i32.and : m.i32.or;
-        return combine(render(value.left), render(value.right));
-    };
     return m.block(null, [m.local.set(slot, bits),
-        m.i32.and(render(factored), m.i32.const((1 << lanes) - 1))], b.i32);
+        m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
+}
+export function rollStencilMask(m, func, body, count, saved, label, width) {
+    if (body.length !== 3 || b.getExpressionId(body[0]) !== b.StoreId ||
+        m.getFeatures() & b.Features.CustomPageSizes)
+        return 0;
+    const store = b.getExpressionInfo(body[0]);
+    const dst = local(store.ptr);
+    if (dst === undefined || store.bytes !== 2 || store.offset || store.isAtomic)
+        return 0;
+    const truncate = binary(store.value, b.AndInt32);
+    const value = truncate && constant(truncate.right, 65535) ? truncate.left :
+        truncate && constant(truncate.left, 65535) ? truncate.right : store.value;
+    const match = stencilPlan(m, value);
+    if (!match)
+        return 0;
+    const { base: src, start, span, laneBytes, lane, classify, factored } = match;
+    if (src === dst || start > 0xffffffff - 16 * width ||
+        [src, dst].some(cursor => cursor === count || cursor === saved))
+        return 0;
+    const steps = new Map([[src, 16], [dst, 2]]);
+    for (const expr of body.slice(1)) {
+        if (b.getExpressionId(expr) !== b.LocalSetId)
+            return 0;
+        const set = b.getExpressionInfo(expr);
+        const step = steps.get(set.index);
+        const add = binary(set.value, b.AddInt32);
+        if (set.isTee || step === undefined || !add || local(add.left) !== set.index || !constant(add.right, step))
+            return 0;
+        steps.delete(set.index);
+    }
+    const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
+    const get = (index) => m.local.get(index, b.i32);
+    const limit = slot(b.i64), inputEnd = slot(b.i64);
+    const wide = (index) => m.i64.extend_u(get(index));
+    const end = (cursor, stride) => m.i64.add(wide(cursor), m.i64.mul(wide(count), m.i64.const(stride)));
+    const ready = m.i32.and(m.i64.le_u(m.local.get(inputEnd, b.i64), m.local.get(limit, b.i64)), m.i32.and(m.i64.le_u(end(dst, 2), m.local.get(limit, b.i64)), m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(m.local.get(inputEnd, b.i64), wide(dst)))));
+    const lanes = 16 / laneBytes;
+    const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
+    const word = slot(b.i32);
+    const load = (index) => m.local.set(flags[index], lane.bitmask(classify(m.v128.load(start + index * 16, 1, get(src)))));
+    const group = flags.slice(1).map((_, i) => load(i + 1));
+    for (let i = 0; i < width; i++) {
+        group.push(m.local.set(word, m.i32.or(get(flags[i]), m.i32.shl(get(flags[i + 1]), m.i32.const(lanes)))));
+        const bits = renderMask(m, factored, start, laneBytes, word);
+        group.push(m.i32.store16(i * 2, store.align, get(dst), lanes === 16 ? bits : m.i32.and(bits, m.i32.const(255))));
+    }
+    const hasGroup = () => m.i32.gt_u(get(count), m.i32.const(width));
+    group.push(m.local.set(flags[0], get(flags[width])), m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16))), m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))), m.local.set(count, m.i32.sub(get(count), m.i32.const(width))), m.br(label, hasGroup()));
+    return m.if(hasGroup(), m.block(null, [
+        m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+        m.local.set(inputEnd, m.i64.add(end(src, 16), m.i64.const(start + span))),
+        m.if(ready, m.block(null, [load(0), m.loop(label, m.block(null, group))])),
+    ]));
 }
