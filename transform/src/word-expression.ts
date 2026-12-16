@@ -1544,7 +1544,8 @@ export function lowerWordExpressions(
           value.range.end > binding.scope.range.end) return;
       return binding.decl.initializer ?? undefined;
     });
-    const affineSafe = integerAffine && !injected.some(name => seen.has(name));
+    const unshadowedSimd = !injected.some(name => seen.has(name));
+    const affineSafe = integerAffine && unshadowedSimd;
     if (declarations && vectorHelpers) {
       for (const [name, decl] of declarations) {
         const call = decl.initializer;
@@ -2968,7 +2969,7 @@ export function lowerWordExpressions(
       const union = intervalUnion && wordRanges && !range && !laneSet && reduce?.startsWith("bitmask") && rangeInput
         ? wordRangeOrLane(rangeInput, reduce, operation, laneMethod, intervalLiteral, helperReduce ? maskHelper : undefined)
         : undefined;
-      const gatherWidth = sumThresholds && affineSafe && !helperReduce
+      const gatherWidth = sumThresholds && unshadowedSimd && !helperReduce
         ? /^bitmask<[iu](8|16)>$/.exec(reduce ?? "")?.[1] : undefined;
       const sumCandidate = gatherWidth && rangeInput ? wordSumThreshold(rangeInput, laneMethod,
         (expr, width) => expr instanceof IdentifierExpression && seen.has(expr.text)
@@ -3135,6 +3136,7 @@ export function lowerWordExpressions(
       const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
       if ((tuneByteDotScratch && store && namedByteDot) || (tuneRoutingScratch && routedShuffle))
         privateScratchHelpers.add(key);
+      if (sumCall && defaultScratch) privateScratchHelpers.add(key);
       if (privateRecordScratch && equality?.some(operand => operand instanceof CallExpression &&
           /^splat<[iu](8|16|32|64)>$/.test(laneCall(operand)?.[0] ?? "")))
         privateScratchHelpers.add(key);
