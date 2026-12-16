@@ -88,6 +88,23 @@ calls the rolling profile `auto`. The build checks all five profiles
 against the scalar oracle in the stub runtime and compiles the timed
 modules with the incremental runtime.
 
+### Packed results on M4 Max
+
+These are the direct schedule's ranges over the four kernels at 1 MiB.
+Each throughput range uses the stock-SIMD pairs.
+
+| Engine | Packed MiB/s | vs. existing SIMD-free transform | vs. handwritten packed | vs. stock SIMD |
+|---|---:|---:|---:|---:|
+| V8 | 2,289–2,409 | 69.00–73.30× | 0.94–1.00× | 0.11× |
+| JavaScriptCore | 2,568–2,839 | 59.08–62.28× | 0.96–0.99× | 0.11–0.12× |
+| Wago | 2,249–2,695 | 78.22–95.82× | 0.96–1.05× | 0.32–0.35× |
+
+The large ratios are against the previous SIMD-free path, which
+materializes intermediate vectors. The new path keeps the stencil in
+packed words. Direct loads generally fared better than rolling words
+on this host. [M4 packed results](packed-results/arm64.md) ·
+[M4 packed samples](packed-results/arm64-samples.tar.gz).
+
 ## Ryzen 9 5950X
 
 The table summarizes the four kernels at 1 MiB. Throughput is from the
