@@ -4,8 +4,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [arch] = process.argv.slice(2);
+const [arch, action = "build"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
+assert.ok(action === "build" || action === "verify-profile");
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/end-pipeline/" + arch;
 const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -16,7 +17,8 @@ const profiles = {};
 function compile(name, source, engine, layout) {
   const file = out + "/" + name + ".wasm";
   const settings = engine ? {
-    AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch, AS_SIMD_END_PIPELINE_LAYOUT: layout,
+    AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
+    ...(layout === undefined ? {} : { AS_SIMD_END_PIPELINE_LAYOUT: layout }),
     ...(arch === "x64" ? { AS_SIMD_GROUPED_STORES: "end4pipe" } : {}),
   } : {};
   run(asc, ["corpora/" + source + "/index.ts", "--config", "none", "--enable", "simd", "-O3", "--exportRuntime",
@@ -38,6 +40,23 @@ function bodies(bytes) {
   } finally {
     module.dispose();
   }
+}
+if (action === "verify-profile") {
+  assert.equal(arch, "arm64");
+  const files = [out + "/plain.wasm"];
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const chosen = compile("selected-" + engine, "applications", engine);
+    const control = readFileSync(out + "/" + engine + ".wasm");
+    const compact = readFileSync(out + "/compact-" + engine + ".wasm");
+    const expected = bodies(control);
+    if (engine === "v8") expected.pcmMix = bodies(compact).pcmMix;
+    assert.deepEqual(bodies(chosen.bytes), expected, engine);
+    if (engine !== "v8") assert.deepEqual(chosen.bytes, control, engine);
+    files.push(chosen.file);
+  }
+  run(process.execPath, ["corpora/check.mjs", ...files]);
+  run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary", ...files]);
+  process.exit(0);
 }
 const { file: plain } = compile("plain", "applications");
 const { file: hand } = compile("hand", "handwritten");

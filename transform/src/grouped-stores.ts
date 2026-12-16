@@ -5,6 +5,7 @@ import { mixedLaneStore } from "./mixed-lanes.js";
 import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { wideStreamStore } from "./wide-intrinsics.js";
+import { simdTarget } from "./target.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -750,7 +751,12 @@ export function groupVectorStores(
     const nextPair = prefix.map(load => next.copy(load));
     const retire = lastPair.map(operation => m.copyExpression(operation));
     const finish = firstResult.map(operation => m.copyExpression(operation));
-    if (process.env["AS_SIMD_END_PIPELINE_LAYOUT"] === "compact") {
+    const layout = process.env["AS_SIMD_END_PIPELINE_LAYOUT"];
+    const compact = layout === "compact" || layout === undefined &&
+      kind === "end-pipeline" && selection === "paired-binary" && width === 8 &&
+      simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "v8" &&
+      value.id === b.BinaryId && value.op === b.AddSatSVecI16x8;
+    if (compact) {
       const drain = label + "-drain";
       // Execute the shared body even for one group. Exit before priming
       // a nonexistent group, with the last stores still at the current offset.

@@ -39,6 +39,34 @@ atock -t bench -d 'as-simd: compact pipeline application cohort' -e 6m -- \
 sh corpora/cohort/measure-end-pipeline.sh "$arch" report
 ```
 
+The table shows the geometric mean of the compact layout's throughput
+relative to the duplicated layout across the exports whose code changed.
+The build verifies the full 24 programs in every affected profile.
+
+| Host | Runtime | Changed exports | Wasm bytes saved | 64 KiB | 1 MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 2 | 259 | 1.011× | 1.025× |
+| M4 Max | JavaScriptCore | 0 | 0 | | |
+| M4 Max | Wago | 11 | 1,711 | 0.978× | 1.005× |
+| Ryzen 9 5950X | V8 | 5 | 373 | 1.011× | 1.012× |
+| Ryzen 9 5950X | JavaScriptCore | 5 | 373 | 1.008× | 1.000× |
+| Ryzen 9 5950X | Wago | 5 | 373 | 0.995× | 1.012× |
+
+ARM64 V8 now selects the compact layout for the eight-vector saturating
+16-bit mix pipeline. At 1 MiB PCM mix reached 39,046 MiB/s, 5.5%
+faster than the duplicated layout in the paired run. It gained 3.3%
+at 64 KiB. The selected cohort Wasm is 188 bytes smaller. The
+`node corpora/cohort/build-end-pipeline.mjs arm64 verify-profile`
+command checks that this export uses the measured body and verifies
+the selected module against the corpus and trap oracles.
+
+For M4 Wago at 1 MiB, the experimental compact layout moved RAID parity
+from 27,022 to 27,849 MiB/s, or 1.49× stock SIMD. The same layout slowed
+the 64 KiB workloads as a group and reduced the 1 MiB image threshold
+rate by 5%. The AMD64 results compare forced end-relative pipelines.
+[M4 manifests and samples](results/end-pipeline/arm64) ·
+[Ryzen manifests and samples](results/end-pipeline/x64).
+
 ## Current module identity at `bebb9a57`
 
 All nine AMD64 profiles rebuilt byte for byte against the Ryzen 9

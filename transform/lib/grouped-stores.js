@@ -5,6 +5,7 @@ import { mixedLaneStore } from "./mixed-lanes.js";
 import { shiftLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { wideStreamStore } from "./wide-intrinsics.js";
+import { simdTarget } from "./target.js";
 const raw = b;
 export class HoistVectorLoads extends ExpressionRewriter {
     func;
@@ -711,7 +712,12 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         const nextPair = prefix.map(load => next.copy(load));
         const retire = lastPair.map(operation => m.copyExpression(operation));
         const finish = firstResult.map(operation => m.copyExpression(operation));
-        if (process.env["AS_SIMD_END_PIPELINE_LAYOUT"] === "compact") {
+        const layout = process.env["AS_SIMD_END_PIPELINE_LAYOUT"];
+        const compact = layout === "compact" || layout === undefined &&
+            kind === "end-pipeline" && selection === "paired-binary" && width === 8 &&
+            simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "v8" &&
+            value.id === b.BinaryId && value.op === b.AddSatSVecI16x8;
+        if (compact) {
             const drain = label + "-drain";
             loop = m.block(null, [
                 ...prefix, ...firstResult,
