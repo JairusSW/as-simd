@@ -33,6 +33,26 @@ verify(m.i16x8.shr_u(x, m.i32.const(4)), false);
 verify(m.i8x16.shr_u(x, m.local.get(1, b.i32)), false);
 verify(x, false);
 
+const previousComposed = process.env.AS_SIMD_COMPOSED_SWIZZLES;
+process.env.AS_SIMD_COMPOSED_SWIZZLES = "1";
+const byteLimit = value => m.i8x16.splat(m.i32.const(value));
+const source2 = m.local.get(1, b.v128);
+const nibble = m.v128.and(x, byteLimit(15));
+const reject = m.i8x16.gt_u(source2, byteLimit(223));
+const highTag = m.v128.and(source2, byteLimit(128));
+verify(m.v128.or(nibble, reject), true);
+verify(m.v128.xor(nibble, highTag), true);
+verify(m.v128.not(m.v128.or(nibble, reject)), true);
+verify(m.i8x16.max_s(nibble, reject), true);
+verify(m.v128.bitselect(byteLimit(128), nibble, reject), true);
+verify(m.i8x16.shuffle(nibble, reject, [0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23]), true);
+// XOR can clear the zeroing bit and leave bits 4–6 set.
+verify(m.v128.xor(reject, highTag), false);
+verify(m.v128.andnot(reject, highTag), false);
+verify(m.v128.bitselect(byteLimit(128), nibble, source2), true);
+verify(m.v128.bitselect(byteLimit(255), nibble, source2), false);
+verify(m.v128.or(nibble, source2), false);
+
 const counts = m.v128.const([0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4]);
 const clamp = value => m.v128.and(value, m.i8x16.splat(m.i32.const(15)));
 const low = value => m.i8x16.swizzle(counts, clamp(value));
@@ -72,6 +92,9 @@ const cases = [
   m.i16x8.shr_u(bytes, m.i32.const(12)),
   m.i32x4.shr_s(bytes, m.i32.const(27)),
   m.i64x2.shr_s(bytes, m.i32.const(59)),
+  m.v128.or(m.v128.and(bytes, byteLimit(15)), m.i8x16.gt_u(bytes, byteLimit(223))),
+  m.v128.xor(m.v128.and(bytes, byteLimit(15)), m.v128.and(bytes, byteLimit(128))),
+  m.v128.bitselect(byteLimit(128), m.v128.and(bytes, byteLimit(15)), m.i8x16.lt_s(bytes, byteLimit(0))),
 ];
 const body = [];
 for (const [i, index] of cases.entries()) {
@@ -97,6 +120,8 @@ for (let base = 0; base < 256; ++base) {
   }
 }
 m.dispose();
+if (previousComposed === undefined) delete process.env.AS_SIMD_COMPOSED_SWIZZLES;
+else process.env.AS_SIMD_COMPOSED_SWIZZLES = previousComposed;
 console.log(
   "Relaxed lookup preserved zeroing indices and rejected ambiguous indices for every byte.",
 );

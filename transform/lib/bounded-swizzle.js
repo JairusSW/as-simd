@@ -93,6 +93,87 @@ function safeIndices(m, expr, signed) {
         return false;
     return literal(m, expr)?.every((x) => x < 16 || x >= 128) ?? false;
 }
+const byteComparisons = new Set([
+    b.EqVecI8x16, b.NeVecI8x16, b.LtSVecI8x16, b.LtUVecI8x16, b.LeSVecI8x16, b.LeUVecI8x16,
+    b.GtSVecI8x16, b.GtUVecI8x16, b.GeSVecI8x16, b.GeUVecI8x16,
+]);
+const highNibbles = 0xffff;
+const unambiguousNibbles = 0xff01;
+function composedIndices(m, expr, signed) {
+    let budget = 24;
+    function nibbles(expr) {
+        if (--budget < 0)
+            return highNibbles;
+        const bytes = literal(m, expr);
+        if (bytes)
+            return bytes.reduce((set, byte) => set | (1 << ((byte & 255) >>> 4)), 0);
+        if (safeIndices(m, expr, false))
+            return 1;
+        if (safeIndices(m, expr, true))
+            return unambiguousNibbles;
+        const info = b.getExpressionInfo(expr);
+        if (info.id === b.LocalSetId) {
+            const write = info;
+            return write.isTee ? nibbles(write.value) : highNibbles;
+        }
+        if (info.id === b.UnaryId) {
+            const { op, value } = info;
+            if (op !== b.NotVec128)
+                return highNibbles;
+            const input = nibbles(value);
+            let result = 0;
+            for (let i = 0; i < 16; i++)
+                if (input & (1 << i))
+                    result |= 1 << (i ^ 15);
+            return result;
+        }
+        if (info.id === b.SIMDShuffleId) {
+            const { left, right, mask } = info;
+            return (mask.some(lane => lane < 16) ? nibbles(left) : 0) |
+                (mask.some(lane => lane >= 16) ? nibbles(right) : 0);
+        }
+        if (info.id === b.SIMDTernaryId) {
+            const { op, a, b: right, c } = info;
+            if (op !== b.BitselectVec128)
+                return highNibbles;
+            const choices = nibbles(a) | nibbles(right);
+            const mask = b.getExpressionInfo(c);
+            if (mask.id === b.BinaryId && byteComparisons.has(mask.op))
+                return choices;
+            if ((choices & ~0x0101) === 0)
+                return choices;
+            if ((choices & 0xff) === 0)
+                return 0xff00;
+            return highNibbles;
+        }
+        if (info.id !== b.BinaryId)
+            return highNibbles;
+        const { op, left, right } = info;
+        if (byteComparisons.has(op))
+            return 0x8001;
+        if (op === b.MinSVecI8x16 || op === b.MinUVecI8x16 || op === b.MaxSVecI8x16 || op === b.MaxUVecI8x16)
+            return nibbles(left) | nibbles(right);
+        if (op !== b.AndVec128 && op !== b.AndNotVec128 && op !== b.OrVec128 && op !== b.XorVec128)
+            return highNibbles;
+        const a = nibbles(left), c = nibbles(right);
+        if (a === highNibbles && c === highNibbles)
+            return highNibbles;
+        let result = 0;
+        for (let i = 0; i < 16; i++) {
+            if ((a & (1 << i)) === 0)
+                continue;
+            for (let j = 0; j < 16; j++) {
+                if ((c & (1 << j)) === 0)
+                    continue;
+                const nibble = op === b.AndVec128 ? i & j : op === b.AndNotVec128 ? i & ~j :
+                    op === b.OrVec128 ? i | j : i ^ j;
+                result |= 1 << nibble;
+            }
+        }
+        return result;
+    }
+    return (nibbles(expr) & ~(signed ? unambiguousNibbles : 1)) === 0;
+}
 function nibbleLookup(m, expr) {
     const swizzle = b.getExpressionInfo(expr);
     if (swizzle.id !== b.BinaryId || swizzle.op !== b.SwizzleVecI8x16)
@@ -186,7 +267,10 @@ export function boundedSwizzle(m, expr) {
     if (swizzle.op !== b.SwizzleVecI8x16)
         return expr;
     const signed = process.env["AS_SIMD_SIGNED_SWIZZLES"] !== "0";
-    if (!safeIndices(m, swizzle.right, signed))
+    if (!safeIndices(m, swizzle.right, signed) &&
+        (process.env["AS_SIMD_COMPOSED_SWIZZLES"] !== "1" ||
+            process.env["AS_SIMD_BOUNDED_SWIZZLES"] === "shift" ||
+            !composedIndices(m, swizzle.right, signed)))
         return expr;
     const raw = b;
     return raw._BinaryenBinary(m.ptr, b.RelaxedSwizzleVecI8x16, swizzle.left, swizzle.right);
