@@ -46,3 +46,21 @@ three kernels. Each speedup uses its own paired comparison.
 | Wago | 14,983–15,565 | 1.12–1.24× | 1.01–1.19× | 0.99–1.00× |
 
 [Per-kernel report](results/arm64.md) · [Raw samples](results/arm64-samples.tar.gz).
+
+## Ryzen 9 5950X results
+
+| Engine | MiB/s at 1 MiB | vs. stock SIMD | vs. matched transform | vs. handwritten SIMD |
+|---|---:|---:|---:|---:|
+| V8 | 12,678–16,814 | 1.01–1.10× | 0.99–1.01× | 1.00–1.01× |
+| JavaScriptCore | 15,768–19,144 | 1.12–1.48× | 0.98–1.03× | 1.04–1.22× |
+| Wago | 11,740–12,301 | 1.95–2.06× | 1.03–1.14× | 1.81–1.92× |
+
+On AMD64 Wago, all three kernels also cleared 1.5× stock SIMD at 64 KiB.
+The Wago speed profiles select four-input synthesis on ARM64 and AMD64.
+For V8 and JavaScriptCore, set `AS_SIMD_TERNARY_LOGIC=1` and
+`AS_SIMD_FOUR_INPUT_LOGIC=1` to opt in. Set
+`AS_SIMD_FOUR_INPUT_LOGIC=0` to isolate the new rewrite. The
+`verify-profile` action checks the selected binaries against the measured
+modules.
+
+[Per-kernel report](results/x64.md) · [Raw samples](results/x64-samples.tar.gz).

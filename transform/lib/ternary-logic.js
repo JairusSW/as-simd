@@ -28,7 +28,7 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
     let cost = 0;
     const patterns = fourInputs ? fourColumns : columns;
     const full = fourInputs ? 0xffff : 255;
-    let budget = fourInputs ? 48 : 32;
+    let budget = 32;
     function read(expr) {
         if (--budget < 0)
             return;
