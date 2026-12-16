@@ -10,10 +10,12 @@ const kernels = {
   "int-float-pairs": ["pcmOrder", "pixelLimit", "fixedDepth", "positionOrder", "timestampBlend"],
   "extended-narrow-masks": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags", "pcmMixedGate", "lumaMixedGate"],
   "captured-shifts": ["pcmMixedGate", "lumaMixedGate"],
+  "repaired-compare": ["pcmMixedGate", "lumaMixedGate"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
-const baselines = corpus === "captured-shifts" ? ["plain", "control"] : ["plain", "control", "hand"];
+const twoControls = corpus === "captured-shifts" || corpus === "repaired-compare";
+const baselines = twoControls ? ["plain", "control"] : ["plain", "control", "hand"];
 reportStreams(results, {
   baselines,
   candidates: ["auto"],

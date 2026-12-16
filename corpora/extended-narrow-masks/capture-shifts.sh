@@ -4,7 +4,9 @@ cd "$(dirname "$0")/../.."
 action=${1:?build, modules, or measure}
 arch=${2:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
-out="build/captured-shifts/$arch"
+suite=captured-shifts
+if [ "${AS_SIMD_CAPTURE_REPAIRED_COMPARE:-0}" = 1 ]; then suite=repaired-compare; fi
+out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 kernel_bodies() {
   awk '/^ \(func .*\/(pcm|luma)MixedGate / { body=1 } /^ \)/ { body=0 } body' "$1"
@@ -21,16 +23,20 @@ case "$action" in
       mkdir -p "$dir"
       for profile in plain control auto; do
         shifts=1
+        repaired=0
         simd=disable
         set -- --transform ./transform
         if [ "$profile" = plain ]; then
           simd=enable
           set --
+        elif [ "$suite" = repaired-compare ]; then
+          if [ "$profile" = auto ]; then repaired=1; fi
         elif [ "$profile" = control ]; then
           shifts=0
         fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_EXTENDED_NARROW_MASKS=1 \
-          AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" node_modules/.bin/asc "$out/index.ts" \
+          AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired" \
+          node_modules/.bin/asc "$out/index.ts" \
           --config none "--$simd" simd --initialMemory 8 --exportRuntime --use HAND=0 -O3 \
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
@@ -40,7 +46,12 @@ case "$action" in
           exit 1
         fi
       done
-      kernel_bodies "$dir/control.wat" | grep -Eq 'call .*/__new'
+      if [ "$suite" = captured-shifts ]; then
+        kernel_bodies "$dir/control.wat" | grep -Eq 'call .*/__new'
+      elif cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
+        echo "$dir/auto.wasm did not fuse a sign repair" >&2
+        exit 1
+      fi
       if kernel_bodies "$dir/auto.wat" | grep -Eq 'call .*/__new'; then
         echo "$dir/auto.wasm still allocates vector objects" >&2
         exit 1
