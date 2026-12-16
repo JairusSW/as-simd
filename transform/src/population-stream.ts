@@ -8,6 +8,7 @@ type Input =
   | { load: b.LoadInfo; cursor: number }
   | { op: number; left: Input; right: Input };
 type PopulationSchedule = "simd" | "gp" | "mixed" | "arm64-wago" | "x64-v8";
+type PopulationStoreSchedule = PopulationSchedule | "words" | "mixed-words" | "staged-words";
 type PopulationProfiles = Readonly<Record<string, Readonly<Record<string, PopulationSchedule>>>>;
 const profiles: PopulationProfiles = {
   arm64: { v8: "simd", jsc: "simd", wago: "arm64-wago" },
@@ -30,7 +31,10 @@ export function populationSchedule(speedBuild: boolean): PopulationSchedule | un
   return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STREAM", profiles);
 }
 
-export function populationStoreSchedule(speedBuild: boolean): PopulationSchedule | undefined {
+export function populationStoreSchedule(speedBuild: boolean): PopulationStoreSchedule | undefined {
+  const setting = process.env["AS_SIMD_POPULATION_STORES"];
+  if (speedBuild && (setting === "words" || setting === "mixed-words" || setting === "staged-words"))
+    return setting;
   return selectSchedule(speedBuild, "AS_SIMD_POPULATION_STORES", storeProfiles);
 }
 
@@ -51,7 +55,7 @@ function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined
 /** Batch a two-lane population sum, optionally forwarding the vector
  * from an ordered store before updating its count. */
 export function batchPopulationStream(m: b.Module, func: number, body: readonly number[], counter: number, saved: number,
-  label: string, schedule: PopulationSchedule | undefined, storeSchedule?: PopulationSchedule): number {
+  label: string, schedule: PopulationSchedule | undefined, storeSchedule?: PopulationStoreSchedule): number {
   if (body.length < 2 || body.length > 6 || !m.hasMemory() || m.getMemoryInfo().shared ||
       (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything))) return 0;
   const capture = as<b.LocalSetInfo>(body[0], b.LocalSetId);
@@ -93,6 +97,7 @@ export function batchPopulationStream(m: b.Module, func: number, body: readonly 
   });
   if (!input) return 0;
   const cursors = new Map<number, number>();
+  const inputStarts = new Map<number, number>();
   for (const expr of body.slice(updateIndex + 1)) {
     const step = as<b.LocalSetInfo>(expr, b.LocalSetId);
     if (!step || step.isTee || [update.index, counter, saved].includes(step.index) || cursors.has(step.index)) return 0;
@@ -112,7 +117,9 @@ export function batchPopulationStream(m: b.Module, func: number, body: readonly 
       const cursor = local(load.ptr);
       if (cursor === undefined || !cursors.has(cursor) || load.type !== b.v128 || load.bytes !== 16 ||
           load.isAtomic || (load.offset >>> 0) > 0xffffffbf) return;
-      cursors.set(cursor, Math.max(cursors.get(cursor)!, load.offset >>> 0));
+      const offset = load.offset >>> 0;
+      cursors.set(cursor, Math.max(cursors.get(cursor)!, offset));
+      if (selected === "staged-words") inputStarts.set(cursor, Math.min(inputStarts.get(cursor) ?? offset, offset));
       return { load, cursor };
     }
     const pair = as<b.BinaryInfo>(expr, b.BinaryId);
@@ -129,7 +136,8 @@ export function batchPopulationStream(m: b.Module, func: number, body: readonly 
   const vec = (index: number) => m.local.get(index, b.v128);
   const slot = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const zero = () => m.v128.const(Array(16).fill(0));
-  const vector = mode !== "gp", words = mode !== "simd";
+  const vector = mode !== "gp" && mode !== "words", words = mode !== "simd";
+  const scalarStores = mode === "words" || mode === "mixed-words" || mode === "staged-words";
   const batches = vector ? 31 : 1;
   const width = 4, blocks = batches * width, bytes = width * 16;
   const accumulator = update.index;
@@ -146,31 +154,70 @@ export function batchPopulationStream(m: b.Module, func: number, body: readonly 
     const other = input.op === b.AndNotVec128 ? m.i64.xor(right, m.i64.const(-1)) : right;
     return raw._BinaryenBinary(m.ptr, wordOps.get(input.op)!, left, other);
   }
-  const banks = Array.from({ length: vector ? mode === "mixed" ? 2 : 4 : 0 }, () => slot(b.v128));
+  const banks = Array.from({ length: vector ? words ? 2 : 4 : 0 }, () => slot(b.v128));
   const totals = Array.from({ length: words ? 2 : 0 }, () => slot(b.i32));
-  const mapped = store ? slot(b.v128) : undefined;
-  const steps = Array.from({ length: width }, (_, index) => {
-    const offset = index * 16;
-    const effects = store && destination !== undefined && mapped !== undefined
-      ? [m.v128.store((store.offset >>> 0) + offset, store.align, get(destination),
-        m.local.tee(mapped, emit(tree, offset), b.v128))]
-      : [];
-    if (vector && (!words || index % 2 === 0)) {
-      const bank = banks[words ? index >>> 1 : index];
-      const value = mapped === undefined ? emit(tree, offset) : vec(mapped);
-      return [...effects, m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(value)))];
-    }
-    const word = (half: 0 | 8) => m.i32.wrap(m.i64.popcnt(mapped === undefined ?
-      emit(tree, offset, half) : m.i64x2.extract_lane(vec(mapped), half >>> 3)));
-    const bank = totals[words && vector ? index >>> 1 : index & 1];
-    return [...effects, m.local.set(bank, m.i32.add(get(bank), m.i32.add(word(0), word(8))))];
-  }).flat();
+  const mapped = store && (vector || !scalarStores) ? slot(b.v128) : undefined;
+  const steps = scalarStores && store && destination !== undefined ? wordStores(store, destination, tree) :
+    Array.from({ length: width }, (_, index) => {
+      const offset = index * 16;
+      const effects = store && destination !== undefined && mapped !== undefined
+        ? [m.v128.store((store.offset >>> 0) + offset, store.align, get(destination),
+          m.local.tee(mapped, emit(tree, offset), b.v128))]
+        : [];
+      if (vector && (!words || index % 2 === 0)) {
+        const bank = banks[words ? index >>> 1 : index];
+        const value = mapped === undefined ? emit(tree, offset) : vec(mapped);
+        return [...effects, m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(value)))];
+      }
+      const word = (half: 0 | 8) => m.i32.wrap(m.i64.popcnt(mapped === undefined ?
+        emit(tree, offset, half) : m.i64x2.extract_lane(vec(mapped), half >>> 3)));
+      const bank = totals[words && vector ? index >>> 1 : index & 1];
+      return [...effects, m.local.set(bank, m.i32.add(get(bank), m.i32.add(word(0), word(8))))];
+    }).flat();
+  function wordStores(store: b.StoreInfo, dst: number, input: Input): number[] {
+    const halves = [slot(b.i64), slot(b.i64)];
+    const readHalf = (lane: number) => m.local.get(halves[lane], b.i64);
+    const slices = Array.from({ length: width }, (_, index) => {
+      const offset = index * 16;
+      const address = (store.offset >>> 0) + offset;
+      if (vector && index % 2 === 0) {
+        const bank = banks[index >>> 1];
+        return {
+          prepare: [m.local.set(mapped!, emit(input, offset))],
+          write: [m.v128.store(address, store.align, get(dst), vec(mapped!))],
+          count: [m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(vec(mapped!))))],
+        };
+      }
+      // Snapshot both halves before any store can affect either input.
+      const offsets = [0, 8] as const;
+      return {
+        prepare: offsets.map((half, lane) => m.local.set(halves[lane], emit(input, offset, half))),
+        write: offsets.map((half, lane) => m.i64.store(address + half, Math.min(store.align, 8), get(dst), readHalf(lane))),
+        count: totals.map((bank, lane) => m.local.set(bank, m.i32.add(get(bank), m.i32.wrap(m.i64.popcnt(readHalf(lane)))))),
+      };
+    });
+    if (mode !== "staged-words") return slices.flatMap(part => [...part.prepare, ...part.write, ...part.count]);
+    const pair = (a: typeof slices[number], b: typeof slices[number]) =>
+      [...a.prepare, ...b.prepare, ...a.write, ...b.write, ...a.count, ...b.count];
+    return [...pair(slices[0], slices[1]), ...pair(slices[2], slices[3])];
+  }
   const enough = () => m.i32.ge_u(get(counter), m.i32.const(blocks));
   const span = slot(b.i64), limit = slot(b.i64);
   const checks = [...cursors].map(([cursor, offset]) => m.i64.le_u(
     m.i64.add(m.i64.add(m.i64.extend_u(get(cursor)), m.i64.const(offset)), m.local.get(span, b.i64)),
     m.local.get(limit, b.i64),
   ));
+  if (mode === "staged-words" && store && destination !== undefined) {
+    const address = (index: number, offset: number) =>
+      m.i64.add(m.i64.extend_u(get(index)), m.i64.const(offset));
+    const output = () => address(destination, store.offset >>> 0);
+    // The scalar input may move ahead of its preceding vector store.
+    // Reject forward overlap, including unequal constant offsets.
+    for (const [cursor, start] of inputStarts) {
+      checks.push(m.i32.or(m.i64.le_u(output(), address(cursor, start)),
+        m.i64.ge_u(output(), m.i64.add(address(cursor, cursors.get(cursor)!), m.local.get(span, b.i64)))));
+    }
+  }
   const advance = [...cursors.keys()].map(cursor =>
     m.local.set(cursor, m.i32.add(get(cursor), m.i32.const(bytes))));
   const countDown = (index: number, count: number) => m.local.set(index, m.i32.sub(get(index), m.i32.const(count)));

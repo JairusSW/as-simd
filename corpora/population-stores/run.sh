@@ -4,25 +4,41 @@ cd "$(dirname "$0")/../.."
 action=${1:?build, verify, verify-profile or measure}
 arch=${2:?arm64 or x64}
 out=build/population-stores/$arch
+suite=population-stores
+profiles="plain control hand simd gp mixed"
+experiment=${AS_SIMD_POPULATION_STORE_EXPERIMENT:-0}
+if [ "$experiment" = 1 ]; then
+  out=build/population-store-schedules/$arch
+  suite=population-store-schedules
+  profiles="$profiles words mixed-words staged-words"
+fi
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 if [ "$action" = build ] || [ "$action" = verify ]; then
   for engine in v8 jsc wago; do
     dir="$out/$engine"
     mkdir -p "$dir"
-    for profile in plain control hand simd gp mixed; do
+    for profile in $profiles; do
       source=index
       mode=0
       set -- --transform ./transform
       case "$profile" in
         plain) set -- ;;
         hand) source=hand; set -- ;;
-        simd|gp|mixed) mode=$profile ;;
+        control) ;;
+        *) mode=$profile ;;
       esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_POPULATION_STORES="$mode" WAGO_PLUGINS= \
         node_modules/.bin/asc "corpora/population-stores/$source.ts" --config none --enable simd \
           --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
-    node corpora/population-stores/check.mjs "$dir"
+    node corpora/population-stores/check.mjs "$dir" $profiles
+    if [ "$experiment" = 1 ]; then
+      mkdir -p "$dir/offsets"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_POPULATION_STORES=staged-words WAGO_PLUGINS= \
+        node_modules/.bin/asc corpora/population-stores/offsets.ts --config none --enable simd \
+          --exportRuntime -O3 --transform ./transform -o "$dir/offsets/staged-words.wasm"
+      node corpora/population-stores/check.mjs "$dir/offsets" --offsets staged-words
+    fi
   done
   if [ "$action" = verify ]; then exit; fi
   node --input-type=module - "$out/input.bin" <<'NODE'
@@ -53,4 +69,11 @@ if [ "$action" = verify-profile ]; then
   exit
 fi
 test "$action" = measure
-exec sh corpora/measure-paired-streams.sh "$out" population-stores "$revision" simd gp mixed
+if [ "$experiment" = 1 ]; then
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain hand simd mixed" \
+      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" words mixed-words staged-words
+  done
+else
+  exec sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" simd gp mixed
+fi

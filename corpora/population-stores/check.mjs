@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [dir] = process.argv.slice(2);
-const kernels = {
+const [dir, ...profiles] = process.argv.slice(2);
+const shifted = profiles[0] === "--offsets";
+if (shifted) profiles.shift();
+const kernels = shifted ? { markShifted: (a, b) => a | b } : {
   markIntersection: (a, b) => a & b,
   markChange: (a, b) => a ^ b,
   markUnion: (a, b) => a | b,
 };
+const [to, fromA, fromB] = shifted ? [23, 8, 3] : [0, 0, 0];
 const counts = Uint8Array.from({ length: 256 }, (_, byte) => byte.toString(2).replace(/0/g, "").length);
 const size = 16384;
 let state = 0x2b4d3419;
@@ -17,7 +20,7 @@ const input = Uint8Array.from({ length: size }, () => {
   state ^= state << 5;
   return state;
 });
-for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
+for (const profile of profiles.length ? profiles : ["plain", "control", "hand", "simd", "gp", "mixed"]) {
   const bytes = readFileSync(dir + "/" + profile + ".wasm");
   const module = b.readBinary(bytes);
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, {
@@ -30,12 +33,18 @@ for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
     const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
     if (profile === "simd" || profile === "mixed") assert.match(body, /i8x16\.popcnt\b/, name);
     if (profile === "gp" || profile === "mixed") assert.match(body, /memory\.size\b/, name);
-    assert.doesNotMatch(body, /i64\.store\b/, name + " must keep full-width stores");
+    if (profile.endsWith("words")) {
+      assert.match(body, /i64\.store\b/, name);
+      assert.match(body, /i64\.popcnt\b/, name);
+      assert.match(body, /v128\.store\b/, name + " must keep full-width fallback stores");
+    } else assert.doesNotMatch(body, /i64\.store\b/, name + " must keep full-width stores");
     for (const [dst, left, right, blocks] of [
       [921, 31, 5357, 0], [8447, 31, 5357, 1], [8447, 31, 5357, 5],
       [8447, 31, 5357, 123], [8447, 31, 5357, 124],
       [8447, 31, 5357, 125], [8447, 31, 5357, 249], [31, 31, 5357, 249],
       [32, 31, 5357, 249], [31, 32, 5357, 249], [5364, 31, 5357, 249],
+      [47, 31, 5357, 249], [31, 47, 5357, 249], [5341, 31, 5357, 249],
+      [15, 31, 5357, 249], [16, 31, 5357, 249], [17, 31, 5357, 249],
       [8447, 31, 30, 249], [size - 2001, 31, 5357, 126],
       [31, size - 2001, 5357, 126], [31, 5357, size - 2001, 126],
     ]) {
@@ -44,11 +53,11 @@ for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
       let sum = 0, block = 0;
       for (; block < blocks; block++) {
         const at = block * 16;
-        if (Math.max(dst, left, right) + at + 16 > size) break;
+        if (Math.max(dst + to, left + fromA, right + fromB) + at + 16 > size) break;
         const result = Uint8Array.from({ length: 16 }, (_, lane) =>
-          combine(expected[left + at + lane], expected[right + at + lane]));
+          combine(expected[left + fromA + at + lane], expected[right + fromB + at + lane]));
         for (const byte of result) sum += counts[byte];
-        expected.set(result, dst + at);
+        expected.set(result, dst + to + at);
       }
       const run = () => exports[name](base + dst, base + left, base + right, blocks);
       const label = profile + "/" + name + "/" + [dst, left, right, blocks].join(",");

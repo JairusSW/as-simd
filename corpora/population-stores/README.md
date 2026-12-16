@@ -48,3 +48,30 @@ loads, Boolean arithmetic, and stores. For AMD64, cross-build the Wago runner wi
 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and stage the compiled Wasm,
 input, runner, and measurement scripts. The reported rate counts one
 input plane's bytes.
+
+## Scalar word stores
+
+The experimental `words` schedule computes and stores two 64-bit
+words per output vector. It loads both inputs for both words before
+either store and uses separate GP popcount totals for the two halves.
+`mixed-words` alternates these word stores with native SIMD stores
+and batches the SIMD counts. `staged-words` moves the scalar reads
+ahead of the neighboring SIMD store when the buffer spans rule out
+forward overlap. Potential traps use the original full-width stores.
+
+The benchmark compares stock SIMD, handwritten SIMD, and the existing
+all-SIMD and mixed-count schedules at aligned and one-byte-shifted
+buffer addresses. The source uses ordinary AssemblyScript SIMD.
+
+```sh
+arch=arm64
+export AS_SIMD_POPULATION_STORE_EXPERIMENT=1
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/population-stores/run.sh build "$arch"
+atock -t bench -d 'as-simd: scalar and SIMD bitmap stores' -- \
+  sh corpora/population-stores/run.sh measure "$arch"
+out="build/population-store-schedules/$arch"
+for phase in 0 1; do
+  AS_SIMD_PAIRED_PHASE="$phase" node corpora/population-stores/report.mjs "$out/phase-$phase" "$out"
+done
+```

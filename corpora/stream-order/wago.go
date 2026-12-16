@@ -219,7 +219,7 @@ func main() {
 	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar")
 	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
 	mixedSeeds := len(os.Args) == 6 && os.Args[5] == "mixed-seeds"
-	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores")
+	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores" || os.Args[5] == "population-store-schedules")
 	thresholdWindows := len(os.Args) == 6 && os.Args[5] == "threshold-windows"
 	windowFanout := len(os.Args) == 6 && os.Args[5] == "window-fanout"
 	mapJoin := mapDiamond || windowFanout || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
@@ -315,8 +315,11 @@ func main() {
 		case "population-stream":
 			profiles = []string{"plain", "control", "hand", "simd", "gp", "mixed"}
 			kernels = []string{"cardinalityTotal", "hammingTotal", "maskedIntersectionTotal"}
-		case "population-stores":
+		case "population-stores", "population-store-schedules":
 			profiles = []string{"plain", "control", "hand", "simd", "gp", "mixed"}
+			if suite == "population-store-schedules" {
+				profiles = append(profiles, "words", "mixed-words", "staged-words")
+			}
 			kernels = []string{"markIntersection", "markChange", "markUnion"}
 		case "threshold-windows":
 			profiles = []string{"plain", "polyfill", "control", "auto"}
