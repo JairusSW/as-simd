@@ -15,7 +15,7 @@ const profiles = await Promise.all(files.map(async file => {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
   api.memory.grow(1);
-  if (/\/rows(?:-chain)?\.wasm$/.test(file)) {
+  if (/\/rows(?:-chain|-index)?\.wasm$/.test(file)) {
     const module = b.readBinary(data);
     for (const [name] of kernels) {
       const { value } = b.getExportInfo(module.getExport(name));

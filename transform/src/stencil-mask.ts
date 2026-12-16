@@ -262,13 +262,15 @@ export function foldStencilMask(
     m.i32.and(renderMask(m, factored, start, laneBytes, slot), m.i32.const((1 << lanes) - 1))], b.i32);
 }
 
-export type StencilRoll = 1 | 4 | "packed" | "rows" | "rows-chain" | "arm64-js" | "x64-js" | "wago";
+export type StencilRoll = 1 | 4 | "packed" | "rows" | "rows-chain" | "rows-index" | "arm64-js" | "x64-js" | "wago";
 
 /** Classify adjacent blocks once and carry their packed mask into the next group. */
 export function rollStencilMask(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
   label: string, schedule: StencilRoll): number {
-  const rectangular = schedule === "rows" || schedule === "rows-chain";
-  if ((rectangular ? body.length < 3 || body.length > 7 : body.length !== 3) ||
+  const indexed = schedule === "rows-index";
+  const rectangular = schedule === "rows" || schedule === "rows-chain" || indexed;
+  const tuned = schedule === "arm64-js" || schedule === "x64-js" || schedule === "wago";
+  if ((rectangular || tuned ? body.length < 3 || body.length > 7 : body.length !== 3) ||
       b.getExpressionId(body[0]) !== b.StoreId ||
       m.getFeatures() & b.Features.CustomPageSizes) return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -277,8 +279,8 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const truncate = binary(store.value, b.AndInt32);
   const value = truncate && constant(truncate.right, 65535) ? truncate.left :
     truncate && constant(truncate.left, 65535) ? truncate.right : store.value;
-  const rectangle = rectangular ? rectangleStencilPlan(m, value, new Set([dst, count, saved])) : undefined;
-  const match = rectangular ? undefined : stencilPlan(m, value);
+  const rectangle = rectangular || tuned ? rectangleStencilPlan(m, value, new Set([dst, count, saved])) : undefined;
+  const match = rectangular || rectangle ? undefined : stencilPlan(m, value);
   const plan = rectangle ?? match;
   if (!plan) return 0;
   const { span, laneBytes, lane, classify } = plan;
@@ -286,8 +288,17 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   const rows = rectangle?.rows ?? [{ base: match!.base, start }];
   const sources = [...new Set(rows.map(row => row.base))];
   const width = schedule === 1 ? 1 : 4;
-  let packed = schedule === "packed" || rectangular;
-  if (schedule === "arm64-js" || schedule === "x64-js" || schedule === "wago") {
+  let packed = schedule === "packed" || !!rectangle;
+  if (rectangle && tuned) {
+    const { byte, plan, min, max, op, stride, taps } = rectangle;
+    const byteFilter = byte && !plan.signed &&
+      (rows.length === 3 && taps === 3 && op === max ||
+        rows.length === 4 && (taps === 5 || taps === 9) && op === min);
+    const depthFilter = !byte && plan.signed && rows.length === 4 && taps === 5 && op === max;
+    if (!((byteFilter || depthFilter) && stride === 1 && sources.length === rows.length) ||
+        rows.some(row => row.start !== 0)) return 0;
+  }
+  if (tuned && !rectangle) {
     const { byte, plan, stencil, factored, addresses } = match!;
     const fiveTaps = factored !== stencil && (
       byte && !plan.signed && (span === 4 || span === 16) || !byte && plan.signed && span === 8);
@@ -329,8 +340,12 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
   fits(end(dst, 2)));
   const lanes = 16 / laneBytes;
   const carry = slot(b.i32);
-  const predicate = (index: number) => {
-    let loads = rows.map(row => m.v128.load(row.start + index * 16, 1, get(row.base)));
+  const index = indexed ? slot(b.i32) : 0;
+  const stop = indexed ? slot(b.i32) : 0;
+  const rowAddress = (base: number) => indexed ? m.i32.add(get(base), get(index)) : get(base);
+  const output = () => indexed ? m.i32.add(get(dst), m.i32.shr_u(get(index), m.i32.const(3))) : get(dst);
+  const predicate = (block: number) => {
+    let loads = rows.map(row => m.v128.load(row.start + block * 16, 1, rowAddress(row.base)));
     if (!rectangle) return classify(loads[0]);
     const combine = (left: number, right: number) => raw._BinaryenBinary(m.ptr, rectangle.op, left, right);
     if (schedule === "rows-chain") return classify(loads.reduce(combine));
@@ -366,7 +381,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
         m.i64.and(m.i64.or(bits(), m.i64.shl(bits(), m.i64.const(shift))), m.i64.const(mask));
       group.push(m.local.set(word, m.i64.extend_u(m.i32.wrap(evaluate(word, true)))),
         m.local.set(word, spread(16, 0x0000ffff0000ffffn)),
-        m.i64.store(0, store.align, get(dst), spread(8, 0x00ff00ff00ff00ffn)),
+        m.i64.store(0, store.align, output(), spread(8, 0x00ff00ff00ff00ffn)),
         m.local.set(carry, m.i32.shr_u(get(pairs[1]), m.i32.const(8))));
     } else {
       const flags = [carry, slot(b.i32), slot(b.i32), slot(b.i32), slot(b.i32)];
@@ -375,7 +390,7 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
         const pair = m.i64.or(wide(flags[i]), m.i64.or(
           m.i64.shl(wide(flags[i + 1]), m.i64.const(16)), m.i64.shl(wide(flags[i + 2]), m.i64.const(32))));
         group.push(m.local.set(word, pair));
-        group.push(m.i32.store(i * 2, store.align, get(dst), m.i32.wrap(evaluate(word, true))));
+        group.push(m.i32.store(i * 2, store.align, output(), m.i32.wrap(evaluate(word, true))));
       }
       group.push(m.local.set(carry, get(flags[width])));
     }
@@ -392,15 +407,27 @@ export function rollStencilMask(m: b.Module, func: number, body: readonly number
     group.push(m.local.set(carry, get(flags[width])));
   }
   const hasGroup = () => m.i32.gt_u(get(count), m.i32.const(width));
-  group.push(...sources.map(src => m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16)))),
-    m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))),
-    m.local.set(count, m.i32.sub(get(count), m.i32.const(width))),
-    m.br(label, hasGroup()));
+  const before: number[] = [], after: number[] = [];
+  if (indexed) {
+    // The guarded input span fits in memory32 including the halo, so
+    // the shared offset cannot wrap. Restore all cursors for the tail.
+    before.push(m.local.set(index, m.i32.const(0)),
+      m.local.set(stop, m.i32.shl(m.i32.sub(get(count), m.i32.const(width)), m.i32.const(4))));
+    group.push(m.local.set(index, m.i32.add(get(index), m.i32.const(width * 16))),
+      m.br(label, m.i32.lt_u(get(index), get(stop))));
+    after.push(...sources.map(src => m.local.set(src, rowAddress(src))),
+      m.local.set(dst, output()), m.local.set(count, m.i32.sub(get(count), m.i32.shr_u(get(index), m.i32.const(4)))));
+  } else {
+    group.push(...sources.map(src => m.local.set(src, m.i32.add(get(src), m.i32.const(width * 16)))),
+      m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 2))),
+      m.local.set(count, m.i32.sub(get(count), m.i32.const(width))),
+      m.br(label, hasGroup()));
+  }
   // With at least one block left, the last carried load is always a full
   // block. The original loop handles the exact tail and all unsafe spans.
   return m.if(hasGroup(), m.block(null, [
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
     ...ends.map(({ base, slot, halo }) => m.local.set(slot, m.i64.add(end(base, 16), m.i64.const(halo)))),
-    m.if(ready, m.block(null, [seed, m.loop(label, m.block(null, group))])),
+    m.if(ready, m.block(null, [...before, seed, m.loop(label, m.block(null, group)), ...after])),
   ]));
 }

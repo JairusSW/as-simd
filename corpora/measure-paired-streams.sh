@@ -11,7 +11,7 @@ mkdir -p "$results"
 "$out/runner/wago" "$out/wago" "$input" check "$revision" "$suite"
 for length in 65536 1048576; do
   for order in forward reverse; do
-    for engine in v8 jsc; do
+    for engine in ${AS_SIMD_PAIRED_JS_ENGINES-v8 jsc}; do
       runtime=node
       if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
       for candidate; do

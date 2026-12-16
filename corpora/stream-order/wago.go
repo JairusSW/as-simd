@@ -104,7 +104,7 @@ func main() {
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
-	stencilRows := len(os.Args) == 6 && os.Args[5] == "morphology-stencil-rows"
+	stencilRows := len(os.Args) == 6 && (os.Args[5] == "morphology-stencil-rows" || os.Args[5] == "morphology-stencil-rows-index")
 	fourMaskInputs := stencilRows || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
@@ -287,8 +287,11 @@ func main() {
 		case "float-reciprocal", "float-reciprocal-runtime":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoPcm", "imageChannels", "unitConversion", "distanceBinning"}
-		case "morphology-stencil-rows":
+		case "morphology-stencil-rows", "morphology-stencil-rows-index":
 			profiles = []string{"plain", "default", "hand", "rows", "rows-chain"}
+			if suite == "morphology-stencil-rows-index" {
+				profiles = []string{"plain", "default", "hand", "rows-index"}
+			}
 			kernels = []string{"dilateMask3x3", "erodeMask4x5", "depthMask4x5", "erodeMask4x9"}
 		case "morphology-stencil-masks", "morphology-stencil-mixed", "morphology-stencil-roll", "morphology-stencil-packing":
 			profiles = []string{"plain", "control", "hand", "bits", "packed"}

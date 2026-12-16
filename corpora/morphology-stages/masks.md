@@ -222,6 +222,16 @@ on Ryzen V8 in the stock pairs, or 6.75× and 5.06× stock SIMD.
 [M4 samples and build hashes](mask-results/arm64-rows.tar.gz) ·
 [Ryzen samples and build hashes](mask-results/x64-rows.tar.gz).
 
+The ARM64 and x64 deployment profiles select this schedule for the
+measured rectangular shapes with independent row cursors. The
+default corpus modules match their timed balanced modules. Both hosts
+also passed the 24-program cohort with identical native and SIMD-free
+module hashes before and after the default change.
+
+`AS_SIMD_STENCIL_ROLL=rows-index` advances one shared byte offset in
+the fast loop. It restores the input and output cursors before the
+ordered tail.
+
 ## Reproduce
 
 ```sh
@@ -277,4 +287,14 @@ atock -t bench -d 'as-simd: rectangular packed stencil masks' -e 2m -- \
   env AS_SIMD_INPUT_SPANS=4 AS_SIMD_PAIRED_BASELINES='plain default hand' \
   sh corpora/measure-paired-streams.sh "$out" morphology-stencil-rows "$revision" rows rows-chain
 node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" rows
+```
+
+```sh
+out="build/stencil-rows-index/$arch"
+atock -t test -- sh corpora/morphology-stages/build-masks.sh "$arch" "$out" rows-index
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: shared row cursor on Wago' -e 1m -- \
+  env AS_SIMD_INPUT_SPANS=4 AS_SIMD_PAIRED_JS_ENGINES= AS_SIMD_PAIRED_BASELINES='plain default hand' \
+  sh corpora/measure-paired-streams.sh "$out" morphology-stencil-rows-index "$revision" rows-index
+node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" rows-index
 ```
