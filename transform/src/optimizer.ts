@@ -15,7 +15,7 @@ import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
 import { fuseIntegerAffine } from "./native-integer-affine.js";
-import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
+import { fuseFloatNarrow, lowerFloatClamp, type FloatPackSchedule } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
@@ -108,6 +108,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const floatPack = process.env["AS_SIMD_UNSIGNED_FLOAT_PACK"];
+    this.floatPack = floatPack === "bits" || floatPack === "relaxed" ? floatPack : undefined;
     const q15 = process.env["AS_SIMD_Q15_NATIVE"];
     const measuredQ15 = target !== "x64" ? undefined :
       engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;
@@ -220,6 +222,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
   private readonly floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
   private readonly floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
+  private readonly floatPack: FloatPackSchedule | undefined;
   private readonly popcountInputs: Parameters<typeof lanePopcount>[3] = new Map();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -416,7 +419,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     }
     if (this.floatNarrow && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
       // Inspect the whole pack before visiting float clamps or inner narrows.
-      const narrowed = fuseFloatNarrow(this.module, expr);
+      const narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
       if (narrowed !== expr) {
         this.rewrites++;
         return super.visit(narrowed);

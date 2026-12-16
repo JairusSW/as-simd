@@ -133,6 +133,14 @@ assert.equal(b.getExpressionInfo(roundedCode.value).op, b.CeilVecF32x4);
 const unchecked = () => convert(vector());
 const mixed = bytes(half(upper(), unchecked()), half(unchecked(), unchecked()));
 assert.equal(fuseFloatNarrow(pack, mixed), mixed, "unclamped unsigned intermediate can set the i16 sign bit");
+assert.equal(fuseFloatNarrow(pack, mixed, "bits"), mixed, "bit packing needs the same signedness proof");
+const unbounded = half(unchecked(), unchecked());
+assert.equal(fuseFloatNarrow(pack, unbounded, "bits"), unbounded);
+const gather = fuseFloatNarrow(pack, packed, "bits");
+assert.equal(b.getExpressionId(gather), b.SIMDShuffleId);
+const withoutRelaxed = b.getExpressionInfo(fuseFloatNarrow(pack, packed, "relaxed"));
+assert.equal(b.getExpressionInfo(b.getExpressionInfo(withoutRelaxed.left).left).op,
+  b.TruncSatSVecF32x4ToVecI32x4, "the bounded conversion must respect the Wasm feature set");
 for (const invalidUpper of [254, 254.5, 4096]) {
   const bound = () => convert(clamp(invalidUpper));
   const original = bytes(half(bound(), bound()), half(bound(), bound()));

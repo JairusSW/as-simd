@@ -57,3 +57,42 @@ Wago revision.
 The existing 24-program application cohort rebuilt byte for byte with
 the rewrite enabled and disabled for each ARM64 and x64 engine profile.
 The x64-profile pixel Wasm also passed the bit oracle on the ARM64 host.
+
+## Bounded conversion and mantissa packing
+
+The unsigned quantizer can bound the FP32 lanes first and then use a
+relaxed signed conversion. The lower bound is the first operand of
+`f32x4.pmax`, so NaNs become zero. Signed zero, infinities, and large
+positive or negative inputs map to the same integer as in the original
+pack. Unsigned intermediate conversions still require a range proof
+because narrowing interprets those intermediate bit patterns as signed.
+[WebAssembly pseudo maximum and conversion semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-fpmax).
+
+The standard-SIMD schedule adds `2²³` to each bounded value. The
+binary32 result has unit spacing, so nearest-even rounding leaves the
+integer code in the low fraction bits. A byte shuffle gathers those
+bits into the output. The depth path first rounds down because its
+source truncates. [WebAssembly floating-point rounding rules](https://webassembly.github.io/spec/core/exec/numerics.html#floating-point-operations).
+
+The corpus compares stock SIMD, the existing transform, and the
+handwritten quantizer. Alongside normal image and depth inputs it
+uses exact half-integer ties, neighboring binary32 values, NaNs,
+and infinities. Both schedules are selectable with
+`AS_SIMD_UNSIGNED_FLOAT_PACK=bits` or `relaxed`.
+
+```sh
+arch=arm64
+out="build/quantize-pack/$arch"
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/pixels/quantize-pack.sh build "$arch"
+atock -t bench -d 'as-simd: bounded unsigned quantization' -- \
+  sh corpora/pixels/quantize-pack.sh measure "$arch"
+for fixture in special normalized depth; do
+  for phase in 0 1; do
+    node corpora/pixels/quantize-pack-report.mjs "$out" "$fixture" "$phase"
+  done
+done
+```
+
+Use `x64` for the AMD64 profile. When preparing a Linux runner on
+another host, build with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`.

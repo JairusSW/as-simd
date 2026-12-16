@@ -33,6 +33,10 @@ const rounding = new Map([
   [b.CeilVecF32x4, "ceil"], [b.TruncVecF32x4, "trunc"],
 ] as const);
 
+export type FloatPackSchedule = "bits" | "relaxed";
+
+const raw = b as unknown as { _BinaryenUnary(module: number, op: number, expr: number): number };
+
 type FloatNarrowRange = { upperBits: number; lowerBits: number };
 const unsigned8 = { upperBits: 0x437f0000, lowerBits: 0 }; // [0, 255]
 const unsigned16 = { upperBits: 0x477fff00, lowerBits: 0 }; // [0, 65535]
@@ -106,9 +110,65 @@ function packByteHalf(m: b.Module, expr: number, signed: boolean): number {
   return m.i16x8.narrow_i32x4_s(left, right);
 }
 
+function boundedUnsignedCode(m: b.Module, expr: number, width: 8 | 16,
+  unsignedHalf: boolean, schedule: FloatPackSchedule): number {
+  const n = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (n.id !== b.UnaryId ||
+      (n.op !== b.TruncSatSVecF32x4ToVecI32x4 && n.op !== b.TruncSatUVecF32x4ToVecI32x4)) return 0;
+  const reduced = clampedConversion(m, expr, width === 8 ? unsigned8 : unsigned16, unsignedHalf);
+  // An unsigned conversion can yield a bit pattern the integer narrow
+  // reads as negative. An unsigned intermediate halfword has the same
+  // problem at the byte pack. Reuse the existing clamp proof in both cases.
+  if (reduced === expr && (unsignedHalf || n.op !== b.TruncSatSVecF32x4ToVecI32x4)) return 0;
+  const value = (b.getExpressionInfo(reduced) as b.UnaryInfo).value;
+  const n1 = b.getExpressionInfo(value) as b.UnaryInfo;
+  const round = n1.id === b.UnaryId ? rounding.get(n1.op) : undefined;
+  const input = round ? n1.value : value;
+  const f = (x: number) => m.f32x4.splat(m.f32.const(x));
+  // Keeping zero as the first operand also maps every NaN to zero.
+  const bounded = m.f32x4.pmin(m.f32x4.pmax(f(0), input), f(width === 8 ? 255 : 65535));
+  if (schedule === "relaxed") {
+    const rounded = round === undefined || round === "trunc" ? bounded : m.f32x4[round](bounded);
+    return raw._BinaryenUnary(m.ptr, b.RelaxedTruncSVecF32x4ToVecI32x4, rounded);
+  }
+  // Adding 2^23 rounds a nonnegative FP32 value to the nearest even
+  // integer and leaves that integer in the low fraction bits. The
+  // bounded inputs cannot carry into the exponent.
+  const integral = round === "nearest" ? bounded : round === "ceil" ? m.f32x4.ceil(bounded) : m.f32x4.floor(bounded);
+  return m.f32x4.add(f(2 ** 23), integral);
+}
+
+function fuseUnsignedFloatPack(m: b.Module, narrow: b.BinaryInfo, schedule: FloatPackSchedule): number {
+  if (schedule === "relaxed" && !(m.getFeatures() & b.Features.RelaxedSIMD)) return 0;
+  if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) {
+    const a = boundedUnsignedCode(m, narrow.left, 16, false, schedule);
+    const c = boundedUnsignedCode(m, narrow.right, 16, false, schedule);
+    if (!a || !c) return 0;
+    return schedule === "relaxed" ? m.i16x8.narrow_i32x4_u(a, c) :
+      m.i8x16.shuffle(a, c, [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25, 28, 29]);
+  }
+  if (narrow.op !== b.NarrowUVecI16x8ToVecI8x16) return 0;
+  const half = (expr: number) => {
+    const n = b.getExpressionInfo(expr) as b.BinaryInfo;
+    if (n.id !== b.BinaryId || (n.op !== b.NarrowUVecI32x4ToVecI16x8 && n.op !== b.NarrowSVecI32x4ToVecI16x8)) return 0;
+    const unsigned = n.op === b.NarrowUVecI32x4ToVecI16x8;
+    const a = boundedUnsignedCode(m, n.left, 8, unsigned, schedule);
+    const c = boundedUnsignedCode(m, n.right, 8, unsigned, schedule);
+    if (!a || !c) return 0;
+    return schedule === "relaxed" ? m.i16x8.narrow_i32x4_s(a, c) :
+      m.i8x16.shuffle(a, c, [0, 4, 8, 12, 16, 20, 24, 28, 0, 4, 8, 12, 16, 20, 24, 28]);
+  };
+  const left = half(narrow.left), right = left && half(narrow.right);
+  if (!right) return 0;
+  return schedule === "relaxed" ? m.i8x16.narrow_i16x8_u(left, right) :
+    m.i8x16.shuffle(left, right, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
+}
+
 /** Let integer narrowing clamp float conversions at their final width. */
-export function fuseFloatNarrow(m: b.Module, expr: number): number {
+export function fuseFloatNarrow(m: b.Module, expr: number, schedule?: FloatPackSchedule): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const packed = schedule && fuseUnsignedFloatPack(m, narrow, schedule);
+  if (packed) return packed;
   if (narrow.op === b.NarrowUVecI16x8ToVecI8x16 || narrow.op === b.NarrowSVecI16x8ToVecI8x16) {
     const signed = narrow.op === b.NarrowSVecI16x8ToVecI8x16;
     const left = packByteHalf(m, narrow.left, signed);

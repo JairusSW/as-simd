@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const [root, ...args] = process.argv.slice(2);
+const ties = args[0] === "--ties";
+if (ties) args.shift();
 const words = args[0] === "--words";
 const signed = args[0] === "--signed" || words;
 const paths = signed ? args.slice(1) : args;
@@ -15,6 +17,16 @@ if (signed) edge.push(
   0xbf800001, 0xbf800000, 0xbf7fffff, 0x3b800000, 0xbb800000,
   0x37800000, 0xb7800000, 0x3f7ffe00, 0x3f7fff00, 0xbf7fff00,
 );
+if (ties) {
+  const bits = new DataView(new ArrayBuffer(4));
+  for (let i = 0; i < 256; i++) {
+    for (const sample of [i + 0.5, (i + 0.375) / 255]) {
+      bits.setFloat32(0, sample, true);
+      const tie = bits.getUint32(0, true);
+      edge.push(tie - 1, tie, tie + 1);
+    }
+  }
+}
 let state = 0x4e6a7629;
 const sweep = new Uint32Array(4096);
 sweep.set(edge);

@@ -102,6 +102,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         const target = simdTarget();
         const engine = process.env["AS_SIMD_ENGINE"];
+        const floatPack = process.env["AS_SIMD_UNSIGNED_FLOAT_PACK"];
+        this.floatPack = floatPack === "bits" || floatPack === "relaxed" ? floatPack : undefined;
         const q15 = process.env["AS_SIMD_Q15_NATIVE"];
         const measuredQ15 = target !== "x64" ? undefined :
             engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;
@@ -215,6 +217,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
+    floatPack;
     popcountInputs = new Map();
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -395,7 +398,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
         }
         if (this.floatNarrow && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
-            const narrowed = fuseFloatNarrow(this.module, expr);
+            const narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
             if (narrowed !== expr) {
                 this.rewrites++;
                 return super.visit(narrowed);
