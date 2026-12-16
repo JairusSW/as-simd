@@ -14,6 +14,36 @@ alongside a SIMD gain. The oracle exercises all six relations, both
 operand orders, rounding boundaries, mismatched SIMD lane shapes,
 and traps in either operand.
 
+## Measurements
+
+The table shows geometric means across the five kernels at 1 MiB.
+Each range covers aligned buffers and buffers shifted by one byte.
+The control uses the transform with cast-pair folding disabled.
+
+| Host | Runtime | vs. stock SIMD | vs. control | vs. handwritten |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.09× | 1.06–1.09× | 1.03–1.04× |
+| M4 Max | JavaScriptCore | 1.06–1.12× | 1.07–1.08× | 1.03–1.08× |
+| M4 Max | Wago | 1.31–1.34× | 1.09–1.10× | 1.23–1.25× |
+| Ryzen 9 5950X | V8 | 1.90–1.95× | 1.79–1.84× | 1.16–1.20× |
+| Ryzen 9 5950X | JavaScriptCore | 1.54–1.60× | 1.46–1.53× | 1.16–1.19× |
+| Ryzen 9 5950X | Wago | 1.74–1.84× | 1.38× | 1.40–1.63× |
+
+With aligned 1 MiB buffers on Ryzen V8, `timestampBlend` rose
+from 3,967 to 15,858 MiB/s against stock SIMD. The matched
+control ran at 4,011 MiB/s, and the automatic build reached
+15,905 MiB/s in that pair. The emitted Wasm compares timestamps
+with an integer instruction alongside the existing vector multiply.
+
+For `fixedDepth` on the same Ryzen layout, the automatic JavaScriptCore
+build reached 22,298 MiB/s and the Wago build reached 18,319 MiB/s
+in their stock SIMD pairs. Those rates were 1.93× and 2.24× stock
+SIMD, respectively.
+
+[Aligned M4](results/arm64-phase-0.md) · [Shifted M4](results/arm64-phase-1.md) ·
+[Aligned Ryzen](results/x64-phase-0.md) · [Shifted Ryzen](results/x64-phase-1.md) ·
+[Raw captures and hashes](results).
+
 ## Reproduce
 
 ```sh
