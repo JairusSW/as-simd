@@ -31,7 +31,11 @@ if [ "$action" = verify-default-packed ]; then
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
       node_modules/.bin/asc corpora/morphology-stages/index.ts --config none --disable simd \
       --runtime incremental --exportRuntime --transform ./transform -O3 -o "$dir/default.wasm"
-    cmp "$dir/default.wasm" "$dir/direct.wasm"
+    if [ "$arch" = x64 ] && [ "$engine" = wago ]; then
+      node corpora/morphology-stages/check-selection.mjs "$dir"
+    else
+      cmp "$dir/default.wasm" "$dir/direct.wasm"
+    fi
   done
   exit
 fi

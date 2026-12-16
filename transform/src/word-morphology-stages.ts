@@ -139,7 +139,7 @@ function body({ lane, outerMax, offsets }: Window, helper: string, prefix: strin
   `;
 }
 
-export function streamWordMorphologyStages(fn: FunctionDeclaration, prefix: string, rolling: boolean,
+export function streamWordMorphologyStages(fn: FunctionDeclaration, prefix: string, schedule: string,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   definitions: string[], statement: (text: string) => Statement,
 ): WordStreamSetup[] {
@@ -149,6 +149,9 @@ export function streamWordMorphologyStages(fn: FunctionDeclaration, prefix: stri
     const window = match(stream.call.args[1], stream.aliases, vector, lane);
     if (!window || window.src === stream.dst || !stream.cursors.includes(window.src)) continue;
     const helper = `${prefix}MorphologyStages${definitions.length}`;
+    const start = Math.min(...window.offsets);
+    const fourByteStride = window.offsets.every(offset => (offset - start) % 4 === 0);
+    const rolling = schedule === "rolling" || schedule === "wide" && fourByteStride;
     definitions.push(body(window, helper, prefix, rolling));
     result.push(wordStreamSetup(stream, [window.src], helper, statement, true));
   }

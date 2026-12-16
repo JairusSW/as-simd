@@ -105,10 +105,26 @@ packed words. For example, V8's prior byte-opening module contains five
 allocator calls per block. The direct packed module contains no calls
 in the exported kernel. Direct loads generally fared better than rolling words
 on this host. Tuned ARM64 SIMD-free speed builds select the direct
-schedule automatically. Use `AS_SIMD_WORD_MORPHOLOGY_STAGES=0` for the
-previous schedule or `rolling` to try shifted windows.
+schedule automatically.
 [M4 packed results](packed-results/arm64.md) ·
 [M4 packed samples](packed-results/arm64-samples.tar.gz).
+
+### Packed results on Ryzen 9 5950X
+
+| Engine | Packed MiB/s at 1 MiB | vs. existing SIMD-free transform | vs. handwritten packed | vs. stock SIMD |
+|---|---:|---:|---:|---:|
+| V8 | 1,225–1,566 | 68.48–77.16× | 0.97–1.01× | 0.09–0.11× |
+| JavaScriptCore | 928–1,578 | 51.73–89.66× | 1.01–1.45× | 0.07–0.11× |
+| Wago | 977–1,099 | 83.72–93.30× | 0.79–1.02× | 0.13–0.16× |
+
+Tuned AMD64 SIMD-free speed builds select direct loads for V8 and
+JavaScriptCore. Wago uses rolling words for four-byte stencil strides.
+At 1 MiB, those two Wago kernels reached 1,095 and 1,099 MiB/s with
+rolling words, compared with 988 and 975 MiB/s with direct loads.
+Use `AS_SIMD_WORD_MORPHOLOGY_STAGES=0` for the previous path or
+`rolling` to try shifted windows for every eligible loop.
+[Ryzen packed results](packed-results/x64.md) ·
+[Ryzen packed samples](packed-results/x64-samples.tar.gz).
 
 ## Ryzen 9 5950X
 

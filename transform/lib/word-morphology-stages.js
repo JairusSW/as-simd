@@ -136,7 +136,7 @@ function body({ lane, outerMax, offsets }, helper, prefix, rolling) {
     }
   `;
 }
-export function streamWordMorphologyStages(fn, prefix, rolling, vector, lane, definitions, statement) {
+export function streamWordMorphologyStages(fn, prefix, schedule, vector, lane, definitions, statement) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2, true)) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
@@ -145,6 +145,9 @@ export function streamWordMorphologyStages(fn, prefix, rolling, vector, lane, de
         if (!window || window.src === stream.dst || !stream.cursors.includes(window.src))
             continue;
         const helper = `${prefix}MorphologyStages${definitions.length}`;
+        const start = Math.min(...window.offsets);
+        const fourByteStride = window.offsets.every(offset => (offset - start) % 4 === 0);
+        const rolling = schedule === "rolling" || schedule === "wide" && fourByteStride;
         definitions.push(body(window, helper, prefix, rolling));
         result.push(wordStreamSetup(stream, [window.src], helper, statement, true));
     }
