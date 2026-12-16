@@ -639,6 +639,8 @@ The native speed profiles can replace comparisons on rounded SIMD values with ex
 
 The native speed profiles can replace a floating-point comparison after integer conversion with an integer comparison. This preserves the conversion's rounding boundary and keeps scalar gates on the general-purpose integer path alongside SIMD arithmetic. Set `AS_SIMD_INT_FLOAT_COMPARISONS=0` to disable the pass. [Integer-conversion benchmarks and reproduction](corpora/int-float-compare).
 
+The x64 JavaScriptCore speed profile fuses signed, unsigned, and wrapping integer bounds into a single interval test. It reached 1.52–1.55× plain SIMD across five interval kernels at 1 MiB. Other targets can enable the pass with `AS_SIMD_LANE_INTERVALS=1`. [Per-lane and scalar interval benchmarks](corpora/lane-intervals).
+
 The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
 
 Whole-record equality counts in the ARM64 speed profile pack each group's matches into SIMD lanes and reduce the counters after the loop. Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass. [Record count benchmarks](corpora/vector-equality/native.md).

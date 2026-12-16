@@ -28,7 +28,7 @@ import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalsEnabled, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
@@ -695,11 +695,12 @@ export default class AsSimdTransform extends Transform {
       if (divisors || byteBlends) exposeFloatInputs(module, divisors, byteBlends);
     }
     const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
+    const nativeSimd = !!(module.getFeatures() & binaryen.Features.SIMD128);
     let mapsFused = 0;
     let scalarFloatComparisons = 0;
     let laneIntervals = 0;
     let widenedShuffles = 0;
-    if (module.getFeatures() & binaryen.Features.SIMD128) {
+    if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
         const maps = new VectorMapFusion(module, speedBuild);
@@ -948,9 +949,9 @@ export default class AsSimdTransform extends Transform {
       recordBatches = batches.rewrites;
       if (debug && recordBatches) console.error(`[as-simd] batched ${recordBatches} whole-record comparison loops`);
     }
-    if (process.env["AS_SIMD_LANE_INTERVALS"] === "1") {
+    if (laneIntervalsEnabled(nativeSimd && speedBuild)) {
       module.runPasses(["precompute-propagate", "simplify-locals"]);
-      const integerIntervalPairs = module.getFeatures() & binaryen.Features.SIMD128 ? integerFloatComparisonsMode(speedBuild) :
+      const integerIntervalPairs = nativeSimd ? integerFloatComparisonsMode(speedBuild) :
         process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
       if (integerIntervalPairs) {
         const converted = new FloatComparisons(module, { squareRoots: false, integerIntervalPairs });

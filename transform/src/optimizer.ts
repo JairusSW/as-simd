@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerProductFactoring, laneEqualityMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, floatRangeMode, integerFloatComparisonsMode, integerProductFactoring, laneEqualityMode, laneIntervalsEnabled, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -71,7 +71,7 @@ import { fuseLaneEquality } from "./lane-equality.js";
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
-  private readonly laneIntervals = process.env["AS_SIMD_LANE_INTERVALS"] === "1";
+  private readonly laneIntervals: boolean;
   private readonly laneEquality: "halfwords" | "all" | undefined;
   private readonly skipSmallLaneUnion: boolean;
   private readonly vectorHighMask?: "compare" | "shift";
@@ -134,6 +134,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.floatRanges = floatRangeMode(speedBuild);
     const rounding = roundComparisonsMode(speedBuild);
     const integerConversions = integerFloatComparisonsMode(speedBuild);
+    this.laneIntervals = laneIntervalsEnabled(speedBuild);
     if (squareRoots || divisions || affine || rounding || integerConversions || this.floatRanges)
       this.floatComparisons = new FloatComparisons(module, {
         squareRoots, divisions, affine, rounding, integerConversions, ranges: this.floatRanges,

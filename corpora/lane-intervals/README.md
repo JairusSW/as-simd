@@ -1,7 +1,9 @@
 # Per-lane integer interval fusion
 
-Set `AS_SIMD_LANE_INTERVALS=1` to combine two comparisons of the same
-integer into an interval test. The rule supports signed and unsigned
+The x64 JavaScriptCore speed profile combines two comparisons of the
+same integer into an interval test. Set `AS_SIMD_LANE_INTERVALS=1`
+to try the pass on other profiles or `AS_SIMD_LANE_INTERVALS=0`
+to disable it. The rule supports signed and unsigned
 bounds, separate endpoints per lane, and windows that wrap through
 zero. It compares a biased input against one cutoff when the accepted
 values form a single interval in modular order. It preserves separate
@@ -30,10 +32,10 @@ The matched control uses the transform with interval fusion disabled.
 | Host | Runtime | vs. stock SIMD | vs. matched control | vs. handwritten |
 | --- | --- | ---: | ---: | ---: |
 | M4 Max | V8 | 1.11–1.13× | 1.01–1.02× | 1.01–1.02× |
-| M4 Max | JavaScriptCore | 1.08–1.14× | 1.01–1.02× | 1.05–1.10× |
+| M4 Max | JavaScriptCore | 1.08–1.14× | 1.02× | 1.05–1.10× |
 | M4 Max | Wago | 1.35–1.36× | 1.13–1.14× | 1.27–1.30× |
-| Ryzen 9 5950X | V8 | 1.17–1.18× | 1.10× | 1.08–1.15× |
-| Ryzen 9 5950X | JavaScriptCore | 1.53–1.55× | 1.10–1.15× | 1.28–1.32× |
+| Ryzen 9 5950X | V8 | 1.17–1.18× | 1.10× | 1.07–1.16× |
+| Ryzen 9 5950X | JavaScriptCore | 1.52–1.55× | 1.10–1.15× | 1.28–1.32× |
 | Ryzen 9 5950X | Wago | 1.97–2.21× | 1.34–1.37× | 1.64–2.15× |
 
 At 64 KiB, V8's `positionBand` reached 1.74–1.75× stock SIMD,
@@ -56,8 +58,14 @@ and vector multiply can run independently before the blend. These
 measurements compare whole kernels, so the handwritten comparison
 also includes differences in loop unrolling.
 
-The pass remains opt-in. For example, V8's `channelWindow` lost
-about 19% against control at 1 MiB on the M4 Max, even though the
+The selected x64 JavaScriptCore build emits the same modules as the
+timed automatic build here. Its existing 24-program cohort module is
+byte-for-byte identical with fusion enabled. The correctness checks
+also passed for the 24-program cohort across all six tuned native and
+SIMD-free profiles on both target architectures. Enabling the pass
+changed several of those binaries, including x64 Wago's. Wago remains
+opt-in pending broader performance measurements. V8's `channelWindow`
+lost about 19% against control at 1 MiB on the M4 Max, even though the
 range expression uses fewer Wasm instructions.
 
 [Aligned Mac](results/arm64-phase-0.md) ·

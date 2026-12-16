@@ -63,6 +63,12 @@ export function integerFloatComparisonsMode(speedBuild: boolean): IntegerFloatCo
   return true;
 }
 
+export function laneIntervalsEnabled(nativeSpeedBuild: boolean): boolean {
+  const setting = process.env["AS_SIMD_LANE_INTERVALS"];
+  if (setting !== undefined) return setting === "1";
+  return nativeSpeedBuild && simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc";
+}
+
 function nativeFloatComparisons(): boolean {
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];
