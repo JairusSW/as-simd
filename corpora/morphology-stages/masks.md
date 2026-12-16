@@ -104,6 +104,28 @@ The rolling comparison builds stock SIMD, the shipping transform
 profile, an independent four-block rolling AssemblyScript
 implementation, and both automatic versions.
 
+At 1 MiB, the four-block transform reached these geometric mean ratios
+across the four kernels. The prior transform uses the same target
+profile with rolling disabled.
+
+| Host | Runtime | vs. stock SIMD | vs. prior transform | vs. handwritten rolling |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.50× | 1.18× | 1.04× |
+| M4 Max | JavaScriptCore | 1.51× | 1.30× | 1.03× |
+| M4 Max | Wago | 1.69× | 1.30× | 1.00× |
+| Ryzen 9 5950X | V8 | 1.22× | 0.81× | 1.26× |
+| Ryzen 9 5950X | JavaScriptCore | 1.11× | 0.82× | 1.22× |
+| Ryzen 9 5950X | Wago | 1.33× | 0.79× | 1.21× |
+
+At 1 MiB the byte opening reached **23,807 MiB/s on V8**, **24,487
+MiB/s on JavaScriptCore**, and **14,861 MiB/s on Wago** in the M4 stock
+pairs. These rates were 1.68×, 1.77×, and 1.82× stock SIMD. Wago matched
+the handwritten four-block implementation across the four kernels
+on average. It led by 4% on the two openings, while interleaved closing
+and the three-neighbor test reached 0.96× and 0.98× handwritten.
+[M4 samples and build hashes](mask-results/arm64-rolling.tar.gz) ·
+[Ryzen samples and build hashes](mask-results/x64-rolling.tar.gz).
+
 ## Reproduce
 
 ```sh
