@@ -189,7 +189,7 @@ function countPredicate(delta) {
         return mask;
     return undefined;
 }
-function populationInput(delta, close) {
+export function populationInput(delta, close) {
     const wrap = node(delta, b.UnaryId);
     const sum = wrap?.op === b.WrapInt64 ? binary(wrap.value, b.AddInt64) : undefined;
     if (!sum)

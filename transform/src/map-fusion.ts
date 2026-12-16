@@ -183,7 +183,7 @@ function countPredicate(delta: number): b.UnaryInfo | undefined {
   return undefined;
 }
 
-function populationInput(delta: number, close: CloseTemporaries): number | undefined {
+export function populationInput(delta: number, close: CloseTemporaries): number | undefined {
   const wrap = node<b.UnaryInfo>(delta, b.UnaryId);
   const sum = wrap?.op === b.WrapInt64 ? binary(wrap.value, b.AddInt64) : undefined;
   if (!sum) return;

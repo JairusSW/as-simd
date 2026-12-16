@@ -19,6 +19,7 @@ import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
+import { batchPopulationStream } from "./population-stream.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp, type BoxAverageInputs } from "./packed-arithmetic.js";
@@ -851,6 +852,13 @@ export class VectorLoopUnroller {
     if (this.speedBuild && header && grouped && !tail && this.deltaCount) {
       const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex,
         loop.name + "-as-simd-delta-count", this.deltaCount);
+      if (fast) return this.module.block(null, [fast, expr]);
+    }
+    const population = process.env["AS_SIMD_POPULATION_STREAM"];
+    if (this.speedBuild && header && grouped && !tail &&
+        (population === "gp" || population === "simd" || population === "mixed")) {
+      const fast = batchPopulationStream(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-population", population);
       if (fast) return this.module.block(null, [fast, expr]);
     }
     if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.shuffleSampledRecords)) {

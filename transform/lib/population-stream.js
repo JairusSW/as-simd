@@ -1,0 +1,129 @@
+import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
+import { populationInput } from "./map-fusion.js";
+import { LocalReadCounts } from "./mixed-lanes.js";
+const raw = b;
+const wordOps = new Map([
+    [b.AndVec128, b.AndInt64], [b.AndNotVec128, b.AndInt64],
+    [b.OrVec128, b.OrInt64], [b.XorVec128, b.XorInt64],
+]);
+function as(expr, id) {
+    return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
+}
+export function batchPopulationStream(m, func, body, counter, saved, label, schedule) {
+    if (body.length < 2 || body.length > 5 || !m.hasMemory() || m.getMemoryInfo().shared ||
+        (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything)))
+        return 0;
+    const update = as(body[0], b.LocalSetId);
+    if (!update || update.isTee || update.index === counter || update.index === saved)
+        return 0;
+    const add = binary(update.value, b.AddInt32);
+    const delta = add && (local(add.left) === update.index ? add.right : local(add.right) === update.index ? add.left : 0);
+    if (!delta)
+        return 0;
+    const input = populationInput(delta, (_, reads) => {
+        const found = new LocalReadCounts(m);
+        found.scan(func);
+        return found.complete && [...reads].every(([index, count]) => found.counts.get(index) === count);
+    });
+    if (!input)
+        return 0;
+    const cursors = new Map();
+    for (const expr of body.slice(1)) {
+        const step = as(expr, b.LocalSetId);
+        if (!step || step.isTee || [update.index, counter, saved].includes(step.index) || cursors.has(step.index))
+            return 0;
+        const next = binary(step.value, b.AddInt32);
+        if (!next || local(next.left) !== step.index || !constant(next.right, 16))
+            return 0;
+        cursors.set(step.index, -1);
+    }
+    let budget = 24;
+    function read(expr) {
+        if (--budget < 0)
+            return;
+        const load = as(expr, b.LoadId);
+        if (load) {
+            const cursor = local(load.ptr);
+            if (cursor === undefined || !cursors.has(cursor) || load.type !== b.v128 || load.bytes !== 16 ||
+                load.isAtomic || (load.offset >>> 0) > 0xffffffbf)
+                return;
+            cursors.set(cursor, Math.max(cursors.get(cursor), load.offset >>> 0));
+            return { load, cursor };
+        }
+        const pair = as(expr, b.BinaryId);
+        if (!pair || !wordOps.has(pair.op))
+            return;
+        const left = read(pair.left), right = read(pair.right);
+        return left && right ? { op: pair.op, left, right } : undefined;
+    }
+    const tree = read(input);
+    if (!tree || [...cursors.values()].includes(-1))
+        return 0;
+    const get = (index) => m.local.get(index, b.i32);
+    const vec = (index) => m.local.get(index, b.v128);
+    const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
+    const zero = () => m.v128.const(Array(16).fill(0));
+    const vector = schedule !== "gp", words = schedule !== "simd";
+    const batches = vector ? 31 : 1;
+    const width = 4, blocks = batches * width, bytes = width * 16;
+    const accumulator = update.index;
+    function emit(input, offset, half) {
+        if ("load" in input) {
+            const absolute = (input.load.offset >>> 0) + offset;
+            const ptr = get(input.cursor);
+            return half === undefined ? m.v128.load(absolute, input.load.align, ptr)
+                : m.i64.load(absolute + half, Math.min(input.load.align, 8), ptr);
+        }
+        const left = emit(input.left, offset, half), right = emit(input.right, offset, half);
+        if (half === undefined)
+            return raw._BinaryenBinary(m.ptr, input.op, left, right);
+        const other = input.op === b.AndNotVec128 ? m.i64.xor(right, m.i64.const(-1)) : right;
+        return raw._BinaryenBinary(m.ptr, wordOps.get(input.op), left, other);
+    }
+    const banks = Array.from({ length: vector ? schedule === "mixed" ? 2 : 4 : 0 }, () => slot(b.v128));
+    const totals = Array.from({ length: words ? 2 : 0 }, () => slot(b.i32));
+    const steps = Array.from({ length: width }, (_, index) => {
+        if (vector && (!words || index % 2 === 0)) {
+            const bank = banks[words ? index >>> 1 : index];
+            return m.local.set(bank, m.i8x16.add(vec(bank), m.i8x16.popcnt(emit(tree, index * 16))));
+        }
+        const word = (half) => m.i32.wrap(m.i64.popcnt(emit(tree, index * 16, half)));
+        const bank = totals[words && vector ? index >>> 1 : index & 1];
+        return m.local.set(bank, m.i32.add(get(bank), m.i32.add(word(0), word(8))));
+    });
+    const enough = () => m.i32.ge_u(get(counter), m.i32.const(blocks));
+    const span = slot(b.i64), limit = slot(b.i64);
+    const checks = [...cursors].map(([cursor, offset]) => m.i64.le_u(m.i64.add(m.i64.add(m.i64.extend_u(get(cursor)), m.i64.const(offset)), m.local.get(span, b.i64)), m.local.get(limit, b.i64)));
+    const advance = [...cursors.keys()].map(cursor => m.local.set(cursor, m.i32.add(get(cursor), m.i32.const(bytes))));
+    const countDown = (index, count) => m.local.set(index, m.i32.sub(get(index), m.i32.const(count)));
+    const loop = vector ? vectorLoop() : m.loop(label, m.block(null, [
+        ...steps, ...advance, countDown(counter, width), m.br(label, enough()),
+    ]));
+    function vectorLoop() {
+        const remaining = slot(b.i32), scratch = slot(b.v128);
+        const inner = label + "-batch";
+        const halves = banks.map(bank => m.i16x8.extadd_pairwise_i8x16_u(vec(bank)))
+            .reduce((a, b) => m.i16x8.add(a, b));
+        const sum = m.i32x4.extadd_pairwise_i16x8_u(halves);
+        const lo = (index) => m.i32x4.extract_lane(index === 0 ? m.local.tee(scratch, sum, b.v128) : vec(scratch), index);
+        const subtotal = m.i32.add(m.i32.add(lo(0), lo(1)), m.i32.add(lo(2), lo(3)));
+        return m.loop(label, m.block(null, [
+            ...banks.map(bank => m.local.set(bank, zero())),
+            m.local.set(remaining, m.i32.const(batches)),
+            m.loop(inner, m.block(null, [...steps, ...advance, countDown(remaining, 1), m.br(inner, get(remaining))])),
+            m.local.set(accumulator, m.i32.add(get(accumulator), subtotal)),
+            countDown(counter, blocks),
+            m.br(label, enough()),
+        ]));
+    }
+    return m.if(enough(), m.block(null, [
+        m.local.set(span, m.i64.shl(m.i64.extend_u(get(counter)), m.i64.const(4))),
+        m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+        m.if(checks.reduce((a, b) => m.i32.and(a, b)), m.block(null, [
+            ...totals.map(bank => m.local.set(bank, m.i32.const(0))),
+            loop,
+            ...totals.map(bank => m.local.set(accumulator, m.i32.add(get(accumulator), get(bank)))),
+        ])),
+    ]));
+}
