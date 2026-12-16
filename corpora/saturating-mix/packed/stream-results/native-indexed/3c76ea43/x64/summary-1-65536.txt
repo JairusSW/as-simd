@@ -1,0 +1,192 @@
+node tone mix16 plain 24079.36 25500.38
+node tone difference16 plain 25219.37 26046.70
+node tone mix8 plain 25299.81 26247.84
+node tone difference8 plain 25325.55 25953.76
+node tone mix16 cursor 25303.65 33490.48
+node tone difference16 cursor 25447.97 30460.48
+node tone mix8 cursor 25595.43 30396.03
+node tone difference8 cursor 25588.96 30481.86
+node tone mix16 compact 25231.10 30160.06
+node tone difference16 compact 25521.66 30038.90
+node tone mix8 compact 25609.98 30025.42
+node tone difference8 compact 25605.35 29987.26
+node tone mix16 staged 23765.19 12645.83
+node tone difference16 staged 23922.69 12562.23
+node tone mix8 staged 23990.10 12470.04
+node tone difference8 staged 24763.05 12574.77
+node tone mix16 pipeline 24061.53 27473.77
+node tone difference16 pipeline 24539.61 27775.37
+node tone mix8 pipeline 24743.35 27925.00
+node tone difference8 pipeline 24898.39 27943.70
+bun tone mix16 plain 12533.64 19501.38
+bun tone difference16 plain 18742.92 19380.40
+bun tone mix8 plain 18736.11 19454.64
+bun tone difference8 plain 18662.11 19493.58
+bun tone mix16 cursor 18379.09 29693.55
+bun tone difference16 cursor 18253.90 28290.54
+bun tone mix8 cursor 18269.85 28437.21
+bun tone difference8 cursor 18343.07 28513.33
+bun tone mix16 compact 18776.20 27492.44
+bun tone difference16 compact 18567.12 28483.89
+bun tone mix8 compact 18779.95 28592.89
+bun tone difference8 compact 18774.18 28624.93
+bun tone mix16 staged 17882.16 12789.05
+bun tone difference16 staged 18323.88 12926.69
+bun tone mix8 staged 18476.59 12793.92
+bun tone difference8 staged 18466.72 12835.37
+bun tone mix16 pipeline 18802.12 12362.99
+bun tone difference16 pipeline 18779.10 28360.50
+bun tone mix8 pipeline 18783.03 27923.50
+bun tone difference8 pipeline 18805.00 28273.29
+wago tone mix16 plain 13517.94
+wago tone mix16 control 15961.71
+wago tone mix16 cursor 22233.29
+wago tone mix16 compact 22623.71
+wago tone mix16 staged 14212.26
+wago tone mix16 pipeline 18242.61
+wago tone difference16 plain 14506.55
+wago tone difference16 control 15690.91
+wago tone difference16 cursor 22682.36
+wago tone difference16 compact 21816.20
+wago tone difference16 staged 14501.49
+wago tone difference16 pipeline 18295.06
+wago tone mix8 plain 13025.50
+wago tone mix8 control 15869.79
+wago tone mix8 cursor 21768.69
+wago tone mix8 compact 22459.48
+wago tone mix8 staged 13771.39
+wago tone mix8 pipeline 17640.83
+wago tone difference8 plain 13308.17
+wago tone difference8 control 15102.23
+wago tone difference8 cursor 21799.31
+wago tone difference8 compact 21856.22
+wago tone difference8 staged 13888.20
+wago tone difference8 pipeline 17814.01
+node loud mix16 plain 22763.12 23822.99
+node loud difference16 plain 24494.31 24602.85
+node loud mix8 plain 24503.32 25296.52
+node loud difference8 plain 24503.46 25208.47
+node loud mix16 cursor 24362.71 32300.85
+node loud difference16 cursor 25184.07 30126.95
+node loud mix8 cursor 25388.35 30045.67
+node loud difference8 cursor 25301.74 29806.60
+node loud mix16 compact 25021.84 29178.98
+node loud difference16 compact 25163.98 29493.99
+node loud mix8 compact 25103.94 29499.90
+node loud difference8 compact 25183.32 29318.22
+node loud mix16 staged 23328.68 12395.25
+node loud difference16 staged 24414.25 12303.72
+node loud mix8 staged 24723.68 12330.01
+node loud difference8 staged 24175.84 12405.26
+node loud mix16 pipeline 23878.61 28294.62
+node loud difference16 pipeline 25321.40 29884.70
+node loud mix8 pipeline 25251.62 29768.23
+node loud difference8 pipeline 25412.74 29925.40
+bun loud mix16 plain 12528.13 18598.67
+bun loud difference16 plain 18564.21 19208.61
+bun loud mix8 plain 18261.89 19158.40
+bun loud difference8 plain 18030.50 19166.89
+bun loud mix16 cursor 18306.74 16525.39
+bun loud difference16 cursor 18332.06 28824.87
+bun loud mix8 cursor 18487.81 30029.24
+bun loud difference8 cursor 18453.10 29373.69
+bun loud mix16 compact 12165.21 21420.84
+bun loud difference16 compact 18408.81 28249.88
+bun loud mix8 compact 18456.27 29366.12
+bun loud difference8 compact 18602.35 28951.56
+bun loud mix16 staged 12321.27 12155.18
+bun loud difference16 staged 18382.13 12841.17
+bun loud mix8 staged 18372.82 12872.58
+bun loud difference8 staged 17974.47 12725.26
+bun loud mix16 pipeline 18736.84 29719.64
+bun loud difference16 pipeline 18621.91 30059.27
+bun loud mix8 pipeline 18767.01 30076.08
+bun loud difference8 pipeline 19123.48 29318.93
+wago loud mix16 plain 12954.03
+wago loud mix16 control 15522.83
+wago loud mix16 cursor 22160.31
+wago loud mix16 compact 22179.64
+wago loud mix16 staged 14248.86
+wago loud mix16 pipeline 17217.71
+wago loud difference16 plain 14558.03
+wago loud difference16 control 15593.08
+wago loud difference16 cursor 23113.56
+wago loud difference16 compact 22314.69
+wago loud difference16 staged 14721.67
+wago loud difference16 pipeline 17657.00
+wago loud mix8 plain 13171.84
+wago loud mix8 control 15507.40
+wago loud mix8 cursor 21491.38
+wago loud mix8 compact 21984.99
+wago loud mix8 staged 14335.68
+wago loud mix8 pipeline 17662.21
+wago loud difference8 plain 13612.58
+wago loud difference8 control 14900.68
+wago loud difference8 cursor 21457.44
+wago loud difference8 compact 22368.58
+wago loud difference8 staged 14806.55
+wago loud difference8 pipeline 18203.93
+node noise mix16 plain 24388.71 25138.14
+node noise difference16 plain 24713.56 25404.27
+node noise mix8 plain 24754.31 25759.44
+node noise difference8 plain 24667.63 25490.95
+node noise mix16 cursor 19369.64 28993.78
+node noise difference16 cursor 19084.58 25355.48
+node noise mix8 cursor 19842.23 25705.32
+node noise difference8 cursor 19898.49 25615.92
+node noise mix16 compact 23572.57 28554.64
+node noise difference16 compact 25191.66 29793.46
+node noise mix8 compact 25626.16 30121.75
+node noise difference8 compact 25649.93 30113.14
+node noise mix16 staged 24464.84 12616.37
+node noise difference16 staged 23298.33 12550.74
+node noise mix8 staged 24834.70 12504.04
+node noise difference8 staged 24047.93 12590.60
+node noise mix16 pipeline 24605.39 27288.01
+node noise difference16 pipeline 25033.48 28163.92
+node noise mix8 pipeline 24991.60 28058.85
+node noise difference8 pipeline 24976.02 27962.27
+bun noise mix16 plain 18863.78 19289.40
+bun noise difference16 plain 18670.87 19519.34
+bun noise mix8 plain 19059.49 19723.09
+bun noise difference8 plain 18863.81 19411.20
+bun noise mix16 cursor 13046.26 30043.69
+bun noise difference16 cursor 19011.14 28832.93
+bun noise mix8 cursor 19189.35 28954.51
+bun noise difference8 cursor 19512.33 28914.84
+bun noise mix16 compact 18375.96 28708.59
+bun noise difference16 compact 18957.31 28622.15
+bun noise mix8 compact 19033.22 29011.59
+bun noise difference8 compact 19298.16 28970.12
+bun noise mix16 staged 12655.11 12942.06
+bun noise difference16 staged 19050.21 13313.65
+bun noise mix8 staged 18631.80 13213.29
+bun noise difference8 staged 18856.13 13136.07
+bun noise mix16 pipeline 12797.20 12573.98
+bun noise difference16 pipeline 18930.41 28297.61
+bun noise mix8 pipeline 18664.26 28777.85
+bun noise difference8 pipeline 18300.79 27864.27
+wago noise mix16 plain 13680.45
+wago noise mix16 control 16455.53
+wago noise mix16 cursor 22857.22
+wago noise mix16 compact 23011.35
+wago noise mix16 staged 14771.64
+wago noise mix16 pipeline 18234.01
+wago noise difference16 plain 14391.92
+wago noise difference16 control 16018.91
+wago noise difference16 cursor 23136.46
+wago noise difference16 compact 22137.65
+wago noise difference16 staged 14211.91
+wago noise difference16 pipeline 17992.48
+wago noise mix8 plain 13390.88
+wago noise mix8 control 16296.07
+wago noise mix8 cursor 22777.17
+wago noise mix8 compact 22774.99
+wago noise mix8 staged 14278.23
+wago noise mix8 pipeline 17792.07
+wago noise difference8 plain 13206.52
+wago noise difference8 control 15800.98
+wago noise difference8 cursor 22328.14
+wago noise difference8 compact 21916.23
+wago noise difference8 staged 14662.89
+wago noise difference8 pipeline 17622.55

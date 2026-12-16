@@ -424,6 +424,37 @@ Rebuild `ba4e0e6b` with AssemblyScript 0.28.20 and extract
 replay the archived measurements. The report verifies the fixture,
 placement, module hashes, and medians.
 
+### Native SIMD cursor experiment
+
+The cursor profile rewrites eligible indexed loads and stores into advancing
+byte pointers. On Ryzen 5950X, Wago reached 1.41–1.51× the default as-simd
+native profile across the four signed add and subtract kernels. On M4 Max,
+Wago reached 1.33–1.34× for signed halfword subtraction and both signed
+byte operations. Signed halfword addition reached 1.00× on that host.
+These figures are geometric means across sizes, alignments, inputs, and
+process orders. V8 and JavaScriptCore results varied with the kernel and
+placement. The cursor and alternate schedules are opt-in.
+
+[Raw samples, fixture and module hashes, and input MiB/s reports](stream-results/native-indexed/3c76ea43).
+Build revision `3c76ea43` with AssemblyScript 0.28.20 and Wago
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`. To replay an archived report,
+set `arch` to `arm64` or `x64` and unpack that host's samples beside the
+generated fixtures.
+
+```sh
+export AS_SIMD_SAT_EXPERIMENT=native-indexed
+out=build/packed-saturation-stream-native-indexed
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/saturating-mix/packed/stream.sh "$arch" build
+tar -xzf "corpora/saturating-mix/packed/stream-results/native-indexed/3c76ea43/$arch/samples.tar.gz" -C "$out"
+for phase in 0 1; do
+  for size in 65536 1048576; do
+    AS_SIMD_SAT_PHASE="$phase" node corpora/saturating-mix/packed/report.mjs \
+      "$arch" "$out/pcm" "$out/phase-$phase/results-$size" '' wago "$size" native-indexed
+  done
+done
+```
+
 ### Saturation in indexed buffer ranges
 
 The SIMD-free indexed pass now routes a signed byte or halfword add or
