@@ -20,10 +20,17 @@ case "$action" in
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" corpora/applications/index.ts \
           --config none --enable simd -O3 --exportRuntime --transform ./transform "$@"
       }
-      compile -o "$dir/$engine.wasm"
-      AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=0 compile -o "$dir/ordered.wasm"
-      AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=1 compile -o "$dir/compact.wasm" -t "$dir/compact.wat"
-      rg -q 'v128.store offset=48' "$dir/compact.wat"
+      (
+        unset AS_SIMD_GROUPED_STORES AS_SIMD_ORDERED_COMPACT
+        compile -o "$dir/$engine.wasm"
+      )
+      (AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=0 compile -o "$dir/ordered.wasm")
+      (AS_SIMD_GROUPED_STORES=ordered4 AS_SIMD_ORDERED_COMPACT=1 compile -o "$dir/compact.wasm" -t "$dir/compact.wat")
+      if cmp -s "$dir/ordered.wasm" "$dir/compact.wasm"; then
+        echo "The compact schedule did not change the $arch/$engine ordered build" >&2
+        exit 1
+      fi
+      rg -q 'i32.const 268435455' "$dir/compact.wat"
       wasm-tools validate "$dir/compact.wasm"
       node corpora/check.mjs "$dir/plain.wasm" "$dir/$engine.wasm" "$dir/ordered.wasm" "$dir/compact.wasm"
       node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/ordered.wasm" "$dir/compact.wasm"
