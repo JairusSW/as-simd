@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, inputSpans }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, inputSpans, bufferPhase = 0 }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const inputHash = build && hash(`${build}/input.bin`);
@@ -59,7 +59,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
                 );
                 for (const row of [a, b]) {
                   assert.equal(row.order, orders[index]);
-                  assert.equal(row.bufferPhase, 0);
+                  assert.equal(row.bufferPhase, bufferPhase);
                   assert.equal(row.size, length);
                   assert.equal(row.calls, calls);
                   assert.equal(row.samplesNS.length, 9);
@@ -80,7 +80,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               assert.equal(row.length, length);
               assert.equal(row.callsPerRound, calls);
               assert.equal(row.samples.length, 9);
-              assert.deepEqual(row.bufferPhases, [0, 0]);
+              assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
               if (inputSpans !== undefined) assert.equal(row.inputSpans, inputSpans);
               if (moduleHashes) {
                 const order = index ? [candidate, baseline] : [baseline, candidate];

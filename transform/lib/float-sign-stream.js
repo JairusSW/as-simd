@@ -6,7 +6,8 @@ export function floatSignSchedule(speedBuild) {
     if (!speedBuild)
         return;
     const setting = process.env["AS_SIMD_FLOAT_SIGN"];
-    if (setting === "simd" || setting === "gp" || setting === "mixed")
+    if (setting === "simd" || setting === "gp" || setting === "mixed" ||
+        setting === "gp-popcnt" || setting === "gp-extract" || setting === "gp8")
         return setting;
     if (setting !== undefined || simdTarget() !== "arm64")
         return;
@@ -26,10 +27,12 @@ export function scheduleFloatSigns(m, func, body, counter, saved, label, schedul
         return 0;
     const inputs = [];
     const captures = new Map();
+    const width = schedule === "gp8" ? 8 : 4;
+    const bytes = width * 16;
     function load(expr, capture) {
         const value = as(expr, b.LoadId);
         if (!value || value.type !== b.v128 || value.bytes !== 16 || value.isAtomic ||
-            (value.offset >>> 0) > 0xffffffbf || (capture !== undefined && captures.has(capture)))
+            (value.offset >>> 0) > 0xffffffff - bytes || (capture !== undefined && captures.has(capture)))
             return;
         const cursor = local(value.ptr);
         if (cursor === undefined)
@@ -112,9 +115,10 @@ export function scheduleFloatSigns(m, func, body, counter, saved, label, schedul
     const word = (index) => m.local.get(index, b.i64);
     const scratch = new Map(inputs.map(input => [input, input.capture ?? alloc(b.v128)]));
     const span = alloc(b.i64), limit = alloc(b.i64);
-    const width = 4, bytes = width * 16;
-    const countVectors = schedule !== "gp";
+    const countVectors = schedule === "simd" || schedule === "mixed";
     const countWords = schedule !== "simd";
+    const popcount = schedule === "gp-popcnt";
+    const extract = schedule === "gp-extract" && (signs === left || signs === right);
     const vectorBanks = countVectors ? [alloc(b.v128), alloc(b.v128)] : [];
     const wordBanks = countWords ? [alloc(b.i64), alloc(b.i64)] : [];
     const fp = wide ? m.f64x2 : m.f32x4;
@@ -130,13 +134,18 @@ export function scheduleFloatSigns(m, func, body, counter, saved, label, schedul
         const acc = vec(update.index);
         additions.push(m.local.set(update.index, accLeft ? fp.add(acc, vec(value)) : fp.add(vec(value), acc)));
         if (gpCount) {
+            const laneWord = (half) => extract ? m.i64x2.extract_lane(vec(scratch.get(signs)), half / 8) :
+                m.i64.load(signs.offset + offset + half, Math.min(signs.align, 8), i32(signs.cursor));
             const bits = (half) => {
-                const value = m.i64.load(signs.offset + offset + half, Math.min(signs.align, 8), i32(signs.cursor));
-                const top = m.i64.shr_u(value, m.i64.const(wide ? 63 : 31));
+                const top = m.i64.shr_u(laneWord(half), m.i64.const(wide ? 63 : 31));
                 return wide ? top : m.i64.and(top, m.i64.const(0x0000000100000001n));
             };
+            const packed = (half) => m.i64.and(laneWord(half), m.i64.const(BigInt.asIntN(64, 0x8000000080000000n)));
+            const delta = popcount && !wide
+                ? m.i64.popcnt(m.i64.or(packed(0), m.i64.shr_u(packed(8), m.i64.const(1))))
+                : m.i64.add(bits(0), bits(8));
             const bank = wordBanks[countVectors ? i >> 1 : i % 2];
-            chunk.push(m.local.set(bank, m.i64.add(word(bank), m.i64.add(bits(0), bits(8)))));
+            chunk.push(m.local.set(bank, m.i64.add(word(bank), delta)));
         }
         else {
             const vector = vec(scratch.get(signs));
@@ -149,7 +158,7 @@ export function scheduleFloatSigns(m, func, body, counter, saved, label, schedul
     const enough = () => m.i32.ge_u(i32(counter), m.i32.const(width));
     const inBounds = [...cursors].map(([cursor, offset]) => m.i64.le_u(m.i64.add(m.i64.extend_u(i32(cursor)), m.i64.add(word(span), m.i64.const(BigInt(offset)))), word(limit))).reduce((a, c) => m.i32.and(a, c));
     const advances = [...cursors.keys()].map(cursor => m.local.set(cursor, m.i32.add(i32(cursor), m.i32.const(bytes))));
-    const totals = wordBanks.flatMap(bank => wide ? [m.i32.wrap(word(bank))] :
+    const totals = wordBanks.flatMap(bank => wide || popcount ? [m.i32.wrap(word(bank))] :
         [m.i32.wrap(word(bank)), m.i32.wrap(m.i64.shr_u(word(bank), m.i64.const(32)))]);
     if (countVectors) {
         const sum = alloc(b.v128);

@@ -66,3 +66,30 @@ out=build/float-sign/arm64/v8
 node corpora/alu-mix/native-instructions.mjs --register-transfers \
   "$out/control.wasm" "$out/simd.wasm" "$out/gp.wasm" "$out/mixed.wasm"
 ```
+
+## GP count scheduling experiment
+
+- `gp-popcnt` packs the four f32 sign bits from two 64-bit loads into
+  distinct positions and counts them with one population count.
+- `gp-extract` takes the two GP words from the loaded vector when the
+  sign bits share an input with a product. An independent polarity
+  stream still loads directly into integer registers.
+- `gp8` stages eight products with two independent sign accumulators.
+  The floating-point sum consumes those products in its original order.
+
+The experiment compares each schedule directly with stock SIMD and both
+four-vector transform schedules. Each capture includes both module
+orders and 64 KiB and 1 MiB streams at aligned and byte-shifted placements.
+
+```sh
+arch=arm64
+export AS_SIMD_FLOAT_SIGN_EXPERIMENT=1
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/float-sign/run.sh build "$arch"
+atock -t bench -d 'as-simd: FP sign scheduling on both placements' -- \
+  sh corpora/float-sign/run.sh measure-phases "$arch"
+out="build/float-sign-experiment/$arch"
+for phase in 0 1; do
+  AS_SIMD_PAIRED_PHASE="$phase" node corpora/float-sign/report.mjs "$out/phase-$phase" "$out"
+done
+```

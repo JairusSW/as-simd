@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const dir = process.argv[2];
+const [dir, ...profiles] = process.argv.slice(2);
 const kernels = [
   ["energyPolarity32", 32, false], ["correlationPolarity32", 32, true], ["energyPolarity64", 64, false],
   ["separatePolarity32", 32, false, true],
 ];
-for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
+for (const profile of profiles.length ? profiles : ["plain", "control", "hand", "simd", "gp", "mixed"]) {
   const wat = readFileSync(dir + "/" + profile + ".wat", "utf8");
   const wasm = readFileSync(dir + "/" + profile + ".wasm");
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
@@ -22,13 +22,16 @@ for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
     assert.ok(start >= 0, name);
     const endOfFunction = wat.indexOf("\n (func", start + 1);
     const code = wat.slice(start, endOfFunction === -1 ? undefined : endOfFunction);
-    const auto = profile === "simd" || profile === "gp" || profile === "mixed";
+    const gp = profile.startsWith("gp");
+    const auto = profile === "simd" || gp || profile === "mixed";
     const context = profile + "/" + name;
     assert.equal(code.includes("-as-simd-float-sign"), auto, context);
-    assert.equal(code.includes("i64.load"), profile === "gp" || profile === "mixed", context);
+    assert.equal(code.includes("i64.load"), profile === "mixed" ||
+      (gp && (profile !== "gp-extract" || Boolean(separate))), context);
+    assert.equal(code.includes("i64.popcnt"), bits === 32 && profile === "gp-popcnt", context);
     if (auto) {
       const shift = bits === 32 ? "i32x4.shr_u" : "i64x2.shr_u";
-      assert.equal(code.includes(shift), profile !== "gp", context);
+      assert.equal(code.includes(shift), !gp, context);
     }
     const unit = bits / 8;
     const round = bits === 32 ? Math.fround : (x) => x;
@@ -83,10 +86,10 @@ for (const profile of ["plain", "control", "hand", "simd", "gp", "mixed"]) {
     }
     check(dst, a, b, 8);
     data.fill(0x77, dst, dst + 20);
-    assert.throws(() => api[name](dst, end - 48, b, 6), WebAssembly.RuntimeError, context);
+    assert.throws(() => api[name](dst, end - 48, b, 10), WebAssembly.RuntimeError, context);
     assert.ok(data.slice(dst, dst + 20).every((byte) => byte === 0x77), context + " writes before input trap");
     if (correlate || separate)
-      assert.throws(() => api[name](dst, a, end - 48, 6), WebAssembly.RuntimeError, context);
+      assert.throws(() => api[name](dst, a, end - 48, 10), WebAssembly.RuntimeError, context);
     fill(a, 80 / unit);
     fill(b, 80 / unit);
     const { sums } = expected(a, b, 5);
