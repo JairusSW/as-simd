@@ -102,8 +102,11 @@ case "$action" in
             fi
           else export AS_SIMD_WORD_SAT_STREAM="$schedule"; fi
           export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+          if [ "$suite" != packed-saturation-native-indexed ]; then
+            set -- "$@" --use "PACKED_MODE=$packed"
+          fi
           "$asc" "corpora/saturating-mix/packed/$entry.ts" --config none "$@" -O3 --exportRuntime \
-            --use "PACKED_MODE=$packed" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+            -o "$out/$profile.wasm" -t "$out/$profile.wat"
           if { [ "$suite" = packed-saturation-indexed-x64 ] || [ "$suite" = packed-saturation-native-indexed ]; } &&
               [ "$profile" != control ]; then
             "$asc" corpora/saturating-mix/packed/indexed-range.ts --config none "$@" -O3 \
@@ -167,6 +170,10 @@ case "$action" in
           "$out/range-plain.wasm" "$out/range-ordered.wasm" "$out/range-bound.wasm" "$out/range-staged.wasm"
       fi
       if [ "$suite" = packed-saturation-native-indexed ]; then
+        if cmp -s "$out/control.wasm" "$out/cursor.wasm"; then
+          echo "The saturation cursor profile did not change the $arch/$engine control" >&2
+          exit 1
+        fi
         node corpora/saturating-mix/packed/check-indexed-range.mjs \
           "$out/range-plain.wasm" "$out/range-cursor.wasm" "$out/range-compact.wasm" \
           "$out/range-staged.wasm" "$out/range-pipeline.wasm"
