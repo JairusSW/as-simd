@@ -40,6 +40,23 @@ SWAR by 32–57% against its disabled control. The SWAR path measured
 against handwritten SIMD and JavaScriptCore measured 1.00–1.46×.
 [Raw samples, module hashes, and complete throughput tables](label-threshold-results/arm64).
 
+## Ryzen 9 5950X
+
+The same 1 MiB aligned comparison ran on logical CPU 2.
+
+| Runtime | Native confidence / audio / field | SWAR confidence / audio / field |
+| --- | --- | --- |
+| V8 | 24,048 (2.58×) / 23,868 (1.63×) / 23,334 (2.29×) | 4,368 (1.47×) / 4,108 (1.56×) / 3,653 (1.46×) |
+| JavaScriptCore | 23,226 (1.28×) / 23,240 (1.08×) / 22,717 (1.35×) | 4,813 (1.43×) / 4,068 (1.45×) / 4,782 (1.42×) |
+| Wago | 17,443 (1.85×) / 17,991 (1.63×) / 18,065 (1.85×) | 3,259 (1.43×) / 3,229 (1.57×) / 2,496 (1.43×) |
+
+Across both sizes and buffer placements, native as-simd reached
+1.43–3.09× stock SIMD in V8, 1.03–2.08× in JavaScriptCore, and
+1.63–2.26× in Wago. With SIMD disabled, the fusion improved throughput
+39–61% over the disabled control. That backend reached 0.19–0.46× stock
+SIMD on these kernels.
+[Raw samples, module hashes, and complete throughput tables](label-threshold-results/x64).
+
 ## Reproduction
 
 V8 and JavaScriptCore measure independent pairs at 4 MiB per round.

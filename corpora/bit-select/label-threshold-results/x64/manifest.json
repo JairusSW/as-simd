@@ -1,0 +1,36 @@
+{
+  "commit": "d1dca8d5a11236da5a56b5cf9e6a1dbcdabb701f",
+  "arch": "x64",
+  "asc": "Version 0.28.20",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "wago": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "profiles": {
+    "v8": {
+      "auto": "81588eeee8a6e5c0f4ea3f56b81e9fc439fdf0fcc4949b04d475ebe50d427673",
+      "control": "aa4af4d4e135a667701cdd03ef231d45acaa6eea2a630d6d1cdb7220fc7c2c5e",
+      "hand": "e5209748fe85476403461740ed05ab76b6a01a2192b232cfd2900b92f3934ea4",
+      "plain": "0fb4273842729b67c028fd166a569dc5e456f1751cbf9cdbe323dcb119bd4d00",
+      "polyfill": "c0a3397374fce5753e22558fe64d9c9cd828cf9674b85ebcf9a9b08969fb416c",
+      "swar-control": "f4c97eab7e7780f27fe1a6f2ea2624bc082297ec30974cee8d0a081e033194c4",
+      "swar": "c765649f2dcea29f7fce5515a2aa5bee024992d082a89d2ab4adccb480e6af34"
+    },
+    "jsc": {
+      "auto": "81588eeee8a6e5c0f4ea3f56b81e9fc439fdf0fcc4949b04d475ebe50d427673",
+      "control": "aa4af4d4e135a667701cdd03ef231d45acaa6eea2a630d6d1cdb7220fc7c2c5e",
+      "hand": "e5209748fe85476403461740ed05ab76b6a01a2192b232cfd2900b92f3934ea4",
+      "plain": "0fb4273842729b67c028fd166a569dc5e456f1751cbf9cdbe323dcb119bd4d00",
+      "polyfill": "c0a3397374fce5753e22558fe64d9c9cd828cf9674b85ebcf9a9b08969fb416c",
+      "swar-control": "f4c97eab7e7780f27fe1a6f2ea2624bc082297ec30974cee8d0a081e033194c4",
+      "swar": "c765649f2dcea29f7fce5515a2aa5bee024992d082a89d2ab4adccb480e6af34"
+    },
+    "wago": {
+      "auto": "81588eeee8a6e5c0f4ea3f56b81e9fc439fdf0fcc4949b04d475ebe50d427673",
+      "control": "aa4af4d4e135a667701cdd03ef231d45acaa6eea2a630d6d1cdb7220fc7c2c5e",
+      "hand": "e5209748fe85476403461740ed05ab76b6a01a2192b232cfd2900b92f3934ea4",
+      "plain": "0fb4273842729b67c028fd166a569dc5e456f1751cbf9cdbe323dcb119bd4d00",
+      "polyfill": "c0a3397374fce5753e22558fe64d9c9cd828cf9674b85ebcf9a9b08969fb416c",
+      "swar-control": "f4c97eab7e7780f27fe1a6f2ea2624bc082297ec30974cee8d0a081e033194c4",
+      "swar": "c765649f2dcea29f7fce5515a2aa5bee024992d082a89d2ab4adccb480e6af34"
+    }
+  }
+}
