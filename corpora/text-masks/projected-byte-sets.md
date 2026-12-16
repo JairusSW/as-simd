@@ -41,6 +41,24 @@ checks into one unsigned comparison. The V8 inner loop feeds four
 independent lane counters before reducing them.
 [Per-kernel rates, samples, and module hashes](projected-byte-set-results/2eedc0ec/arm64).
 
+## Ryzen 9 5950X
+
+The simple range and folded range improved both classifier kernels at
+1 MiB across both alignments. The more general tables sometimes lost
+throughput. At aligned 1 MiB, the JSON number classifier fell to 0.73×
+and the token classifier fell to 0.70× of the prior JavaScriptCore
+transform. The table variants remain available for comparison.
+
+| UTF-8 and hex geometric mean | vs. plain SIMD | vs. prior transform | vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 4.77× | 1.72× | 3.32× |
+| JavaScriptCore | 2.22× | 1.55× | 1.95× |
+| Wago | 2.30× | 1.36× | 1.85× |
+
+The aligned UTF-8 scan reached about 66,200 MiB/s in V8, 58,400 MiB/s in
+JavaScriptCore, and 33,000 MiB/s in Wago when paired with plain SIMD.
+[All four kernels, samples, and module hashes](projected-byte-set-results/2eedc0ec/x64).
+
 ## Reproduce
 
 ```sh
