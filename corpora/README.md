@@ -35,6 +35,8 @@ The prefix-carry corpus runs PNG Sub and audio delta reconstruction using ordina
 
 The buffer-addressing corpus compares independent cursors, a shared index, end-relative addressing, and cache-line alignment on five audio, image and bitmap operations. [Throughput and reproduction](buffer-addressing).
 
+The overlap-streams corpus tests when grouped SIMD and mixed GP/SIMD loops can process a destination that starts inside an input span. [Overlap checks, throughput, and reproduction](overlap-streams).
+
 The affine-counts corpus benchmarks UTF-16 text sizing, non-ASCII counting, and two JSON character scans on V8, JavaScriptCore, and Wago. It compares ordinary mask popcounts with handwritten and automatic SIMD batches. [Throughput and reproduction](affine-counts).
 
 The UTF-16 sizing corpus runs the complete utf-as length function on full JSON documents and text with supplementary characters. It compares packed SIMD, mixed GP/SIMD, and SIMD-free builds. [Throughput and reproduction](utf-length/groups).
