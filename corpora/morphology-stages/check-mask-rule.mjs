@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { foldStencilMask } from "../../transform/lib/stencil-mask.js";
+import { foldStencilMask, rollStencilMask } from "../../transform/lib/stencil-mask.js";
 
 for (const shared of [false, true]) {
   const m = new b.Module();
@@ -88,3 +88,54 @@ for (const { bytes, signed, minimum, maximum, span, greater, bound, name } of ca
   assert.throws(() => exports[name](start + 1), WebAssembly.RuntimeError, name);
 }
 console.log("Mixed stencil tails matched signed/unsigned byte and halfword oracles at exact read limits.");
+
+for (const [name, columns, sameBase, mixed, expected] of [
+  ["separate", [0, 1, 2], false, false, true],
+  ["fixed pitch", [64, 65, 66], true, false, true],
+  ["missing tap", [0, 2], false, false, false],
+  ["different stride", [0, 2, 4], false, false, false],
+  ["mixed extrema", [0, 1, 2], false, true, false],
+]) {
+  const m = new b.Module();
+  m.setFeatures(b.Features.SIMD128);
+  m.setMemory(1, 1, "memory");
+  const lane = m.i8x16;
+  const ptr = index => m.local.get(index, b.i32);
+  const row = (base, offsets, operation) => offsets.map(offset => m.v128.load(offset, 1, ptr(base))).reduce(operation);
+  const input = lane.max_u(row(1, [0, 1, 2], lane.max_u),
+    row(sameBase ? 1 : 2, columns, mixed ? lane.min_u : lane.max_u));
+  const bits = lane.bitmask(lane.gt_u(input, lane.splat(m.i32.const(70))));
+  const body = [m.i32.store16(0, 1, ptr(0), bits),
+    m.local.set(0, m.i32.add(ptr(0), m.i32.const(2))),
+    m.local.set(1, m.i32.add(ptr(1), m.i32.const(16)))];
+  if (!sameBase) body.push(m.local.set(2, m.i32.add(ptr(2), m.i32.const(16))));
+  const fn = m.addFunction("rectangle", b.createType([b.i32, b.i32, b.i32, b.i32, b.i32]), b.none, [], m.nop());
+  const result = rollStencilMask(m, fn, body, 3, 4, "rect", "rows");
+  assert.equal(Boolean(result), expected, name);
+  if (result) {
+    b.Function.setBody(fn, result);
+    assert.ok(m.validate(), name);
+  }
+  m.dispose();
+}
+console.log("Rectangle guards accepted fixed and independent rows and rejected incomplete or mixed rectangles.");
+
+for (const scratch of [1, 3, 5]) {
+  const m = new b.Module();
+  m.setFeatures(b.Features.SIMD128);
+  m.setMemory(1, 1, "memory");
+  const ptr = index => m.local.get(index, b.i32);
+  const lane = m.i8x16;
+  const columns = [0, 1, 2].map(offset => lane.max_u(
+    m.v128.load(0, 1, m.i32.add(ptr(1), m.local.tee(scratch, m.i32.const(offset), b.i32))),
+    m.v128.load(0, 1, m.i32.add(ptr(2), ptr(scratch)))));
+  const bits = lane.bitmask(lane.gt_u(columns.reduce(lane.max_u), lane.splat(m.i32.const(70))));
+  const body = [m.i32.store16(0, 1, ptr(0), bits),
+    m.local.set(0, m.i32.add(ptr(0), m.i32.const(2))),
+    m.local.set(1, m.i32.add(ptr(1), m.i32.const(16))),
+    m.local.set(2, m.i32.add(ptr(2), m.i32.const(16)))];
+  const fn = m.addFunction("rectangleWithScratch", b.createType([b.i32, b.i32, b.i32, b.i32, b.i32]),
+    b.none, [b.i32], m.nop());
+  assert.equal(Boolean(rollStencilMask(m, fn, body, 3, 4, "rect", "rows")), scratch === 5);
+  m.dispose();
+}

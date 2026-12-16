@@ -183,6 +183,28 @@ its timed packed body. The other exports retain the previous body.
 Both architectures also passed the 24-program corpus checks with the
 same native and SIMD-free module hashes.
 
+## Rectangular filters
+
+`AS_SIMD_STENCIL_ROLL=rows` recognizes a rectangular minimum or maximum
+followed by a threshold and a packed mask store. It reduces each column
+group across the input rows in SIMD, then classifies that vector once.
+The GP loop combines horizontal neighbors by doubling the reduced
+interval. Adjacent output masks share the same packed integer operations
+and stores as the one-row schedule.
+`rows-chain` uses a serial SIMD reduction across the rows instead of
+independent pairs.
+
+The pass requires the same horizontal offsets in every row and handles
+two to five rows with three to nine taps across each row. Each row may
+use an independent advancing pointer or a constant offset on a shared
+pointer. Every input span and the output are checked before starting the
+rolling loop. Forward overlap, possible traps, and the final halo use
+the original code.
+
+The corpus includes byte dilation and erosion and a signed halfword
+depth mask. The four-input benchmark reports MiB/s using the length of
+one row span, matching the base stream runner's rate convention.
+
 ## Reproduce
 
 ```sh
@@ -228,4 +250,14 @@ atock -t bench -d 'as-simd: packed stencil output groups' -e 2m -- \
   env AS_SIMD_PAIRED_BASELINES='plain default hand' \
   sh corpora/measure-paired-streams.sh "$out" morphology-stencil-packing "$revision" packed-roll
 node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" packing
+```
+
+```sh
+out="build/stencil-rows/$arch"
+atock -t test -- sh corpora/morphology-stages/build-masks.sh "$arch" "$out" rows
+node corpora/frame-blend/stable-input.mjs "$out/input.bin" 1048576 2 dense
+atock -t bench -d 'as-simd: rectangular packed stencil masks' -e 2m -- \
+  env AS_SIMD_INPUT_SPANS=4 AS_SIMD_PAIRED_BASELINES='plain default hand' \
+  sh corpora/measure-paired-streams.sh "$out" morphology-stencil-rows "$revision" rows rows-chain
+node corpora/morphology-stages/report-masks.mjs "$out" "$out/results" rows
 ```

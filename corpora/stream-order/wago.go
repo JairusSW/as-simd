@@ -104,7 +104,8 @@ func main() {
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
-	fourMaskInputs := fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
+	stencilRows := len(os.Args) == 6 && os.Args[5] == "morphology-stencil-rows"
+	fourMaskInputs := stencilRows || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
 	structuralMask := len(os.Args) == 6 && os.Args[5] == "structural-mask"
 	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
@@ -219,7 +220,7 @@ func main() {
 	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float" || os.Args[5] == "dyadic-float" || os.Args[5] == "fractional-q15" || os.Args[5] == "boost-q15" || os.Args[5] == "float-blend" || os.Args[5] == "byte-float-blend")
 	projectedByteSets := len(os.Args) == 6 && os.Args[5] == "projected-byte-sets"
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
-	morphologyStages := len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar" || os.Args[5] == "morphology-stencil-masks" || os.Args[5] == "morphology-stencil-mixed" || os.Args[5] == "morphology-stencil-roll" || os.Args[5] == "morphology-stencil-packing")
+	morphologyStages := stencilRows || len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar" || os.Args[5] == "morphology-stencil-masks" || os.Args[5] == "morphology-stencil-mixed" || os.Args[5] == "morphology-stencil-roll" || os.Args[5] == "morphology-stencil-packing")
 	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
 	mixedSeeds := len(os.Args) == 6 && os.Args[5] == "mixed-seeds"
 	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores" || os.Args[5] == "population-store-schedules")
@@ -286,6 +287,9 @@ func main() {
 		case "float-reciprocal", "float-reciprocal-runtime":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoPcm", "imageChannels", "unitConversion", "distanceBinning"}
+		case "morphology-stencil-rows":
+			profiles = []string{"plain", "default", "hand", "rows", "rows-chain"}
+			kernels = []string{"dilateMask3x3", "erodeMask4x5", "depthMask4x5", "erodeMask4x9"}
 		case "morphology-stencil-masks", "morphology-stencil-mixed", "morphology-stencil-roll", "morphology-stencil-packing":
 			profiles = []string{"plain", "control", "hand", "bits", "packed"}
 			if suite == "morphology-stencil-mixed" {
@@ -1479,7 +1483,7 @@ func main() {
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || strings.HasSuffix(os.Args[5], "-scale-chains") || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}
-	if fourMaskInputs && !fourInputLogic || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
+	if fourMaskInputs && !fourInputLogic && !stencilRows || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {

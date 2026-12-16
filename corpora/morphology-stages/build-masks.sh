@@ -8,6 +8,7 @@ profiles="plain control hand bits packed"
 if [ "$mode" = mixed ]; then profiles="$profiles mixed"; fi
 if [ "$mode" = rolling ]; then profiles="plain default hand roll1 roll4"; fi
 if [ "$mode" = packing ]; then profiles="plain default hand packed-roll"; fi
+if [ "$mode" = rows ]; then profiles="plain default hand rows rows-chain"; fi
 node corpora/morphology-stages/check-mask-rule.mjs
 for engine in v8 jsc wago; do
   dir="$out/$engine"
@@ -16,6 +17,7 @@ for engine in v8 jsc wago; do
     mask=0
     roll=0
     src=corpora/morphology-stages/masks.ts
+    if [ "$mode" = rows ]; then src=corpora/morphology-stages/masks-rows.ts; fi
     set -- --transform ./transform
     case "$profile" in
       plain) set -- ;;
@@ -23,13 +25,15 @@ for engine in v8 jsc wago; do
         src=corpora/morphology-stages/masks-hand.ts
         if [ "$mode" = rolling ]; then src=corpora/morphology-stages/masks-roll-hand.ts; fi
         if [ "$mode" = packing ]; then src=corpora/morphology-stages/masks-packed-roll-hand.ts; fi
+        if [ "$mode" = rows ]; then src=corpora/morphology-stages/masks-rows-hand.ts; fi
         set -- ;;
       bits|packed|mixed) mask=$profile ;;
       roll1|roll4) roll=${profile#roll} ;;
       packed-roll) roll=packed ;;
+      rows|rows-chain) roll=$profile ;;
     esac
     case "$mode" in
-      rolling|packing) unset AS_SIMD_STENCIL_MASKS ;;
+      rolling|packing|rows) unset AS_SIMD_STENCIL_MASKS ;;
       *) export AS_SIMD_STENCIL_MASKS="$mask" ;;
     esac
     # Rebuild the measured control even after the packed profile ships.
@@ -41,7 +45,7 @@ for engine in v8 jsc wago; do
   set --
   for profile in $profiles; do
     baseline=control
-    if [ "$mode" = rolling ] || [ "$mode" = packing ]; then baseline=default; fi
+    if [ "$mode" = rolling ] || [ "$mode" = packing ] || [ "$mode" = rows ]; then baseline=default; fi
     if [ "$profile" != "$baseline" ] && [ "$profile" != plain ] && [ "$profile" != hand ] &&
         cmp -s "$dir/$baseline.wasm" "$dir/$profile.wasm"; then
       echo "The $profile stencil schedule made no change for $arch/$engine." >&2
@@ -49,8 +53,12 @@ for engine in v8 jsc wago; do
     fi
     set -- "$@" "$dir/$profile.wasm"
   done
-  node corpora/morphology-stages/check-mask.mjs "$@"
-  node corpora/stream-order/traps.mjs "$@"
+  if [ "$mode" = rows ]; then
+    node corpora/morphology-stages/check-mask-rows.mjs "$@"
+  else
+    node corpora/morphology-stages/check-mask.mjs "$@"
+    node corpora/stream-order/traps.mjs "$@"
+  fi
 done
 if [ "${AS_SIMD_STENCIL_BUILD_RUNNER:-1}" = 1 ]; then
   sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
