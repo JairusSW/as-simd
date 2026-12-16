@@ -21,6 +21,48 @@ type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
 };
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
+export type WordCursorLayout = "forward" | "end" | "relative";
+
+export function wordCursorLayout(): WordCursorLayout | undefined {
+  const setting = process.env["AS_SIMD_WORD_CURSOR_LAYOUT"];
+  return setting === "forward" || setting === "end" || setting === "relative" ? setting : undefined;
+}
+
+/** The enclosing helper has already checked the source and destination
+ * spans. Only the loop's address induction changes. */
+export function emitWordCursorLoop(cursors: readonly string[], width: number, layout: WordCursorLayout | undefined,
+  emit: (addresses: readonly string[]) => string): string {
+  const step = width * 16;
+  if (!layout) return `while (dst != stop) {
+    ${emit(cursors)}
+    ${cursors.map(cursor => `${cursor} += ${step};`).join("\n")}
+  }`;
+  const end = layout === "end";
+  const addresses = cursors.map(cursor => `${cursor}Group`);
+  if (layout === "relative") {
+    const sources = cursors.filter(cursor => cursor !== "dst");
+    return `{
+      ${sources.map(src => `const ${src}Distance = ${src} - dst;`).join("\n")}
+      while (dst != stop) {
+        ${sources.map(src => `const ${src}Group = dst + ${src}Distance;`).join("\n")}
+        ${emit(cursors.map((cursor, i) => cursor === "dst" ? cursor : addresses[i]))}
+        dst += ${step};
+      }
+    }`;
+  }
+  const bases = end ? cursors.map(cursor => `${cursor}Limit`) : cursors;
+  return `{
+    const cursorBytes = usize(done) << 4;
+    ${end ? bases.map((base, i) => `const ${base} = ${cursors[i]} + cursorBytes;`).join("\n") : ""}
+    let cursorOffset: usize = ${end ? "0 - cursorBytes" : "0"};
+    while (cursorOffset != ${end ? "0" : "cursorBytes"}) {
+      ${addresses.map((address, i) => `const ${address} = ${bases[i]} + cursorOffset;`).join("\n")}
+      ${emit(addresses)}
+      cursorOffset += ${step};
+    }
+  }`;
+}
+
 export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases = false): WordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));

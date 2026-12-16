@@ -1,5 +1,5 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
-import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
+import { emitWordCursorLoop, wordCursorLayout, wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"];
 export function matchWordSaturation(value, vector, lane, pointer, resolve) {
     if (!(value instanceof CallExpression) || value.args.length !== 2)
@@ -16,57 +16,54 @@ function rawWord(a, b, subtract) {
     return subtract ? `(${a} | top) - (${b} & ~top)` : `(${a} & ~top) + (${b} & ~top)`;
 }
 function saturationLoop(bits, subtract, prefix, width, schedule, stageWords) {
-    const prepare = [];
-    const wrappedStores = [];
-    const clampedStores = [];
-    const flags = [];
-    const body = [];
-    const flush = () => {
-        body.push(...prepare);
-        if (schedule === "always" || schedule === "bound" || schedule === "hybrid") {
-            body.push(...clampedStores);
+    return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(), ([dst, src, mix]) => {
+        const prepare = [];
+        const wrappedStores = [];
+        const clampedStores = [];
+        const flags = [];
+        const body = [];
+        const flush = () => {
+            body.push(...prepare);
+            if (schedule === "always" || schedule === "bound" || schedule === "hybrid") {
+                body.push(...clampedStores);
+            }
+            else {
+                body.push(`if ((${flags.join(" | ")}) == 0) {
+          ${wrappedStores.join("\n")}
+        } else {
+          ${clampedStores.join("\n")}
+        }`);
+            }
+            prepare.length = wrappedStores.length = clampedStores.length = flags.length = 0;
+        };
+        for (let word = 0; word < width * 2; ++word) {
+            const offset = word * 8;
+            const a = `a${word}`, b = `b${word}`, raw = `raw${word}`, signs = `signs${word}`;
+            const wrapped = `w${word}`, overflow = `ov${word}`;
+            const other = schedule === "carry" ? `(${b} ^ ${raw})` : signs;
+            const flip = schedule === "carry" ? subtract : !subtract;
+            let rawSum = rawWord(a, b, subtract);
+            if (schedule === "hybrid" && word % 2 === 0) {
+                const mask = "0x0000ffffffffffff";
+                const left = subtract ? `(${a} | top)` : `(${a} & ~top)`;
+                const right = `(${b} & ~top)`;
+                const low = `u64(f64(${left} & ${mask}) ${subtract ? "-" : "+"} f64(${right} & ${mask}))`;
+                rawSum = `(${low} | ((${rawSum}) & ~<u64>${mask}))`;
+            }
+            prepare.push(`const ${a} = load<u64>(${src}, ${offset});`, `const ${b} = load<u64>(${mix}, ${offset});`, `const ${raw} = ${rawSum};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
+            flags.push(overflow);
+            wrappedStores.push(`store<u64>(${dst}, ${wrapped}, ${offset});`);
+            const clamp = schedule === "bound"
+                ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
+                : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+            clampedStores.push(`store<u64>(${dst}, ${clamp}, ${offset});`);
+            if (stageWords || schedule === "vector" && word % 2 === 1)
+                flush();
         }
-        else {
-            body.push(`if ((${flags.join(" | ")}) == 0) {
-        ${wrappedStores.join("\n")}
-      } else {
-        ${clampedStores.join("\n")}
-      }`);
-        }
-        prepare.length = wrappedStores.length = clampedStores.length = flags.length = 0;
-    };
-    for (let word = 0; word < width * 2; ++word) {
-        const offset = word * 8;
-        const a = `a${word}`, b = `b${word}`, raw = `raw${word}`, signs = `signs${word}`;
-        const wrapped = `w${word}`, overflow = `ov${word}`;
-        const other = schedule === "carry" ? `(${b} ^ ${raw})` : signs;
-        const flip = schedule === "carry" ? subtract : !subtract;
-        let rawSum = rawWord(a, b, subtract);
-        if (schedule === "hybrid" && word % 2 === 0) {
-            const mask = "0x0000ffffffffffff";
-            const left = subtract ? `(${a} | top)` : `(${a} & ~top)`;
-            const right = `(${b} & ~top)`;
-            const low = `u64(f64(${left} & ${mask}) ${subtract ? "-" : "+"} f64(${right} & ${mask}))`;
-            rawSum = `(${low} | ((${rawSum}) & ~<u64>${mask}))`;
-        }
-        prepare.push(`const ${a} = load<u64>(src, ${offset});`, `const ${b} = load<u64>(mix, ${offset});`, `const ${raw} = ${rawSum};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
-        flags.push(overflow);
-        wrappedStores.push(`store<u64>(dst, ${wrapped}, ${offset});`);
-        const clamp = schedule === "bound"
-            ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
-            : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
-        clampedStores.push(`store<u64>(dst, ${clamp}, ${offset});`);
-        if (stageWords || schedule === "vector" && word % 2 === 1)
+        if (prepare.length)
             flush();
-    }
-    if (prepare.length)
-        flush();
-    return `while (dst != stop) {
-        ${body.join("\n")}
-        dst += ${width * 16};
-        src += ${width * 16};
-        mix += ${width * 16};
-      }`;
+        return body.join("\n");
+    });
 }
 export function wordSaturationBody(saturation, helper, prefix, schedule, stageWords = false, equal = "") {
     const { bits, subtract } = saturation;

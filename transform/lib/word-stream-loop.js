@@ -4,6 +4,42 @@ import { wordFor } from "./word-map-fusion.js";
 export function wordStreamName(expr) {
     return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
+export function wordCursorLayout() {
+    const setting = process.env["AS_SIMD_WORD_CURSOR_LAYOUT"];
+    return setting === "forward" || setting === "end" || setting === "relative" ? setting : undefined;
+}
+export function emitWordCursorLoop(cursors, width, layout, emit) {
+    const step = width * 16;
+    if (!layout)
+        return `while (dst != stop) {
+    ${emit(cursors)}
+    ${cursors.map(cursor => `${cursor} += ${step};`).join("\n")}
+  }`;
+    const end = layout === "end";
+    const addresses = cursors.map(cursor => `${cursor}Group`);
+    if (layout === "relative") {
+        const sources = cursors.filter(cursor => cursor !== "dst");
+        return `{
+      ${sources.map(src => `const ${src}Distance = ${src} - dst;`).join("\n")}
+      while (dst != stop) {
+        ${sources.map(src => `const ${src}Group = dst + ${src}Distance;`).join("\n")}
+        ${emit(cursors.map((cursor, i) => cursor === "dst" ? cursor : addresses[i]))}
+        dst += ${step};
+      }
+    }`;
+    }
+    const bases = end ? cursors.map(cursor => `${cursor}Limit`) : cursors;
+    return `{
+    const cursorBytes = usize(done) << 4;
+    ${end ? bases.map((base, i) => `const ${base} = ${cursors[i]} + cursorBytes;`).join("\n") : ""}
+    let cursorOffset: usize = ${end ? "0 - cursorBytes" : "0"};
+    while (cursorOffset != ${end ? "0" : "cursorBytes"}) {
+      ${addresses.map((address, i) => `const ${address} = ${bases[i]} + cursorOffset;`).join("\n")}
+      ${emit(addresses)}
+      cursorOffset += ${step};
+    }
+  }`;
+}
 export function wordStreamLoops(fn, count, allowAliases = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];

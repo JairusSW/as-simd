@@ -1,7 +1,7 @@
 import { appendExponentScale, floatSignFlip, unscaled } from "./float-scale.js";
 import { simdTarget } from "./target.js";
 import { BlockStatement, CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
-import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
+import { emitWordCursorLoop, indexedWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
 import { simpleType } from "./source-tree.js";
 import { equalWordInputBody, indexedMultiWordMap } from "./word-multi-stream.js";
@@ -201,12 +201,12 @@ function floatMap(expr, vector, lane, pointer = wordStreamName, resolve = identi
 }
 const scaleMask = (type) => type === "f32" ? "0x4000000040000000" : "0x4000000000000000";
 const exponentWindow = (word) => `(${word} ^ (${word} << 1))`;
-function emitScale(prefix, apply, { shift, sign }, width, type) {
+function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
     const words = Array.from({ length: width * 2 }, (_, index) => "word" + index);
     const bias = type === "f32" ? (BigInt(Math.abs(shift)) << 23n) * 0x100000001n : BigInt(Math.abs(shift)) << 52n;
     const op = shift < 0 ? "-" : "+";
-    const declarations = words.map((word, index) => `const ${word} = load<u64>(src, ${index * 8});`);
-    const stores = (value) => words.map((word, index) => `store<u64>(dst, ${value(word)}, ${index * 8});`).join("\n");
+    const declarations = words.map((word, index) => `const ${word} = load<u64>(${src}, ${index * 8});`);
+    const stores = (value) => words.map((word, index) => `store<u64>(${dst}, ${value(word)}, ${index * 8});`).join("\n");
     const fast = stores(word => applySign(shift ? `${word} ${op} u64(0x${bias.toString(16)})` : word, type, sign));
     const fallback = stores(word => type === "f64" ? `reinterpret<u64>(${apply(`${prefix}.float64(${word})`)})` :
         `${prefix}.packFloat32(${apply(`${prefix}.float32(${word}, 0)`)}, ${apply(`${prefix}.float32(${word}, 32)`)})`);
@@ -221,6 +221,7 @@ function emitScale(prefix, apply, { shift, sign }, width, type) {
 }
 export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule) {
     const result = [];
+    const layout = wordCursorLayout();
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
     const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
@@ -336,8 +337,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             continue;
         }
         const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
-        const scale = float && scaleSchedule && float.packed?.steps
-            ? emitScale(prefix, float.apply, float.packed, width, type) : undefined;
+        const scale = float && scaleSchedule && float.packed?.steps ? float.packed : undefined;
         const sign = float?.packed?.steps === 0 ? float.packed.sign : undefined;
         function emit(inputs, dst, bytes, backwards) {
             if (shuffle?.schedule.endsWith("-serial") && !backwards)
@@ -398,14 +398,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             }
             return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
         }
-        const loop = (body) => `while (dst != stop) {
-      ${body}
-      ${params.map(src => `${src} += ${16 * width};`).join("\n")}
-      dst += ${16 * width};
-    }`;
-        const normalLoop = loop(emit(params, "dst", width * 16, false));
+        const cursors = [...params, "dst"];
+        const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => emit(addresses.slice(0, -1), addresses.at(-1), width * 16, false));
+        const scaleLoop = float && scale && emitWordCursorLoop(cursors, width, layout, ([src, dst]) => emitScale(prefix, float.apply, scale, width, type, dst, src));
         const sampled = scaleSchedule === "sample";
-        const fastLoop = !scale ? normalLoop : sampled ? `
+        const fastLoop = !scaleLoop ? normalLoop : sampled ? `
       if (blocks >= 64) {
         let eligible = 0;
         const stride = (usize(done) >> 2) << 4;
@@ -417,17 +414,17 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         }
         const last = load<u64>(src + (usize(done) << 4) - 8);
         if (eligible + i32((${exponentWindow("last")} & ${scaleMask(type)}) == ${scaleMask(type)}) >= 4) {
-          ${loop(scale)}
+          ${scaleLoop}
           return done;
         }
       }
       ${normalLoop}
-    ` : scaleSchedule !== "probe" ? loop(scale) : `
+    ` : scaleSchedule !== "probe" ? scaleLoop : `
       const first = load<u64>(src);
       const middle = load<u64>(src + ((usize(done) >> 1) << 4));
       const last = load<u64>(src + (usize(done) << 4) - 8);
       if ((${["first", "middle", "last"].map(exponentWindow).join(" & ")} & ${scaleMask(type)}) == ${scaleMask(type)}) {
-        ${loop(scale)}
+        ${scaleLoop}
       } else {
         ${normalLoop}
       }
