@@ -7,9 +7,10 @@ case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 suite=captured-shifts
 if [ "${AS_SIMD_CAPTURE_REPAIRED_COMPARE:-0}" = 1 ]; then suite=repaired-compare; fi
 if [ "${AS_SIMD_CAPTURE_PACKED_LIMITS:-0}" = 1 ]; then suite=packed-limits; fi
+if [ "${AS_SIMD_CAPTURE_FLOAT_LIMITS:-0}" = 1 ]; then suite=float-limits; fi
 out="build/$suite/$arch"
 runner_suite=captured-shifts
-if [ "$suite" = packed-limits ]; then runner_suite=packed-limits; fi
+if [ "$suite" = packed-limits ] || [ "$suite" = float-limits ]; then runner_suite=packed-limits; fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 kernel_bodies() {
   awk '/^ \(func .*\/((pcm|luma)MixedGate|pcmChannelLimits|pixelKeys|signedPixelFlags) / { body=1 }
@@ -29,8 +30,8 @@ case "$action" in
     mkdir -p "$out"
     # Preserve the source analysis context while limiting timing to the two
     # kernels that can use captured shift inputs.
-    if [ "$suite" = packed-limits ]; then
-      cp corpora/extended-narrow-masks/packed-limits.ts "$out/index.ts"
+    if [ "$runner_suite" = packed-limits ]; then
+      cp "corpora/extended-narrow-masks/$suite.ts" "$out/index.ts"
     else
       sed -E 's/^export function (pcmChannelLimits|pixelKeys|signedPixelFlags)\(/function \1(/' \
         corpora/extended-narrow-masks/index.ts > "$out/index.ts"
@@ -42,6 +43,7 @@ case "$action" in
         shifts=1
         repaired=0
         limits=0
+        float_limits=0
         simd=disable
         set -- --transform ./transform
         if [ "$profile" = plain ]; then
@@ -51,12 +53,17 @@ case "$action" in
           if [ "$profile" = auto ]; then repaired=1; fi
         elif [ "$suite" = packed-limits ]; then
           if [ "$profile" = auto ]; then limits=1; fi
+        elif [ "$suite" = float-limits ]; then
+          limits=1
+          repaired=1
+          if [ "$profile" = auto ]; then float_limits=1; fi
         elif [ "$profile" = control ]; then
           shifts=0
         fi
         (
           export AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired"
           export AS_SIMD_WORD_PACKED_LIMITS="$limits" AS_SIMD_EXTENDED_NARROW_MASKS=1
+          export AS_SIMD_WORD_PACKED_FLOAT_LIMITS="$float_limits"
           compile "$simd" "$dir/$profile" "$@"
         )
       done
@@ -74,6 +81,10 @@ case "$action" in
       fi
       if kernel_bodies "$dir/auto.wat" | grep -Eq 'call .*/__new'; then
         echo "$dir/auto.wasm still allocates vector objects" >&2
+        exit 1
+      fi
+      if [ "$suite" = float-limits ] && kernel_bodies "$dir/auto.wat" | grep -Eq '^[[:space:]]+f32\.'; then
+        echo "$dir/auto.wasm still uses f32 instructions in the cutoff kernels" >&2
         exit 1
       fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm"
@@ -100,7 +111,11 @@ JS
     ;;
   verify)
     unset AS_SIMD_WORD_CAPTURED_SHIFTS AS_SIMD_WORD_REPAIRED_COMPARE AS_SIMD_EXTENDED_NARROW_MASKS AS_SIMD_WORD_PACKED_LIMITS
-    if [ "$suite" != packed-limits ]; then export AS_SIMD_WORD_PACKED_LIMITS=0; fi
+    unset AS_SIMD_WORD_PACKED_FLOAT_LIMITS
+    if [ "$suite" != float-limits ]; then
+      export AS_SIMD_WORD_PACKED_FLOAT_LIMITS=0
+      if [ "$suite" != packed-limits ]; then export AS_SIMD_WORD_PACKED_LIMITS=0; fi
+    fi
     if [ "$suite" = captured-shifts ]; then
       export AS_SIMD_WORD_REPAIRED_COMPARE=0 AS_SIMD_EXTENDED_NARROW_MASKS=1
     fi
