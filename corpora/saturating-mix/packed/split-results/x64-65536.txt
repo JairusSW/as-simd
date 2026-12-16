@@ -1,0 +1,168 @@
+node tone mix16 plain 4080.99 28476.54
+node tone difference16 plain 4216.79 31216.31
+node tone mix8 plain 4326.89 31914.30
+node tone difference8 plain 4064.15 30204.55
+node tone mix16 split-word 5006.24 4413.53
+node tone difference16 split-word 5069.09 4429.11
+node tone mix8 split-word 4998.12 4427.66
+node tone difference8 split-word 5035.71 4412.61
+node tone mix16 split-staged 5062.86 4459.91
+node tone difference16 split-staged 5166.00 4338.11
+node tone mix8 split-staged 5084.92 4435.50
+node tone difference8 split-staged 5217.02 4332.44
+node tone mix16 split-pair 4793.31 4209.45
+node tone difference16 split-pair 5029.14 4078.18
+node tone mix8 split-pair 4933.71 4192.75
+node tone difference8 split-pair 4999.03 4037.33
+node tone mix16 split-wide 5035.77 4079.11
+node tone difference16 split-wide 5069.42 4073.00
+node tone mix8 split-wide 4901.66 3983.21
+node tone difference8 split-wide 5000.65 3978.32
+bun tone mix16 plain 4541.54 23150.27
+bun tone difference16 plain 4175.35 24525.87
+bun tone mix8 plain 4546.01 23345.20
+bun tone difference8 plain 4671.69 24701.86
+bun tone mix16 split-word 4579.00 4439.70
+bun tone difference16 split-word 4163.22 4227.22
+bun tone mix8 split-word 4580.52 4420.38
+bun tone difference8 split-word 4848.15 4290.79
+bun tone mix16 split-staged 4560.02 4318.70
+bun tone difference16 split-staged 4116.50 4062.43
+bun tone mix8 split-staged 4520.93 4177.82
+bun tone difference8 split-staged 4715.99 4013.96
+bun tone mix16 split-pair 4544.37 4121.51
+bun tone difference16 split-pair 4193.22 3895.75
+bun tone mix8 split-pair 4558.34 4128.47
+bun tone difference8 split-pair 4615.61 3826.33
+bun tone mix16 split-wide 4531.13 3192.58
+bun tone difference16 split-wide 4149.37 2731.74
+bun tone mix8 split-wide 4469.61 3172.49
+bun tone difference8 split-wide 4628.63 2720.09
+wago tone mix16 plain 14967.66
+wago tone mix16 control 3750.03
+wago tone mix16 split-word 3409.70
+wago tone mix16 split-staged 3270.21
+wago tone difference16 plain 10981.97
+wago tone difference16 control 2639.43
+wago tone difference16 split-word 2335.87
+wago tone difference16 split-staged 2278.00
+wago tone mix8 plain 16368.74
+wago tone mix8 control 3927.53
+wago tone mix8 split-word 3345.55
+wago tone mix8 split-staged 3256.35
+wago tone difference8 plain 15732.83
+wago tone difference8 control 3876.34
+wago tone difference8 split-word 3274.02
+wago tone difference8 split-staged 3211.59
+node loud mix16 plain 4323.13 29374.03
+node loud difference16 plain 4134.93 28514.91
+node loud mix8 plain 4291.97 28035.95
+node loud difference8 plain 4068.21 27472.80
+node loud mix16 split-word 4353.41 3922.98
+node loud difference16 split-word 4175.08 3860.07
+node loud mix8 split-word 4307.44 3859.67
+node loud difference8 split-word 4160.06 3854.87
+node loud mix16 split-staged 5001.32 4407.69
+node loud difference16 split-staged 5061.90 4304.15
+node loud mix8 split-staged 5036.08 4434.75
+node loud difference8 split-staged 5013.12 4244.56
+node loud mix16 split-pair 4939.62 4200.58
+node loud difference16 split-pair 4967.56 4033.95
+node loud mix8 split-pair 4946.38 4192.69
+node loud difference8 split-pair 4919.60 4029.57
+node loud mix16 split-wide 5043.91 4051.14
+node loud difference16 split-wide 5008.46 4040.13
+node loud mix8 split-wide 4947.58 3973.54
+node loud difference8 split-wide 4957.63 3914.42
+bun loud mix16 plain 4372.98 20636.72
+bun loud difference16 plain 4139.06 19801.89
+bun loud mix8 plain 4525.42 20535.85
+bun loud difference8 plain 4625.43 22004.89
+bun loud mix16 split-word 4562.73 4386.72
+bun loud difference16 split-word 4213.31 4158.44
+bun loud mix8 split-word 4493.79 4371.37
+bun loud difference8 split-word 4545.34 4208.23
+bun loud mix16 split-staged 4552.32 4293.20
+bun loud difference16 split-staged 4085.44 4027.48
+bun loud mix8 split-staged 4551.46 4155.40
+bun loud difference8 split-staged 4728.99 4046.82
+bun loud mix16 split-pair 4541.57 4072.85
+bun loud difference16 split-pair 4128.23 3850.62
+bun loud mix8 split-pair 4407.62 3983.73
+bun loud difference8 split-pair 4494.93 3701.30
+bun loud mix16 split-wide 4497.40 3192.23
+bun loud difference16 split-wide 4109.44 2698.63
+bun loud mix8 split-wide 4403.50 3144.33
+bun loud difference8 split-wide 4670.21 2661.15
+wago loud mix16 plain 15766.40
+wago loud mix16 control 3784.52
+wago loud mix16 split-word 3368.98
+wago loud mix16 split-staged 3245.33
+wago loud difference16 plain 15266.85
+wago loud difference16 control 3861.37
+wago loud difference16 split-word 3167.09
+wago loud difference16 split-staged 3160.73
+wago loud mix8 plain 15538.54
+wago loud mix8 control 3752.09
+wago loud mix8 split-word 3333.74
+wago loud mix8 split-staged 3187.13
+wago loud difference8 plain 15830.85
+wago loud difference8 control 3840.41
+wago loud difference8 split-word 3273.04
+wago loud difference8 split-staged 3249.49
+node noise mix16 plain 5066.42 31263.68
+node noise difference16 plain 5115.91 32271.79
+node noise mix8 plain 4964.32 32965.38
+node noise difference8 plain 5020.60 32937.85
+node noise mix16 split-word 4984.54 4336.94
+node noise difference16 split-word 5086.19 4360.12
+node noise mix8 split-word 5041.54 4460.02
+node noise difference8 split-word 5099.81 4385.55
+node noise mix16 split-staged 4331.86 3927.24
+node noise difference16 split-staged 4184.49 3908.15
+node noise mix8 split-staged 4281.05 3893.52
+node noise difference8 split-staged 4105.20 3846.08
+node noise mix16 split-pair 4280.48 3683.11
+node noise difference16 split-pair 4087.09 3520.22
+node noise mix8 split-pair 4217.23 3625.59
+node noise difference8 split-pair 4083.92 3533.33
+node noise mix16 split-wide 4307.59 3728.70
+node noise difference16 split-wide 4085.10 3660.71
+node noise mix8 split-wide 4233.64 3635.08
+node noise difference8 split-wide 4076.27 3604.75
+bun noise mix16 plain 4543.17 22523.62
+bun noise difference16 plain 4179.00 22068.95
+bun noise mix8 plain 4563.98 23578.45
+bun noise difference8 plain 3835.61 23518.55
+bun noise mix16 split-word 4555.95 4217.80
+bun noise difference16 split-word 4186.51 4080.05
+bun noise mix8 split-word 4536.09 4172.71
+bun noise difference8 split-word 3950.01 4059.67
+bun noise mix16 split-staged 4573.57 3932.64
+bun noise difference16 split-staged 4171.94 3833.27
+bun noise mix8 split-staged 4520.78 3871.62
+bun noise difference8 split-staged 3907.17 3840.58
+bun noise mix16 split-pair 4523.41 3531.11
+bun noise difference16 split-pair 4105.51 3251.88
+bun noise mix8 split-pair 4513.33 3524.52
+bun noise difference8 split-pair 3844.08 3217.33
+bun noise mix16 split-wide 4468.73 3070.00
+bun noise difference16 split-wide 4133.28 2642.73
+bun noise mix8 split-wide 4462.36 3063.55
+bun noise difference8 split-wide 3884.89 2684.29
+wago noise mix16 plain 15273.09
+wago noise mix16 control 3578.31
+wago noise mix16 split-word 3023.08
+wago noise mix16 split-staged 2999.69
+wago noise difference16 plain 14648.33
+wago noise difference16 control 3508.73
+wago noise difference16 split-word 2956.45
+wago noise difference16 split-staged 2928.53
+wago noise mix8 plain 15273.89
+wago noise mix8 control 3428.85
+wago noise mix8 split-word 2959.54
+wago noise mix8 split-staged 2915.00
+wago noise difference8 plain 16229.56
+wago noise difference8 control 3614.73
+wago noise difference8 split-word 2957.07
+wago noise difference8 split-staged 2938.16

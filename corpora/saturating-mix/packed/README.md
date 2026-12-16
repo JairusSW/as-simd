@@ -550,3 +550,27 @@ atock -t bench -d 'as-simd: packed saturation masks' -e 4m -- \
   env AS_SIMD_SAT_EXPERIMENT=split sh corpora/saturating-mix/packed/stream.sh "$arch" measure "$out/runner/wago"
 node corpora/saturating-mix/packed/report.mjs "$arch" "$out/pcm" "$out/results-1048576" "" wago 1048576 split
 ```
+
+Both hosts used AssemblyScript 0.28.20, Node 26.4.0, Bun 1.4.0,
+and Wago at `227dfd64`. Ryzen ran on logical CPU 2. Values below
+are geometric means over the four kernels and three signals with
+aligned addresses. Throughput uses 1 MiB spans. The speed ratios give
+the best single split schedule at each size relative to the current SWAR
+profile. V8 and JavaScriptCore pair each candidate separately with that
+profile.
+
+| Host and runtime | Stock SIMD MiB/s | Current SWAR MiB/s | Best split at 64 KiB | Best split at 1 MiB |
+| --- | ---: | ---: | ---: | ---: |
+| M4 Max V8 | 37,652 | 12,086 | 0.75× | 0.73× |
+| M4 Max JavaScriptCore | 37,852 | 12,436 | 0.79× | 0.79× |
+| M4 Max Wago | 24,165 | 8,735 | 0.83× | 0.83× |
+| Ryzen 5950X V8 | 22,083 | 3,714 | 0.89× | 0.97× |
+| Ryzen 5950X JavaScriptCore | 22,230 | 4,123 | 0.96× | 0.95× |
+| Ryzen 5950X Wago | 13,741 | 3,188 | 0.86× | 0.88× |
+
+The largest individual gain was 1.17× on Ryzen JavaScriptCore for
+signed byte subtraction on the 1 MiB noise input. The transform keeps
+the current schedules as its defaults. The four split schedules can
+be selected individually with `AS_SIMD_WORD_SAT_STREAM`.
+
+[Validated rates and raw samples](split-results).
