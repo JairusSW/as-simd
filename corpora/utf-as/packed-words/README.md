@@ -125,6 +125,21 @@ The comparison builds include native SIMD and the default SWAR
 profile for each engine. The inputs include ordinary JSON payloads,
 mixed and dense text, and Russian, Chinese, Japanese, and Korean HTML.
 
+On M4 Max, the opt-in schedule produced these input rates in MiB/s.
+The last column is the geometric mean over all seven complete documents
+relative to the previous SWAR profile.
+
+| Runtime | Russian HTML, SWAR → two-byte | Dense two-byte text, SWAR → two-byte | All documents |
+| --- | ---: | ---: | ---: |
+| V8 | 7,536 → 12,846 | 3,273 → 10,184 | 1.009× |
+| JavaScriptCore | 7,358 → 13,235 | 3,559 → 10,000 | 0.977× |
+| Wago | 5,219 → 8,145 | 2,422 → 6,130 | 0.961× |
+
+V8 reached 1.14× native SIMD for Russian HTML and 1.66× native SIMD
+for dense two-byte text. Mixed and East Asian text lost throughput
+against the existing SWAR profile.
+[Raw timings and verified module hashes](two-byte-results/arm64.tar.gz).
+
 ```sh
 arch=arm64
 out=build/utf-two-byte
