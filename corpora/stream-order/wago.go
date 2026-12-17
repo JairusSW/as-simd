@@ -195,7 +195,7 @@ func main() {
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-paired-products" || os.Args[5] == "widened-coefficients" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
-		os.Args[5] == "uniform-clamp-levels" || os.Args[5] == "weighted-average")
+		os.Args[5] == "uniform-clamp-levels" || os.Args[5] == "clamp-stream" || os.Args[5] == "weighted-average")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "word-popcount-shuffle" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "bitmap-map-count-byte" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
@@ -968,6 +968,9 @@ func main() {
 		case "uniform-clamp-levels":
 			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"clipLuma", "clipSignedPixels", "limitPcm", "clipSensorLevels"}
+		case "clamp-stream":
+			profiles = []string{"plain", "control", "auto"}
+			kernels = []string{"clipLuma", "clipSignedPixels", "limitPcm", "clipSensorLevels", "clipCameraChannels", "limitPcmChannels"}
 		case "reverse-bulk", "reverse-word-bulk":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"copyBack", "copyBackCount", "copyBackEnds", "fillBack"}
@@ -1543,7 +1546,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid") {
+	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "clamp-stream") {
 		calls = max(1, 4194304/length)
 	}
 	if fixedRuns || (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||

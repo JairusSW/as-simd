@@ -660,6 +660,24 @@ export namespace FloatOps {
   return publishLanePair<T>(uniformClampWord<T>(lo, lower, upper), uniformClampWord<T>(hi, lower, upper));
 }
 
+/** Each lane has its own ordered bounds. Their high bits may differ. */
+@inline export function laneClampWord<T>(x: u64, lower: u64, upper: u64): u64 {
+  const top = laneTop<T>();
+  const bias = isSigned<T>() ? top : 0;
+  const centered = x ^ bias;
+  const lowTop = (lower ^ bias) & top;
+  const highTop = (upper ^ bias) & top;
+  const difference = (x | top) - (lower & ~top);
+  const sum = (x & ~top) + (~upper & ~top);
+  // When the bound's high bit is zero, either the input high bit or
+  // the carry suffices. When it is one, both must be present.
+  const atLeast = (((centered ^ lowTop) | (difference ^ lowTop)) ^ lowTop) & top;
+  const above = (((centered ^ highTop) | (sum ^ highTop)) ^ highTop) & top;
+  const low = expandLaneFlags<T>(atLeast ^ top);
+  const high = expandLaneFlags<T>(above);
+  return x ^ (((x ^ lower) & low) | ((x ^ upper) & high));
+}
+
 @inline export function uniformThreshold<T, Reverse, Invert>(
   xLo: u64, xHi: u64, boundLo: u64, boundHi: u64,
 ): u64 {
