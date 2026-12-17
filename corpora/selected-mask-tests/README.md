@@ -82,6 +82,8 @@ The table uses 1 MiB inputs. MiB/s are measured in the stock SIMD pair. The olde
 
 [The predicate-fusion captures](predicates-m4-ryzen.tar.gz) include both host architectures, both input sizes, and both process orders. Set `AS_SIMD_WORD_MASK_PREDICATES=0` to retain the older SWAR lowering.
 
+At `68459272`, the new SIMD-free modules passed every signed 16-bit sample in each stereo lane, load-boundary checks, and the transform suite. Both architectures also passed the [24-program application oracle](../cohort), and all 18 deployment groups matched archived Wasm and input hashes.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
