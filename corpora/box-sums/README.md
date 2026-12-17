@@ -68,6 +68,15 @@ The tables use the automatic schedule at 1 MiB per input row. MiB/s count one ro
 
 | Host | Runtime | Window | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
 | --- | --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 4×17 bytes | 17,884 | 8.05× | 4.20× |
+| M4 Max | V8 | 4×13 halfwords | 17,831 | 6.20× | 4.28× |
+| M4 Max | V8 | 4×17 words | 19,711 | 8.73× | 4.73× |
+| M4 Max | JavaScriptCore | 4×17 bytes | 17,969 | 7.96× | 4.15× |
+| M4 Max | JavaScriptCore | 4×13 halfwords | 17,694 | 6.14× | 4.17× |
+| M4 Max | JavaScriptCore | 4×17 words | 18,621 | 8.27× | 4.80× |
+| M4 Max | Wago | 4×17 bytes | 14,088 | 13.13× | 4.13× |
+| M4 Max | Wago | 4×13 halfwords | 14,271 | 10.15× | 4.02× |
+| M4 Max | Wago | 4×17 words | 15,069 | 13.60× | 3.97× |
 | Ryzen 5950X | V8 | 4×17 bytes | 13,130 | 9.37× | 2.29× |
 | Ryzen 5950X | V8 | 4×13 halfwords | 13,106 | 7.00× | 2.26× |
 | Ryzen 5950X | V8 | 4×17 words | 12,179 | 8.45× | 2.16× |
@@ -78,7 +87,7 @@ The tables use the automatic schedule at 1 MiB per input row. MiB/s count one ro
 | Ryzen 5950X | Wago | 4×13 halfwords | 5,434 | 3.91× | 1.61× |
 | Ryzen 5950X | Wago | 4×17 words | 4,871 | 4.22× | 1.35× |
 
-[AMD64 raw samples and per-kernel report](results/wide-x64-samples.tar.gz) include 64 KiB and 1 MiB inputs and all compared schedules. Ryzen used logical CPU 2.
+Both captures include per-kernel reports, 64 KiB and 1 MiB inputs, and all compared schedules. Ryzen used logical CPU 2. [M4 Max raw samples](results/wide-arm64-samples.tar.gz), [Ryzen raw samples](results/wide-x64-samples.tar.gz).
 
 At `c960270b`, all 24 applications passed the [reference oracle](../cohort) on both architectures. All 18 deployment groups matched the previous archived modules and inputs. The full transform suite also passed.
 
