@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, decrementingCounter, local } from "./byte-loop.js";
-import { hasNibbleTableRegisterMap, nibbleTableRegisterMap } from "./nibble-tables.js";
+import { hasNibbleTableRegisterMap, hasPackedWordRegisterMap, nibbleTableRegisterMap,
+  packedNibbleRegisterMap, packedWordRegisterMap } from "./nibble-tables.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
@@ -21,7 +22,11 @@ function pureReset(expr: number, updated: ReadonlySet<number>): boolean {
     pureReset(bin.left, updated) && pureReset(bin.right, updated);
 }
 
-function cursorPass(expr: number) {
+const wordOperations = new Set([b.AndInt64, b.OrInt64, b.XorInt64, b.ShlInt64, b.ShrUInt64,
+  b.ShrSInt64, b.AddInt64, b.SubInt64, b.MulInt64]);
+
+function cursorPass(expr: number, bytes: 8 | 16) {
+  const type = bytes === 8 ? b.i64 : b.v128;
   const loop = node<b.LoopInfo>(expr, b.LoopId);
   const header = loop && node<b.BlockInfo>(loop.body, b.BlockId);
   const gate = node<b.IfInfo>(header?.children[1] ?? 0, b.IfId);
@@ -34,12 +39,12 @@ function cursorPass(expr: number) {
   if (storeIndex < 0) return;
   const store = node<b.StoreInfo>(body.children[storeIndex], b.StoreId)!;
   const dst = local(store.ptr);
-  if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic ||
-      b.getExpressionType(store.value) !== b.v128) return;
+  if (dst === undefined || store.bytes !== bytes || store.offset || store.isAtomic ||
+      b.getExpressionType(store.value) !== type) return;
   const locals = body.children.slice(0, storeIndex);
   if (locals.some(expr => {
     const set = node<b.LocalSetInfo>(expr, b.LocalSetId);
-    return !set || set.isTee || b.getExpressionType(set.value) !== b.v128;
+    return !set || set.isTee || b.getExpressionType(set.value) !== type;
   })) return;
 
   const reads = new Set<number>(), writes = new Set<number>(), incoming = new Set<number>();
@@ -48,23 +53,23 @@ function cursorPass(expr: number) {
     if (--budget < 0) return false;
     const n = b.getExpressionInfo(value);
     switch (n.id) {
-      case b.ConstId: return n.type === b.v128;
+      case b.ConstId: return n.type === type;
       case b.LocalGetId: {
-        if (n.type !== b.v128) return false;
+        if (n.type !== type) return false;
         const i = (n as b.LocalGetInfo).index;
         if (!writes.has(i)) incoming.add(i);
         return true;
       }
       case b.LocalSetId: {
         const set = n as b.LocalSetInfo;
-        if (b.getExpressionType(set.value) !== b.v128 || !pure(set.value)) return false;
+        if (b.getExpressionType(set.value) !== type || !pure(set.value)) return false;
         writes.add(set.index);
         return true;
       }
       case b.LoadId: {
         const load = n as b.LoadInfo;
         const src = local(load.ptr);
-        if (src === undefined || load.type !== b.v128 || load.bytes !== 16 || load.isAtomic || load.offset) return false;
+        if (src === undefined || load.type !== type || load.bytes !== bytes || load.isAtomic || load.offset) return false;
         reads.add(src);
         return true;
       }
@@ -79,7 +84,7 @@ function cursorPass(expr: number) {
       case b.BinaryId:
       case b.SIMDShuffleId: {
         const args = n as b.BinaryInfo;
-        return n.type === b.v128 && pure(args.left) && pure(args.right);
+        return n.type === type && (bytes === 16 || wordOperations.has(args.op)) && pure(args.left) && pure(args.right);
       }
       case b.SIMDShiftId: {
         const shift = n as b.SIMDShiftInfo;
@@ -100,13 +105,34 @@ function cursorPass(expr: number) {
     const set = scalarSet(child);
     if (!set || !cursors.delete(set.index)) return;
     const step = binary(set.value, b.AddInt32);
-    if (!step || local(step.left) !== set.index || !constant(step.right, 16)) return;
+    if (!step || local(step.left) !== set.index || !constant(step.right, bytes)) return;
   }
   if (cursors.size) return;
   return { label: loop.name, ...counter, dst, reads, writes, incoming, locals, store };
 }
 
 type CursorPass = NonNullable<ReturnType<typeof cursorPass>>;
+
+function xorLoadCursors(expr: number): [number, number] | undefined {
+  const xor = binary(expr, b.XorVec128);
+  const left = xor && node<b.LoadInfo>(xor.left, b.LoadId);
+  const right = xor && node<b.LoadInfo>(xor.right, b.LoadId);
+  const a = left && local(left.ptr), d = right && local(right.ptr);
+  return a !== undefined && d !== undefined && a !== d ? [a, d] : undefined;
+}
+
+type PackedMap = NonNullable<ReturnType<typeof packedNibbleRegisterMap>>;
+type MixedCursorMap = { map: PackedMap; sources: [number, number]; parity: number };
+
+function mixedCursorMap(first: CursorPass, next: CursorPass, common: ReadonlyMap<number, number>): MixedCursorMap | undefined {
+  if (first.locals.length || next.locals.length || first.reads.size !== 2 || next.writes.size || common.size !== 1) return;
+  const map = packedNibbleRegisterMap(first.store.value);
+  const sources = map && xorLoadCursors(map.anchor);
+  const outputs = xorLoadCursors(next.store.value);
+  if (!map || !sources || !outputs || !outputs.includes(first.dst)) return;
+  const parity = common.get(outputs.find(cursor => cursor !== first.dst)!);
+  return parity !== undefined && sources.includes(parity) ? { map, sources, parity } : undefined;
+}
 
 class CursorLoads extends ExpressionRewriter {
   private load!: (source: number) => number;
@@ -131,9 +157,11 @@ const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number
 /** Fuse two ascending, pointwise passes when the consumer restarts the producer's write cursor. */
 export class CursorMapFusion extends ExpressionRewriter {
   rewrites = 0;
+  readonly rewrittenFunctions = new Set<number>();
 
   constructor(m: b.Module, private readonly width: number, private readonly stage: boolean,
-    private readonly compactGuard: boolean, private readonly tuned: boolean) {
+    private readonly compactGuard: boolean, private readonly tuned: boolean, private readonly gpBlocks = 0,
+    private readonly bytes: 8 | 16 = 16) {
     super(m);
   }
 
@@ -142,9 +170,9 @@ export class CursorMapFusion extends ExpressionRewriter {
     if (!block || block.children.length < 3) return expr;
     const children: number[] = [];
     for (let i = 0; i < block.children.length; ++i) {
-      const first = cursorPass(block.children[i]);
+      const first = cursorPass(block.children[i], this.bytes);
       const reset = first && scalarSet(block.children[i + 1]);
-      const next = first && reset?.index === first.dst ? cursorPass(block.children[i + 2]) : undefined;
+      const next = first && reset?.index === first.dst ? cursorPass(block.children[i + 2], this.bytes) : undefined;
       if (!first || !reset || !next) {
         children.push(block.children[i]);
         continue;
@@ -176,23 +204,34 @@ export class CursorMapFusion extends ExpressionRewriter {
       }
       // The measured shape has two live outputs, a byte map, and a common
       // input that can be forwarded to the second pass without reloading it.
+      const packed = this.bytes === 8;
       if (this.tuned && (first.reads.size !== 2 || next.reads.size !== 2 || common.size !== 1 ||
-          !binary(next.store.value, b.XorVec128) || !hasNibbleTableRegisterMap(this.module, first.store.value))) {
+          !binary(next.store.value, packed ? b.XorInt64 : b.XorVec128) ||
+          !(packed ? hasPackedWordRegisterMap(first.store.value) : hasNibbleTableRegisterMap(this.module, first.store.value)))) {
         children.push(block.children[i]);
         continue;
       }
-      children.push(this.fuse(first, next, reset.value, common, block.children.slice(i, i + 3)));
+      const mixed = this.gpBlocks ? mixedCursorMap(first, next, common) : undefined;
+      if (this.gpBlocks && !mixed) {
+        children.push(block.children[i]);
+        continue;
+      }
+      children.push(this.fuse(first, next, reset.value, common, block.children.slice(i, i + 3), mixed));
       ++this.rewrites;
+      this.rewrittenFunctions.add(this.currentFunction);
       i += 2;
     }
     return children.length === block.children.length ? expr : this.module.block(block.name, children, block.type);
   }
 
-  private fuse(first: CursorPass, next: CursorPass, reset: number, common: ReadonlyMap<number, number>, original: number[]) {
+  private fuse(first: CursorPass, next: CursorPass, reset: number, common: ReadonlyMap<number, number>,
+    original: number[], mixed?: MixedCursorMap) {
     const m = this.module, i = m.i32, l = m.i64;
+    const bytes = this.bytes, packed = bytes === 8, type = packed ? b.i64 : b.v128;
+    const memory = packed ? m.i64 : m.v128;
     const slot = (type: number) => raw._BinaryenFunctionAddVar(this.currentFunction, type);
     const at = (n: number) => m.local.get(n, b.i32);
-    const vec = (n: number) => m.local.get(n, b.v128);
+    const valueAt = (n: number) => m.local.get(n, type);
     const wide = (n: number) => l.extend_u(at(n));
     const span = slot(b.i64), capacity = slot(b.i64), offset = slot(b.i32), remaining = slot(b.i32);
     const readSpan = () => m.local.get(span, b.i64);
@@ -218,34 +257,55 @@ export class CursorMapFusion extends ExpressionRewriter {
     const replace = new CursorLoads(m);
     const address = (cursor: number) => i.add(at(cursor), at(offset));
     const producer = (byte: number, saved: number, bank: ReadonlyMap<number, number>) => {
-      const load = (src: number) => vec(bank.get(src)!);
+      const load = (src: number) => valueAt(bank.get(src)!);
       const value = replace.replace(first.store.value, load);
-      const lookup = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"
-        ? nibbleTableRegisterMap(m, this.currentFunction, value) : 0;
+      const lookup = packed ? packedWordRegisterMap(m, this.currentFunction, value) :
+        process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" ? nibbleTableRegisterMap(m, this.currentFunction, value) : 0;
       return [
-        ...[...bank].map(([src, temp]) => m.local.set(temp, m.v128.load(byte, 1, address(src)))),
+        ...[...bank].map(([src, temp]) => m.local.set(temp, memory.load(byte, 1, address(src)))),
         ...first.locals.map(expr => replace.replace(expr, load)),
-        m.v128.store(byte, first.store.align, address(first.dst),
-          m.local.tee(saved, lookup || value, b.v128)),
+        memory.store(byte, first.store.align, address(first.dst), m.local.tee(saved, lookup || value, type)),
       ];
     };
     const consumer = (byte: number, saved: number, bank: ReadonlyMap<number, number>) => {
-      const load = (src: number) => src === first.dst ? vec(saved) :
-        common.has(src) ? vec(bank.get(common.get(src)!)!) : m.v128.load(byte, 1, address(src));
+      const load = (src: number) => src === first.dst ? valueAt(saved) :
+        common.has(src) ? valueAt(bank.get(common.get(src)!)!) : memory.load(byte, 1, address(src));
       return [...next.locals.map(expr => replace.replace(expr, load)),
-        m.v128.store(byte, next.store.align, address(next.dst), replace.replace(next.store.value, load))];
+        memory.store(byte, next.store.align, address(next.dst), replace.replace(next.store.value, load))];
+    };
+    const wordPair = (byte: number, plan: MixedCursorMap): [number[], number[]] => {
+      const firstOutput: number[] = [], secondOutput: number[] = [];
+      const other = plan.sources.find(src => src !== plan.parity)!;
+      const word = (n: number) => m.local.get(n, b.i64);
+      for (const delta of [byte, byte + 8]) {
+        const parity = slot(b.i64), seed = slot(b.i64), saved = slot(b.i64);
+        firstOutput.push(
+          m.local.set(parity, l.load(delta, 1, address(plan.parity))),
+          m.local.set(seed, l.xor(word(parity), l.load(delta, 1, address(other)))),
+          l.store(delta, 1, address(first.dst),
+            m.local.tee(saved, plan.map.emit(m, this.currentFunction, () => word(seed)), b.i64)),
+        );
+        const consume = l.store(delta, 1, address(next.dst), l.xor(word(parity), word(saved)));
+        // Wago's ARM64 backend has fewer GP registers available while
+        // lowering the staged stores. Retire a word before starting the next.
+        (this.compactGuard ? firstOutput : secondOutput).push(consume);
+      }
+      return [firstOutput, secondOutput];
     };
     const groups = (width: number, staged: boolean) => {
       const steps = Array.from({ length: width }, (_, index) => {
-        const saved = slot(b.v128);
-        const bank = new Map([...first.reads].map(src => [src, slot(b.v128)]));
-        return [producer(index * 16, saved, bank), consumer(index * 16, saved, bank)];
+        // Finish every group with native SIMD. Only the final iteration's
+        // local writes can be observed beyond these independent maps.
+        if (mixed && index >= width - this.gpBlocks - 1 && index < width - 1) return wordPair(index * 16, mixed);
+        const saved = slot(type);
+        const bank = new Map([...first.reads].map(src => [src, slot(type)]));
+        return [producer(index * bytes, saved, bank), consumer(index * bytes, saved, bank)];
       });
       const work = staged ? [...steps.map(step => step[0]), ...steps.map(step => step[1])].flat() : steps.flat(2);
       const label = first.label + "-as-simd-cursor-map-" + width;
       const enough = () => i.ge_u(at(remaining), i.const(width));
       return m.if(enough(), m.loop(label, m.block(null, [...work,
-        m.local.set(offset, i.add(at(offset), i.const(width * 16))),
+        m.local.set(offset, i.add(at(offset), i.const(width * bytes))),
         m.local.set(remaining, i.sub(at(remaining), i.const(width))),
         m.br(label, enough()),
       ])));
@@ -262,9 +322,9 @@ export class CursorMapFusion extends ExpressionRewriter {
       ...(this.width === 1 ? [] : [groups(this.width, this.stage)]), groups(1, false),
       ...finish(first), m.copyExpression(original[1]), ...finish(next), m.br(exit),
     ]);
-    const guarded = m.if(i.and(i.ge_u(at(first.counter), i.const(8)), i.lt_u(at(first.counter), i.const(0x10000000))),
+    const guarded = m.if(i.and(i.ge_u(at(first.counter), i.const(8)), i.lt_u(at(first.counter), i.const(0x100000000 / bytes))),
       m.block(null, [
-        m.local.set(span, l.shl(wide(first.counter), l.const(4))),
+        m.local.set(span, l.shl(wide(first.counter), l.const(packed ? 3 : 4))),
         m.local.set(capacity, l.shl(l.extend_u(m.memory.size()), l.const(16))),
         m.if(checks.reduce((a, d) => i.and(a, d)), fast),
       ]));

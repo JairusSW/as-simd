@@ -220,7 +220,8 @@ func main() {
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
-	erasure := len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
+	erasureMix := len(os.Args) == 6 && os.Args[5] == "erasure-cursor-mix"
+	erasure := erasureMix || len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
 	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
@@ -734,6 +735,9 @@ func main() {
 			kernels = []string{"recoverTwo"}
 		case "erasure-cursor":
 			profiles = []string{"plain", "control", "hand", "one", "two", "four", "staged4"}
+			kernels = []string{"recoverTwo"}
+		case "erasure-cursor-mix":
+			profiles = []string{"plain", "control", "word-control", "gp1", "gp2", "gp3", "word2", "word4", "word8", "word-staged8"}
 			kernels = []string{"recoverTwo"}
 		case "map-fingerprint-rotations":
 			profiles = []string{"plain", "control", "hand", "auto"}
@@ -1724,6 +1728,9 @@ func main() {
 		calls = 4194304 / length
 	}
 	if maskedMixer {
+		calls = 4194304 / length
+	}
+	if erasureMix {
 		calls = 4194304 / length
 	}
 	if uniformMasks || byteThreshold >= 0 || packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-capped-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "float-formats-nan-locals" || os.Args[5] == "clamp-stream") {

@@ -224,9 +224,27 @@ export function nibbleTableRegisterMap(m, func, expr) {
     return synthesize(m, func, expr, false, "register-table");
 }
 export function hasNibbleTableRegisterMap(m, expr) {
-    return synthesize(m, 0, expr, false, "register-table", true) !== 0;
+    return registerMaps(expr, false, "register-table") !== undefined;
 }
-function synthesize(m, func, root, scalar, mode, probe = false) {
+export function packedNibbleRegisterMap(expr) {
+    const map = registerMaps(expr, false, "register-table");
+    const plan = map && packedBytePlan(map.output);
+    if (!map || !plan || plan.cost >= map.operations)
+        return;
+    return {
+        anchor: map.anchor,
+        emit: (m, func, input) => packedByteExpression(m, func, input, plan),
+    };
+}
+export function packedWordRegisterMap(m, func, expr) {
+    return synthesize(m, func, expr, true, "word");
+}
+export function hasPackedWordRegisterMap(expr) {
+    const map = registerMaps(expr, true, "word");
+    const plan = map && packedBytePlan(map.output);
+    return Boolean(map && plan && plan.cost < map.operations && map.saved.every(({ t }) => packedBytePlan(t)));
+}
+function registerMaps(root, scalar, mode) {
     const block = mode === "block";
     const xor = scalar ? b.XorInt64 : b.XorVec128;
     const and = scalar ? b.AndInt64 : b.AndVec128;
@@ -241,6 +259,14 @@ function synthesize(m, func, root, scalar, mode, probe = false) {
         if (!expr || --remaining < 0 || b.getExpressionType(expr) === b.unreachable)
             return;
         const n = b.getExpressionInfo(expr);
+        if (mode === "word" && !anchor && !locals.size && n.id === b.BinaryId) {
+            const { op, left, right } = n;
+            if (op === xor && [left, right].every(value => b.getExpressionId(value) === b.LocalGetId &&
+                b.getExpressionType(value) === b.i64)) {
+                anchor = expr;
+                return identity;
+            }
+        }
         if (mode === "word" && !anchor && !locals.size && n.id === b.LocalGetId && n.type === b.i64) {
             anchor = expr;
             inputLocal = n.index;
@@ -394,21 +420,26 @@ function synthesize(m, func, root, scalar, mode, probe = false) {
     }
     const v = evaluate(root);
     if (block && !nonlinear)
-        return 0;
+        return;
     if (!v || !anchor || (shifts < 6 && !(nonlinear && shifts >= 3)))
-        return 0;
+        return;
     const output = tables(v);
     if (!output)
-        return 0;
+        return;
     const saved = [];
     for (const [index, value] of locals) {
         const t = tables(value);
         if (!t)
-            return 0;
+            return;
         saved.push({ index, t });
     }
-    if (probe)
-        return 1;
+    return { anchor, output, saved, operations, nonlinear };
+}
+function synthesize(m, func, root, scalar, mode) {
+    const map = registerMaps(root, scalar, mode);
+    if (!map)
+        return 0;
+    const { anchor, output, saved, operations, nonlinear } = map;
     const raw = b;
     if (mode === "word") {
         const plan = packedBytePlan(output);

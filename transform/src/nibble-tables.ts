@@ -246,17 +246,37 @@ export function nibbleTableRegisterMap(m: b.Module, func: number, expr: number):
 }
 
 export function hasNibbleTableRegisterMap(m: b.Module, expr: number): boolean {
-  return synthesize(m, 0, expr, false, "register-table", true) !== 0;
+  return registerMaps(expr, false, "register-table") !== undefined;
 }
 
-function synthesize(
-  m: b.Module,
-  func: number,
+/** Try the same byte map in a general-purpose word. */
+export function packedNibbleRegisterMap(expr: number) {
+  const map = registerMaps(expr, false, "register-table");
+  const plan = map && packedBytePlan(map.output);
+  if (!map || !plan || plan.cost >= map.operations) return;
+  return {
+    anchor: map.anchor,
+    emit: (m: b.Module, func: number, input: () => number) => packedByteExpression(m, func, input, plan),
+  };
+}
+
+export function packedWordRegisterMap(m: b.Module, func: number, expr: number): number {
+  return synthesize(m, func, expr, true, "word");
+}
+
+export function hasPackedWordRegisterMap(expr: number): boolean {
+  const map = registerMaps(expr, true, "word");
+  const plan = map && packedBytePlan(map.output);
+  return Boolean(map && plan && plan.cost < map.operations && map.saved.every(({ t }) => packedBytePlan(t)));
+}
+
+type MapMode = "table" | "block" | "word" | "register-table";
+
+function registerMaps(
   root: number,
   scalar: boolean,
-  mode: "table" | "block" | "word" | "register-table",
-  probe = false,
-): number {
+  mode: MapMode,
+) {
   const block = mode === "block";
   const xor = scalar ? b.XorInt64 : b.XorVec128;
   const and = scalar ? b.AndInt64 : b.AndVec128;
@@ -271,6 +291,14 @@ function synthesize(
   function evaluate(expr: number): bigint[] | undefined {
     if (!expr || --remaining < 0 || b.getExpressionType(expr) === b.unreachable) return;
     const n = b.getExpressionInfo(expr);
+    if (mode === "word" && !anchor && !locals.size && n.id === b.BinaryId) {
+      const { op, left, right } = n as b.BinaryInfo;
+      if (op === xor && [left, right].every(value => b.getExpressionId(value) === b.LocalGetId &&
+          b.getExpressionType(value) === b.i64)) {
+        anchor = expr;
+        return identity;
+      }
+    }
     if (mode === "word" && !anchor && !locals.size && n.id === b.LocalGetId && n.type === b.i64) {
       anchor = expr;
       inputLocal = (n as b.LocalGetInfo).index;
@@ -421,17 +449,23 @@ function synthesize(
   }
 
   const v = evaluate(root);
-  if (block && !nonlinear) return 0;
-  if (!v || !anchor || (shifts < 6 && !(nonlinear && shifts >= 3))) return 0;
+  if (block && !nonlinear) return;
+  if (!v || !anchor || (shifts < 6 && !(nonlinear && shifts >= 3))) return;
   const output = tables(v);
-  if (!output) return 0;
+  if (!output) return;
   const saved = [];
   for (const [index, value] of locals) {
     const t = tables(value);
-    if (!t) return 0;
+    if (!t) return;
     saved.push({ index, t });
   }
-  if (probe) return 1;
+  return { anchor, output, saved, operations, nonlinear };
+}
+
+function synthesize(m: b.Module, func: number, root: number, scalar: boolean, mode: MapMode): number {
+  const map = registerMaps(root, scalar, mode);
+  if (!map) return 0;
+  const { anchor, output, saved, operations, nonlinear } = map;
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(f: number, type: number): number;
   };

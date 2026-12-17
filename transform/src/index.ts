@@ -760,6 +760,7 @@ export default class AsSimdTransform extends Transform {
     let widenedShuffles = 0;
     let nanMasks = 0;
     let modularLanes = 0;
+    let packedCursorFunctions: ReadonlySet<number> | undefined;
     if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
@@ -768,10 +769,12 @@ export default class AsSimdTransform extends Transform {
         const tunedCursorMaps = cursorSetting === undefined && process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" &&
           (target === "x64" || target === "arm64") && (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago");
         const cursorMap = cursorSetting ?? (tunedCursorMaps ? "staged4" : "");
-        if (speedBuild && cursorMap && /^(?:[124]|staged4)$/.test(cursorMap) &&
+        const mixedCursor = /^gp([123])$/.exec(cursorMap);
+        if (speedBuild && (/^(?:[124]|staged4)$/.test(cursorMap) || mixedCursor) &&
             !(module.getFeatures() & (binaryen.Features.SharedEverything | binaryen.Features.CustomPageSizes))) {
-          const maps = new CursorMapFusion(module, cursorMap === "staged4" ? 4 : Number(cursorMap), cursorMap === "staged4",
-            target === "arm64" && roundEngine === "wago", tunedCursorMaps);
+          const staged = cursorMap === "staged4" || mixedCursor !== null;
+          const maps = new CursorMapFusion(module, staged ? 4 : Number(cursorMap), staged,
+            target === "arm64" && roundEngine === "wago", tunedCursorMaps, mixedCursor ? Number(mixedCursor[1]) : 0);
           maps.run();
           mapsFused += maps.rewrites;
           if (debug && maps.rewrites) console.error(`[as-simd] fused ${maps.rewrites} cursor map pairs`);
@@ -822,6 +825,26 @@ export default class AsSimdTransform extends Transform {
       }
     }
     else {
+      const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_MAP"];
+      const target = simdTarget();
+      const tunedCursorMap = cursorSetting === undefined && process.env["AS_SIMD_WORD_AFFINE"] !== "0";
+      let cursorMap = cursorSetting ?? "";
+      if (tunedCursorMap) {
+        if (target === "arm64" && (roundEngine === "v8" || roundEngine === "jsc")) cursorMap = "8";
+        if (target === "arm64" && roundEngine === "wago") cursorMap = "4";
+        if (target === "x64" && roundEngine === "v8") cursorMap = "8";
+        if (target === "x64" && roundEngine === "wago") cursorMap = "staged8";
+      }
+      if (speedBuild && /^(?:[1248]|staged4|staged8)$/.test(cursorMap) && module.hasMemory() && !module.getMemoryInfo().shared &&
+          !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory |
+            binaryen.Features.SharedEverything | binaryen.Features.CustomPageSizes))) {
+        const staged = cursorMap.startsWith("staged");
+        const maps = new CursorMapFusion(module, Number(cursorMap.at(-1)), staged, roundEngine === "wago", tunedCursorMap, 0, 8);
+        maps.run();
+        mapsFused += maps.rewrites;
+        if (tunedCursorMap) packedCursorFunctions = maps.rewrittenFunctions;
+        if (debug && maps.rewrites) console.error(`[as-simd] fused ${maps.rewrites} packed cursor map pairs`);
+      }
       rewriteScalarByteLoops(module, speedBuild);
       const squareRoots = process.env["AS_SIMD_SQRT_COMPARISONS"] === "1";
       const divisions = process.env["AS_SIMD_DIV_COMPARISONS"] === "1";
@@ -836,9 +859,11 @@ export default class AsSimdTransform extends Transform {
         scalarFloatComparisons = gates.rewrites;
       }
     }
-    if (speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1") {
+    const allPackedByteMaps = speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1";
+    if (allPackedByteMaps || packedCursorFunctions?.size) {
       const maps = new PackedByteMaps(module);
-      maps.run();
+      if (allPackedByteMaps) maps.run();
+      else for (const func of packedCursorFunctions!) maps.runFunction(func);
       mapsFused += maps.rewrites;
       if (debug && maps.rewrites) console.error(`[as-simd] combined ${maps.rewrites} packed byte maps`);
     }

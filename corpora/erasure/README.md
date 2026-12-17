@@ -60,6 +60,56 @@ tar -C "$out" -xzf corpora/erasure/cursor-maps-capture.tar.gz
 node corpora/erasure/cursor-report.mjs "$out/x64/phase-0" "$out/x64" 0
 ```
 
+## SIMD-free cursor fusion and mixed scheduling
+
+The same cursor fusion recognizes the two packed-word passes in
+`swar.ts`. It retains both outputs and reuses P parity while processing
+several 64-bit words per loop group. The packed byte map is synthesized
+from the caller's arithmetic. The original passes handle overlap,
+possible traps, and short spans.
+
+For the SIMD build, the `gp1`, `gp2`, and `gp3` schedules run one,
+two, or three of every four blocks through packed integer instructions
+and the remaining blocks through SIMD lookups. Each retains at least
+one final SIMD block per group so vector locals retain their original
+live-out values. The experiments ran at 0.16–0.96× the existing tuned
+SIMD schedule. The SIMD profiles continue to use four SIMD blocks.
+
+The SIMD-free build enables the schedules below for a pair of compatible
+packed-byte and XOR passes with a shared input. The Ryzen JavaScriptCore
+profile keeps the two passes. `AS_SIMD_WORD_CURSOR_MAP=0` disables
+packed cursor fusion.
+
+| Host and runtime | SIMD-free schedule | 1 MiB input MiB/s | vs. prior packed optimizer | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max V8 | 8 words | 8,944–9,109 | 1.53–1.57× | 1.82–1.84× |
+| M4 Max JavaScriptCore | 8 words | 9,522–9,539 | 1.41–1.42× | 1.74–1.78× |
+| M4 Max Wago | 4 words | 5,368–5,416 | 1.35–1.36× | 1.16–1.17× |
+| Ryzen 5950X V8 | 8 words | 3,506–4,591 | 1.12–1.37× | 1.26–1.48× |
+| Ryzen 5950X Wago | 8 words, staged stores | 2,627–3,420 | 1.41–1.46× | 0.88–0.99× |
+
+The rate column comes from the paired runs against the previous
+packed-word optimizer. Stock SIMD has its own paired runs and uses
+the original SIMD source. The SIMD-free builds use the existing
+packed-word implementation of the same decoder. The
+[capture](cursor-mix-capture.tar.gz) includes the exact Wasm and raw
+paired runs for all layouts on both hosts, for 64 KiB and 1 MiB inputs
+at both placements.
+
+```sh
+out=build/erasure-cursor-mix/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/erasure/cursor.sh build-mix "$arch"
+atock -t test -- sh corpora/erasure/cursor.sh verify-mix "$arch"
+atock -t bench -d 'as-simd: mixed erasure' -e 6m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE=$phase AS_SIMD_PAIRED_RESULTS="$2/phase-$phase" \
+      sh corpora/erasure/cursor.sh measure-mix "$1"
+  done
+' sh "$arch" "$out"
+node corpora/erasure/cursor-report.mjs "$out/phase-0" "$out" 0 mix
+```
+
 ## Packed-word affine synthesis
 
 The [decoder](index.ts) recovers two missing shards from P and Q parity.
