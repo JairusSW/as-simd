@@ -96,8 +96,10 @@ function stage(m: b.Module, expr: number): AffineStage<number> | undefined {
     b.BinaryInfo | b.UnaryInfo | b.SIMDShiftInfo;
   const family = operations.get(info.op);
   if (!family) return;
-  const [width, add, sub, , neg, shl, splat] = family;
-  if (info.op === neg) {
+  const [width, add, sub, mul, neg, shl, splat] = family;
+  // Binaryen reuses opcode numbers across expression kinds.
+  if (id === b.UnaryId) {
+    if (info.op !== neg) return;
     return {
       input: (info as b.UnaryInfo).value,
       width,
@@ -105,7 +107,8 @@ function stage(m: b.Module, expr: number): AffineStage<number> | undefined {
       constants: repeat(width, 0n),
     };
   }
-  if (info.op === shl) {
+  if (id === b.SIMDShiftId) {
+    if (info.op !== shl) return;
     const { vec, shift } = info as b.SIMDShiftInfo;
     const bits = integerConstantValue(immutableConstantInput(m, shift), 32);
     if (bits !== null) {
@@ -119,6 +122,7 @@ function stage(m: b.Module, expr: number): AffineStage<number> | undefined {
     }
     return;
   }
+  if (info.op !== add && info.op !== sub && info.op !== mul) return;
   const { left, right } = info as b.BinaryInfo;
   const op = info.op === add ? "add" : info.op === sub ? "sub" : "mul";
   const rhs = literal(m, right, width, splat);

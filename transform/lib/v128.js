@@ -8,6 +8,7 @@ import { lowerNativeIndexedStreams } from "./native-indexed-stream.js";
 import { scheduleNativePrefixCarries, schedulePackedPrefixCarries, schedulePrefixCarries } from "./prefix-carry.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
+import { lowerRelaxedBuiltins } from "./relaxed-simd.js";
 import { lowerWordBulkLoops } from "./reverse-word-bulk.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
@@ -33,6 +34,13 @@ const VECTOR_NAMES = [
     "f64x8",
 ];
 export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, floatMemory, nativeIndexedStreams, wordPrefix, scalarMemory = false) {
+    if (parser.options?.hasFeature(16) &&
+        !parser.options.hasFeature(4096) &&
+        process.env["AS_SIMD_V128_FALLBACK"] !== "0") {
+        const builtins = parser.sources.find(source => source.internalPath === libraryPrefix + "builtins");
+        if (builtins)
+            lowerRelaxedBuiltins(builtins, text => parseStatement(parser, text, builtins));
+    }
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;

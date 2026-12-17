@@ -689,6 +689,13 @@ For long integer shift, mask and multiply chains, the x64 profile can assign ind
 
 With `--enable relaxed-simd`, the x64 optimizer can select a relaxed swizzle for masked or shifted indices proven to fit in four bits.
 
+AssemblyScript's Relaxed SIMD intrinsics also compile with just
+`--enable simd` and the transform. The fallback uses the deterministic
+WebAssembly operations on native vectors, including signed dot products,
+saturating truncation, and separate multiply and add roundings. Builds
+with `--enable relaxed-simd` use the native relaxed instructions. Builds
+with SIMD disabled use the scalar fallback. [WebAssembly numeric semantics](https://webassembly.github.io/spec/core/exec/numerics.html).
+
 With SIMD disabled, literal `i8x16.swizzle` tables can lower to packed GP operations across eight indices at a time. The lookup retains zero for out-of-range indices. Set `AS_SIMD_WORD_NIBBLE_LOOKUP=0` to isolate the rewrite. [Lookup corpus and correctness checks](corpora/nibble-lookup).
 
 The transform also synthesizes nonlinear four-bit substitutions from Boolean operations in existing SIMD code or eligible 64-bit SWAR stores. It can replace a sequence of masked whole-byte exchanges with a single fixed shuffle. With both optimizations, PRESENT-80 key expansion and 64 KiB encryption measured 1.62× plain SIMD on Ryzen/V8 and 1.90× on Ryzen/JavaScriptCore using the default profile. The ARM64 profile uses a byte-lane shift for the lookup index. [Source, handwritten comparison and measurements](corpora/README.md#nonlinear-nibble-circuits-and-present-80).

@@ -76,8 +76,10 @@ function stage(m, expr) {
     const family = operations.get(info.op);
     if (!family)
         return;
-    const [width, add, sub, , neg, shl, splat] = family;
-    if (info.op === neg) {
+    const [width, add, sub, mul, neg, shl, splat] = family;
+    if (id === b.UnaryId) {
+        if (info.op !== neg)
+            return;
         return {
             input: info.value,
             width,
@@ -85,7 +87,9 @@ function stage(m, expr) {
             constants: repeat(width, 0n),
         };
     }
-    if (info.op === shl) {
+    if (id === b.SIMDShiftId) {
+        if (info.op !== shl)
+            return;
         const { vec, shift } = info;
         const bits = integerConstantValue(immutableConstantInput(m, shift), 32);
         if (bits !== null) {
@@ -99,6 +103,8 @@ function stage(m, expr) {
         }
         return;
     }
+    if (info.op !== add && info.op !== sub && info.op !== mul)
+        return;
     const { left, right } = info;
     const op = info.op === add ? "add" : info.op === sub ? "sub" : "mul";
     const rhs = literal(m, right, width, splat);

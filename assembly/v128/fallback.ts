@@ -1444,24 +1444,7 @@ export namespace v128_swar {
           native_value(mLo, mHi),
         ),
       );
-    if (sizeof<T>() == 1)
-      return fromI8x16(
-        i8x16_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, mLo, mHi),
-      );
-    if (sizeof<T>() == 2)
-      return set_pair(
-        i16x8_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, mLo, mHi),
-        i16x8_swar.take_hi(),
-      );
-    if (sizeof<T>() == 4)
-      return set_pair(
-        i32x4_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, mLo, mHi),
-        i32x4_swar.take_hi(),
-      );
-    return set_pair(
-      i64x2_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, mLo, mHi),
-      i64x2_swar.take_hi(),
-    );
+    return bitselect(aLo, aHi, bLo, bHi, mLo, mHi);
   }
   // @ts-expect-error: decorator
   @inline export function relaxed_min<T>(

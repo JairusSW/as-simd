@@ -919,56 +919,8 @@ export namespace i8x16_swar {
     sLo: u64,
     sHi: u64,
   ): u64 {
-    const i0 = sLo as u8,
-      i1 = (sLo >> 8) as u8,
-      i2 = (sLo >> 16) as u8,
-      i3 = (sLo >> 24) as u8;
-    const i4 = (sLo >> 32) as u8,
-      i5 = (sLo >> 40) as u8,
-      i6 = (sLo >> 48) as u8,
-      i7 = (sLo >> 56) as u8;
-    const i8 = sHi as u8,
-      i9 = (sHi >> 8) as u8,
-      i10 = (sHi >> 16) as u8,
-      i11 = (sHi >> 24) as u8;
-    const i12 = (sHi >> 32) as u8,
-      i13 = (sHi >> 40) as u8,
-      i14 = (sHi >> 48) as u8,
-      i15 = (sHi >> 56) as u8;
-    const x0 = i0 < 8 ? aLo : aHi,
-      x1 = i1 < 8 ? aLo : aHi,
-      x2 = i2 < 8 ? aLo : aHi,
-      x3 = i3 < 8 ? aLo : aHi;
-    const x4 = i4 < 8 ? aLo : aHi,
-      x5 = i5 < 8 ? aLo : aHi,
-      x6 = i6 < 8 ? aLo : aHi,
-      x7 = i7 < 8 ? aLo : aHi;
-    const x8 = i8 < 8 ? aLo : aHi,
-      x9 = i9 < 8 ? aLo : aHi,
-      x10 = i10 < 8 ? aLo : aHi,
-      x11 = i11 < 8 ? aLo : aHi;
-    const x12 = i12 < 8 ? aLo : aHi,
-      x13 = i13 < 8 ? aLo : aHi,
-      x14 = i14 < 8 ? aLo : aHi,
-      x15 = i15 < 8 ? aLo : aHi;
-    return set_pair(
-      ((x0 >> ((i0 & 7) << 3)) & 0xff) |
-        (((x1 >> ((i1 & 7) << 3)) & 0xff) << 8) |
-        (((x2 >> ((i2 & 7) << 3)) & 0xff) << 16) |
-        (((x3 >> ((i3 & 7) << 3)) & 0xff) << 24) |
-        (((x4 >> ((i4 & 7) << 3)) & 0xff) << 32) |
-        (((x5 >> ((i5 & 7) << 3)) & 0xff) << 40) |
-        (((x6 >> ((i6 & 7) << 3)) & 0xff) << 48) |
-        (((x7 >> ((i7 & 7) << 3)) & 0xff) << 56),
-      ((x8 >> ((i8 & 7) << 3)) & 0xff) |
-        (((x9 >> ((i9 & 7) << 3)) & 0xff) << 8) |
-        (((x10 >> ((i10 & 7) << 3)) & 0xff) << 16) |
-        (((x11 >> ((i11 & 7) << 3)) & 0xff) << 24) |
-        (((x12 >> ((i12 & 7) << 3)) & 0xff) << 32) |
-        (((x13 >> ((i13 & 7) << 3)) & 0xff) << 40) |
-        (((x14 >> ((i14 & 7) << 3)) & 0xff) << 48) |
-        (((x15 >> ((i15 & 7) << 3)) & 0xff) << 56),
-    );
+    // The deterministic projection returns zero for every out-of-range index.
+    return swizzle(aLo, aHi, sLo, sHi);
   }
   // @ts-expect-error: decorator
   @inline export function relaxed_laneselect(

@@ -6,6 +6,7 @@ import {
   CommonFlags,
   Element,
   ExportStatement,
+  Feature,
   FieldDeclaration,
   File,
   FunctionDeclaration,
@@ -35,6 +36,7 @@ import { scheduleNativePrefixCarries, schedulePackedPrefixCarries, schedulePrefi
   type PackedPrefixProfile } from "./prefix-carry.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
+import { lowerRelaxedBuiltins } from "./relaxed-simd.js";
 import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
@@ -83,6 +85,12 @@ export function injectPortableVectors(
   scalarMemory = false,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean; sampledEquality: boolean } {
+  if (parser.options?.hasFeature(Feature.Simd) &&
+      !parser.options.hasFeature(Feature.RelaxedSimd) &&
+      process.env["AS_SIMD_V128_FALLBACK"] !== "0") {
+    const builtins = parser.sources.find(source => source.internalPath === libraryPrefix + "builtins");
+    if (builtins) lowerRelaxedBuiltins(builtins, text => parseStatement(parser, text, builtins));
+  }
   let rewritten = 0;
   let automaticWordStores = false;
   let fusedWordMaps = false;
