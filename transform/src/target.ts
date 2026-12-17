@@ -6,8 +6,8 @@ export function simdTarget(): string | undefined {
   return target === "native" ? process.arch : target;
 }
 
-export function crossSignSaturationEnabled(native: boolean): boolean {
-  const setting = process.env["AS_SIMD_CROSS_SIGN_SATURATION"];
+export function crossSignSaturationEnabled(native: boolean, unsignedClamp = false): boolean {
+  const setting = process.env[unsignedClamp ? "AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP" : "AS_SIMD_CROSS_SIGN_SATURATION"];
   if (setting !== undefined) return setting === "1";
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];

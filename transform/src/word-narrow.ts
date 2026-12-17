@@ -10,6 +10,7 @@ import { wordBiasLiteral } from "./word-saturated-threshold.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
 import { floatLiteralValue } from "./word-float-stream.js";
 import { crossSignSaturation } from "./packed-saturation.js";
+import { crossSignSaturationEnabled } from "./target.js";
 
 function pureAddress(expr: Expression): boolean {
   return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
@@ -392,7 +393,7 @@ function matchNarrowing(
       addUnsigned: laneBinary("add_sat_u"), subUnsigned: laneBinary("sub_sat_u"), subSigned: laneBinary("sub_sat_s"),
       minUnsigned: laneBinary("min_u"), maxSigned: laneBinary("max_s"),
     }, width, add, signed, low.a, low.signed, low.b, low.signedB,
-    process.env["AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP"] === "1");
+    crossSignSaturationEnabled(false, true));
     if (!replacement) return;
     return { replacement, used };
   }

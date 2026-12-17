@@ -1,6 +1,6 @@
 import type { IntegerFloatComparisonMode } from "./int-float-compare.js";
 export declare function simdTarget(): string | undefined;
-export declare function crossSignSaturationEnabled(native: boolean): boolean;
+export declare function crossSignSaturationEnabled(native: boolean, unsignedClamp?: boolean): boolean;
 export declare function nativeCopyWidth(speedBuild: boolean): 4 | 8 | undefined;
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
 export type IntegerProductFactoring = "all" | "qword";

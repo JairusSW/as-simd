@@ -144,7 +144,7 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedB
           addUnsigned: lane.add_saturate_u, subUnsigned: lane.sub_saturate_u, subSigned: lane.sub_saturate_s,
           minUnsigned: lane.min_u, maxSigned: lane.max_s,
         }, bytesOut ? 8 : 16, add, signed, a.value, a.signed, c.value, c.signed,
-        process.env["AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP"] === "1") ?? expr;
+        crossSignSaturationEnabled(true, true)) ?? expr;
       }
       if (add)
         return signed

@@ -57,10 +57,10 @@ case "$action" in
       dir="$out/$engine"
       native=control
       word=swar-control
-      if [ "$clamp" = 0 ] && [ "$arch" = arm64 ]; then
+      if [ "$arch" = arm64 ]; then
         word=swar
         if [ "$engine" != v8 ]; then native=auto; fi
-      elif [ "$clamp" = 0 ] && [ "$arch" = x64 ]; then
+      elif [ "$arch" = x64 ]; then
         native=auto
         word=swar
       fi
