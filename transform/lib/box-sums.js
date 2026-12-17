@@ -24,6 +24,23 @@ export function boxSumWidth() {
 export function isBoxSumArithmetic(op) {
     return lanes.some(lane => lane.add === op || lane.sub === op);
 }
+export function factorBoxWeights(rows, normalize) {
+    function gcd(a, b) {
+        while (b)
+            [a, b] = [b, a % b];
+        return a;
+    }
+    const divisor = rows[0].reduce((common, weight) => gcd(common, Math.abs(weight)), 0);
+    if (!divisor)
+        return;
+    const horizontal = rows[0].map(weight => weight / divisor);
+    const pivot = horizontal.reduce((best, weight, index) => Math.abs(weight) < Math.abs(horizontal[best]) ? index : best, 0);
+    const vertical = rows.map(row => row[pivot] / horizontal[pivot]);
+    if (!vertical.every((weight, row) => Number.isInteger(weight) && weight !== 0 &&
+        horizontal.every((tap, i) => normalize(Math.imul(weight, tap)) === rows[row][i])))
+        return;
+    return { vertical, horizontal };
+}
 export function boxSumRow(load) {
     if (load.isAtomic || load.type !== b.v128 || load.bytes !== 16)
         return;
@@ -94,6 +111,14 @@ export function boxSumResult(m, expr) {
             };
             return negative.length ? ops.sub(sum(positive), sum(negative)) : sum(positive);
         },
+        horizontal(values) {
+            const groups = new Map();
+            for (const { value, weight } of values) {
+                const previous = groups.get(weight);
+                groups.set(weight, previous === undefined ? value : ops.add(previous, value));
+            }
+            return this.column([...groups].map(([weight, value]) => ({ weight, value })));
+        },
         finish(value, bias) {
             const normalized = bias ? ops.add(value, ops.splat(m.i32.const(bias))) : value;
             if (!shift)
@@ -102,6 +127,26 @@ export function boxSumResult(m, expr) {
             return shift.op === lane.logical ? ops.shr_u(normalized, amount) : ops.shr_s(normalized, amount);
         },
     };
+}
+export function scheduleSeparableBox(m, width, taps, slot, column, horizontal, store) {
+    const carry = Math.ceil(taps[taps.length - 1].offset / 16);
+    const needed = width + carry;
+    const locals = Array.from({ length: needed }, slot);
+    const get = (i) => m.local.get(locals[i], b.v128);
+    const load = (i) => m.local.set(locals[i], column(i * 16));
+    const seed = locals.slice(0, carry).map((_, i) => load(i));
+    const steps = locals.slice(carry).map((_, i) => load(i + carry));
+    for (let vector = 0; vector < width; vector++) {
+        const values = taps.map(({ offset, weight }) => {
+            const i = vector + (offset >> 4), shift = offset & 15;
+            const value = shift ? m.i8x16.shuffle(get(i), get(i + 1), Array.from({ length: 16 }, (_, j) => shift + j)) : get(i);
+            return { value, weight };
+        });
+        steps.push(store(vector * 16, horizontal(values)));
+    }
+    for (let i = 0; i < carry; i++)
+        steps.push(m.local.set(locals[i], get(width + i)));
+    return { seed, steps, needed };
 }
 export function scheduleBoxSum(m, width, taps, tapStride, slot, column, add, store) {
     const split = (length) => 2 ** Math.floor(Math.log2(length - 1));

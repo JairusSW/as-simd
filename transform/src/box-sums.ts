@@ -23,6 +23,25 @@ export function isBoxSumArithmetic(op: number): boolean {
   return lanes.some(lane => lane.add === op || lane.sub === op);
 }
 
+/** Factor a rectangular tap matrix over the wrapping lane arithmetic. */
+export function factorBoxWeights(rows: readonly (readonly number[])[], normalize: (n: number) => number) {
+  function gcd(a: number, b: number): number {
+    while (b) [a, b] = [b, a % b];
+    return a;
+  }
+  const divisor = rows[0].reduce((common, weight) => gcd(common, Math.abs(weight)), 0);
+  if (!divisor) return;
+  const horizontal = rows[0].map(weight => weight / divisor);
+  // Use the smallest nonzero coefficient to recover the row scale. The
+  // product check below is the proof, including on lanes that wrap.
+  const pivot = horizontal.reduce((best, weight, index) =>
+    Math.abs(weight) < Math.abs(horizontal[best]) ? index : best, 0);
+  const vertical = rows.map(row => row[pivot] / horizontal[pivot]);
+  if (!vertical.every((weight, row) => Number.isInteger(weight) && weight !== 0 &&
+      horizontal.every((tap, i) => normalize(Math.imul(weight, tap)) === rows[row][i]))) return;
+  return { vertical, horizontal };
+}
+
 export function boxSumRow(load: b.LoadInfo): number | undefined {
   if (load.isAtomic || load.type !== b.v128 || load.bytes !== 16) return;
   const add = binary(load.ptr);
@@ -90,6 +109,14 @@ export function boxSumResult(m: b.Module, expr: number) {
       };
       return negative.length ? ops.sub(sum(positive), sum(negative)) : sum(positive);
     },
+    horizontal(values: readonly { value: number; weight: number }[]): number {
+      const groups = new Map<number, number>();
+      for (const { value, weight } of values) {
+        const previous = groups.get(weight);
+        groups.set(weight, previous === undefined ? value : ops.add(previous, value));
+      }
+      return this.column([...groups].map(([weight, value]) => ({ weight, value })));
+    },
     finish(value: number, bias: number) {
       const normalized = bias ? ops.add(value, ops.splat(m.i32.const(bias))) : value;
       if (!shift) return normalized;
@@ -97,6 +124,32 @@ export function boxSumResult(m: b.Module, expr: number) {
       return shift.op === lane.logical ? ops.shr_u(normalized, amount) : ops.shr_s(normalized, amount);
     },
   } as const;
+}
+
+/** Retain the vertical columns needed by the next group. Each horizontal
+ * tap selects a byte window from these columns before scaling its lanes. */
+export function scheduleSeparableBox(m: b.Module, width: number,
+  taps: readonly { offset: number; weight: number }[], slot: () => number,
+  column: (offset: number) => number, horizontal: (values: readonly { value: number; weight: number }[]) => number,
+  store: (offset: number, value: number) => number) {
+  const carry = Math.ceil(taps[taps.length - 1].offset / 16);
+  const needed = width + carry;
+  const locals = Array.from({ length: needed }, slot);
+  const get = (i: number) => m.local.get(locals[i], b.v128);
+  const load = (i: number) => m.local.set(locals[i], column(i * 16));
+  const seed = locals.slice(0, carry).map((_, i) => load(i));
+  const steps = locals.slice(carry).map((_, i) => load(i + carry));
+  for (let vector = 0; vector < width; vector++) {
+    const values = taps.map(({ offset, weight }) => {
+      const i = vector + (offset >> 4), shift = offset & 15;
+      const value = shift ? m.i8x16.shuffle(get(i), get(i + 1),
+        Array.from({ length: 16 }, (_, j) => shift + j)) : get(i);
+      return { value, weight };
+    });
+    steps.push(store(vector * 16, horizontal(values)));
+  }
+  for (let i = 0; i < carry; i++) steps.push(m.local.set(locals[i], get(width + i)));
+  return { seed, steps, needed };
 }
 
 /** Each stage assembles two disjoint intervals. Keep partial sums from

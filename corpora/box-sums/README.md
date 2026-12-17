@@ -155,3 +155,59 @@ atock -t build -- sh corpora/box-sums/run.sh build-weighted "$arch"
 atock -t bench -d 'as-simd: weighted edge filters' -- sh corpora/box-sums/run.sh measure-weighted "$arch"
 node corpora/box-sums/report.mjs "$out/results" "$out" 0 weighted
 ```
+
+## Separable smoothing and gradient filters
+
+The transform also accepts sparse or weighted horizontal taps when the
+matrix factors into a vertical row scale and one shared horizontal
+kernel. It verifies every coefficient modulo the lane width. The fast
+loop computes each weighted vertical column once, carries the lookahead
+columns into the next tile, and scales equal horizontal taps together.
+The span checks cover the full row footprint. Potentially trapping and
+overlapping cases retain the ordered loop.
+
+[The separable corpus](separable.ts) includes a 4×5 halfword smoother
+with a rounded output, a 4×5 sparse halfword gradient, and a 4×5 word
+tent filter. Its handwritten baseline keeps one weighted input column
+live across iterations. The oracle checks the full memory result on
+unaligned, aliased, overlapping, and trapping inputs. It also rejects
+a nonseparable coefficient matrix and checks modular factorization.
+Set `AS_SIMD_NATIVE_SEPARABLE_BOX=0` to isolate this transformation.
+
+At 1 MiB per input row on the Ryzen 5950X, all nine comparisons
+reached 1.5× stock SIMD. After seeding, the x64 V8 loops issue
+four new vector loads per output vector. The original smoothing and
+tent loops issue 20.
+
+| Runtime | Filter | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Halfword smoother | 10,711 | 3.11× | 1.57× |
+| V8 | Halfword gradient | 12,732 | 2.47× | 1.03× |
+| V8 | Word tent | 11,763 | 3.23× | 1.49× |
+| JavaScriptCore | Halfword smoother | 6,741 | 1.51× | 0.97× |
+| JavaScriptCore | Halfword gradient | 12,254 | 1.99× | 1.11× |
+| JavaScriptCore | Word tent | 10,341 | 2.06× | 1.11× |
+| Wago | Halfword smoother | 8,438 | 2.44× | 1.34× |
+| Wago | Halfword gradient | 10,212 | 2.45× | 1.32× |
+| Wago | Word tent | 9,181 | 3.20× | 1.47× |
+
+The x64 JavaScriptCore profile picks a one-vector tile for dense
+positive five-tap halfword kernels and a four-vector indexed tile
+for their word counterparts. Its smoother reached 1.58× stock
+SIMD at 64 KiB. The capture records both input sizes and module
+orders, alongside the JavaScriptCore tile-width screen. It used
+AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, Wago `227dfd64`,
+and logical CPU 2. [Ryzen capture and emitted Wasm](results/separable-x64-samples.tar.gz).
+
+The ARM64 and AMD64 profiles passed the scalar filter oracle. The
+existing 24-application modules and the previous weighted edge
+modules matched the prior revision byte for byte on both targets.
+
+```sh
+arch=x64
+out=build/separable-box-sums/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/run.sh build-separable "$arch"
+atock -t bench -d 'as-simd: separable filters' -- sh corpora/box-sums/run.sh measure-separable "$arch"
+node corpora/box-sums/report.mjs "$out/results" "$out" 0 separable
+```

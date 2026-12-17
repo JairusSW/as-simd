@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { boxSumResult, boxSumWidth, scheduleBoxSum } from "./box-sums.js";
+import { boxSumResult, boxSumWidth, factorBoxWeights, scheduleBoxSum, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
@@ -412,16 +412,17 @@ export function reuseNativeWindows(
   const maxTaps = sum ? 85 : rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
     gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
   const { readLoad, rowAliases } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
-  const rowWeights = new Map<number, number>();
+  const tapWeights = new Map<number, Map<number, number>>();
   let sumBias = 0;
   function read(expr: number, kind: number, depth: number, inputs: WindowLoad[], weight = 1): boolean {
     const load = readLoad(expr);
     if (load) {
       if (inputs.length >= maxTaps) return false;
       if (sumResult) {
-        const prior = rowWeights.get(load.source);
-        if (!weight || (prior !== undefined && prior !== weight)) return false;
-        rowWeights.set(load.source, weight);
+        const row = tapWeights.get(load.source) ?? new Map<number, number>();
+        if (!weight || row.has(load.offset)) return false;
+        row.set(load.offset, weight);
+        tapWeights.set(load.source, row);
       }
       inputs.push(load);
       return true;
@@ -481,7 +482,25 @@ export function reuseNativeWindows(
     layout = "packed-pairs4";
   }
   const tapStride = firstRow[1] - firstRow[0];
-  const tapBytes = tapStride * (taps - 1);
+  const tapBytes = firstRow[firstRow.length - 1] - firstRow[0];
+  const regular = [...offsets.values()].every(row => row.length === taps &&
+    row.every((x, i) => x === row[0] + i * tapStride));
+  let horizontal: { offset: number; weight: number }[] | undefined;
+  let rowWeights: number[] = [];
+  if (sumResult) {
+    const weights = sources.map(source => offsets.get(source)!.map(offset => tapWeights.get(source)!.get(offset)!));
+    rowWeights = weights.map(row => row[0]);
+    if (!regular || weights.some(row => row.some(weight => weight !== row[0]))) {
+      if (process.env["AS_SIMD_NATIVE_SEPARABLE_BOX"] === "0" || taps > 9 ||
+          [...offsets.values()].some(row => row.length !== taps ||
+            row.some((offset, i) => offset - row[0] !== firstRow[i] - firstRow[0] ||
+              (offset - row[0]) % sumResult.bytes))) return 0;
+      const factors = factorBoxWeights(weights, sumResult.normalize);
+      if (!factors) return 0;
+      rowWeights = factors.vertical;
+      horizontal = factors.horizontal.map((weight, i) => ({ offset: firstRow[i] - firstRow[0], weight }));
+    }
+  }
   const widthOfLane = sumResult?.bytes ?? extremaWidth.get(operation);
   const tunedStrided = schedule.stridedEngine && !rows && !binary && !gradient && sources.length === 1 &&
     widthOfLane && tapStride > widthOfLane && (taps === 3 || taps === 5);
@@ -503,6 +522,13 @@ export function reuseNativeWindows(
   }
   if (!layout) return 0;
   if (mask && signedByteComparisons.has(mask.op) && !layout.startsWith("tree") && !layout.startsWith("mask") && !packedMask) return 0;
+  if (horizontal?.length === 5 && horizontal.every(({ offset, weight }, i) => offset === i * widthOfLane! && weight > 0) &&
+      process.env["AS_SIMD_NATIVE_BOX_SUM"] === undefined && simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc") {
+    // The five-tap halfword smoother favors one vector at a time. The
+    // word path keeps four outputs and a shared displacement.
+    if (widthOfLane === 2) layout = "sum1";
+    if (widthOfLane === 4) layout = "sum4-index";
+  }
   const indexed = layout.endsWith("-index");
   if (indexed) layout = layout.slice(0, -"-index".length);
   const streamed = layout.includes("-stream") && !gradient;
@@ -520,10 +546,9 @@ export function reuseNativeWindows(
   if (strided && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
       (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
       tapStride <= 0 || tapStride % laneBytes || (!sum && tapBytes > 16))) return 0;
-  if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
+  if ((rectangular && (taps < (horizontal ? 2 : sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
       (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
-      [...offsets.values()].some(row => row.length !== taps ||
-        row.some((x, i) => x !== row[0] + i * tapStride))) return 0;
+      (!horizontal && !regular)) return 0;
   const src = sources[0];
 
   const cursors = new Set<number>();
@@ -618,10 +643,10 @@ export function reuseNativeWindows(
     const op = maximum ? signed ? b.MaxSVecI8x16 : b.MaxUVecI8x16 : signed ? b.MinSVecI8x16 : b.MinUVecI8x16;
     mergeColumn = (a, d) => raw._BinaryenBinary(m.ptr, op, a, d);
   }
-  const weighted = [...rowWeights.values()].some(weight => weight !== 1);
+  const weighted = rowWeights.some(weight => weight !== 1);
   const column = (offset: number) => {
-    if (sumResult && weighted) return sumResult.column(sources.map(source =>
-      ({ value: loadAt(source, offset), weight: rowWeights.get(source)! })));
+    if (sumResult && weighted) return sumResult.column(sources.map((source, i) =>
+      ({ value: loadAt(source, offset), weight: rowWeights[i] })));
     let vectors = sources.map(source => loadAt(source, offset)).map(value => rowMask ? value : testMask(value));
     if (!rectangular || layout.includes("-chain")) return vectors.reduce(combine);
     // Independent pairs shorten the dependency chain for taller windows.
@@ -668,8 +693,12 @@ export function reuseNativeWindows(
     ]));
   };
   if (sumResult) {
-    const { steps, seed, needed } = scheduleBoxSum(m, width, taps, tapStride, () => slot(b.v128), column, combine,
-      (offset, value) => m.v128.store(offset, store.align, address(dst), sumResult.finish(value, sumBias)));
+    const storeSum = (offset: number, value: number) =>
+      m.v128.store(offset, store.align, address(dst), sumResult.finish(value, sumBias));
+    const { steps, seed, needed } = horizontal
+      ? scheduleSeparableBox(m, width, horizontal, () => slot(b.v128), column,
+        values => sumResult.horizontal(values), storeSum)
+      : scheduleBoxSum(m, width, taps, tapStride, () => slot(b.v128), column, combine, storeSum);
     return finish(steps, seed, needed);
   }
   if (binary && (layout.startsWith("mask") || packedMask)) {

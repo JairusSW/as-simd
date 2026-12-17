@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, measure, verify, build-wide, measure-wide, build-weighted or measure-weighted}
+action=${1:?build, measure, verify, or a build/measure variant for wide, weighted, or separable filters}
 arch=${2:?arm64 or x64}
 out=build/box-sums/$arch
 source=corpora/box-sums/index.ts
@@ -13,15 +13,19 @@ if [ "$action" = build-weighted ] || [ "$action" = measure-weighted ]; then
   out=build/weighted-box-sums/$arch
   source=corpora/box-sums/weighted.ts
 fi
+if [ "$action" = build-separable ] || [ "$action" = measure-separable ]; then
+  out=build/separable-box-sums/$arch
+  source=corpora/box-sums/separable.ts
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
-  build|build-wide|build-weighted)
+  build|build-wide|build-weighted|build-separable)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
       profiles="plain hand 1 2 4 4-index"
       if [ "$action" = build-wide ]; then profiles="plain hand auto 1 2 4 4-index"; fi
-      if [ "$action" = build-weighted ]; then profiles="plain hand auto"; fi
+      if [ "$action" = build-weighted ] || [ "$action" = build-separable ]; then profiles="plain hand auto"; fi
       for profile in $profiles; do
         set -- --transform ./transform
         hand=0
@@ -37,7 +41,9 @@ case "$action" in
         )
         wasm-tools validate "$dir/$profile.wasm"
       done
-      if [ "$action" = build-weighted ]; then
+      if [ "$action" = build-separable ]; then
+        node corpora/box-sums/check.mjs --separable "$dir/"*.wasm
+      elif [ "$action" = build-weighted ]; then
         node corpora/box-sums/check.mjs --weighted "$dir/"*.wasm
       elif [ "$action" = build-wide ]; then
         node corpora/box-sums/check.mjs --wide "$dir/"*.wasm
@@ -67,6 +73,10 @@ JS
   measure-weighted)
     export AS_SIMD_INPUT_SPANS=4 AS_SIMD_INPUT_HALO=32 AS_SIMD_PAIRED_BASELINES="plain hand"
     sh corpora/measure-paired-streams.sh "$out" weighted-box-sums "$revision" auto
+    ;;
+  measure-separable)
+    export AS_SIMD_INPUT_SPANS=4 AS_SIMD_INPUT_HALO=32 AS_SIMD_PAIRED_BASELINES="plain hand"
+    sh corpora/measure-paired-streams.sh "$out" separable-box-sums "$revision" auto
     ;;
   verify)
     unset AS_SIMD_NATIVE_BOX_SUM AS_SIMD_NATIVE_WINDOWS
