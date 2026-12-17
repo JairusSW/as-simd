@@ -482,6 +482,9 @@ func main() {
 		case "sampled-equality-sparse-trim32":
 			profiles = []string{"plain", "words8", "hand", "trim8", "trim32"}
 			kernels = []string{"recordId", "statusFlags", "idAndType"}
+		case "sampled-equality-sparse-candidates":
+			profiles = []string{"plain", "shipping", "hand", "mixed8", "trim32"}
+			kernels = []string{"recordId", "statusFlags", "idAndType"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}

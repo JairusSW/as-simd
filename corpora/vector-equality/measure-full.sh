@@ -49,6 +49,11 @@ if [ "$profile_set" = sparse-fields-trim32 ]; then
   candidate=trim32
   suite=sampled-equality-sparse-trim32
 fi
+if [ "$profile_set" = sparse-fields-candidates ]; then
+  controls="plain shipping hand mixed8"
+  candidate=trim32
+  suite=sampled-equality-sparse-candidates
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runner=node
@@ -80,6 +85,12 @@ for order in forward reverse; do
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
         > "$out/$engine-mixed-narrow8-$order.jsonl"
+    fi
+    if [ "$suite" = sampled-equality-sparse-candidates ]; then
+      set -- "$modules/shipping.wasm" "$modules/mixed8.wasm"
+      if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+      "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
+        > "$out/$engine-shipping-mixed8-$order.jsonl"
     fi
   done
   node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \

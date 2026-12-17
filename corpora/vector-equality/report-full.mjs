@@ -13,19 +13,22 @@ const adaptive = profileSet === "sampled-adaptive";
 const sparseSelected = profileSet === "sparse-fields-selected";
 const sparseTrimmed = profileSet === "sparse-fields-trimmed";
 const sparseTrim32 = profileSet === "sparse-fields-trim32";
-const sparse = profileSet === "sparse-fields" || sparseSelected || sparseTrimmed || sparseTrim32;
+const sparseCandidates = profileSet === "sparse-fields-candidates";
+const sparse = profileSet === "sparse-fields" || sparseSelected || sparseTrimmed || sparseTrim32 || sparseCandidates;
 const sampled = mixed || autoMixed || adaptive || profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sparse ? ["recordId", "statusFlags", "idAndType"] :
   sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = sparseSelected ? ["plain", "shipping"] : sparseTrim32 ? ["plain", "words8", "hand", "trim8"] :
+const controls = sparseSelected ? ["plain", "shipping"] :
+  sparseCandidates ? ["plain", "shipping", "hand", "mixed8"] : sparseTrim32 ? ["plain", "words8", "hand", "trim8"] :
   sparseTrimmed ? ["plain", "words8", "hand"] :
   sparse ? ["plain", "narrow8", "mixed8"] :
   adaptive ? ["plain", "native-auto", "swar-auto", "mixed8", "shuffle4", "narrow8"] :
   autoMixed ? ["plain", "native-auto", "swar-auto", "mixed4", "words8"] :
   mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
   sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
-const selected = sparseSelected ? "selected" : sparseTrim32 ? "trim32" : sparseTrimmed ? "trim8" : sparse ? "words8" :
+const selected = sparseSelected ? "selected" : sparseTrim32 || sparseCandidates ? "trim32" :
+  sparseTrimmed ? "trim8" : sparse ? "words8" :
   adaptive ? "field-adaptive" : autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
 const profiles = [...controls, selected];
 const comparisons = controls.map(baseline => ({ baseline, candidate: selected, capture: baseline }));
@@ -38,6 +41,7 @@ if (autoMixed || adaptive) {
   comparisons.push({ baseline: "native-auto", candidate, capture });
 }
 if (adaptive) comparisons.push({ baseline: "narrow8", candidate: "mixed8", capture: "mixed-narrow8" });
+if (sparseCandidates) comparisons.push({ baseline: "shipping", candidate: "mixed8", capture: "shipping-mixed8" });
 const orders = ["forward", "reverse"];
 const hash = data => createHash("sha256").update(data).digest("hex");
 const read = name => readFileSync(join(directory, `${name}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);

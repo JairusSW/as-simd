@@ -21,7 +21,7 @@ case "${1:-}" in
   node corpora/vector-equality/check-sparse-fields.mjs "$out" "$engine"
   exit
   ;;
-  --sparse-fields|--sparse-fields-trimmed|--sparse-fields-trim32)
+  --sparse-fields|--sparse-fields-trimmed|--sparse-fields-trim32|--sparse-fields-candidates)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
   suite=${1#--}
@@ -30,14 +30,18 @@ case "${1:-}" in
   profiles="plain narrow8 words8 mixed8"
   if [ "$suite" = sparse-fields-trimmed ]; then profiles="plain words8 hand trim8"; fi
   if [ "$suite" = sparse-fields-trim32 ]; then profiles="plain words8 hand trim8 trim32"; fi
+  if [ "$suite" = sparse-fields-candidates ]; then profiles="plain shipping hand mixed8 trim32"; fi
   for profile in $profiles; do
     set -- --transform ./transform
     source=corpora/vector-equality/sparse-fields.ts
+    unset AS_SIMD_NATIVE_RECORD_COUNT
     case "$profile" in
       plain) set -- ;;
       hand) set --; source=corpora/vector-equality/sparse-fields-hand.ts ;;
+      shipping) ;;
+      *) export AS_SIMD_NATIVE_RECORD_COUNT="$profile" ;;
     esac
-    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$profile" \
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc "$source" --config none --enable simd -O3 \
         --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done

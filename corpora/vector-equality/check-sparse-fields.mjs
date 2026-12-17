@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 const [root, mode] = process.argv.slice(2);
 const compare32 = mode === "sparse-fields-trim32";
+const candidates = mode === "sparse-fields-candidates";
 const trimmed = mode === "sparse-fields-trimmed" || compare32;
-const engine = trimmed || mode === "sparse-fields" ? undefined : mode;
+const engine = trimmed || candidates || mode === "sparse-fields" ? undefined : mode;
 const fields = [
   ["recordId", [0xffffffffn, 0n]],
   ["statusFlags", [0n, 0x0017000000000000n]],
@@ -13,7 +14,8 @@ const fields = [
 ];
 const shippingBodies = new Map();
 const profiles = engine ? ["plain", "shipping", "selected"] :
-  trimmed ? ["plain", "words8", "hand", "trim8", ...(compare32 ? ["trim32"] : [])] :
+  candidates ? ["plain", "shipping", "hand", "mixed8", "trim32"] :
+    trimmed ? ["plain", "words8", "hand", "trim8", ...(compare32 ? ["trim32"] : [])] :
     ["plain", "narrow8", "words8", "mixed8"];
 for (const profile of profiles) {
   const imports = { env: { abort() { throw new Error("AssemblyScript abort"); } } };
@@ -25,7 +27,7 @@ for (const profile of profiles) {
   const functions = readFileSync(join(root, profile + ".wat"), "utf8").split(/^ \(func /m);
   for (const [name, masks] of fields) {
     const run = api[name];
-    if (engine || profile !== "plain" && profile !== "hand") {
+    if (engine || profile !== "plain" && profile !== "hand" && profile !== "shipping") {
       const body = functions.find(text => text.split(" ", 1)[0].endsWith("/" + name));
       const loop = /^( +)loop [^\n]*-as-simd-native-record-count(-sparse)?\n([\s\S]*?)^\1end$/m;
       const useSparse = name === "statusFlags" || name === "recordId" && engine === "wago";

@@ -421,3 +421,8 @@ reached **36,151 MiB/s** on the combined field, or **1.77× stock SIMD**
 and **1.40× handwritten AssemblyScript**. The 32-bit schedule remains
 opt-in while its default coverage is evaluated.
 [Raw comparisons](sparse-fields-trim32-arm64.tar.gz).
+
+The `sparse-fields-candidates` suite directly compares `trim32` and
+`mixed8` with the current default. It also includes stock SIMD and the
+handwritten loop. Use it with `build.sh`, `measure-full.sh`, and
+`report-full.mjs` for either target architecture.
