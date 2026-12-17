@@ -192,7 +192,19 @@ function groupedSaturationPrefix(helper) {
     blocks -= done;
   `;
 }
-export function streamWordSaturation(fn, prefix, schedule, vector, lane, definitions, statement, scannedLoops) {
+function groupedSaturation(sat, helper, prefix, schedule, stageWords, loop, definitions, scannedLoops) {
+    const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
+    definitions.push(wordSaturationBody(sat, helper, prefix, schedule, stageWords, "", scanner));
+    if (!scanner)
+        return;
+    const word = saturationWord(sat, prefix);
+    definitions.push(wordEqualRunScanner(scanner, (a, b, dst) => Array.from({ length: 8 }, (_, index) => {
+        const offset = index * 8;
+        return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
+    }).join("\n")));
+    scannedLoops.add(loop);
+}
+export function streamWordSaturation(fn, prefix, schedule, vector, lane, definitions, statement, scannedLoops, halfwordScansOnly = false) {
     const result = [];
     for (const stream of [...wordStreamLoops(fn, 2, true), ...wordStreamLoops(fn, 3, true)]) {
         const { call, aliases } = stream;
@@ -211,16 +223,8 @@ export function streamWordSaturation(fn, prefix, schedule, vector, lane, definit
         if (!selected)
             continue;
         const helper = `${prefix}SatStream${definitions.length}`;
-        const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
-        definitions.push(wordSaturationBody(sat, helper, prefix, selected, false, "", scanner));
-        if (scanner) {
-            const word = saturationWord(sat, prefix);
-            definitions.push(wordEqualRunScanner(scanner, (a, b, dst) => Array.from({ length: 8 }, (_, index) => {
-                const offset = index * 8;
-                return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
-            }).join("\n")));
-            scannedLoops.add(stream.loop);
-        }
+        const equal = !halfwordScansOnly || !sat.unsigned && sat.bits === 16 ? scannedLoops : undefined;
+        groupedSaturation(sat, helper, prefix, selected, false, stream.loop, definitions, equal);
         const complete = aliases.size > 0 || cursors.size === 2;
         const ordered = helper + "Ordered";
         if (complete)
@@ -236,7 +240,7 @@ export function streamWordSaturation(fn, prefix, schedule, vector, lane, definit
     }
     return result;
 }
-export function streamIndexedWordSaturation(fn, prefix, select, vector, lane, definitions, statement) {
+export function streamIndexedWordSaturation(fn, prefix, select, vector, lane, definitions, statement, scannedLoops) {
     const result = [];
     for (const stream of wordIndexedStreams(fn, true, true, true, true)) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
@@ -254,7 +258,7 @@ export function streamIndexedWordSaturation(fn, prefix, select, vector, lane, de
         const ordered = `${helper}Ordered`;
         const grouped = schedule !== "ordered";
         if (grouped)
-            definitions.push(wordSaturationBody(sat, helper, prefix, schedule === "unsigned-word" || schedule === "unsigned-pair" ? schedule : "bound", schedule === "staged"));
+            groupedSaturation(sat, helper, prefix, schedule === "unsigned-word" || schedule === "unsigned-pair" ? schedule : "bound", schedule === "staged", stream.loop, definitions, scannedLoops);
         definitions.push(`
       function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): void {
         ${grouped ? groupedSaturationPrefix(helper) : ""}

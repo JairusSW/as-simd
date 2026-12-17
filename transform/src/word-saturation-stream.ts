@@ -226,10 +226,24 @@ function groupedSaturationPrefix(helper: string): string {
   `;
 }
 
+function groupedSaturation(sat: Saturation, helper: string, prefix: string, schedule: Schedule, stageWords: boolean,
+  loop: Statement, definitions: string[], scannedLoops?: Set<Statement>): void {
+  const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
+  definitions.push(wordSaturationBody(sat, helper, prefix, schedule, stageWords, "", scanner));
+  if (!scanner) return;
+  const word = saturationWord(sat, prefix);
+  definitions.push(wordEqualRunScanner(scanner, (a, b, dst) =>
+    Array.from({ length: 8 }, (_, index) => {
+      const offset = index * 8;
+      return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
+    }).join("\n")));
+  scannedLoops!.add(loop);
+}
+
 /** Check spans once before interleaving independent loads and grouping overflow tests. */
 export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, definitions: string[],
-  statement: (text: string) => Statement, scannedLoops?: Set<Statement>,
+  statement: (text: string) => Statement, scannedLoops?: Set<Statement>, halfwordScansOnly = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of [...wordStreamLoops(fn, 2, true), ...wordStreamLoops(fn, 3, true)]) {
@@ -244,17 +258,8 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
     const selected = schedule(sat);
     if (!selected) continue;
     const helper = `${prefix}SatStream${definitions.length}`;
-    const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
-    definitions.push(wordSaturationBody(sat, helper, prefix, selected, false, "", scanner));
-    if (scanner) {
-      const word = saturationWord(sat, prefix);
-      definitions.push(wordEqualRunScanner(scanner, (a, b, dst) =>
-        Array.from({ length: 8 }, (_, index) => {
-          const offset = index * 8;
-          return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
-        }).join("\n")));
-      scannedLoops!.add(stream.loop);
-    }
+    const equal = !halfwordScansOnly || !sat.unsigned && sat.bits === 16 ? scannedLoops : undefined;
+    groupedSaturation(sat, helper, prefix, selected, false, stream.loop, definitions, equal);
     const complete = aliases.size > 0 || cursors.size === 2;
     const ordered = helper + "Ordered";
     if (complete) definitions.push(`
@@ -275,7 +280,7 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
 export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: string,
   select: (sat: Saturation) => IndexedSaturationSchedule | UnsignedSaturationSchedule | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
-  definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
+  definitions: string[], statement: (text: string) => Statement, scannedLoops?: Set<Statement>): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of wordIndexedStreams(fn, true, true, true, true)) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
@@ -288,8 +293,9 @@ export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: str
     const helper = `${prefix}IndexedSatStream${definitions.length}`;
     const ordered = `${helper}Ordered`;
     const grouped = schedule !== "ordered";
-    if (grouped) definitions.push(wordSaturationBody(sat, helper, prefix,
-      schedule === "unsigned-word" || schedule === "unsigned-pair" ? schedule : "bound", schedule === "staged"));
+    if (grouped) groupedSaturation(sat, helper, prefix,
+      schedule === "unsigned-word" || schedule === "unsigned-pair" ? schedule : "bound",
+      schedule === "staged", stream.loop, definitions, scannedLoops);
     definitions.push(`
       function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): void {
         ${grouped ? groupedSaturationPrefix(helper) : ""}

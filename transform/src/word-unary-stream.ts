@@ -369,8 +369,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const directLoads = (call: CallExpression): boolean =>
       call.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
     const operation = lane(expr) ?? "";
+    const tunedResidual = tunedEqualRuns &&
+      (/^sub<[iu]8>$/.test(operation) || engine === "jsc" && operation === "sub_sat<i16>");
     const equalRun = !forLoop && expr.args.length === 2 && directLoads(expr) &&
-      (tunedEqualRuns && /^sub<[iu]8>$/.test(operation) ||
+      (tunedResidual ||
        equalRuns && (vector(expr) === "xor" || /^(sub<[iu](8|16|32|64)>|sub_sat<i(8|16)>)$/.test(operation)));
     const halfwordSub = mapOperation === "sub<i16>" || mapOperation === "sub<u16>";
     // Restrict the automatic schedule to measured operation shapes.

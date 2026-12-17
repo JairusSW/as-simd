@@ -606,7 +606,7 @@ export default class AsSimdTransform extends Transform {
             const scanners = [];
             for (let i = 0; i < module.getNumFunctions(); ++i) {
                 const { name } = binaryen.getFunctionInfo(module.getFunctionByIndex(i));
-                if (/\/__as_simd_words_*(?:MultiWordStream|SatStream)\d+Scan$/.test(name))
+                if (/\/__as_simd_words_*(?:MultiWordStream|(?:Indexed)?SatStream)\d+Scan$/.test(name))
                     scanners.push(name);
             }
             preserveFunctions(module, scanners);

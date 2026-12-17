@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build, runner, measure or report}
+action=${2:?build, runner, measure, report, qualify or qualify-indexed}
 out=${AS_SIMD_EQUAL_RESIDUALS_DIR:-build/equal-residuals/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
@@ -18,6 +18,8 @@ if [ "$mixed" = 1 ]; then
   suite=uniform-mask-mixed-residuals
 fi
 if [ "$saturation" = 1 ]; then
+  test "$arch" = x64
+  test "$mixed" = 0
   baselines="plain control prior"
   suite=uniform-mask-saturated-residuals
 fi
@@ -70,6 +72,22 @@ case "$action" in
     done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  qualify-indexed)
+    test "$arch" = x64
+    source=corpora/equal-residuals/saturated-indexed.ts
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      mkdir -p "$dir"
+      node_modules/.bin/asc "$source" --config none --enable bulk-memory --enable simd \
+        -O3 --exportRuntime -o "$dir/indexed-plain.wasm"
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_EQUAL_RUNS=1 \
+        node_modules/.bin/asc "$source" --config none --enable bulk-memory --disable simd --transform ./transform \
+        -O3 --exportRuntime -o "$dir/indexed-runs.wasm" -t "$dir/indexed-runs.wat"
+      test "$(rg -c '^ +call .*IndexedSatStream[0-9]+Scan$' "$dir/indexed-runs.wat")" = 4
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/indexed-runs.wasm"
+      node corpora/uniform-mask-streams/check.mjs --equal "$dir/indexed-plain.wasm" "$dir/indexed-runs.wasm"
+    done
+    ;;
   qualify)
     test "$arch" = x64
     for engine in v8 jsc wago; do
@@ -81,7 +99,9 @@ case "$action" in
           -O3 --exportRuntime -o "$dir/default.wasm" -t "$dir/default.wat"
       )
       wasm-tools validate --features all,-simd,-relaxed-simd "$dir/default.wasm"
-      test "$(rg -c '^ +call .*MultiWordStream[0-9]+Scan$' "$dir/default.wat")" = 1
+      scanners=2
+      if [ "$engine" = wago ]; then scanners=1; fi
+      test "$(rg -c '^ +call .*(MultiWordStream|SatStream)[0-9]+Scan$' "$dir/default.wat")" = "$scanners"
       node corpora/uniform-mask-streams/check.mjs --equal "$dir/plain.wasm" "$dir/default.wasm"
     done
     node corpora/equal-residuals/qualify.mjs "$out"

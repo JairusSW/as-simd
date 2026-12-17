@@ -13,8 +13,9 @@ const apis = await Promise.all([plain, ...candidates].map(async file => {
   });
   return instance.exports;
 }));
-const names = equal ? ["pcmResidual", "pcmClippedResidual", "byteResidual", "xorResidual"] :
+const names = equal ? Object.keys(apis[0]).filter(name => !name.startsWith("__") && typeof apis[0][name] === "function") :
   ["bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"];
+assert.ok(names.length > 0);
 const size = 262144;
 const initialSizes = apis.map(api => api.memory.grow(size / 65536) * 65536);
 const bytes = new Uint8Array(size);

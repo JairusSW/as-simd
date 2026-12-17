@@ -1849,16 +1849,20 @@ export function lowerWordExpressions(
       // JSC benefited consistently only for signed byte subtraction.
       return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
     };
-    const scannedSaturationLoops = process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1" &&
+    const equalitySetting = process.env["AS_SIMD_WORD_EQUAL_RUNS"];
+    const allSaturationScans = equalitySetting === "1";
+    const tunedSaturationScan = equalitySetting === undefined && x64Saturation && engine === "v8" && saturationDefault;
+    const scannedSaturationLoops = (allSaturationScans || tunedSaturationScan) &&
       process.env["AS_SIMD_BULK_MEMORY"] !== "0" ? new Set<Statement>() : undefined;
     if ((streamSaturation || streamUnsignedSaturation) && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation,
-      call => laneOperation(call, injected)?.[0], definitions, statement, scannedSaturationLoops));
+      call => laneOperation(call, injected)?.[0], definitions, statement, scannedSaturationLoops, tunedSaturationScan));
     if (((streamSaturation && x64IndexedSaturation) || streamUnsignedSaturation) && statement &&
       indexedOption !== "0" && !globalAliases?.has("usize")) {
       streamLoops.push(...streamIndexedWordSaturation(fn, prefix,
         sat => sat.unsigned ? streamUnsignedSaturation ? unsignedSchedule : undefined :
           streamSaturation ? x64IndexedSaturation : undefined,
-        operation, call => laneOperation(call, injected)?.[0], definitions, statement));
+        operation, call => laneOperation(call, injected)?.[0], definitions, statement,
+        allSaturationScans ? scannedSaturationLoops : undefined));
     }
     if (extremaMode && extremaHelpers && statement)
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
