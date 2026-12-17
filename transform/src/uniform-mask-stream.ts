@@ -5,6 +5,7 @@ type UniformByte = 0 | 255;
 type RunAction = { fill: UniformByte } | { source: number };
 type Run = { byte: UniformByte; action: RunAction };
 type Input = { cursor: number; align: number };
+type Mode = "simd" | "mixed" | "outline" | "tuned";
 
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
 const union = new Set([b.OrVec128, b.MaxUVecI8x16, b.MaxUVecI16x8, b.MaxUVecI32x4]);
@@ -12,6 +13,7 @@ const product = new Set([b.MulVecI16x8, b.MulVecI32x4, b.MulVecI64x2]);
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenFunctionSetBody(func: number, body: number): void;
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
 };
 
@@ -50,7 +52,7 @@ function maskMap(value: number) {
 /** A complete-span guard lets uniform masks replace a map with a fill or
  * copy, including the original input reads that the shortcut bypasses. */
 export function uniformMaskRuns(m: b.Module, func: number, body: number[], count: number, saved: number,
-  label: string, mode: "simd" | "mixed"): number {
+  label: string, mode: Mode): number {
   if (!m.hasMemory() || !(m.getFeatures() & b.Features.BulkMemory) || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
       body.length < 4 || b.getExpressionId(body[0]) !== b.StoreId) return 0;
@@ -61,6 +63,9 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   const map = maskMap(store.value);
   if (!map) return 0;
   const { op, left, right, mask, runs } = map;
+  const tuned = mode === "tuned";
+  if (tuned && !right && op !== b.AndVec128 && op !== b.MinUVecI8x16 && op !== b.MulVecI16x8)
+    return 0;
   const cursors = [dst, left.cursor, mask.cursor, ...(right ? [right.cursor] : [])];
   const pending = new Set(cursors);
   if (cursors.length !== pending.size || body.length !== cursors.length + 1 || pending.has(count) || pending.has(saved))
@@ -73,6 +78,53 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
         !pending.delete(set.index)) return 0;
   }
 
+  if (mode !== "outline" && !tuned) return emitRuns(m, func, label, count, cursors, dst, store.align, map, mode === "mixed");
+
+  // Keep the cold scanner out of the dense function. The helper owns only
+  // copies of the cursors and reports progress so any tail still runs in
+  // the original caller with its live locals.
+  const i = m.i32;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const name = b.getFunctionInfo(func).name + "." + label;
+  let helperName = name;
+  for (let suffix = 2; m.getFunction(helperName); suffix++) helperName = name + "." + suffix;
+  const cursorSlots = cursors.map((_, index) => index);
+  const remap = (source: Input) => ({ ...source, cursor: cursors.indexOf(source.cursor) });
+  const helperMap = {
+    op,
+    left: remap(left),
+    right: right && remap(right),
+    mask: remap(mask),
+    runs: runs.map(({ byte, action }): Run => ({
+      byte,
+      action: "source" in action ? { source: cursors.indexOf(action.source) } : action,
+    })),
+  };
+  const argument = cursors.length;
+  const helper = m.addFunction(helperName, b.createType(Array(argument + 1).fill(b.i32)), b.i32, [], i.const(0));
+  const remaining = raw._BinaryenFunctionAddVar(helper, b.i32);
+  raw._BinaryenFunctionSetBody(helper, m.block(null, [
+    m.local.set(remaining, get(argument)),
+    emitRuns(m, helper, label, remaining, cursorSlots, 0, store.align, helperMap, false),
+    i.sub(get(argument), get(remaining)),
+  ], b.i32));
+
+  const progress = raw._BinaryenFunctionAddVar(func, b.i32);
+  // The tuned schedule was qualified on 1 MiB buffers. Retain the
+  // existing short-buffer path, which is more sensitive to call overhead.
+  const minimum = tuned ? 65536 : 1024;
+  return m.if(i.ge_u(get(count), i.const(minimum)), m.if(
+    m.local.tee(progress, m.call(helperName, [...cursors.map(get), get(count)], b.i32), b.i32),
+    m.block(null, [
+      ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), i.shl(get(progress), i.const(4))))),
+      m.local.set(count, i.sub(get(count), get(progress))),
+    ]),
+  ));
+}
+
+function emitRuns(m: b.Module, func: number, label: string, count: number, cursors: number[],
+  dst: number, align: number, map: NonNullable<ReturnType<typeof maskMap>>, mixed: boolean): number {
+  const { op, left, right, mask, runs } = map;
   const i = m.i32, l = m.i64;
   const get = (index: number) => m.local.get(index, b.i32);
   const wide = (index: number) => l.extend_u(get(index));
@@ -97,7 +149,6 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
     ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
     m.local.set(count, i.sub(get(count), blocks())),
   ];
-  const mixed = mode === "mixed";
   const all = (byte: UniformByte, at: () => number) => {
     const vectors = mixed ? 4 : width;
     const partial = Array.from({ length: vectors }, (_, j) => m.v128.load(j * 16, 1, at()))
@@ -137,7 +188,7 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
     const offset = j * 16;
     const a = readAt(left, offset), gate = readAt(mask, offset);
     const value = right ? m.v128.bitselect(a, readAt(right, offset), gate) : raw._BinaryenBinary(m.ptr, op, a, gate);
-    return m.v128.store(offset, store.align, get(dst), value);
+    return m.v128.store(offset, align, get(dst), value);
   });
   const dense = label + "-dense";
 

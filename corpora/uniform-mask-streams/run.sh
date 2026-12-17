@@ -3,12 +3,18 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 arch=${1:?target architecture}
-action=${2:?build, runner, measure or report}
+action=${2:?build, qualify, runner, measure or report}
 out=${AS_SIMD_MASK_RUNS_DIR:-build/uniform-mask-streams/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
 phases=${AS_SIMD_MASK_RUNS_PHASES:-0 1}
-profiles="plain control simd mixed"
+candidates="simd mixed"
+suite=uniform-mask-streams
+if [ "${AS_SIMD_MASK_RUNS_OUTLINE:-0}" = 1 ]; then
+  candidates=outline
+  suite=uniform-mask-outline
+fi
+profiles="plain control $candidates"
 case "$action" in
   build)
     for engine in v8 jsc wago; do
@@ -19,22 +25,41 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          simd|mixed) mode=$profile ;;
+          simd|mixed|outline) mode=$profile ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASK_RUNS="$mode" \
           node_modules/.bin/asc corpora/uniform-mask-streams/index.ts --config none --enable simd \
           --enable bulk-memory -O3 --exportRuntime "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
-      for candidate in simd mixed; do
+      set -- "$dir/plain.wasm" "$dir/control.wasm"
+      for candidate in $candidates; do
         test "$(rg -c '^ +loop .*as-simd-mask-runs$' "$dir/$candidate.wat")" = 7
+        if [ "$candidate" = outline ]; then
+          test "$(rg -c '^ +call .*as-simd-mask-runs' "$dir/$candidate.wat")" = 7
+        fi
+        set -- "$@" "$dir/$candidate.wasm"
       done
-      node corpora/uniform-mask-streams/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/simd.wasm" "$dir/mixed.wasm"
+      node corpora/uniform-mask-streams/check.mjs "$@"
     done
     for size in $sizes; do
       for fixture in sparse alternating dense; do
         node corpora/uniform-mask-streams/input.mjs "$out/$fixture-$size.bin" "$size" "$fixture"
       done
     done
+    ;;
+  qualify)
+    test "$arch" = x64
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      (
+        unset AS_SIMD_MASK_RUNS
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          corpora/uniform-mask-streams/index.ts --config none --enable simd --enable bulk-memory -O3 --exportRuntime \
+          --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
+      )
+      node corpora/uniform-mask-streams/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+    done
+    node corpora/uniform-mask-streams/qualify.mjs "$out"
     ;;
   runner)
     sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
@@ -49,14 +74,14 @@ case "$action" in
           if [ "$action" = measure ]; then
             AS_SIMD_PAIRED_INPUT="$input" AS_SIMD_PAIRED_RESULTS="$results" AS_SIMD_PAIRED_PHASE="$phase" \
               AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="plain control" \
-              sh corpora/measure-paired-streams.sh "$out" uniform-mask-streams "$revision" simd mixed
+              sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
           else
-            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" <<'JS'
+            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" $candidates <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase, size] = process.argv.slice(2);
+const [build, results, input, phase, size, ...candidates] = process.argv.slice(2);
 reportStreams(results, {
   build, input, inputSpans: 3, bufferPhase: Number(phase), sizes: [Number(size)],
-  baselines: ["plain", "control"], candidates: ["simd", "mixed"], profiles: ["plain", "control", "simd", "mixed"],
+  baselines: ["plain", "control"], candidates, profiles: ["plain", "control", ...candidates],
   kernels: ["bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"],
 });
 JS

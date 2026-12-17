@@ -613,8 +613,10 @@ export class VectorLoopUnroller {
             neutralCopy === "resume-mixed" || neutralCopy === "in-place";
         const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
         const fixedRuns = process.env["AS_SIMD_RESUME_FIXED_POINT"] === "1";
-        const maskRuns = process.env["AS_SIMD_MASK_RUNS"];
-        if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || maskRuns === "simd" || maskRuns === "mixed") &&
+        const tunedMasks = target === "x64" && (engine === "v8" || engine === "jsc");
+        const maskRuns = process.env["AS_SIMD_MASK_RUNS"] ?? (tunedMasks ? "tuned" : undefined);
+        const uniformMasks = maskRuns === "simd" || maskRuns === "mixed" || maskRuns === "outline" || maskRuns === "tuned";
+        if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || uniformMasks) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);
             const header = loop && node(loop.body, b.BlockId);
@@ -624,13 +626,13 @@ export class VectorLoopUnroller {
             const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
             if (loop && control && work && jump?.name === loop.name && !jump.condition && !jump.value) {
                 const body = work.children.slice(0, -1);
-                const copy = copyRuns
-                    ? copyNeutralRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-neutral-copy", neutralCopy)
-                    : 0;
-                const fixed = fixedRuns ? resumeFixedPoint(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-fixed-runs") : 0;
-                const masked = maskRuns === "simd" || maskRuns === "mixed"
+                const masked = uniformMasks
                     ? uniformMaskRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-mask-runs", maskRuns)
                     : 0;
+                const copy = !masked && copyRuns
+                    ? copyNeutralRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-neutral-copy", neutralCopy)
+                    : 0;
+                const fixed = !masked && fixedRuns ? resumeFixedPoint(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-fixed-runs") : 0;
                 const prefix = masked || copy || fixed || (uniformPrefix ? uniformOutputPrefix(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
                 if (prefix)
                     result = this.module.block(null, [prefix, result]);
