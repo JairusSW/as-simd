@@ -20,6 +20,15 @@ export declare class StrictByteDots extends ExpressionRewriter {
     private lowerIfBounded;
     private lower;
 }
+export declare class BaseByteDots extends ExpressionRewriter {
+    private readonly splitHalves;
+    private readonly mixed;
+    rewrites: number;
+    private scanned;
+    private localReads;
+    constructor(module: b.Module, splitHalves: boolean, mixed?: boolean);
+    protected rewrite(expr: number): number;
+}
 export declare function fuseByteDifferences(m: b.Module, expr: number): number;
 export declare function fuseConstantBytePairs(m: b.Module, expr: number): number;
 export declare function fuseNarrowByteDots(m: b.Module, expr: number, local?: BoundedLocal, lookups?: boolean): number;

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import {
-  accumulateRelaxedByteDots, boundedByteLocals, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields,
+  BaseByteDots, accumulateRelaxedByteDots, boundedByteLocals, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields,
   fuseNarrowByteDots, fusePairwiseProduct, relaxedByteDotAdd, splitByteDotLoop,
 } from "../lib/dot-product.js";
 import { fuseWidenedArithmetic } from "../lib/widened-arithmetic.js";
@@ -45,6 +45,51 @@ m.dispose();
 console.log(
   "Dot product fusion preserved signed and unsigned intermediate overflow semantics.",
 );
+
+const dotFixture = (clobber, livePairs) => `
+  (module
+    (memory (export "memory") 1)
+    (func (export "scan") (param $dst i32) (param $src i32)
+      (local $a v128) (local $b v128) (local $lo v128) (local $hi v128)
+      (v128.store (local.get $dst)
+        (i32x4.add
+          (i8x16.shuffle 0 1 2 3 8 9 10 11 16 17 18 19 24 25 26 27
+            (local.tee $lo
+              (i32x4.extadd_pairwise_i16x8_s
+                (i16x8.extmul_low_i8x16_s
+                  (local.tee $a (v128.load (local.get $src)))
+                  (local.tee $b ${clobber
+                    ? "(local.tee $a (v128.load offset=16 (local.get $src)))"
+                    : "(v128.load offset=16 (local.get $src))"}))))
+            (local.tee $hi
+              (i32x4.extadd_pairwise_i16x8_s
+                (i16x8.extmul_high_i8x16_s (local.get $a) (local.get $b)))))
+          (i8x16.shuffle 4 5 6 7 12 13 14 15 20 21 22 23 28 29 30 31
+            (local.get $lo) (local.get $hi))))
+      ${livePairs ? `(v128.store offset=16 (local.get $dst) (local.get $lo))
+        (v128.store offset=32 (local.get $dst) (local.get $hi))` : ""}
+    )
+  )
+`;
+for (const [clobber, livePairs, eligible] of [[false, false, true], [false, true, false], [true, false, false]]) {
+  const module = b.parseText(dotFixture(clobber, livePairs));
+  module.setFeatures(b.Features.SIMD128);
+  const before = module.emitBinary();
+  const dots = new BaseByteDots(module, false);
+  dots.run();
+  assert.equal(dots.rewrites, eligible ? 1 : 0);
+  assert.ok(module.validate());
+  const captures = [];
+  for (const bytes of [before, module.emitBinary()]) {
+    const { instance: { exports: api } } = await WebAssembly.instantiate(bytes);
+    const data = new Uint8Array(api.memory.buffer);
+    data.set(Uint8Array.from({ length: 32 }, (_, i) => i * 71));
+    api.scan(64, 0);
+    captures.push(data.slice(64, 112));
+  }
+  assert.deepEqual(captures[0], captures[1], "the original pair locals are observable");
+  module.dispose();
+}
 
 const pairs = new b.Module();
 const readPair = index => pairs.local.get(index, b.v128);

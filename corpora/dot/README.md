@@ -598,7 +598,7 @@ atock -t build -d 'as-simd: base SIMD byte-dot controls' -- sh -ec '
   out=build/relaxed-dot
   mkdir -p "$out"
   for engine in v8 jsc wago; do
-    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" AS_SIMD_BASE_BYTE_DOTS=0 node_modules/.bin/asc \
       corpora/dot/relaxed-fallback.ts --config none --runtime stub -O3 \
       --initialMemory 112 --enable simd --transform ./transform -o "$out/$engine.wasm"
   done
@@ -614,3 +614,57 @@ atock -t bench -d 'as-simd: compare base SIMD byte-dot schedules' -e 1m -- tasks
 The commands assume a Ryzen host with both JavaScript runners on `PATH`.
 Each sample reports MiB/s of the byte stream, using 32 MiB of input per
 sample. The two input streams and the accumulator are loaded each pass.
+
+## Recognizing ordinary SIMD dots
+
+The [four stream programs](base-streams.ts) implement signed, unsigned,
+and mixed-sign four-byte accumulators using ordinary AssemblyScript SIMD.
+They use either widened products followed by pairwise sums or two
+explicit halfword dots. The transform finds the two complementary
+shuffles that add adjacent pairs into a 32-bit lane. It checks the
+signedness of the multiply and widening, and uses the reaching vector
+locals to verify that both halves read the same inputs. If a half result
+remains live, the parity rewrite keeps the existing schedule.
+
+AMD64 V8 and Wago split the even and odd lanes and use two halfword
+dots. JavaScriptCore uses the halfword dots with the original low/high
+layout. The benchmark includes a stock AssemblyScript build, as-simd with
+only this pass off, and the experimental build that also rewrites
+mixed-sign dots on V8 and JavaScriptCore. That mixed-sign rewrite was
+slower than the existing V8 preset and neutral on JavaScriptCore at both
+tested sizes. The Wago profile enables it.
+
+The table shows medians combined across opposite process orders for
+1 MiB inputs on Ryzen 5950X. Throughput is MiB/s of one input stream.
+
+| Runtime | Kernel | Stock SIMD | With as-simd | vs. stock | vs. as-simd with this pass off |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Signed | 12,744 | 15,891 | 1.25× | 1.31× |
+| V8 | Unsigned | 11,630 | 13,712 | 1.18× | 1.20× |
+| V8 | Explicit halfword dots | 12,405 | 16,798 | 1.35× | 1.36× |
+| JavaScriptCore | Signed | 7,228 | 11,521 | 1.59× | 1.57× |
+| JavaScriptCore | Unsigned | 9,501 | 11,751 | 1.24× | 1.22× |
+| Wago | Signed | 5,880 | 9,245 | 1.57× | 1.55× |
+| Wago | Unsigned | 4,880 | 9,254 | 1.90× | 1.89× |
+| Wago | Mixed-sign | 6,099 | 9,114 | 1.49× | 1.36× |
+| Wago | Explicit halfword dots | 7,010 | 9,195 | 1.31× | 1.37× |
+
+The last column uses a separate matched control on V8 and JavaScriptCore.
+Wago measures all three builds in each process. The [capture](base-streams-ryzen.tar.gz)
+includes both 64 KiB and 1 MiB inputs, the input hash, module hashes, and
+per-round times. The correctness suite also covers unaligned inputs,
+forward and backward overlap, and writes before a memory trap.
+
+```sh
+atock -t build -d 'as-simd: ordinary byte-dot streams' -- sh -ec '
+  npm run build:transform
+  AS_SIMD_BASE_DOT_EXPERIMENT=1 sh corpora/dot/base-streams.sh build
+  sh corpora/json-as/digit-runs/build-wago.sh build/base-dot-streams/runner corpora/stream-order/wago.go
+'
+atock -t bench -d 'as-simd: ordinary byte-dot streams' -e 3m -- taskset -c 2 \
+  sh corpora/dot/base-streams.sh measure build/base-dot-streams/results build/base-dot-streams/runner/wago
+```
+
+Omit `AS_SIMD_BASE_DOT_EXPERIMENT=1` to build the shipping profiles. Set
+`AS_SIMD_BASE_BYTE_DOTS=0` when building an application to isolate the
+pass.

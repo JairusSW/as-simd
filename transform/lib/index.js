@@ -54,7 +54,7 @@ import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { foldScalarRotations, optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
 import { PackedByteStores } from "./packed-byte-stores.js";
-import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
+import { BaseByteDots, StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, matchedValidators, mergeUtfValidatorChunks, shareUtfValidatorNibbles, specializeUtfValidatorTiles, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
@@ -734,9 +734,19 @@ export default class AsSimdTransform extends Transform {
             if (divisors || byteBlends)
                 exposeFloatInputs(module, divisors, byteBlends);
         }
-        const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
         const nativeSimd = !!(module.getFeatures() & binaryen.Features.SIMD128);
         let mapsFused = 0;
+        const baseByteDots = process.env["AS_SIMD_BASE_BYTE_DOTS"];
+        if (speedBuild && nativeSimd && !(module.getFeatures() & binaryen.Features.RelaxedSIMD) && simdTarget() === "x64" &&
+            baseByteDots !== "0" &&
+            (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago")) {
+            const dots = new BaseByteDots(module, roundEngine === "jsc", roundEngine === "wago" || baseByteDots === "1");
+            dots.run();
+            mapsFused += dots.rewrites;
+            if (debug && dots.rewrites)
+                console.error(`[as-simd] rescheduled ${dots.rewrites} standard SIMD byte dots`);
+        }
+        const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
         let scalarFloatComparisons = 0;
         let laneIntervals = 0;
         let widenedShuffles = 0;

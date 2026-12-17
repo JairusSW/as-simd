@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { binary, constant } from "./byte-loop.js";
 import { integerSplat } from "./integer-splat.js";
 import { vectorLoopExpressions } from "./loop-constants.js";
+import { LocalReadCounts } from "./mixed-lanes.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -332,6 +333,125 @@ function stableWeightOperand(m: b.Module, first: number, second: number): boolea
   if (weight.id !== b.LocalSetId) return true;
   const sample = b.getExpressionInfo(first) as b.LocalSetInfo | b.LocalGetInfo;
   return sample.index !== weight.index && !mayWriteLocal(m, weight.value, sample.index);
+}
+
+/** Read the two byte vectors entering a half-register dot. A widened
+ * product is exact in the original halfword if its sum extends it with
+ * the same signedness. Unsigned by unsigned occupies all 16 bits. */
+function byteHalfDot(expr: number, high: boolean) {
+  const dot = binary(expr, b.DotSVecI16x8ToVecI32x4);
+  if (!dot && b.getExpressionId(expr) !== b.UnaryId) return;
+  const sum = dot ? undefined : b.getExpressionInfo(expr) as b.UnaryInfo;
+  const unsignedSum = sum?.op === b.ExtAddPairwiseUVecI16x8ToI32x4;
+  if (sum && (sum.id !== b.UnaryId ||
+      (!unsignedSum && sum.op !== b.ExtAddPairwiseSVecI16x8ToI32x4))) return;
+  const product = dot ?? binary(sum!.value, b.MulVecI16x8);
+  if (!product) {
+    const op = unsignedSum
+      ? high ? b.ExtMulHighUVecI16x8 : b.ExtMulLowUVecI16x8
+      : high ? b.ExtMulHighSVecI16x8 : b.ExtMulLowSVecI16x8;
+    const wide = binary(sum!.value, op);
+    if (!wide) return;
+    return { a: wide.left, b: wide.right, signedA: !unsignedSum, signedB: !unsignedSum };
+  }
+  if (b.getExpressionId(product.left) !== b.UnaryId || b.getExpressionId(product.right) !== b.UnaryId) return;
+  const left = b.getExpressionInfo(product.left) as b.UnaryInfo;
+  const right = b.getExpressionInfo(product.right) as b.UnaryInfo;
+  const signed = high ? b.ExtendHighSVecI8x16ToVecI16x8 : b.ExtendLowSVecI8x16ToVecI16x8;
+  const unsigned = high ? b.ExtendHighUVecI8x16ToVecI16x8 : b.ExtendLowUVecI8x16ToVecI16x8;
+  if ((left.op !== signed && left.op !== unsigned) ||
+      (right.op !== signed && right.op !== unsigned)) return;
+  const signedA = left.op === signed, signedB = right.op === signed;
+  if (!dot && unsignedSum === (signedA || signedB)) return;
+  return { a: left.value, b: right.value, signedA, signedB };
+}
+
+function wideByteHalfDot(m: b.Module, a: number, c: number, signedA: boolean, signedB: boolean, high: boolean): number {
+  const half = m.i16x8;
+  const extend = (value: number, signed: boolean) => high
+    ? (signed ? half.extend_high_i8x16_s : half.extend_high_i8x16_u)(value)
+    : (signed ? half.extend_low_i8x16_s : half.extend_low_i8x16_u)(value);
+  return m.i32x4.dot_i16x8_s(extend(a, signedA), extend(c, signedB));
+}
+
+export class BaseByteDots extends ExpressionRewriter {
+  rewrites = 0;
+  private scanned = 0;
+  private localReads: LocalReadCounts | undefined;
+
+  constructor(module: b.Module, private readonly splitHalves: boolean, private readonly mixed = false) {
+    super(module);
+  }
+
+  protected rewrite(expr: number): number {
+    const m = this.module;
+    const sum = binary(expr, b.AddVecI32x4);
+    if (!sum || b.getExpressionId(sum.left) !== b.SIMDShuffleId ||
+        b.getExpressionId(sum.right) !== b.SIMDShuffleId) return expr;
+    const first = b.getExpressionInfo(sum.left) as b.SIMDShuffleInfo;
+    const second = b.getExpressionInfo(sum.right) as b.SIMDShuffleInfo;
+    const parity = first.mask[0];
+    if (parity !== 0 && parity !== 4) return expr;
+    for (let i = 0; i < 16; i++) {
+      const byte = 8 * (i >>> 2) + (i & 3);
+      if (first.mask[i] !== byte + parity || second.mask[i] !== byte + 4 - parity) return expr;
+    }
+    const lo = b.getExpressionInfo(first.left) as b.LocalSetInfo;
+    const hi = b.getExpressionInfo(first.right) as b.LocalSetInfo;
+    const local = (value: number): number | undefined => b.getExpressionId(value) === b.LocalGetId
+      ? (b.getExpressionInfo(value) as b.LocalGetInfo).index : undefined;
+    if (lo.id !== b.LocalSetId || hi.id !== b.LocalSetId || !lo.isTee || !hi.isTee ||
+        lo.index === hi.index || local(second.left) !== lo.index || local(second.right) !== hi.index) return expr;
+    const low = byteHalfDot(lo.value, false), high = byteHalfDot(hi.value, true);
+    if (!low || !high || low.signedA !== high.signedA || low.signedB !== high.signedB) return expr;
+    if (!this.mixed && low.signedA !== low.signedB) return expr;
+    if (this.splitHalves) {
+      if (binary(lo.value, b.DotSVecI16x8ToVecI32x4) && binary(hi.value, b.DotSVecI16x8ToVecI32x4)) return expr;
+      const lower = wideByteHalfDot(m, low.a, low.b, low.signedA, low.signedB, false);
+      const upper = wideByteHalfDot(m, high.a, high.b, high.signedA, high.signedB, true);
+      this.rewrites++;
+      return m.i32x4.add(m.i8x16.shuffle(m.local.tee(lo.index, lower, b.v128),
+        m.local.tee(hi.index, upper, b.v128), Array.from(first.mask)), sum.right);
+    }
+    const a = local(high.a), c = local(high.b);
+    const holds = (value: number, index: number) => {
+      if (local(value) === index) return true;
+      if (b.getExpressionId(value) !== b.LocalSetId) return false;
+      const info = b.getExpressionInfo(value) as b.LocalSetInfo;
+      return info.isTee && info.index === index;
+    };
+    if (a === undefined || c === undefined || a === lo.index || c === lo.index ||
+        !holds(low.a, a) || !holds(low.b, c) || mayWriteLocal(m, low.b, a)) return expr;
+    // If either half remains live, computing the parity dots would
+    // duplicate arithmetic. The second shuffle must be its only reader.
+    if (this.scanned !== this.currentFunction) {
+      this.scanned = this.currentFunction;
+      this.localReads = new LocalReadCounts(m);
+      this.localReads.scan(this.currentFunction);
+    }
+    if (!this.localReads?.complete || this.localReads.counts.get(lo.index) !== 1 ||
+        this.localReads.counts.get(hi.index) !== 1) return expr;
+
+    const result = (index: number, signed: boolean, odd: boolean) => {
+      const input = m.local.get(index, b.v128);
+      const eight = m.i32.const(8);
+      if (odd) return (signed ? m.i16x8.shr_s : m.i16x8.shr_u)(input, eight);
+      return signed ? m.i16x8.shr_s(m.i16x8.shl(input, eight), m.i32.const(8))
+        : m.v128.and(input, m.i16x8.splat(m.i32.const(255)));
+    };
+    const capture = (value: number) => {
+      const slot = raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
+      return { slot, store: m.local.set(slot, value) };
+    };
+    const left = capture(low.a), right = capture(low.b);
+    const dot = (odd: boolean) => m.i32x4.dot_i16x8_s(
+      result(left.slot, low.signedA, odd), result(right.slot, low.signedB, odd),
+    );
+    this.rewrites++;
+    return m.block(null, [
+      left.store, right.store, m.i32x4.add(dot(false), dot(true)),
+    ], b.v128);
+  }
 }
 
 function repeatedDifferenceScale(m: b.Module, low: number, high: number): number | undefined {

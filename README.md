@@ -700,6 +700,10 @@ On Ryzen, the AMD64 profiles schedule the four-byte dot into two halfword
 dots. At 1 MiB this reached 1.42× the prior base-SIMD schedule on V8,
 1.62× on JavaScriptCore, and 1.72× on Wago. [Sources and paired timings](corpora/dot/README.md#four-byte-dots-with-base-simd).
 
+The same profiles recognize ordinary widened SIMD products and pairwise
+sums in signed and unsigned four-byte accumulators. On Wago, the unsigned
+stream reached 1.90× stock SIMD at 1 MiB. [Ordinary SIMD corpus and timings](corpora/dot/README.md#recognizing-ordinary-simd-dots).
+
 Run `node transform/__tests__/relaxed-simd.test.mjs` after building the
 transform to produce all three variants. Run the base-SIMD self-check
 in Wago with `wago run build/transform-tests/relaxed/strict.wasm --bare -e check`.
