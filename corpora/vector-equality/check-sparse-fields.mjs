@@ -80,7 +80,9 @@ for (const profile of profiles) {
       assert.equal(run(0, first, edge, count), count);
       for (const [a, b] of [[first, edge + 1], [edge + 1, first]])
         assert.throws(() => run(0, a, b, count), WebAssembly.RuntimeError);
-      for (const position of [0, count - 1]) {
+      const positions = packedMixed && count === 8 ? Array.from({ length: count }, (_, position) => position) :
+        [0, count - 1];
+      for (const position of positions) {
         for (let bit = 0; bit < 128; ++bit) {
           const address = second + 16 * position + (bit >> 3);
           memory[address] = 1 << (bit & 7);
