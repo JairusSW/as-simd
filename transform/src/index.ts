@@ -581,10 +581,13 @@ export default class AsSimdTransform extends Transform {
       const bf16Encode = process.env["AS_SIMD_BF16_ENCODE"] ?? (speedProfile && armJs ? "3" : undefined);
       if (bf16Encode !== undefined && /^[0-4]$/.test(bf16Encode) && !options.globalAliases?.has("AS_SIMD_BF16_ENCODE"))
         (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ENCODE", bf16Encode);
-      const nanMask = process.env["AS_SIMD_FLOAT_NAN_MASK"];
+      const x64FloatNaN = speedProfile && simdTarget() === "x64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+      const nanMask = process.env["AS_SIMD_FLOAT_NAN_MASK"] ?? (x64FloatNaN ? "2" : undefined);
       if ((nanMask === "1" || nanMask === "2") && !options.globalAliases?.has("AS_SIMD_FLOAT_NAN_MASK"))
         (options.globalAliases ??= new Map()).set("AS_SIMD_FLOAT_NAN_MASK", nanMask);
-      if (process.env["AS_SIMD_BF16_ROUND_MASK"] === "1" && !options.globalAliases?.has("AS_SIMD_BF16_ROUND_MASK"))
+      const bf16Round = process.env["AS_SIMD_BF16_ROUND_MASK"] ?? (x64FloatNaN && engine === "wago" ? "1" : undefined);
+      if (bf16Round === "1" && !options.globalAliases?.has("AS_SIMD_BF16_ROUND_MASK"))
         (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ROUND_MASK", "1");
     }
   }

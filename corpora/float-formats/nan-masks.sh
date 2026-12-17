@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 arch=${1:?target architecture}
-action=${2:?build, runner, measure or report}
+action=${2:?build, qualify, runner, measure or report}
 root=${AS_SIMD_NAN_MASK_DIR:-build/float-nan-masks/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 candidates="signed float bias"
@@ -31,12 +31,27 @@ case "$action" in
         esac
         compile corpora/float-formats/bench-nan-masks.ts --config none --enable simd -O3 --exportRuntime "$@" \
           -o "$dir/$profile.wasm"
-        if [ "$profile" != plain ]; then
+        if [ "$profile" != plain ] && [ "${AS_SIMD_NAN_BENCH_ONLY:-0}" != 1 ]; then
           compile corpora/float-formats/index.ts --config none --enable simd -O3 --exportRuntime "$@" \
             -o "$dir/check-$profile.wasm"
         fi
       done
-      node corpora/float-formats/check.mjs "$dir/"check-*.wasm
+      if [ "${AS_SIMD_NAN_BENCH_ONLY:-0}" != 1 ]; then
+        node corpora/float-formats/check.mjs "$dir/"check-*.wasm
+      fi
+    done
+    ;;
+  qualify)
+    test "$arch" = x64
+    unset AS_SIMD_FLOAT_NAN_MASK AS_SIMD_BF16_ROUND_MASK
+    for engine in v8 jsc wago; do
+      dir="$root/$engine"
+      expected=float
+      if [ "$engine" = wago ]; then expected=bias; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+        corpora/float-formats/bench-nan-masks.ts --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
     done
     ;;
   runner)
