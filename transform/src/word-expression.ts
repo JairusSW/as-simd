@@ -1143,7 +1143,7 @@ export function lowerWordExpressions(
   const packedMeters = packedMeter && countWordMaps && floatingArithmetic
     ? new Map(functions.map(fn => [fn, wordMapCounts(fn, injected, new Map(), new Set(), true)])) : undefined;
   const definitions = ["1", "direct", "pack", "factored", "factored-xor", "factored-wrap"].includes(byteCounts)
-    ? lowerWordByteCounts(source, prefix, injected, byteCounts)
+    ? lowerWordByteCounts(source, prefix, injected, byteCounts, statement)
     : [];
   const extremaHelpers = streamExtrema ? wordExtremaHelpers(source, injected) : undefined;
   const privateScratchHelpers = new Set<string>();

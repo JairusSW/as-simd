@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { rotatedByteSet } from "./byte-range.js";
 const boolean = new Map([
@@ -37,11 +37,12 @@ function literal(expr) {
     return undefined;
 }
 const allBytes = Array.from({ length: 256 }, (_, i) => i);
-export function lowerWordByteCounts(source, prefix, injected, mode) {
+export function lowerWordByteCounts(source, prefix, injected, mode, statementAt) {
     if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128"))
         return [];
     const direct = mode !== "1";
     const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
+    const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
     const wrappers = new Map();
     const global = new Set();
     for (const stmt of source.statements) {
@@ -74,6 +75,8 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
     }
     if (global.has("popcnt"))
         return [];
+    const adaptive = statementAt && (gateMode === "adaptive-block" || gateMode === "adaptive-word") &&
+        !["memory", "sizeof", "u64", "u32", "usize"].some(name => global.has(name));
     const definitions = [];
     const helpers = new Map();
     for (const fn of source.statements) {
@@ -84,8 +87,10 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
         const constants = new Set();
         const declarations = new Map();
         const references = new Map();
+        const counters = new Set();
         const parents = new WeakMap();
         const removed = new Map();
+        const setups = new Map();
         let nested = false;
         walk(fn, (node, parent) => {
             if (parent)
@@ -98,6 +103,9 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
                 return;
             const name = node.name.text;
             declarations.set(name, (declarations.get(name) ?? 0) + 1);
+            if ((node instanceof ParameterNode || node instanceof VariableDeclaration) &&
+                simpleType(node.type ?? undefined, "u32"))
+                counters.add(name);
             if (node instanceof ParameterNode && simpleType(node.type, "v128"))
                 vectors.add(name);
             if (node instanceof VariableDeclaration) {
@@ -263,7 +271,7 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
             if (!mask || !input ||
                 (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size)))
                 return;
-            const body = countBody(mask, mode, rotate);
+            const body = countBody(mask, mode, rotate, gateMode);
             if (!body)
                 return;
             let ptr;
@@ -301,6 +309,38 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
                 helpers.set(helperBody, name);
                 definitions.push(`@inline function ${name}(${ptr ? "p: usize" : "v: " + prefix + ".Vector"}): i32 { ${helperBody} }`);
             }
+            if (adaptive && ptr && scope instanceof BlockStatement && scope.statements.length === aliases.size + 3 &&
+                scope.statements.at(-2) === statement && assignment instanceof BinaryExpression &&
+                assignment.operator === 102 && assignment.left instanceof IdentifierExpression &&
+                counters.has(assignment.left.text) && declarations.get(assignment.left.text) === 1) {
+                const loop = parents.get(scope);
+                const condition = loop instanceof WhileStatement && loop.condition;
+                const blocks = condition instanceof UnaryPostfixExpression && condition.operator === 88 &&
+                    condition.operand instanceof IdentifierExpression ? condition.operand.text : undefined;
+                const steps = scope.statements.at(-1);
+                const advance = steps instanceof ExpressionStatement && steps.expression;
+                const total = assignment.left.text;
+                const distinct = blocks !== undefined && new Set([ptr.text, blocks, total]).size === 3;
+                if (loop instanceof WhileStatement && parents.get(loop) === fn.body && distinct &&
+                    counters.has(blocks) && declarations.get(blocks) === 1 && declarations.get(ptr.text) === 1 &&
+                    fn.signature.parameters.some(param => param.name.text === ptr.text && simpleType(param.type, "usize")) &&
+                    advance instanceof BinaryExpression && advance.operator === 102 &&
+                    advance.left instanceof IdentifierExpression && advance.left.text === ptr.text && literal(advance.right) === 16) {
+                    const gated = countBody(mask, mode, rotate, gateMode.slice(9));
+                    const invert = ranges(mask.yes.map(on => !on)).length < ranges(mask.yes).length;
+                    const gate = gated && gated !== body && packedByteGate(mask.yes, invert);
+                    if (gate) {
+                        const helper = `${prefix}Scan${definitions.length}`;
+                        definitions.push(...adaptiveGateScan(helper, name, read + gated, gate));
+                        setups.set(loop, statementAt(`if (!ASC_FEATURE_THREADS && sizeof<usize>() == 4 && ${blocks} >= 128 &&
+                u64(${ptr.text}) + (u64(${blocks}) << 4) <= (u64(memory.size()) << 16)) {
+              ${total} += ${helper}(${ptr.text}, ${blocks});
+              ${ptr.text} += usize(${blocks}) << 4;
+              ${blocks} = 0;
+            }`));
+                    }
+                }
+            }
             node.expression = Node.createIdentifierExpression(name, node.range);
             node.args = [ptr ?? input];
             node.typeArguments = null;
@@ -316,10 +356,15 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
         });
         for (const [block, set] of removed)
             block.statements = block.statements.filter(stmt => !set.has(stmt));
+        if (setups.size)
+            fn.body.statements = fn.body.statements.flatMap(stmt => {
+                const setup = stmt instanceof WhileStatement && setups.get(stmt);
+                return setup ? [setup, stmt] : [stmt];
+            });
     }
     return definitions;
 }
-function countBody(mask, mode, rotate) {
+function countBody(mask, mode, rotate, gateMode) {
     const direct = ranges(mask.yes);
     const inverse = ranges(mask.yes.map(on => !on));
     const invert = inverse.length < direct.length;
@@ -351,7 +396,6 @@ function countBody(mask, mode, rotate) {
     const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
     const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
         `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
-    const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
     const gate = (gateMode === "word" || gateMode === "block") && terms.length >= 3 && packedByteGate(mask.yes, invert);
     if (gate) {
         const mayMatch = (word) => `((((${word}Gate - ${splat(1)}) & ~${word}Gate) & ${splat(128)}) != 0)`;
@@ -368,6 +412,34 @@ function countBody(mask, mode, rotate) {
     return `${locals}
     const counts = i32(${count});
     return ${signedCount};`;
+}
+function adaptiveGateScan(helper, exact, gated, gate) {
+    const candidate = `${helper}Gated`;
+    return [`@inline function ${candidate}(p: usize): i32 { ${gated} }`,
+        `function ${helper}(p: usize, blocks: u32): u32 {
+      let total: u32 = 0;
+      while (blocks >= 128) {
+        const chunk = blocks < 1024 ? blocks : 1024;
+        const stride = usize((chunk >> 3) - 1) << 4;
+        let hits = 0;
+        for (let probe: usize = 0; probe < 8; ++probe) {
+          const base = p + probe * stride;
+          const a = (load<u64>(base) ^ ${splat(gate.value)}) & ${splat(gate.care)};
+          const b = (load<u64>(base, 8) ^ ${splat(gate.value)}) & ${splat(gate.care)};
+          hits += i32((((a - ${splat(1)}) & ~a) & ${splat(128)}) != 0) +
+                  i32((((b - ${splat(1)}) & ~b) & ${splat(128)}) != 0);
+        }
+        const stop = p + (usize(chunk) << 4);
+        if (hits <= 4) {
+          while (p != stop) { total += ${candidate}(p); p += 16; }
+        } else {
+          while (p != stop) { total += ${exact}(p); p += 16; }
+        }
+        blocks -= chunk;
+      }
+      while (blocks--) { total += ${exact}(p); p += 16; }
+      return total;
+    }`];
 }
 function packedByteGate(set, invert) {
     let all = 255, any = 0, count = 0;

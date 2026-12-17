@@ -5,8 +5,9 @@ const files = process.argv.slice(2);
 const edges = files[0] === "--edges";
 const batches = files[0] === "--batches";
 const cursorState = files[0] === "--cursor-state";
+const gatedCursor = files[0] === "--gated-cursor";
 const structural = files[0] === "--structural";
-if (edges || batches || cursorState || structural) files.shift();
+if (edges || batches || cursorState || gatedCursor || structural) files.shift();
 
 const letters = value => (value | 32) >= 97 && (value | 32) <= 122 && value < 128;
 const digit = value => value >= 48 && value <= 57;
@@ -32,9 +33,24 @@ for (const file of files) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const capacity = batches || cursorState ? 16 * 257 : 512;
+  const capacity = gatedCursor ? 16 * 2177 : batches || cursorState ? 16 * 257 : 512;
   const base = api.__pin(api.__new(capacity + 1, 1)) + 1;
   const bytes = new Uint8Array(api.memory.buffer, base, capacity);
+  if (gatedCursor) {
+    const dense = [65, 67, 71, 84];
+    for (let i = 0; i < bytes.length; ++i)
+      bytes[i] = i >= 16384 && i < 32768 || i % 97 === 0 ? dense[i & 3] : 97;
+    for (const count of [0, 1, 127, 128, 129, 1023, 1024, 1025, 1151, 1152, 2048, 2177]) {
+      const size = count * 16;
+      const hits = bytes.subarray(0, size).filter(byte => dense.includes(byte)).length;
+      assert.equal(api.gatedCursorState(base, count), (BigInt(size) << 32n) | BigInt(hits + 8));
+    }
+    const end = api.memory.buffer.byteLength;
+    new Uint8Array(api.memory.buffer, end - 128 * 16).fill(84);
+    assert.equal(api.gatedCursorState(end - 128 * 16, 128), (2048n << 32n) | 2056n);
+    assert.throws(() => api.gatedCursorState(end - 128 * 16 + 1, 128), WebAssembly.RuntimeError);
+    continue;
+  }
   if (cursorState) {
     for (let index = 0; index < bytes.length; index++)
       bytes[index] = (index * 71 + (index >>> 4)) & 255;
@@ -109,6 +125,6 @@ for (const file of files) {
     }
   }
 }
-console.log(cursorState ? "Final scan pointer, count and postdecrement matched at partial and full batch boundaries." :
+console.log(cursorState || gatedCursor ? "Final scan pointer, count and postdecrement matched at partial and full batch boundaries." :
   edges ? "Upper mask bits, narrowed masks, generic lanes and original load order matched." :
   "The scalar oracle matched every byte in every lane and short loads trapped.");
