@@ -406,6 +406,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     if (maskedSeed && (maskedSeeds !== 1 || directLoads !== 2 || directInputs.size !== 2 ||
         multiplies < 2 || hasVariableRotate || foldedCountAssignment))
         return;
+    if (maskedSeed?.tuned && (multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations))
+        return;
     if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
         byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
         return;
@@ -558,7 +560,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
             }
             case b.SIMDTernaryId: {
                 const v = n;
-                if (maskedSeed === "vector")
+                if (maskedSeed?.mode === "vector")
                     return extractWord(high, () => m.copyExpression(expr));
                 return selectWord(m, lane(v.a, high), lane(v.b, high), lane(v.c, high), newLocal());
             }

@@ -242,7 +242,7 @@ export function mixedLaneStore(
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
   pipelineSeed?: "mixed" | "words",
-  maskedSeed?: "vector" | "words",
+  maskedSeed?: { mode: "vector" | "words"; tuned: boolean },
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -428,6 +428,7 @@ export function mixedLaneStore(
   if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2)) return;
   if (maskedSeed && (maskedSeeds !== 1 || directLoads !== 2 || directInputs.size !== 2 ||
       multiplies < 2 || hasVariableRotate || foldedCountAssignment)) return;
+  if (maskedSeed?.tuned && (multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations)) return;
   if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
       byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
   if (!averagePeriod && !productSchedule && multiplies < 2 && shifts < 8 && rotations < 2)
@@ -588,7 +589,7 @@ export function mixedLaneStore(
       }
       case b.SIMDTernaryId: {
         const v = n as b.SIMDTernaryInfo;
-        if (maskedSeed === "vector") return extractWord(high, () => m.copyExpression(expr));
+        if (maskedSeed?.mode === "vector") return extractWord(high, () => m.copyExpression(expr));
         return selectWord(m, lane(v.a, high), lane(v.b, high), lane(v.c, high), newLocal());
       }
       case b.BinaryId: {

@@ -88,6 +88,12 @@ Against the handwritten implementation it reached 1.26–1.27×, 1.06–1.07×,
 and 1.13–1.14× respectively. The capture includes both placements at
 64 KiB and 1 MiB. [Samples, Wasm hashes, and V8 instructions](results/arm64-masked-mixer.tar.gz).
 
+The ARM64 profiles select those schedules at 64 KiB for two-input
+constant-mask mixers with two word multiplications and three logical
+right shifts. The default hot loops match the measured loops exactly,
+and the 24-program corpus builds are byte-identical with the rule enabled
+and disabled. Set `AS_SIMD_MASKED_MIXER=0` to disable the default.
+
 ```sh
 arch=arm64
 atock -t test -- sh -ec 'npm run build:transform
