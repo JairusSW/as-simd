@@ -724,6 +724,7 @@ across aligned and one-byte-offset buffers. At 1 MiB that was
 0.998–1.000× the prior optimizer across both sizes and placements.
 The pass changed only the V8 PCM mix, PCM residual, and bitmap
 difference bodies in that corpus.
+[Selected timings, full-cohort comparison, and disjoint rechecks](results/neutral-resume-x64/selected/).
 
 Set `AS_SIMD_NEUTRAL_COPY=0` to disable the default or `in-place` to
 select the alias-only schedule explicitly. To reproduce the default
