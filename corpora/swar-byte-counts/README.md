@@ -395,6 +395,63 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: interle
   sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
 ```
+## Density-selected packed classifiers
+
+For a sparse byte class, the transform can derive a conservative
+filter from the bits shared by every member. A packed subtract checks
+whether any byte in a word can match the filter. A negative result skips
+all exact comparisons. A positive result still runs the original packed
+predicate, so a borrow into the next byte or a coarse match outside the
+class cannot affect the count.
+
+The fixed `block` mode checks two words together. The fixed `word` mode
+can skip either word independently. The adaptive schedules recognize
+private counted scans, check the full readable span, and sample eight
+blocks of each chunk of up to 16 KiB before selecting the gated or
+ordinary packed loop. Shared memory and spans that may trap use the
+ordinary path. The tests compare all 24 outputs, count every byte in
+each lane, and verify live counters and pointers across chunk boundaries.
+
+Ryzen 5950X results below use aligned 1 MiB buffers. Rates are MiB/s of
+input. The DNA-letter counter reads the pinned Twitter JSON fixture,
+where matching bytes are sparse. The plain SIMD ratio comes from a
+separate two-order pair using the same input and modules.
+
+| Engine | Previous SWAR → adaptive SWAR | Speedup | Against plain SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 4,670 → 9,891 | 2.11× | 0.94× |
+| JavaScriptCore | 5,595 → 8,475 | 1.51× | 0.78× |
+| Wago | 3,698 → 5,761 | 1.56× | 0.65× |
+
+Across all 24 programs and both alignments, geometric means improved
+1.6–3.5% on the JSON input and 9.9–14.2% on a repeating sequence of
+every byte value. The dense fixture stayed within about 2% overall. V8
+CSV classification lost up to about 4%. The selected
+modules grew by about 6 KiB because four counters contain both loops.
+The AMD64 SIMD-free speed profiles now use adaptive word gates on V8
+and Wago and adaptive block gates on JavaScriptCore. Use
+`AS_SIMD_WORD_BYTE_GATE=0` for the previous lowering.
+
+The [capture](packed-byte-gates-x64.tar.gz) contains both sweeps, source
+revisions, exact Wasm, and verified reports. It includes fixed gates,
+dense and sparse inputs, and comparisons with stock and handwritten
+SIMD. The reporter calls the previous SWAR module `wago` because it
+uses the existing Wago cohort runner. The prior SWAR module was
+compiled for each respective engine.
+
+```sh
+export AS_SIMD_BYTE_GATE_ADAPTIVE=1
+input=../json-as/assembly/__benches__/payloads/twitter.min.json
+atock -t test -- sh -ec 'npm run build:transform; sh corpora/swar-byte-counts/gates.sh build "$1"' sh "$input"
+atock -t build -- sh corpora/swar-byte-counts/gates.sh runner
+atock -t bench -d 'as-simd: packed byte gates' -- taskset -c 2 sh corpora/swar-byte-counts/gates.sh measure
+sh corpora/swar-byte-counts/gates.sh report
+```
+
+For archived replay, extract the capture, copy the pinned Twitter input
+to `inputs/twitter.bin`, and set `AS_SIMD_BYTE_GATE_DIR` to its `adaptive`
+or `fixed` directory. Set `AS_SIMD_BYTE_GATE_ADAPTIVE=0` for `fixed`.
+
 ## Translated punctuation sets
 
 `AS_SIMD_WORD_ROTATED_BYTE_COUNTS=1` lowers some byte classifiers to
