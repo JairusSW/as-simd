@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build, runner or measure}
+action=${2:?build, qualify, runner or measure}
 out=${AS_SIMD_MAP_PREFIX_DIR:-build/map-prefix/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
@@ -30,6 +30,22 @@ case "$action" in
     done
     git rev-parse HEAD > "$out/source-revision"
     node_modules/.bin/asc --version > "$out/compiler-version"
+    ;;
+  qualify)
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      expected=ordered
+      if [ "$engine" = wago ] || { [ "$arch" = x64 ] && [ "$engine" = jsc ]; }; then
+        expected=grouped
+      fi
+      (
+        unset AS_SIMD_MAP_COMMON_PREFIX
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          corpora/map-fusion/prefix.ts --config none --enable simd -O3 --exportRuntime --transform ./transform \
+          -o "$dir/default.wasm"
+      )
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+    done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
   measure)

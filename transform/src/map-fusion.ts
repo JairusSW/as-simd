@@ -1026,7 +1026,11 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
-    const commonPrefix = process.env["AS_SIMD_MAP_COMMON_PREFIX"];
+    const commonPrefixSetting = process.env["AS_SIMD_MAP_COMMON_PREFIX"];
+    const tunedPrefix = knownEngine && (target === "arm64" || target === "x64")
+      ? engine === "wago" || (target === "x64" && engine === "jsc") ? "grouped" : "ordered"
+      : undefined;
+    const commonPrefix = commonPrefixSetting ?? tunedPrefix;
     if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped")) this.commonPrefix = commonPrefix;
     const defaultByteMap = target === "x64" && knownEngine ? engine === "wago" ? "shuffle" : "swizzle" :
       target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined;
@@ -2152,8 +2156,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     };
     const fits = (n: number, extent?: number) => m.i64.le_u(end(n, extent), m.local.get(capacity, b.i64));
     const prefixDstEnd = () => {
-      const [a, c] = prefixSpans!;
-      return m.select(m.i32.lt_u(get(first.blocks), get(later[0].blocks)), end(dst, c), end(dst, a));
+      const [firstSpan, secondSpan] = prefixSpans!;
+      return m.select(m.i32.lt_u(get(first.blocks), get(later[0].blocks)), end(dst, secondSpan), end(dst, firstSpan));
     };
     const checked = prefixSpans ? [
       m.i64.le_u(prefixDstEnd(), m.local.get(capacity, b.i64)),
