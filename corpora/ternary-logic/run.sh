@@ -31,14 +31,20 @@ if [ "$action" = verify-profile ]; then
   exit
 fi
 if [ "$action" = verify-default ]; then
-  test "$variant" = native
-  unset AS_SIMD_TERNARY_LOGIC
+  test "$variant" = native || test "$variant" = literal
+  unset AS_SIMD_TERNARY_LOGIC AS_SIMD_LOGIC_LITERAL_MASKS AS_SIMD_FOUR_INPUT_LOGIC
   for engine in v8 jsc wago; do
     dir="$out/$engine"
+    source=index
     expected=control
-    if [ "$engine" = wago ]; then expected=auto; fi
+    if [ "$variant" = literal ]; then
+      source=literal-masks
+      if [ "$arch" = arm64 ] && { [ "$engine" = v8 ] || [ "$engine" = wago ]; }; then expected=auto; fi
+    elif [ "$engine" = wago ]; then
+      expected=auto
+    fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
-      node_modules/.bin/asc corpora/ternary-logic/index.ts --config none --enable simd \
+      node_modules/.bin/asc "corpora/ternary-logic/$source.ts" --config none --enable simd \
       --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
     cmp "$dir/default.wasm" "$dir/$expected.wasm"
   done

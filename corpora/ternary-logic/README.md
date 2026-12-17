@@ -202,3 +202,9 @@ loops. Wago beat them by 21–23%. Qualification covered aliased
 buffers, trapping loads, and both target builds. The 24 tuned ARM64
 application binaries matched their previous build byte for byte.
 [Wasm and paired timing samples](results/literal-masks-arm64.tar.gz).
+
+Tuned ARM64 V8 and Wago builds now select literal-mask fusion
+automatically. V8 uses this rule only when the expression contains a
+literal mask. Disable it with `AS_SIMD_LOGIC_LITERAL_MASKS=0`.
+The `literal` variant's `verify-default` action checks emitted Wasm
+against the measured profiles on both target architectures.

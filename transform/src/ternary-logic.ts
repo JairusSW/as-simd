@@ -11,6 +11,8 @@ const wordBinary = new Map<number, LogicOp>([
   [b.AndInt64, "and"], [b.OrInt64, "or"], [b.XorInt64, "xor"],
 ]);
 
+export type LiteralLogicMode = "disabled" | "allow" | "only";
+
 export function isWordLogic(expr: number): boolean {
   return b.getExpressionId(expr) === b.BinaryId && wordBinary.has((b.getExpressionInfo(expr) as b.BinaryInfo).op);
 }
@@ -27,16 +29,19 @@ export function isVectorLogic(expr: number): boolean {
 /** Resynthesize a pure Boolean tree without dropping a load or assignment
  * whose effects remain observable after simplification. */
 export function synthesizeTernaryLogic(m: b.Module, func: number, root: number, memory: boolean,
-  selectCost: 0 | 1 | 3, fourInputs = false): number {
+  selectCost: 0 | 1 | 3, fourInputs = false,
+  literalMode: LiteralLogicMode = process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1" ? "allow" : "disabled",
+): number {
   const type = b.getExpressionType(root);
   const vector = type === b.v128;
   const inputs = new BitInputs(memory, type);
-  const literals = vector && process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1" ? new Map<string, number>() : undefined;
+  const literals = vector && literalMode !== "disabled" ? new Map<string, number>() : undefined;
   const keys: string[] = [];
   let cost = 0;
   const patterns = fourInputs ? fourColumns : columns;
   const full = fourInputs ? 0xffff : 255;
   let budget = 32;
+  let constantControl = false;
 
   function inputBits(key: string): number | undefined {
     const prior = keys.indexOf(key);
@@ -51,6 +56,7 @@ export function synthesizeTernaryLogic(m: b.Module, func: number, root: number, 
     if (literals && (id === b.SelectId || id === b.IfId)) {
       const { condition, ifTrue, ifFalse } = b.getExpressionInfo(expr) as b.SelectInfo | b.IfInfo;
       if (b.getExpressionId(condition) !== b.ConstId || b.getExpressionType(condition) !== b.i32 || !ifFalse) return;
+      constantControl = true;
       const chosen = (b.getExpressionInfo(condition) as b.ConstInfo).value !== 0;
       if (id === b.IfId) return read(chosen ? ifTrue : ifFalse);
       // WebAssembly evaluates both operands of select. Record their
@@ -119,7 +125,8 @@ export function synthesizeTernaryLogic(m: b.Module, func: number, root: number, 
   }
 
   const bits = read(root);
-  if (bits === undefined || keys.length < 3) return root;
+  if (bits === undefined || keys.length < 3 || ((literalMode === "only" || constantControl) && !literals?.size))
+    return root;
   const recipe = keys.length === 4 ? fourInputRecipe(bits, selectCost) : booleanRecipes(selectCost).get(bits & 255);
   if (!recipe || recipe.cost >= cost) return root;
   const { prefix, values } = inputs.capture(m, func);

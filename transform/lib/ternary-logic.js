@@ -20,16 +20,17 @@ export function isVectorLogic(expr) {
         default: return false;
     }
 }
-export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourInputs = false) {
+export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourInputs = false, literalMode = process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1" ? "allow" : "disabled") {
     const type = b.getExpressionType(root);
     const vector = type === b.v128;
     const inputs = new BitInputs(memory, type);
-    const literals = vector && process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1" ? new Map() : undefined;
+    const literals = vector && literalMode !== "disabled" ? new Map() : undefined;
     const keys = [];
     let cost = 0;
     const patterns = fourInputs ? fourColumns : columns;
     const full = fourInputs ? 0xffff : 255;
     let budget = 32;
+    let constantControl = false;
     function inputBits(key) {
         const prior = keys.indexOf(key);
         if (prior >= 0)
@@ -46,6 +47,7 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
             const { condition, ifTrue, ifFalse } = b.getExpressionInfo(expr);
             if (b.getExpressionId(condition) !== b.ConstId || b.getExpressionType(condition) !== b.i32 || !ifFalse)
                 return;
+            constantControl = true;
             const chosen = b.getExpressionInfo(condition).value !== 0;
             if (id === b.IfId)
                 return read(chosen ? ifTrue : ifFalse);
@@ -119,7 +121,7 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
         return key === undefined ? undefined : inputBits(key);
     }
     const bits = read(root);
-    if (bits === undefined || keys.length < 3)
+    if (bits === undefined || keys.length < 3 || ((literalMode === "only" || constantControl) && !literals?.size))
         return root;
     const recipe = keys.length === 4 ? fourInputRecipe(bits, selectCost) : booleanRecipes(selectCost).get(bits & 255);
     if (!recipe || recipe.cost >= cost)

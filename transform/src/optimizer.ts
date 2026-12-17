@@ -24,7 +24,7 @@ import { byteFloatBlendEnabled, floatBlendSchedule, fuseFloatBlend } from "./flo
 import { lowerExactVectorReciprocal } from "./float-reciprocal.js";
 import { fuseMorphologyStages } from "./morphology-stages.js";
 import { foldStencilMask, type StencilRoll } from "./stencil-mask.js";
-import { isVectorLogic, synthesizeTernaryLogic } from "./ternary-logic.js";
+import { isVectorLogic, synthesizeTernaryLogic, type LiteralLogicMode } from "./ternary-logic.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
@@ -112,6 +112,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly morphologyStages: boolean;
   private readonly morphologyMemory: boolean;
   private readonly ternaryLogic: boolean;
+  private readonly literalLogic: LiteralLogicMode;
   private readonly fourInputs: boolean;
   private readonly ternaryMemory: boolean;
   private readonly composedSwizzles: boolean;
@@ -183,12 +184,16 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.composedSwizzles = composedSwizzles === "1" || composedSwizzles === undefined &&
       speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
     const tunedLogic = speedBuild && (target === "arm64" || target === "x64") && engine === "wago";
-    const literalLogic = process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1";
-    this.ternaryLogic = (process.env["AS_SIMD_TERNARY_LOGIC"] ?? (tunedLogic || literalLogic ? "1" : "0")) === "1";
+    const literalSetting = process.env["AS_SIMD_LOGIC_LITERAL_MASKS"];
+    const logicSetting = process.env["AS_SIMD_TERNARY_LOGIC"];
+    const tunedLiterals = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
+    const enableLiterals = logicSetting !== "0" && (literalSetting === undefined ? tunedLiterals : literalSetting === "1");
+    this.ternaryLogic = (logicSetting ?? (tunedLogic || literalSetting === "1" ? "1" : "0")) === "1";
+    this.literalLogic = !enableLiterals ? "disabled" : this.ternaryLogic ? "allow" : "only";
     this.fourInputs = (process.env["AS_SIMD_FOUR_INPUT_LOGIC"] ??
-      (tunedLogic || literalLogic ? "1" : "0")) === "1";
+      (tunedLogic || enableLiterals ? "1" : "0")) === "1";
     this.selectCost = target === "arm64" ? 1 : 3;
-    this.ternaryMemory = this.ternaryLogic &&
+    this.ternaryMemory = (this.ternaryLogic || enableLiterals) &&
       !(module.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything)) &&
       module.hasMemory() && !module.getMemoryInfo().shared;
     const tunedMorphology = speedBuild && (target === "x64" || target === "arm64") &&
@@ -506,8 +511,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         return super.visit(packed);
       }
     }
-    if (this.ternaryLogic && expr && isVectorLogic(expr)) {
-      const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory, this.selectCost, this.fourInputs);
+    if ((this.ternaryLogic || this.literalLogic !== "disabled") && expr && isVectorLogic(expr)) {
+      const fused = synthesizeTernaryLogic(this.module, this.currentFunction, expr, this.ternaryMemory,
+        this.selectCost, this.fourInputs, this.literalLogic);
       if (fused !== expr) {
         this.rewrites++;
         return super.visit(fused);
