@@ -105,6 +105,51 @@ node corpora/map-fusion/prefix.mjs report "$capture/portable" "$capture/portable
 node corpora/map-fusion/prefix.mjs report "$capture/portable" "$capture/portable/unaligned" 16384 1 1048576
 ```
 
+#### Three or four passes with unequal bounds
+
+The same rewrite now handles up to four adjacent passes over one
+destination. The fused loop runs through the smallest bound and then
+resumes the original passes in order. Each auxiliary input gets its
+own bounds check, and any overlap with a later pass is checked against
+the widest destination span. The corpus covers three-stage luma and
+four-stage PCM with independently sized passes and live loop locals.
+
+At 1 MiB with buffers offset by one byte, the table shows the
+four-vector portable schedule in MiB/s and its speedup over stock
+SIMD. The luma chain fuses the first 75% of the full span. The PCM
+chain fuses the first 62.5%.
+
+| Host | Runtime | Three-stage luma | Four-stage PCM |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 27,694 (1.67×) | 24,676 (2.04×) |
+| M4 Max | JavaScriptCore | 33,637 (2.02×) | 28,305 (2.16×) |
+| M4 Max | Wago | 28,977 (2.33×) | 24,142 (2.37×) |
+| Ryzen 5950X | V8 | 21,447 (2.31×) | 15,615 (2.01×) |
+| Ryzen 5950X | JavaScriptCore | 22,171 (1.90×) | 17,638 (2.21×) |
+| Ryzen 5950X | Wago | 8,880 (2.52×) | 8,609 (1.65×) |
+
+Compared with handwritten fusion on unaligned buffers, the portable
+build ranged from 0.80–1.32× on M4 and 0.80–1.43× on Ryzen. In the
+aligned 1 MiB run, Ryzen Wago PCM reached 1.18× stock and 0.62×
+handwritten SIMD. The two captures use identical portable modules and
+include both schedules and both measurement orders.
+[M4 multi-stage capture](prefix-chain-arm64.tar.gz) ·
+[Ryzen multi-stage capture](prefix-chain-ryzen.tar.gz).
+
+```sh
+export AS_SIMD_MAP_PREFIX_CHAIN=1
+atock -t test -d 'as-simd: qualify unequal map chains' -- env "PATH=$PATH" sh -ec '
+  npm run build:transform
+  sh corpora/map-fusion/prefix.sh portable build build/twitter.min.json
+  sh corpora/map-fusion/prefix.sh portable qualify
+  sh corpora/map-fusion/prefix.sh portable runner
+'
+capture=$(mktemp -d)
+tar -xzf corpora/map-fusion/prefix-chain-arm64.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+node corpora/map-fusion/prefix.mjs report "$capture" "$capture/unaligned" 16384 1 1048576
+```
+
 ## Three- and four-pass pipelines
 
 The chain suite fuses PCM mixing, attenuation and clipping, luma

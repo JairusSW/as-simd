@@ -85,15 +85,21 @@ for (const kernel of kernels) {
   }
   for (const blocks of [8, 9, 31, 257, 4097]) {
     for (const shorter of [blocks - 1, blocks + 2]) {
+      const longest = Math.max(blocks, shorter);
+      const extents = [longest, longest, longest];
+      if (kernel === "prefixLumaChain") {
+        extents[1] = blocks;
+        extents[2] = (blocks >>> 1) + (shorter >>> 1);
+      } else if (kernel === "prefixPcmChain") {
+        extents[1] = shorter;
+        extents[2] = Math.max(shorter, (shorter >>> 1) + (blocks >>> 2));
+      } else if (kernel === "prefixPcm") {
+        extents[2] = Math.min(blocks, shorter);
+      }
       for (const position of [0, 1, 2]) {
-        const counts = chains
-          ? position === 0 ? Math.max(blocks, shorter)
-            : kernel === "prefixLumaChain" ? position === 1 ? blocks : (blocks >>> 1) + (shorter >>> 1)
-              : position === 1 ? shorter : Math.max(shorter, (shorter >>> 1) + (blocks >>> 2))
-          : position === 2 && kernel === "prefixPcm" ? Math.min(blocks, shorter) : Math.max(blocks, shorter);
         for (const skew of [-1, 0, 1, 15]) {
           const layout = [1, 70003, 140007];
-          layout[position] = size - 16 * counts + skew;
+          layout[position] = size - 16 * extents[position] + skew;
           compare(kernel, layout, blocks, shorter);
         }
       }
