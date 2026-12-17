@@ -426,3 +426,10 @@ The `sparse-fields-candidates` suite directly compares `trim32` and
 `mixed8` with the current default. It also includes stock SIMD and the
 handwritten loop. Use it with `build.sh`, `measure-full.sh`, and
 `report-full.mjs` for either target architecture.
+
+For the combined ID-and-type field on M4 Wago, `trim32` reached
+**30,657 MiB/s at 64 KiB** and **32,848 MiB/s at 1 MiB**, respectively
+**1.07×** and **1.10×** the previous default. Mixed GP/SIMD reached
+1.03× and 1.12× in its own pairs. At 1 MiB on V8 and JavaScriptCore,
+`trim32` delivered 0.76× and 0.65× the prior default on this field.
+[Paired results against the prior defaults](sparse-fields-candidates-arm64.tar.gz).
