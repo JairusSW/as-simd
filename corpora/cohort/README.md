@@ -2324,6 +2324,24 @@ addresses and checks the entire span before reordering any loads.
 Build phase 1 and phase 8 variants on all three engines with
 `node corpora/cohort/build-unary-pipeline.mjs shifted-binary-store-shuffle`.
 
+The M4 sweep compared the new stores with the shipping profiles at
+64 KiB, 256 KiB, and 1 MiB. Each cell below lists the geometric means
+for the four maps in that size order. V8 and JavaScriptCore ratios
+divide two comparisons against the same control. Wago measured all
+profiles together and verified their outputs against stock SIMD.
+
+| Input → output phase | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 0 → 8 | 0.65× / 1.02× / 0.99× | 1.12× / 1.03× / 1.02× | 1.48× / 0.92× / 1.01× |
+| 1 → 1 | 0.64× / 0.95× / 0.92× | 0.95× / 1.00× / 1.01× | 1.08× / 0.98× / 0.97× |
+| 1 → 8 | 0.63× / 0.95× / 0.84× | 1.02× / 1.04× / 1.07× | 1.43× / 0.96× / 1.07× |
+
+Wago PCM mix at 64 KiB and phase 0 → 8 reached 28,182 MiB/s, or
+2.02× the shipping schedule, 1.33× stock SIMD, and 1.10× handwritten
+SIMD. The Wago losses at 256 KiB and V8 losses at 64 KiB rule out
+enabling the tested schedule across all sizes and runtimes.
+[Raw samples, module hashes, and replay summaries](results/arm64-binary-store-shuffle.tar.gz).
+
 #### ARM64 V8 and JavaScriptCore
 
 The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and
