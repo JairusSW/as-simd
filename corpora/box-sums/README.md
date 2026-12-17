@@ -57,3 +57,38 @@ node corpora/box-sums/report.mjs "$out/phase-1" "$out" 1
 
 Use `AS_SIMD_NATIVE_BOX_SUM=0` to disable the optimization or
 `1`, `2`, `4`, and `4-index` to set a schedule explicitly.
+
+## Box sums across wider halos
+
+The scheduler carries horizontal partial sums across vector boundaries through 17 taps and a 64-byte halo. It combines complete vectors directly when a partial sum starts on a vector boundary. Otherwise it shuffles the two vectors that contain the partial sum. The span guard checks the full halo, aliasing, and pointer wraparound before reordering loads. The original loop still handles short, overlapping, and potentially trapping spans.
+
+[The wide corpus](wide.ts) covers 4×17 byte and word sums and a 4×13 halfword sum. Its handwritten comparison uses a rolling SIMD prefix sum. The scalar oracle checks wrapping, partial writes before a trap, exact aliasing, forward overlap, and the first and final tile. The throughput runs place 64 bytes after every input row to exercise the disjoint fast path.
+
+The tables use the automatic schedule at 1 MiB per input row. MiB/s count one row of input. The ratios are medians of paired samples across both process orders. The JavaScript stock and handwritten comparisons come from separate pairs.
+
+| Host | Runtime | Window | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | --- | ---: | ---: | ---: |
+| Ryzen 5950X | V8 | 4×17 bytes | 13,130 | 9.37× | 2.29× |
+| Ryzen 5950X | V8 | 4×13 halfwords | 13,106 | 7.00× | 2.26× |
+| Ryzen 5950X | V8 | 4×17 words | 12,179 | 8.45× | 2.16× |
+| Ryzen 5950X | JavaScriptCore | 4×17 bytes | 6,913 | 4.79× | 1.69× |
+| Ryzen 5950X | JavaScriptCore | 4×13 halfwords | 9,095 | 4.81× | 1.78× |
+| Ryzen 5950X | JavaScriptCore | 4×17 words | 11,555 | 7.92× | 1.83× |
+| Ryzen 5950X | Wago | 4×17 bytes | 4,777 | 4.10× | 1.38× |
+| Ryzen 5950X | Wago | 4×13 halfwords | 5,434 | 3.91× | 1.61× |
+| Ryzen 5950X | Wago | 4×17 words | 4,871 | 4.22× | 1.35× |
+
+[AMD64 raw samples and per-kernel report](results/wide-x64-samples.tar.gz) include 64 KiB and 1 MiB inputs and all compared schedules. Ryzen used logical CPU 2.
+
+At `c960270b`, all 24 applications passed the [reference oracle](../cohort) on both architectures. All 18 deployment groups matched the previous archived modules and inputs. The full transform suite also passed.
+
+Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and pinned Wago `227dfd64`. Run the same commands on each host with its target architecture. The report verifies that the raw timings match the measured input and module hashes.
+
+```sh
+arch=arm64
+out=build/wide-box-sums/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/run.sh build-wide "$arch"
+atock -t bench -d 'as-simd: wide box sums' -- sh corpora/box-sums/run.sh measure-wide "$arch"
+node corpora/box-sums/report.mjs "$out/results" "$out" 0 wide
+```
