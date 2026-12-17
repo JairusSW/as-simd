@@ -9,6 +9,7 @@ import { mixedComparisonMask, narrowComparisonConstant, planPackedFloatThreshold
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
 import { floatLiteralValue } from "./word-float-stream.js";
+import { crossSignSaturation } from "./packed-saturation.js";
 
 function pureAddress(expr: Expression): boolean {
   return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
@@ -290,15 +291,16 @@ function matchNarrowing(
       return { bytes, signed, rounding: undefined, inputs: [low.input], gain: low.gain, used };
     return;
   }
-  function operands(terms: Expression[], part: string) {
+  function operands(terms: Expression[], part: string, allowMixed = false) {
     const left = call(terms[0]), right = call(terms[1]);
     if (!left || !right || left.args.length !== 1 || right.args.length !== 1) return;
     const [a] = left.args, [b] = right.args;
     const signed = lane(left) === `extend_${part}<i${width}>`;
-    const extend = `extend_${part}<${signed ? "i" : "u"}${width}>`;
-    if (lane(left) !== extend || lane(right) !== extend ||
+    const signedB = lane(right) === `extend_${part}<i${width}>`;
+    if ((!allowMixed && signed !== signedB) || lane(left) !== `extend_${part}<${signed ? "i" : "u"}${width}>` ||
+        lane(right) !== `extend_${part}<${signedB ? "i" : "u"}${width}>` ||
         !(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression)) return;
-    return { a, b, signed };
+    return { a, b, signed, signedB };
   }
   if (weighted) {
     const ns = bytes ? "i8x16" : "i16x8";
@@ -359,16 +361,35 @@ function matchNarrowing(
     const method = lane(left);
     const add = method === `add<i${wide}>`;
     if ((!add && method !== `sub<i${wide}>`) || lane(right) !== method) return;
-    const low = operands(left.args, "low"), high = operands(right.args, "high");
-    if (!low || !high || low.signed !== signed || high.signed !== signed) return;
+    const crossSign = process.env["AS_SIMD_CROSS_SIGN_SATURATION"] === "1";
+    const low = operands(left.args, "low", crossSign), high = operands(right.args, "high", crossSign);
+    if (!low || !high) return;
     // Even unsigned widened results fit the signed wide lane read by narrow.
     // A subtraction must preserve operand order in both halves.
-    const sameOrder = low.a.text === high.a.text && low.b.text === high.b.text;
-    const reversed = low.a.text === high.b.text && low.b.text === high.a.text;
+    const sameOrder = low.a.text === high.a.text && low.b.text === high.b.text &&
+      low.signed === high.signed && low.signedB === high.signedB;
+    const reversed = low.a.text === high.b.text && low.b.text === high.a.text &&
+      low.signed === high.signedB && low.signedB === high.signed;
     if ((!sameOrder && !(add && reversed)) || !privateAliases() ||
         reads.has(low.a.text) || reads.has(low.b.text)) return;
-    const replacement = intrinsic(root.range, "v128", add ? "add_sat" : "sub_sat",
-      [low.a, low.b], signedness + width);
+    if (low.signed === signed && low.signedB === signed) return {
+      replacement: intrinsic(root.range, "v128", add ? "add_sat" : "sub_sat", [low.a, low.b], signedness + width),
+      used,
+    };
+    if (!crossSign) return;
+    const ns = bytes ? "i8x16" : "i16x8";
+    if (!injected.includes(ns)) return;
+    const laneBinary = (method: string) => (a: Expression, b: Expression) => intrinsic(root.range, ns, method, [a, b]);
+    const replacement = crossSignSaturation<Expression>({
+      splat: value => {
+        const signedValue = value << (32 - width) >> (32 - width);
+        return intrinsic(root.range, ns, "splat", [Node.createIntegerLiteralExpression(i64_new(signedValue), root.range)]);
+      },
+      xor: (a, b) => intrinsic(root.range, "v128", "xor", [a, b]),
+      addUnsigned: laneBinary("add_sat_u"), subUnsigned: laneBinary("sub_sat_u"), subSigned: laneBinary("sub_sat_s"),
+      minUnsigned: laneBinary("min_u"), maxSigned: laneBinary("max_s"),
+    }, width, add, signed, low.a, low.signed, low.b, low.signedB);
+    if (!replacement) return;
     return { replacement, used };
   }
   function half(expr: Expression, part: string) {

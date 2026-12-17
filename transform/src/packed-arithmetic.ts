@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 
 import { integerSplat } from "./integer-splat.js";
+import { crossSignSaturation } from "./packed-saturation.js";
 import { simdTarget } from "./target.js";
 
 /** Combine disjoint, masked additions that pack two fields in a lane. */
@@ -124,9 +125,25 @@ export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedB
         return expr;
       const hi = b.getExpressionInfo(sub.right) as b.BinaryInfo;
       if (hi.id !== b.BinaryId || hi.op !== lo.op) return expr;
-      const low = extendedInputs(lo as b.BinaryInfo, bytesOut, signed, false);
+      const lowPair = lo as b.BinaryInfo;
+      const low = extendedInputs(lowPair, bytesOut, signed, false);
       const high = extendedInputs(hi, bytesOut, signed, true);
-      if (!low || !high || !sameInputs(...low, ...high, add)) return expr;
+      if (!low || !high || !sameInputs(...low, ...high, add)) {
+        if (!speedBuild || process.env["AS_SIMD_CROSS_SIGN_SATURATION"] !== "1") return expr;
+        const a = signedExtension(lowPair.left, bytesOut, false), c = signedExtension(lowPair.right, bytesOut, false);
+        const x = signedExtension(hi.left, bytesOut, true), y = signedExtension(hi.right, bytesOut, true);
+        if (!a || !c || !x || !y) return expr;
+        const aligned = a.signed === x.signed && c.signed === y.signed &&
+          sameInputs(a.value, c.value, x.value, y.value, false);
+        const crossed = add && a.signed === y.signed && c.signed === x.signed &&
+          sameInputs(a.value, c.value, y.value, x.value, false);
+        if (!aligned && !crossed) return expr;
+        return crossSignSaturation({
+          splat: value => lane.splat(m.i32.const(value)), xor: m.v128.xor,
+          addUnsigned: lane.add_saturate_u, subUnsigned: lane.sub_saturate_u, subSigned: lane.sub_saturate_s,
+          minUnsigned: lane.min_u, maxSigned: lane.max_s,
+        }, bytesOut ? 8 : 16, add, signed, a.value, a.signed, c.value, c.signed) ?? expr;
+      }
       if (add)
         return signed
           ? lane.add_saturate_s(...low)
@@ -495,31 +512,18 @@ function extendedInputs(
   signed: boolean,
   high: boolean,
 ): [number, number] | undefined {
-  let extend: number;
-  if (bytes && signed)
-    extend = high
-      ? b.ExtendHighSVecI8x16ToVecI16x8
-      : b.ExtendLowSVecI8x16ToVecI16x8;
-  else if (bytes)
-    extend = high
-      ? b.ExtendHighUVecI8x16ToVecI16x8
-      : b.ExtendLowUVecI8x16ToVecI16x8;
-  else if (signed)
-    extend = high
-      ? b.ExtendHighSVecI16x8ToVecI32x4
-      : b.ExtendLowSVecI16x8ToVecI32x4;
-  else
-    extend = high
-      ? b.ExtendHighUVecI16x8ToVecI32x4
-      : b.ExtendLowUVecI16x8ToVecI32x4;
-  const a = b.getExpressionInfo(sum.left) as b.UnaryInfo;
-  const c = b.getExpressionInfo(sum.right) as b.UnaryInfo;
-  if (
-    a.id === b.UnaryId &&
-    c.id === b.UnaryId &&
-    a.op === extend &&
-    c.op === extend
-  )
-    return [a.value, c.value];
+  const a = signedExtension(sum.left, bytes, high), c = signedExtension(sum.right, bytes, high);
+  if (a?.signed === signed && c?.signed === signed) return [a.value, c.value];
+  return undefined;
+}
+
+function signedExtension(expr: number, bytes: boolean, high: boolean) {
+  const input = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (input.id !== b.UnaryId) return;
+  const signed = bytes ? high ? b.ExtendHighSVecI8x16ToVecI16x8 : b.ExtendLowSVecI8x16ToVecI16x8 :
+    high ? b.ExtendHighSVecI16x8ToVecI32x4 : b.ExtendLowSVecI16x8ToVecI32x4;
+  const unsigned = bytes ? high ? b.ExtendHighUVecI8x16ToVecI16x8 : b.ExtendLowUVecI8x16ToVecI16x8 :
+    high ? b.ExtendHighUVecI16x8ToVecI32x4 : b.ExtendLowUVecI16x8ToVecI32x4;
+  if (input.op === signed || input.op === unsigned) return { value: input.value, signed: input.op === signed };
   return undefined;
 }
