@@ -2298,6 +2298,24 @@ additional destination displacement. Input phase 0 and output skew 8
 exercise the destination-aligned schedule on byte and halfword maps.
 Input phase 2 and skew 0 exercise both schedules.
 
+On M4, these geometric means cover PCM mix, PCM residual, luma blend,
+and bitmap difference. Each cell compares `store-pipe8` with the
+shared-phase `pipe8` build at 64 KiB and 1 MiB.
+
+| Input → output phase | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 0 → 8 | 0.58× / 0.90× | 0.49× / 0.89× | 1.40× / 0.95× |
+| 1 → 2 | 0.68× / 0.92× | 0.57× / 0.91× | 1.44× / 1.00× |
+| 2 → 2 | 1.01× / 1.01× | 0.99× / 1.00× | 1.00× / 1.00× |
+| 1 → 1 | 0.99× / 1.00× | 0.99× / 0.97× | 1.06× / 1.00× |
+
+The JavaScript engines ran the two pipelines in both process orders.
+Wago ran both alongside stock and handwritten SIMD. At 64 KiB, the
+destination-aligned Wago rates were 23,595 MiB/s for phase 0 → 8 and
+25,700 MiB/s for phase 1 → 2. Leave this schedule opt-in while the
+Wago gains are limited to shorter spans and the JavaScript engines
+lose throughput. [Raw samples and summaries](results/arm64-binary-peel-store.tar.gz).
+
 #### ARM64 V8 and JavaScriptCore
 
 The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and
