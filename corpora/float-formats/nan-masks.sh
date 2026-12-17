@@ -13,7 +13,7 @@ case "$action" in
     mkdir -p "$root"
     node corpora/float-formats/input.mjs "$root/finite.bin" nan-masks-finite
     node corpora/float-formats/input.mjs "$root/nonfinite.bin" nan-masks-nonfinite
-    for engine in v8 jsc wago; do
+    for engine in ${AS_SIMD_NAN_CHECK_ENGINES:-v8 jsc wago}; do
       dir="$root/$engine"
       mkdir -p "$dir"
       compile() {

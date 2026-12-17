@@ -27,6 +27,64 @@ export function isOrderedFloatComparison(op) {
     const comparison = comparisons.get(op);
     return comparison !== undefined && comparison.predicate < 4;
 }
+export function lowerNaNMask(m, expr, func, mode) {
+    const { op, left, right } = b.getExpressionInfo(expr);
+    const forward = op === b.GtUVecI32x4 || op === b.GtSVecI32x4 || op === b.GtSVecI64x2 ||
+        op === b.LeUVecI32x4 || op === b.LeSVecI32x4 || op === b.LeSVecI64x2;
+    const reverse = op === b.LtUVecI32x4 || op === b.LtSVecI32x4 || op === b.LtSVecI64x2 ||
+        op === b.GeUVecI32x4 || op === b.GeSVecI32x4 || op === b.GeSVecI64x2;
+    if (!forward && !reverse)
+        return expr;
+    const wide = op === b.GtSVecI64x2 || op === b.LtSVecI64x2 || op === b.LeSVecI64x2 || op === b.GeSVecI64x2;
+    const invert = op === b.LeUVecI32x4 || op === b.LeSVecI32x4 || op === b.LeSVecI64x2 ||
+        op === b.GeUVecI32x4 || op === b.GeSVecI32x4 || op === b.GeSVecI64x2;
+    const family = wide ? families[3] : families[2];
+    const bound = forward ? right : left;
+    const magnitude = forward ? left : right;
+    if (b.getExpressionId(magnitude) !== b.BinaryId)
+        return expr;
+    const mask = b.getExpressionInfo(magnitude);
+    if (mask.op !== b.AndVec128)
+        return expr;
+    function broadcast(at, value) {
+        const ref = immutableConstantInput(m, at);
+        const id = b.getExpressionId(ref);
+        if (id === b.ConstId)
+            return constantBits(m, ref, family)?.every(bits => bits === value) === true;
+        if (id !== b.UnaryId)
+            return false;
+        const splat = b.getExpressionInfo(ref);
+        if (splat.op !== (family.width === 32 ? b.SplatVecI32x4 : b.SplatVecI64x2))
+            return false;
+        const scalar = immutableConstantInput(m, splat.value);
+        if (b.getExpressionId(scalar) !== b.ConstId)
+            return false;
+        return BigInt.asUintN(family.width, BigInt(b.getExpressionInfo(scalar).value)) === value;
+    }
+    if (!broadcast(bound, infinity(family)))
+        return expr;
+    const signless = signBit(family) - 1n;
+    const input = broadcast(mask.right, signless) ? mask.left : broadcast(mask.left, signless) ? mask.right : 0;
+    if (!input)
+        return expr;
+    if (mode === "1") {
+        switch (op) {
+            case b.GtUVecI32x4: return m.i32x4.gt_s(left, right);
+            case b.LtUVecI32x4: return m.i32x4.lt_s(left, right);
+            case b.LeUVecI32x4: return m.i32x4.le_s(left, right);
+            case b.GeUVecI32x4: return m.i32x4.ge_s(left, right);
+            default: return expr;
+        }
+    }
+    const lanes = wide ? m.f64x2 : m.f32x4;
+    const compare = invert ? lanes.eq : lanes.ne;
+    if (b.getExpressionId(input) === b.LocalGetId)
+        return compare(input, m.copyExpression(input));
+    if (!func)
+        return expr;
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    return compare(m.local.tee(slot, input, b.v128), m.local.get(slot, b.v128));
+}
 const nearestRound = 3;
 const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value) => {
         if (!Number.isFinite(value))

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { fuseFloatNarrow, lowerFloatClamp } from "../lib/float-clamp.js";
-import { FloatComparisons } from "../lib/float-compare.js";
+import { FloatComparisons, lowerNaNMask } from "../lib/float-compare.js";
 import { eliminateFloatRounding } from "../lib/float-rounding.js";
 
 const m = new b.Module();
@@ -11,6 +11,29 @@ const opaqueRange = m.if(m.local.get(0, b.i32), m.nop(), m.unreachable());
 const opaqueFunction = m.addFunction("opaqueRange", b.i32, b.none, [], opaqueRange);
 new FloatComparisons(m, { ranges: true }).runFunction(opaqueFunction);
 assert.equal(b.getFunctionInfo(opaqueFunction).body, opaqueRange);
+m.addGlobal("nanReads", b.i32, true, m.i32.const(0));
+for (const [width, output, complement] of [[32, 64, false], [64, 80, false], [32, 96, true]]) {
+  const read = m.block(null, [
+    m.global.set("nanReads", m.i32.add(m.global.get("nanReads", b.i32), m.i32.const(1))),
+    m.v128.load(0, 1, m.i32.const(32)),
+  ], b.v128);
+  const f32Magnitude = () => m.v128.and(read, m.i32x4.splat(m.i32.const(0x7fffffff)));
+  const f32Infinity = () => m.i32x4.splat(m.i32.const(0x7f800000));
+  const comparison = width === 32
+    ? (complement ? m.i32x4.le_u : m.i32x4.gt_u)(f32Magnitude(), f32Infinity())
+    : m.i64x2.lt_s(m.i64x2.splat(m.i64.const(0x7ff0000000000000n)),
+      m.v128.and(read, m.i64x2.splat(m.i64.const(0x7fffffffffffffffn))));
+  const name = complement ? "ordered32" : `nan${width}`;
+  const fn = m.addFunction(name, b.none, b.i32, [], m.i32.const(0));
+  const result = lowerNaNMask(m, comparison, fn, "2");
+  assert.equal(b.getExpressionInfo(result).op, complement ? b.EqVecF32x4 : width === 32 ? b.NeVecF32x4 : b.NeVecF64x2);
+  b.Function.setBody(fn, m.block(null, [
+    m.global.set("nanReads", m.i32.const(0)),
+    m.v128.store(0, 1, m.i32.const(output), result),
+    m.global.get("nanReads", b.i32),
+  ], b.i32));
+  m.addFunctionExport(name, name);
+}
 const input = () => m.v128.load(0, 1, m.i32.const(0));
 const broadcast = value => m.f32x4.splat(m.f32.const(value));
 
@@ -31,6 +54,16 @@ assert.ok(m.validate());
 const { instance: { exports: api } } = await WebAssembly.instantiate(m.emitBinary());
 m.dispose();
 const view = new DataView(api.memory.buffer);
+for (const [lane, bits] of [0x7f800000, 0x7f800001, 0xff800000, 0xffc12345].entries())
+  view.setUint32(32 + lane * 4, bits, true);
+assert.equal(api.nan32(), 1);
+assert.deepEqual(Array.from({ length: 4 }, (_, i) => view.getInt32(64 + 4 * i, true)), [0, -1, 0, -1]);
+assert.equal(api.ordered32(), 1);
+assert.deepEqual(Array.from({ length: 4 }, (_, i) => view.getInt32(96 + 4 * i, true)), [-1, 0, -1, 0]);
+view.setBigUint64(32, 0xfff0000000000001n, true);
+view.setBigUint64(40, 0x7ff0000000000000n, true);
+assert.equal(api.nan64(), 1);
+assert.deepEqual([view.getBigInt64(80, true), view.getBigInt64(88, true)], [-1n, 0n]);
 const edges = [
   0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x807fffff,
   0x3f7fffff, 0x3f800000, 0x3f800001, 0xbe000000,
