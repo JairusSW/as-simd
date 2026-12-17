@@ -121,21 +121,34 @@ the widening fusion. `AS_SIMD_WORD_SIGNED_SATURATION=0` selects the
 previous signed clamp implementation.
 
 The build checks 21 kernels against a numeric oracle and the original
-SIMD implementation. At 1 MiB on M4 Max, these are geometric means in
-MiB/s from direct pairs with the previous portable fallback.
+SIMD implementation. At 1 MiB, these are geometric means in MiB/s
+from direct pairs with the previous portable fallback. Both hosts ran
+the same Wasm.
 
-| Runtime | Optimized SWAR | vs. previous portable SWAR |
-| --- | ---: | ---: |
-| V8 | 7,447 | 47.8× |
-| JavaScriptCore | 8,497 | 46.0× |
-| Wago | 5,870 | 45.3× |
+| Host | Runtime | Optimized SWAR | vs. previous portable SWAR |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 7,447 | 47.8× |
+| M4 Max | JavaScriptCore | 8,497 | 46.0× |
+| M4 Max | Wago | 5,870 | 45.3× |
+| Ryzen 9 5950X | V8 | 3,109 | 44.4× |
+| Ryzen 9 5950X | JavaScriptCore | 4,170 | 48.0× |
+| Ryzen 9 5950X | Wago | 2,844 | 38.7× |
 
-All 17 widened kernels exceeded 1.5× the previous portable fallback.
-The four direct signed clamps started from an already packed baseline.
-The Wago PCM mix reached **7,250 MiB/s**, up **139×** in the direct
-pair. The full portable module shrank from 19,734 to 12,897 bytes.
-The default emitted the measured Wasm byte for byte and allocated no
-vectors during the oracle runs. [M4 raw timings, input, and shared Wasm](portable-saturation-arm64.tar.gz).
+All 17 widened kernels exceeded 1.5× the previous portable fallback
+on every runtime. The four direct signed clamps started from an
+already packed baseline. On Ryzen V8, the direct byte and halfword
+mixes each took 6% longer than the previous fallback at 1 MiB.
+Wago's widened PCM mix reached **7,250 MiB/s** on M4 and **3,012 MiB/s**
+on Ryzen, respectively **139×** and **94×** the previous fallback.
+In separately paired comparisons the portable SWAR geometric means
+were 0.16–0.39× stock SIMD throughput across the six host and engine
+pairs.
+
+The portable module shrank from 19,734 to 12,897 bytes. The
+default emitted the measured Wasm byte for byte and allocated no
+vectors during the oracle runs.
+[M4 raw timings, input, and Wasm](portable-saturation-arm64.tar.gz) ·
+[Ryzen raw timings, input, and Wasm](portable-saturation-ryzen.tar.gz).
 
 ```sh
 atock -t build -d 'as-simd: build portable saturation' -- env "PATH=$PATH" sh -ec '
