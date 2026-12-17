@@ -72,3 +72,5 @@ so that operation remains opt-in for the x64 JavaScriptCore profile.
 
 `sh corpora/div-compare/run.sh verify "$arch" round-compare` checks
 the default builds against the measured code.
+
+The transform also handles [comparisons against dynamic integral cutoffs](../dynamic-round-compare/).

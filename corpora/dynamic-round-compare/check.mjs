@@ -45,6 +45,7 @@ for (const path of paths) {
   const view = new DataView(api.memory.buffer, base, 65536);
   const src = 3, cutoff = 20001, dst = 40007;
   const integerBounds = [0, 1, -1, -2147483648, 2147483647, 16777215, 16777216, 16777217, -16777217, -2, 3];
+  const floatBounds = [NaN, Infinity, -Infinity, -1.25, -1, -0, 0, 0.5, 1, 16777216, 16777218];
   const cases = edges.flatMap(value => integerBounds.map(limit => [value, limit]));
   const size = (cases.length + 3) & ~3;
   function check(name, width, write, expected) {
@@ -56,9 +57,10 @@ for (const path of paths) {
     api[name](base + dst, base + src, base + cutoff, size / lanes);
     for (let i = 0; i < size; ++i) {
       const [value, limit] = cases[i % cases.length];
-      const actual = width === 4 ? view.getUint32(dst + width * i, true) === 0xffffffff :
-        view.getBigUint64(dst + width * i, true) === 0xffffffffffffffffn;
-      assert.equal(actual, expected(value, limit), `${path}/${name}/${value}/${limit}`);
+      const actual = width === 4 ? BigInt(view.getUint32(dst + width * i, true)) :
+        view.getBigUint64(dst + width * i, true);
+      const mask = expected(value, limit) ? BigInt.asUintN(8 * width, -1n) : 0n;
+      assert.equal(actual, mask, `${path}/${name}/${value}/${limit}`);
     }
   }
   const write32 = (i, value, limit) => {
@@ -69,8 +71,8 @@ for (const path of paths) {
   check("magnitudeGate", 4, write32, (value, limit) => Math.trunc(Math.abs(Math.fround(value))) >= Math.fround(limit >>> 0));
   check("intervalOverlap", 4, (i, value, limit) => {
     view.setFloat32(src + 4 * i, value, true);
-    view.setFloat32(cutoff + 4 * i, edges[integerBounds.indexOf(limit)], true);
-  }, (value, limit) => Math.floor(Math.fround(value)) < Math.ceil(Math.fround(edges[integerBounds.indexOf(limit)])));
+    view.setFloat32(cutoff + 4 * i, floatBounds[integerBounds.indexOf(limit)], true);
+  }, (value, limit) => Math.floor(Math.fround(value)) < Math.ceil(Math.fround(floatBounds[integerBounds.indexOf(limit)])));
   check("timestampGate", 8, (i, value, limit) => {
     view.setUint32(src + 16 * (i >> 1) + 4 * (i & 1), limit, true);
     view.setFloat64(cutoff + 8 * i, value, true);
