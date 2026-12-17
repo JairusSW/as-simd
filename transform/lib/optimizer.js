@@ -29,7 +29,7 @@ import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByte
 import { fuseNarrowMasks, fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
-import { foldSaturatedThreshold } from "./saturated-threshold.js";
+import { foldChannelThreshold, foldSaturatedThreshold } from "./saturated-threshold.js";
 import { foldExtremaThreshold, foldSelectedLabelThreshold } from "./extrema-threshold.js";
 import { foldChannelClippedBias, foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
@@ -505,7 +505,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         if (this.saturatedBias && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
             const threshold = this.saturatedThreshold ? foldSaturatedThreshold(this.module, expr) : expr;
-            let folded = threshold === expr ? foldSaturatedBias(this.module, expr) : threshold;
+            const channelThreshold = threshold === expr && this.speedBuild && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1"
+                ? foldChannelThreshold(this.module, expr) : threshold;
+            let folded = channelThreshold === expr ? foldSaturatedBias(this.module, expr) : channelThreshold;
             if (folded === expr && this.speedBuild && process.env["AS_SIMD_CHANNEL_BIAS"] === "1")
                 folded = foldChannelClippedBias(this.module, expr);
             if (folded !== expr) {

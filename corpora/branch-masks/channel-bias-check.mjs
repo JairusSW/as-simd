@@ -3,11 +3,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import b from "assemblyscript/binaryen";
 
-const [root] = process.argv.slice(2);
+const [root, fixture] = process.argv.slice(2);
 const profiles = ["plain", "native-control", "native", "hand"];
 const sat8 = value => Math.max(0, Math.min(255, value));
 const sat16 = value => Math.max(-32768, Math.min(32767, value));
-const cases = [
+const threshold = fixture === "channel-threshold";
+const cases = threshold ? [
+  ["highlights", Uint8Array, (x, i) => sat8(sat8(x + [24, 16, 8, 0][i]) + [12, 11, 3, 0][i]) >
+    [200, 180, 128, 255][i] ? 255 : 0],
+  ["maskedColor", Uint8Array, (x, i) => Math.min([20, 216, 235, 255][i],
+    sat8(sat8(x + [48, 40, 24, 0][i]) - [8, 8, 16, 0][i])) > [12, 210, 240, 30][i] ? 255 : 0],
+  ["quietStereo", Int16Array, (x, i) => sat16(sat16(x + [4000, -7000][i]) + [2000, -3000][i]) <=
+    [12000, -12000][i] ? -1 : 0],
+  ["headroom", Int16Array, (x, i) => Math.min([28000, 24000][i],
+    sat16(sat16(x + [7000, 1000][i]) + [5000, 3000][i])) <= [30000, 20000][i] ? -1 : 0],
+] : [
   ["tint", Uint8Array, (x, i) => sat8(sat8(x + [24, 16, 8, 0][i]) + [12, 11, 3, 0][i])],
   ["colorKnee", Uint8Array, (x, i) => Math.min([20, 216, 235, 255][i],
     sat8(sat8(x + [48, 40, 24, 0][i]) - [8, 8, 16, 0][i]))],
@@ -24,7 +34,7 @@ const previous = b.readBinary(wasm("native-control"));
 const current = b.readBinary(wasm("native"));
 for (const [name] of cases) {
   assert.notEqual(body(previous, name), body(current, name), `Missing per-channel fold in ${name}`);
-  if (name === "colorKnee" || name === "stereoLimiter")
+  if (threshold || name === "colorKnee" || name === "stereoLimiter")
     assert.doesNotMatch(body(current, name), /\.(?:add|sub)_sat/, `Unfolded bias in ${name}`);
 }
 previous.dispose();

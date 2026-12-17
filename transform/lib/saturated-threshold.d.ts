@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 declare const relations: readonly ["gt", "le", "ge", "lt"];
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
+export declare function foldChannelThreshold(m: b.Module, expr: number): number;
 export declare function saturatedRailRelation(bits: 8 | 16, signed: boolean, relation: "eq" | "ne", cutoff: number): typeof relations[number] | undefined;
 export declare function magnitudeThreshold(width: 8 | 16, relation: SaturatedRelation, signed: boolean, reversed: boolean, literal: number, ranges: boolean): {
     relation: SaturatedRelation;

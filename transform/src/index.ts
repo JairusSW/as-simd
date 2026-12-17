@@ -697,7 +697,8 @@ export default class AsSimdTransform extends Transform {
     }
     if (speedBuild && (module.getFeatures() & binaryen.Features.SIMD128)) {
       const channelBias = process.env["AS_SIMD_CHANNEL_BIAS"];
-      if (channelBias === "1" || channelBias === "control") exposeChannelBiasInputs(module);
+      if (channelBias === "1" || channelBias === "control" || process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1")
+        exposeChannelBiasInputs(module);
       const divisors = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
       const byteBlends = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "expose" ||
         (byteFloatBlendEnabled() && floatBlendSchedule() !== undefined);

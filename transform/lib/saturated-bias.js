@@ -121,7 +121,7 @@ export function exposeChannelBiasInputs(m) {
     }
     new ChannelInputs(m).run();
 }
-function channelValues(m, expr, lane) {
+export function channelValues(m, expr, lane) {
     const immediate = integerSplat(m, expr, lane.bits);
     if (immediate !== undefined)
         return Array(128 / lane.bits).fill(laneValue(lane.bits, lane.signed, immediate));
@@ -131,11 +131,19 @@ function channelValues(m, expr, lane) {
     const bytes = value.value;
     return Array.from({ length: 128 / lane.bits }, (_, i) => laneValue(lane.bits, lane.signed, lane.bits === 8 ? bytes[i] : bytes[2 * i] | (bytes[2 * i + 1] << 8)));
 }
-export function foldChannelClippedBias(m, expr) {
-    const op = b.getExpressionInfo(expr).op;
-    const lane = channelLanes.find(lane => op === lane.add || op === lane.sub || op === lane.min || op === lane.max);
+export function channelConstant(m, bits, values) {
+    return m.v128.const(bits === 8 ? values.map(value => value & 255) :
+        values.flatMap(value => [value & 255, (value >>> 8) & 255]));
+}
+export function channelBiasChain(m, expr, format) {
+    const info = b.getExpressionInfo(expr);
+    if (info.id !== b.BinaryId)
+        return;
+    const { op } = info;
+    const lane = channelLanes.find(lane => (!format || lane.bits === format.bits && lane.signed === format.signed) &&
+        (op === lane.add || op === lane.sub || op === lane.min || op === lane.max));
     if (!lane)
-        return expr;
+        return;
     const stages = [];
     let base = expr;
     let perChannel = false;
@@ -152,8 +160,8 @@ export function foldChannelClippedBias(m, expr) {
         perChannel ||= values.some(value => value !== values[0]);
         base = right ? step.left : step.right;
     }
-    if (!perChannel || stages.length < 2)
-        return expr;
+    if (!stages.length)
+        return;
     const min = lane.signed ? -(2 ** (lane.bits - 1)) : 0;
     const max = 2 ** lane.bits + min - 1;
     const clip = (value) => Math.min(max, Math.max(min, value));
@@ -179,9 +187,16 @@ export function foldChannelClippedBias(m, expr) {
         }
         return { lower, upper, delta };
     });
-    const vector = (values) => m.v128.const(lane.bits === 8
-        ? values.map(value => value & 255)
-        : values.flatMap(value => [value & 255, (value >>> 8) & 255]));
+    return { lane, base, channels, min, max, perChannel, length: stages.length };
+}
+export function foldChannelClippedBias(m, expr) {
+    const chain = channelBiasChain(m, expr);
+    if (!chain || !chain.perChannel || chain.length < 2)
+        return expr;
+    let { base } = chain;
+    const { lane, channels, min, max } = chain;
+    const clip = (value) => Math.min(max, Math.max(min, value));
+    const vector = (values) => channelConstant(m, lane.bits, values);
     if (channels.every(({ lower, upper }) => lower === upper))
         return m.block(null, [m.drop(base), vector(channels.map(ch => ch.lower))], b.v128);
     const v = lane.bits === 8 ? m.i8x16 : m.i16x8;
@@ -203,7 +218,7 @@ export function foldChannelClippedBias(m, expr) {
     const useLower = lower.some(value => value !== min);
     const useUpper = upper.some(value => value !== max);
     const useAdd = biases.some(value => value !== 0);
-    if (Number(useLower) + Number(useUpper) + Number(useAdd) >= stages.length)
+    if (Number(useLower) + Number(useUpper) + Number(useAdd) >= chain.length)
         return expr;
     if (useLower)
         base = lane.signed ? v.max_s(base, vector(lower)) : v.max_u(base, vector(lower));

@@ -127,7 +127,7 @@ export function exposeChannelBiasInputs(m: b.Module): void {
   new ChannelInputs(m).run();
 }
 
-function channelValues(m: b.Module, expr: number, lane: Lane): number[] | undefined {
+export function channelValues(m: b.Module, expr: number, lane: Pick<Lane, "bits" | "signed">): number[] | undefined {
   const immediate = integerSplat(m, expr, lane.bits);
   if (immediate !== undefined) return Array(128 / lane.bits).fill(laneValue(lane.bits, lane.signed, immediate));
   const value = b.getExpressionInfo(immutableConstantInput(m, expr)) as b.ConstInfo;
@@ -137,12 +137,19 @@ function channelValues(m: b.Module, expr: number, lane: Lane): number[] | undefi
     laneValue(lane.bits, lane.signed, lane.bits === 8 ? bytes[i] : bytes[2 * i] | (bytes[2 * i + 1] << 8)));
 }
 
-/** Compose per-channel saturation and clipping without splitting the vector. */
-export function foldChannelClippedBias(m: b.Module, expr: number): number {
-  const op = (b.getExpressionInfo(expr) as b.BinaryInfo).op;
-  const lane = channelLanes.find(lane => op === lane.add || op === lane.sub || op === lane.min || op === lane.max);
-  if (!lane) return expr;
+export function channelConstant(m: b.Module, bits: 8 | 16, values: number[]): number {
+  return m.v128.const(bits === 8 ? values.map(value => value & 255) :
+    values.flatMap(value => [value & 255, (value >>> 8) & 255]));
+}
 
+/** Return each lane's translation and the images of its two endpoints. */
+export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, "bits" | "signed">) {
+  const info = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (info.id !== b.BinaryId) return;
+  const { op } = info;
+  const lane = channelLanes.find(lane => (!format || lane.bits === format.bits && lane.signed === format.signed) &&
+    (op === lane.add || op === lane.sub || op === lane.min || op === lane.max));
+  if (!lane) return;
   const stages: { op: number; values: number[] }[] = [];
   let base = expr;
   let perChannel = false;
@@ -157,7 +164,7 @@ export function foldChannelClippedBias(m: b.Module, expr: number): number {
     perChannel ||= values.some(value => value !== values[0]);
     base = right ? step.left : step.right;
   }
-  if (!perChannel || stages.length < 2) return expr;
+  if (!stages.length) return;
 
   const min = lane.signed ? -(2 ** (lane.bits - 1)) : 0;
   const max = 2 ** lane.bits + min - 1;
@@ -182,10 +189,17 @@ export function foldChannelClippedBias(m: b.Module, expr: number): number {
     }
     return { lower, upper, delta };
   });
+  return { lane, base, channels, min, max, perChannel, length: stages.length };
+}
 
-  const vector = (values: number[]) => m.v128.const(lane.bits === 8
-    ? values.map(value => value & 255)
-    : values.flatMap(value => [value & 255, (value >>> 8) & 255]));
+/** Compose per-channel saturation and clipping without splitting the vector. */
+export function foldChannelClippedBias(m: b.Module, expr: number): number {
+  const chain = channelBiasChain(m, expr);
+  if (!chain || !chain.perChannel || chain.length < 2) return expr;
+  let { base } = chain;
+  const { lane, channels, min, max } = chain;
+  const clip = (value: number) => Math.min(max, Math.max(min, value));
+  const vector = (values: number[]) => channelConstant(m, lane.bits, values);
   if (channels.every(({ lower, upper }) => lower === upper))
     return m.block(null, [m.drop(base), vector(channels.map(ch => ch.lower))], b.v128);
   const v = lane.bits === 8 ? m.i8x16 : m.i16x8;
@@ -209,7 +223,7 @@ export function foldChannelClippedBias(m: b.Module, expr: number): number {
   const useLower = lower.some(value => value !== min);
   const useUpper = upper.some(value => value !== max);
   const useAdd = biases.some(value => value !== 0);
-  if (Number(useLower) + Number(useUpper) + Number(useAdd) >= stages.length) return expr;
+  if (Number(useLower) + Number(useUpper) + Number(useAdd) >= chain.length) return expr;
   if (useLower) base = lane.signed ? v.max_s(base, vector(lower)) : v.max_u(base, vector(lower));
   if (useUpper) base = lane.signed ? v.min_s(base, vector(upper)) : v.min_u(base, vector(upper));
   return useAdd ? v.add(base, vector(biases)) : base;

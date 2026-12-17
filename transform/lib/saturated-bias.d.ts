@@ -24,5 +24,48 @@ type Plan = {
 export declare function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[], maximumOperations?: number): Plan | undefined;
 export declare function foldSaturatedBias(m: b.Module, expr: number): number;
 export declare function exposeChannelBiasInputs(m: b.Module): void;
+export declare function channelValues(m: b.Module, expr: number, lane: Pick<Lane, "bits" | "signed">): number[] | undefined;
+export declare function channelConstant(m: b.Module, bits: 8 | 16, values: number[]): number;
+export declare function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, "bits" | "signed">): {
+    lane: {
+        min: b.Operations;
+        max: b.Operations;
+        bits: 8;
+        signed: true;
+        add: b.Operations;
+        sub: b.Operations;
+    } | {
+        min: b.Operations;
+        max: b.Operations;
+        bits: 8;
+        signed: false;
+        add: b.Operations;
+        sub: b.Operations;
+    } | {
+        min: b.Operations;
+        max: b.Operations;
+        bits: 16;
+        signed: true;
+        add: b.Operations;
+        sub: b.Operations;
+    } | {
+        min: b.Operations;
+        max: b.Operations;
+        bits: 16;
+        signed: false;
+        add: b.Operations;
+        sub: b.Operations;
+    };
+    base: number;
+    channels: {
+        lower: number;
+        upper: number;
+        delta: number;
+    }[];
+    min: number;
+    max: number;
+    perChannel: boolean;
+    length: number;
+} | undefined;
 export declare function foldChannelClippedBias(m: b.Module, expr: number): number;
 export {};

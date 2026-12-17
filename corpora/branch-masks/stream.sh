@@ -12,9 +12,9 @@ if [ "${AS_SIMD_DELTA_CORPUS:-0}" = 1 ]; then
 fi
 profiles="plain polyfill control auto native-control native hand"
 pairs="plain:auto polyfill:auto control:auto plain:native native-control:native hand:native"
-if [ "${AS_SIMD_CHANNEL_BIAS_CORPUS:-0}" = 1 ]; then
-  fixture=channel-bias
-  suite=channel-bias
+if [ "${AS_SIMD_CHANNEL_BIAS_CORPUS:-0}" = 1 ] || [ "${AS_SIMD_CHANNEL_THRESHOLD_CORPUS:-0}" = 1 ]; then
+  if [ "${AS_SIMD_CHANNEL_THRESHOLD_CORPUS:-0}" = 1 ]; then fixture=channel-threshold; else fixture=channel-bias; fi
+  suite=$fixture
   profiles="plain native-control native hand"
   pairs="plain:native native-control:native hand:native"
 fi
@@ -49,12 +49,15 @@ case "$action" in
         esac
         delta=0
         bias=0
+        thresholds=0
         if [ "$fixture" = delta ]; then
           case "$profile" in control) select=1 ;; auto|native) delta=1 ;; esac
-        elif [ "$fixture" = channel-bias ]; then
+        elif [ "$fixture" = channel-bias ] || [ "$fixture" = channel-threshold ]; then
           case "$profile" in
             native-control) bias=control ;;
-            native) bias=1 ;;
+            native)
+              if [ "$fixture" = channel-threshold ]; then thresholds=1; else bias=1; fi
+              ;;
             hand) entry="$source"; set -- --use HAND_CHANNEL_BIAS=1 "$@" ;;
           esac
         fi
@@ -66,6 +69,7 @@ case "$action" in
           set -- env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
             AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
             AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" AS_SIMD_CHANNEL_BIAS="$bias" \
+            AS_SIMD_CHANNEL_THRESHOLDS="$thresholds" \
             node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime "$@"
         fi
         "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -73,8 +77,8 @@ case "$action" in
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
-      if [ "$fixture" = channel-bias ]; then
-        node corpora/branch-masks/channel-bias-check.mjs "$dir"
+      if [ "$fixture" = channel-bias ] || [ "$fixture" = channel-threshold ]; then
+        node corpora/branch-masks/channel-bias-check.mjs "$dir" "$fixture"
         node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" "$dir/hand.wasm"
         continue
       fi

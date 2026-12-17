@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
-import { laneValue, saturatedOffset } from "./saturated-bias.js";
+import { channelBiasChain, channelConstant, channelValues, laneValue, saturatedOffset } from "./saturated-bias.js";
 
 const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
@@ -28,6 +28,43 @@ for (const family of families) {
 
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
 const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" } as const;
+
+/** Compare the unadjusted channels with cutoffs in the input domain. */
+export function foldChannelThreshold(m: b.Module, expr: number): number {
+  const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (cmp.id !== b.BinaryId) return expr;
+  const match = comparisons.get(cmp.op);
+  if (!match) return expr;
+  const { family } = match;
+  const right = channelValues(m, cmp.right, family);
+  const bounds = right ?? channelValues(m, cmp.left, family);
+  if (!bounds) return expr;
+  const chain = channelBiasChain(m, right ? cmp.left : cmp.right, family);
+  if (!chain || (!chain.perChannel && bounds.every(value => value === bounds[0]))) return expr;
+  const relation = right ? match.relation : reverseRelation[match.relation];
+  const greater = relation === "gt" || relation === "ge";
+  const inclusive = relation === "ge" || relation === "lt";
+  const values = chain.channels.map(({ lower, upper, delta }, i) => {
+    const cutoff = bounds[i] - Number(inclusive);
+    if (lower > cutoff) return { value: chain.max, forced: true };
+    if (upper <= cutoff) return { value: chain.max, forced: false };
+    return { value: cutoff - delta, forced: undefined };
+  });
+  const vector = (lanes: number[]) => channelConstant(m, family.bits, lanes);
+  if (values.every(({ forced }) => forced !== undefined)) {
+    const mask = vector(values.map(({ forced }) => forced === greater ? -1 : 0));
+    return m.block(null, [m.drop(chain.base), mask], b.v128);
+  }
+  const fix = values.some(({ forced }) => forced === true);
+  // At the highest cutoff the comparison defaults to false for > and true
+  // for <=. Only the lanes that need the opposite value need a mask.
+  if (fix && chain.length === 1) return expr;
+  const op = family.high[greater ? 0 : 1];
+  const folded = raw._BinaryenBinary(m.ptr, op, chain.base, vector(values.map(({ value }) => value)));
+  if (!fix) return folded;
+  const mask = vector(values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0));
+  return greater ? m.v128.or(folded, mask) : m.v128.and(folded, mask);
+}
 
 export function saturatedRailRelation(bits: 8 | 16, signed: boolean,
   relation: "eq" | "ne", cutoff: number): typeof relations[number] | undefined {
