@@ -1128,6 +1128,16 @@ explicit sampled module byte for byte. For Wago use
 `stock leading-default-wago leading-entry-resume-wago leading-entry-sampled-wago`.
 [Samples and per-input rates](corpora/utf-as/native-simdutf/results/encode-entry-sampled).
 
+### Sampled supplementary encoder on AMD64
+
+On Ryzen 5950X, the sampled encoder reached 5,907 MiB/s on V8 with
+mixed SIMD and GP packing, 7,298 on JavaScriptCore with vector packing,
+and 6,994 on Wago with vector packing. Those are 6.64×, 6.87×, and
+14.09× their respective previous as-simd encoders on dense supplementary
+input. This capture uses UTF-16LE input bytes for throughput and compares
+installed utf-as builds. See the document results, dispatch choices, and
+replay commands in the [AMD64 encoder comparison](corpora/utf-as/widen-loads/README.md#sampled-utf-16-encoding-on-amd64).
+
 ### Hybrid supplementary encoder
 
 `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=hybrid` packs four surrogate pairs with

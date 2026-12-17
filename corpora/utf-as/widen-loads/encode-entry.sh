@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 
 arch=${1:?target architecture}
-action=${2:?build, runner or measure}
+action=${2:?build, qualify, runner or measure}
 root=${UTF_ENCODE_ROOT:-build/utf-encode-entry}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 variants="plain sampled-mixed sampled-vector"
@@ -32,7 +32,23 @@ case "$action" in
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
     done
-    git rev-parse HEAD > "$arch-source-revision"
+    git -C "$repo" rev-parse HEAD > "$arch-source-revision"
+    ;;
+  qualify)
+    test "$arch" = x64
+    repo=$PWD
+    cd "$root"
+    unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
+    for engine in v8 jsc wago; do
+      dir=$arch-$engine
+      case "$engine" in
+        v8) expected=control ;;
+        jsc|wago) expected=sampled-vector ;;
+      esac
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$repo/node_modules/.bin/asc" installed.ts \
+        --config none --enable simd --exportRuntime -O3 --transform "$repo/transform/lib/index.js" -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+    done
     ;;
   runner)
     sh corpora/json-as/digit-runs/build-wago.sh "$root/$arch-runner" corpora/utf-as/threshold/wago.go "$revision"

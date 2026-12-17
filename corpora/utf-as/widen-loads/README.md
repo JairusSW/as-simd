@@ -351,3 +351,62 @@ tar -xzf corpora/utf-as/widen-loads/entry-cold-x64.tar.gz -C "$capture"
 UTF_FIXED_ROOT="$capture" node corpora/utf-as/fixed-width/report.mjs \
   x64 late ../json-as/assembly/__benches__/payloads "$capture/results" '' plain cold cold-pair
 ```
+
+## Sampled UTF-16 encoding on AMD64
+
+The encoder checks the beginning, middle, and end of long inputs for
+alternating surrogate tags. A match selects a loop that validates and
+encodes eight pairs per step. The mixed packer uses one SIMD store and
+two packed 64-bit stores. The vector packer uses the same UTF-8 byte
+formula and two SIMD stores. Both variants leave the ordinary encoder's
+Wasm instructions unchanged after label renumbering.
+
+Ryzen 5950X rates below are MiB/s of UTF-16LE input. Each cell compares
+the indicated schedule with the previous as-simd encoder. JavaScript
+pairs run in separate processes for each schedule. Wago rotates all four
+builds within each round.
+
+| Fixture | V8 mixed | JavaScriptCore vector | Wago vector |
+| --- | ---: | ---: | ---: |
+| Supplementary | 890 → 5,907 (6.64×) | 1,062 → 7,298 (6.87×) | 496 → 6,994 (14.09×) |
+| Supplementary after ASCII | 1,094 → 7,010 (6.41×) | 1,274 → 8,540 (6.70×) | 540 → 8,093 (14.99×) |
+| Supplementary after BMP | 939 → 5,472 (5.83×) | 1,121 → 7,124 (6.35×) | 479 → 6,548 (13.68×) |
+| Repeated runs | 1,593 → 8,574 (5.38×) | 1,900 → 11,037 (5.81×) | 974 → 7,921 (8.13×) |
+
+For the dense supplementary fixture, the vector variant reached 4,408
+MiB/s on V8, and the mixed variant reached 6,021 on JavaScriptCore and
+4,621 on Wago. The three complete JSON and four HTML documents ranged
+from 0.974–1.003× with V8 mixed, 0.990–1.004× with JavaScriptCore vector,
+and 0.977–1.003× with Wago vector. JavaScriptCore vector and Wago vector
+are enabled in the AMD64 speed profiles. The V8 mixed schedule remains
+opt-in after a 4.5% loss on the ASCII-only fixture in its pair.
+JavaScriptCore vector and Wago vector lost 3.7% and 1.4% on that fixture.
+
+Use `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-sampled` for the mixed packer,
+`entry-sampled-vector` for vector packing, or `0` for the prior encoder.
+The [capture](encode-entry-x64.tar.gz) contains the four builds, both
+measurement orders, verified report tables, source revisions, and input
+hashes. The correctness check exhausts supplementary code points and
+compares malformed inputs, overlapping buffers, and partial writes
+before memory traps.
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  sh corpora/utf-as/widen-loads/encode-entry.sh x64 build
+  sh corpora/utf-as/widen-loads/encode-entry.sh x64 qualify
+  AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=v8 node corpora/utf-as/native-simdutf/check-encode.mjs
+'
+atock -t build -- sh corpora/utf-as/widen-loads/encode-entry.sh x64 runner
+
+payloads=../json-as/assembly/__benches__/payloads
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+atock -t bench -d 'as-simd: AMD64 sampled UTF-16 encoder' -- taskset -c 2 \
+  sh corpora/utf-as/widen-loads/encode-entry.sh x64 measure "$payloads" "$wiki" build/utf-encode-entry/results
+
+capture=$(mktemp -d)
+tar -xzf corpora/utf-as/widen-loads/encode-entry-x64.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+UTF_FIXED_ROOT="$capture" UTF_BENCH_ENCODE_ONLY=1 node corpora/utf-as/fixed-width/report.mjs \
+  x64 late "$payloads" "$capture/results" '' plain sampled-mixed sampled-vector
+```

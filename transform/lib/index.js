@@ -273,9 +273,10 @@ export default class AsSimdTransform extends Transform {
             continuation === "pairwise" || continuation === "pairwise-mixed" || continuation === "pairwise-dot" ||
             continuation === "pairwise-adaptive" || continuation === "pairwise-gated"
             ? continuation : undefined;
+        const x64VectorEncode = speedProfile && simdTarget() === "x64" && (engine === "jsc" || x64Wago);
         const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
             (armJs && engine === "v8" && speedProfile ? "entry-sampled" :
-                fastArmJsc || (armWago && speedProfile) ? "1" : "0");
+                fastArmJsc || (armWago && speedProfile) ? "1" : x64VectorEncode ? "entry-sampled-vector" : "0");
         const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ||
             encodeSetting === "entry-split" || encodeSetting === "entry-mixed" || encodeSetting === "entry-wrap" ||
             encodeSetting === "entry-resume" || encodeSetting === "entry-resume-call" || encodeSetting === "entry-sampled" ||
