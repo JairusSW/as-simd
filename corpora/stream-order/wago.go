@@ -144,7 +144,7 @@ func main() {
 	scalar := []string{}
 	widthSweep := false
 	rangeShifts := len(os.Args) == 6 && os.Args[5] == "range-shifts"
-	widenedMix := len(os.Args) == 6 && os.Args[5] == "word-widened-mix"
+	widenedMix := len(os.Args) == 6 && (os.Args[5] == "word-widened-mix" || os.Args[5] == "cross-sign-saturation")
 	widenedCoefficients := len(os.Args) == 6 && os.Args[5] == "widened-coefficients"
 	quarterSwar := len(os.Args) == 6 && (os.Args[5] == "quarter-swar" || os.Args[5] == "quarter-pipeline" || os.Args[5] == "quarter-x64-pipeline")
 	boxAverage := len(os.Args) == 6 && (os.Args[5] == "box-average" || os.Args[5] == "box-rolling" || os.Args[5] == "box-rolling-x64")
@@ -891,6 +891,10 @@ func main() {
 		case "word-widened-mix":
 			profiles = []string{"plain", "native", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"}
+		case "cross-sign-saturation":
+			profiles = []string{"plain", "control", "hand", "auto", "polyfill", "swar-control", "swar"}
+			kernels = []string{"mixUnsignedLevel", "subtractUnsignedFloor", "positivePcmDelta", "signedLumaDelta",
+				"subtractCenteredLuma", "addLumaClipped", "clampLumaAboveFloor"}
 		case "word-residuals", "word-residuals-select":
 			profiles = []string{"plain", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"residualU8", "residualI8", "residualU16", "residualI16"}
