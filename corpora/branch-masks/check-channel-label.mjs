@@ -22,7 +22,10 @@ for (const [kernel, shape] of [["calibratedColor", /i8x16\.le_u/], ["pcmLabels",
   assert.equal(body(variants.hand, kernel), body(variants.fold, kernel));
   assert.match(body(variants.auto, kernel), shape);
   assert.doesNotMatch(body(variants.auto, kernel), /i(?:8x16|16x8)\.(?:add_sat_[su]|min_[su]|max_[su]|eq|ne)\b/);
-  assert.notEqual(body(variants["swar-1"], kernel), body(variants["swar-0"], kernel));
+  const packed = body(variants["swar-1"], kernel);
+  assert.notEqual(packed, body(variants["swar-0"], kernel));
+  assert.match(packed, /\(i64\.load\b/);
+  assert.doesNotMatch(packed, /\(call\b/, kernel + " must not allocate in the packed loop");
   for (const [srcOffset, dstOffset] of [[1025, 8193], [1025, 1026], [1025, 1001]]) {
     const outputs = [];
     for (const bytes of Object.values(variants)) {
@@ -38,10 +41,10 @@ for (const [kernel, shape] of [["calibratedColor", /i8x16\.le_u/], ["pcmLabels",
       if (kernel === "calibratedColor") {
         for (let i = 0; i < length; i++) buffer[src + i] = Math.floor(i / 4) + i % 4 * 37;
       } else {
-        const thresholds = [-14000, 25000, -600, 16000];
+        const thresholds = [-14000, 25000, -600, 16000, -500, -500, -18700, 9000];
         for (let i = 0; i < length / 2; i++) {
           const delta = (i >>> 3) % 3 - 1;
-          words.setInt16(src + i * 2, thresholds[i % 4] + delta, true);
+          words.setInt16(src + i * 2, thresholds[i % thresholds.length] + delta, true);
         }
       }
       api[kernel](dst, src, 0, length / 16);

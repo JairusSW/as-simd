@@ -6,7 +6,8 @@ import { wordBiasLiteral } from "./word-saturated-threshold.js";
 import { predicateWord } from "./word-multi-stream.js";
 
 export function wordChannelLabel(expr: CallExpression, method: string,
-  lane: (call: CallExpression) => string | undefined, builtin: (name: string) => boolean) {
+  lane: (call: CallExpression) => string | undefined, builtin: (name: string) => boolean,
+  resolve: (value: Expression) => Expression = value => value) {
   const comparison = /^(eq|ne)<[iu](8|16)>$/.exec(method);
   if (!comparison || expr.args.length !== 2) return;
   const bits = Number(comparison[2]) as 8 | 16;
@@ -14,6 +15,7 @@ export function wordChannelLabel(expr: CallExpression, method: string,
   const count = 128 / bits;
   const constructor = `i${bits}x${count}`;
   const read = (value: Expression) => {
+    value = resolve(value);
     const splat = wordBiasLiteral(value, bits, lane);
     if (splat !== undefined) return Array<number>(count).fill(splat);
     if (!(value instanceof CallExpression) || value.typeArguments?.length ||
@@ -30,7 +32,7 @@ export function wordChannelLabel(expr: CallExpression, method: string,
   const right = read(expr.args[1]);
   const labels = right ?? read(expr.args[0]);
   if (!labels) return;
-  let input = expr.args[right ? 0 : 1];
+  let input = resolve(expr.args[right ? 0 : 1]);
   const stages: ChannelStage[] = [];
   const outer = input instanceof CallExpression && /^(add_sat|sub_sat|min|max)<([iu])(8|16)>$/.exec(lane(input) ?? "");
   if (!outer || outer[3] !== comparison[2]) return;
@@ -44,7 +46,7 @@ export function wordChannelLabel(expr: CallExpression, method: string,
     const values = rhs ?? (op === "sub_sat" ? undefined : read(input.args[0]));
     if (!values) break;
     stages.push({ op, values: values.map(value => laneValue(bits, signed, value)) });
-    input = input.args[rhs ? 0 : 1];
+    input = resolve(input.args[rhs ? 0 : 1]);
   }
   if (!stages.length) return;
   const chain = summarizeChannels(bits, signed, stages);

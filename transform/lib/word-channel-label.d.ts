@@ -1,5 +1,5 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
-export declare function wordChannelLabel(expr: CallExpression, method: string, lane: (call: CallExpression) => string | undefined, builtin: (name: string) => boolean): {
+export declare function wordChannelLabel(expr: CallExpression, method: string, lane: (call: CallExpression) => string | undefined, builtin: (name: string) => boolean, resolve?: (value: Expression) => Expression): {
     bits: 8 | 16;
     input: Expression;
     plan: {

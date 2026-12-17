@@ -79,7 +79,6 @@ case "$action" in
           select=0
           case "$profile" in
             auto|native) thresholds=1 ;;
-            hand) entry="$source"; set -- --use HAND_CHANNEL_LABEL=1 "$@" ;;
           esac
         fi
         if [ "$profile" = shipped ]; then

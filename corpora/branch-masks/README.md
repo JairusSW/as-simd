@@ -337,7 +337,7 @@ mkdir -p "$out"
 asc=./node_modules/.bin/asc
 entry=corpora/branch-masks/channel-label.ts
 "$asc" "$entry" --config none -O3 --enable simd -o "$out/plain.wasm"
-"$asc" "$entry" --config none -O3 --enable simd --use HAND_CHANNEL_LABEL=1 -o "$out/hand.wasm"
+"$asc" corpora/branch-masks/channel-label-hand.ts --config none -O3 --enable simd -o "$out/hand.wasm"
 AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 \
   "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/auto.wasm"
 AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 AS_SIMD_UNROLL=0 \
@@ -373,6 +373,12 @@ shell script's closing syntax. The standalone reporter verified all
 120 paired rows, and a rebuild with the matched flags produced
 byte-identical optimized packed modules.
 [Raw samples and module hashes](results/channel-label/arm64.tar.gz).
+
+The newer packed streaming pass follows immutable locals from the load
+through clipping and comparison. It computes groups in `i64` words and
+also lowers the ordered tail, so overlap and boundary cases avoid vector
+allocation. The check requires both packed kernels to compile without
+function calls. The historical capture above predates this streaming pass.
 
 ```sh
 export AS_SIMD_CHANNEL_LABEL_CORPUS=1

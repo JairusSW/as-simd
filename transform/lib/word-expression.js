@@ -784,6 +784,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+    const foldChannelLabels = speedBuild && !observableScratch && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1";
+    let packedLabelStreams = allowStream && foldChannelLabels &&
+        ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
     const gradientWords = Number(process.env["AS_SIMD_WORD_GRADIENT"] ?? (streamArm ? "4" : "0"));
     let streamGradient = allowStream && [2, 4].includes(gradientWords) &&
         ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
@@ -957,12 +960,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 binaryMorphology = false;
                 streamByteMap = false;
             }
-            if ((streamMorphology || streamUnsignedSaturation || streamClamp || streamGradient || cursorMaps) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
+            if ((streamMorphology || streamUnsignedSaturation || streamClamp || streamGradient || cursorMaps || packedLabelStreams) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (streamLaneNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => streamLaneNames.has(decl.name.text)))))) {
                 streamMorphology = false;
                 streamUnsignedSaturation = false;
                 streamClamp = false;
+                packedLabelStreams = false;
                 streamGradient = false;
                 cursorMaps = undefined;
             }
@@ -1330,7 +1334,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
     const foldSaturatedBias = !observableScratch && source.text.includes("_sat") &&
         process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
-    const foldChannelLabels = speedBuild && !observableScratch && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1";
     const splitConditionalStores = !observableScratch && source.text.includes("?") &&
         process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
     const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
@@ -1801,12 +1804,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
         if (binaryMorphology && statement)
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement, x64ThresholdWindows));
-        if ((streamUnary || streamPredicates || streamClamp || cursorMaps || reverseStream || permutationStream ||
+        const streamLabels = packedLabelStreams &&
+            ((name) => injected.includes(name) && !seen.has(name));
+        if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||
             streamFloatUnary || streamFloatBinary) && statement)
             streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && (indexedStreams !== "predicate" || streamPredicates !== false) && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, { reverse: reverseStream, permutation: permutationStream,
                 indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected, streamSaturation && (streamArm || saturationSchedule !== undefined) &&
                 (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
-                ? chooseSaturation : undefined, cursorMaps, streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates));
+                ? chooseSaturation : undefined, cursorMaps, streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates, streamLabels || undefined));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
         if (mapCounts)
             for (const [loop, count] of packedMeters?.get(fn) ?? []) {
