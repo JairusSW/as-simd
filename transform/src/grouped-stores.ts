@@ -1215,17 +1215,23 @@ const absoluteWidth = new Map([
   [b.AbsVecI8x16, 1], [b.AbsVecI16x8, 2], [b.AbsVecI32x4, 4], [b.AbsVecI64x2, 8],
   [b.AbsVecF32x4, 4], [b.AbsVecF64x2, 8],
 ]);
-const clampComparison = new Map([
-  [b.MinSVecI8x16, b.GtSVecI8x16], [b.MaxSVecI8x16, b.LtSVecI8x16],
-  [b.MinUVecI8x16, b.GtUVecI8x16], [b.MaxUVecI8x16, b.LtUVecI8x16],
-  [b.MinSVecI16x8, b.GtSVecI16x8], [b.MaxSVecI16x8, b.LtSVecI16x8],
-  [b.MinUVecI16x8, b.GtUVecI16x8], [b.MaxUVecI16x8, b.LtUVecI16x8],
-  [b.MinSVecI32x4, b.GtSVecI32x4], [b.MaxSVecI32x4, b.LtSVecI32x4],
-  [b.MinUVecI32x4, b.GtUVecI32x4], [b.MaxUVecI32x4, b.LtUVecI32x4],
-]);
+const clampComparison = new Map<number, [extremum: number, compare: number]>();
+for (const [min, max, greater, less] of [
+  [b.MinSVecI8x16, b.MaxSVecI8x16, b.GtSVecI8x16, b.LtSVecI8x16],
+  [b.MinUVecI8x16, b.MaxUVecI8x16, b.GtUVecI8x16, b.LtUVecI8x16],
+  [b.MinSVecI16x8, b.MaxSVecI16x8, b.GtSVecI16x8, b.LtSVecI16x8],
+  [b.MinUVecI16x8, b.MaxUVecI16x8, b.GtUVecI16x8, b.LtUVecI16x8],
+  [b.MinSVecI32x4, b.MaxSVecI32x4, b.GtSVecI32x4, b.LtSVecI32x4],
+  [b.MinUVecI32x4, b.MaxUVecI32x4, b.GtUVecI32x4, b.LtUVecI32x4],
+]) {
+  clampComparison.set(min, [max, greater]);
+  clampComparison.set(max, [min, less]);
+}
 
 type FixedRun = { load: b.LoadInfo; input: number } &
-  ({ mask: number[]; ones: boolean } | { change: (word: number) => number });
+  ({ kind: "mask"; mask: number[]; ones: boolean } |
+   { kind: "clamp"; extremum: number; compare: number; bound: number } |
+   { kind: "binary-bytes" });
 
 function fixedLiteral(m: b.Module, expr: number): number[] | undefined {
   const node = b.getExpressionInfo(immutableConstantInput(m, expr));
@@ -1260,7 +1266,8 @@ function fixedRun(m: b.Module, expr: number): FixedRun | undefined {
     const width = absoluteWidth.get(unary.op);
     const source = width && read(unary.value);
     if (width && source) return {
-      ...source, mask: Array.from({ length: 16 }, (_, byte) => (byte + 1) % width === 0 ? 128 : 0), ones: false,
+      ...source, kind: "mask",
+      mask: Array.from({ length: 16 }, (_, byte) => (byte + 1) % width === 0 ? 128 : 0), ones: false,
     };
   }
   if (value.id === b.BinaryId) {
@@ -1273,10 +1280,10 @@ function fixedRun(m: b.Module, expr: number): FixedRun | undefined {
       if (literal) {
         const comparison = clampComparison.get(op);
         if (comparison !== undefined) return {
-          ...source, change: word => raw._BinaryenBinary(m.ptr, comparison, word, m.copyExpression(operand)),
+          ...source, kind: "clamp", extremum: comparison[0], compare: comparison[1], bound: operand,
         };
         if (op === b.AndVec128 || op === b.AndNotVec128 || op === b.OrVec128) return {
-          ...source, mask: op === b.AndVec128 ? literal.map(byte => byte ^ 255) : literal,
+          ...source, kind: "mask", mask: op === b.AndVec128 ? literal.map(byte => byte ^ 255) : literal,
           ones: op === b.OrVec128,
         };
       }
@@ -1285,8 +1292,33 @@ function fixedRun(m: b.Module, expr: number): FixedRun | undefined {
   const map = fixedPointMap(m, expr);
   const source = map && read(map.input);
   if (!map || !source) return;
-  if (map.test === "saturated") return { ...source, mask: Array(16).fill(255), ones: true };
-  return { ...source, change: word => m.v128.xor(fixedPointResult(m, map, m.copyExpression(word)), word) };
+  if (map.test === "saturated") return { ...source, kind: "mask", mask: Array(16).fill(255), ones: true };
+  if (map.test !== "compare") return;
+  const selected = (value: number): boolean | undefined => {
+    const left = map.inputOnLeft ? value : map.constant;
+    const right = map.inputOnLeft ? map.constant : value;
+    switch (map.op) {
+      case b.GtUVecI8x16: return left > right;
+      case b.GeUVecI8x16: return left >= right;
+      case b.LtUVecI8x16: return left < right;
+      case b.LeUVecI8x16: return left <= right;
+    }
+    return undefined;
+  };
+  // A comparison writes all zeroes or all ones. Only these endpoints can be fixed.
+  const zero = selected(0) === false, ones = selected(255) === true;
+  if (zero && ones) return { ...source, kind: "binary-bytes" };
+  if (zero || ones) return { ...source, kind: "mask", mask: Array(16).fill(255), ones };
+  return undefined;
+}
+
+function fixedRunReduce(words: number[], combine: (left: number, right: number) => number): number {
+  // Divide the group into independent streams to shorten the dependency chain.
+  // Each group has a power-of-two width, and the caller has checked the full span.
+  for (let width = words.length; width > 1; width >>= 1) {
+    for (let i = 0; i < width / 2; i++) words[i] = combine(words[2 * i], words[2 * i + 1]);
+  }
+  return words[0];
 }
 
 /** Bypass writes to exact aliases when the existing bytes already equal the mapped result. */
@@ -1316,16 +1348,34 @@ export function resumeFixedPoint(m: b.Module, func: number, body: number[], coun
   const equal = dst === map.input ? size : i.and(size, i.eq(get(dst), get(map.input)));
   const test = (address: () => number, width: number) => {
     const words = Array.from({ length: width }, (_, j) => m.v128.load(j * 16, map.load.align, address()));
-    if ("change" in map) return anyChanged(m, words.map(map.change), false);
-    const present = map.ones ? m.v128.not(words.reduce((a, word) => m.v128.and(a, word))) :
-      words.reduce((a, word) => m.v128.or(a, word));
+    if (map.kind === "clamp") {
+      // If even the most extreme lane is in range, every lane at that position is in range.
+      const extreme = fixedRunReduce(words,
+        (left, right) => raw._BinaryenBinary(m.ptr, map.extremum, left, right));
+      return m.v128.any_true(raw._BinaryenBinary(m.ptr, map.compare, extreme, m.copyExpression(map.bound)));
+    }
+    if (map.kind === "binary-bytes") {
+      // Adjacent bits differ somewhere in every byte except 00 and ff.
+      // Clear each byte's low bit so a shift never compares two different lanes.
+      const bits = raw._BinaryenFunctionAddVar(func, b.v128);
+      const different = words.map(word => m.v128.xor(m.i64x2.shl(m.local.tee(bits, word, b.v128), i.const(1)),
+        m.local.get(bits, b.v128)));
+      return m.v128.any_true(m.v128.and(fixedRunReduce(different, m.v128.or), m.v128.const(Array(16).fill(254))));
+    }
+    const present = map.ones ? m.v128.not(fixedRunReduce(words, m.v128.and)) : fixedRunReduce(words, m.v128.or);
     return m.v128.any_true(m.v128.and(present, m.v128.const(map.mask)));
   };
-  const sampleGate = "mask" in map ? (address: () => number) => {
-    const mask = new DataView(Uint8Array.from(map.mask).buffer).getBigInt64(0, true);
-    const word = l.load(0, Math.min(map.load.align, 8), address());
-    return l.eq(l.and(map.ones ? l.xor(word, l.const(-1)) : word, l.const(mask)), l.const(0));
-  } : (address: () => number) => i.eqz(test(address, 1));
+  const sampleGate = map.kind === "clamp" ? (address: () => number) => i.eqz(test(address, 1)) :
+    (address: () => number) => {
+      const word = l.load(0, Math.min(map.load.align, 8), address());
+      if (map.kind === "binary-bytes") {
+        const bits = raw._BinaryenFunctionAddVar(func, b.i64);
+        const mask = l.const(0xfefefefefefefefen);
+        return l.eqz(l.and(l.xor(l.shl(m.local.tee(bits, word, b.i64), l.const(1)), m.local.get(bits, b.i64)), mask));
+      }
+      const mask = new DataView(Uint8Array.from(map.mask).buffer).getBigInt64(0, true);
+      return l.eqz(l.and(map.ones ? l.xor(word, l.const(-1)) : word, l.const(mask)));
+    };
   return m.if(m.if(equal, valid, i.const(0)), resumableScan(m, func, {
     label, count, cursors, input: map.input, store: body[0], dirty: address => test(address, 8), sampleGate,
   }));
