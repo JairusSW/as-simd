@@ -696,6 +696,10 @@ saturating truncation, and separate multiply and add roundings. Builds
 with `--enable relaxed-simd` use the native relaxed instructions. Builds
 with SIMD disabled use the scalar fallback. [WebAssembly numeric semantics](https://webassembly.github.io/spec/core/exec/numerics.html).
 
+On Ryzen, the AMD64 profiles schedule the four-byte dot into two halfword
+dots. At 1 MiB this reached 1.42× the prior base-SIMD schedule on V8,
+1.62× on JavaScriptCore, and 1.72× on Wago. [Sources and paired timings](corpora/dot/README.md#four-byte-dots-with-base-simd).
+
 Run `node transform/__tests__/relaxed-simd.test.mjs` after building the
 transform to produce all three variants. Run the base-SIMD self-check
 in Wago with `wago run build/transform-tests/relaxed/strict.wasm --bare -e check`.

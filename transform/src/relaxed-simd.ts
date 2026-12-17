@@ -35,6 +35,34 @@ const products = `
   const lo = i16x8.extmul_low_i8x16_s(a, b);
   const hi = i16x8.extmul_high_i8x16_s(a, b);
 `;
+const pairwiseReduction = `
+  const even = i32x4.shuffle(left, right, 0, 2, 4, 6);
+  const odd = i32x4.shuffle(left, right, 1, 3, 5, 7);
+  return i32x4.add(i32x4.add(even, odd), c);
+`;
+const dotAddSchedules = {
+  parity: `
+    const evenA = i16x8.shr_s(i16x8.shl(a, 8), 8);
+    const evenB = i16x8.shr_s(i16x8.shl(b, 8), 8);
+    const oddA = i16x8.shr_s(a, 8);
+    const oddB = i16x8.shr_s(b, 8);
+    const even = i32x4.dot_i16x8_s(evenA, evenB);
+    const odd = i32x4.dot_i16x8_s(oddA, oddB);
+    return i32x4.add(i32x4.add(even, odd), c);
+  `,
+  halves: `
+    const left = i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_s(a), i16x8.extend_low_i8x16_s(b));
+    const right = i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_s(a), i16x8.extend_high_i8x16_s(b));
+    ${pairwiseReduction}
+  `,
+  portable: `
+    ${products}
+    const left = i32x4.extadd_pairwise_i16x8_s(lo);
+    const right = i32x4.extadd_pairwise_i16x8_s(hi);
+    ${pairwiseReduction}
+  `,
+};
+export type RelaxedDotSchedule = keyof typeof dotAddSchedules;
 
 // Choose the WebAssembly deterministic projection. Keep signed products in
 // halfwords, and widen before summing when the result is a dword.
@@ -75,22 +103,6 @@ const recipes = new Map<string, Recipe>([
         i16x8.shuffle(lo, hi, 0, 2, 4, 6, 8, 10, 12, 14),
         i16x8.shuffle(lo, hi, 1, 3, 5, 7, 9, 11, 13, 15)
       );
-    `,
-    },
-  ],
-  [
-    "v128.relaxed_dot_add",
-    {
-      args: ["a", "b", "c"],
-      generic: true,
-      body: `
-      if (!isInteger<T>() || !isSigned<T>() || sizeof<T>() != 4) ERROR("Expected i32");
-      ${products}
-      const left = i32x4.extadd_pairwise_i16x8_s(lo);
-      const right = i32x4.extadd_pairwise_i16x8_s(hi);
-      const even = i32x4.shuffle(left, right, 0, 2, 4, 6);
-      const odd = i32x4.shuffle(left, right, 1, 3, 5, 7);
-      return i32x4.add(i32x4.add(even, odd), c);
     `,
     },
   ],
@@ -138,6 +150,7 @@ for (const [suffix, type] of [
 export function lowerRelaxedBuiltins(
   source: Source,
   parse: (text: string) => Statement,
+  dotSchedule: RelaxedDotSchedule,
 ): void {
   for (const namespace of source.statements) {
     if (!(namespace instanceof NamespaceDeclaration)) continue;
@@ -150,9 +163,18 @@ export function lowerRelaxedBuiltins(
         )
       )
         continue;
-      const recipe = recipes.get(
-        namespace.name.text + "." + declaration.name.text,
-      );
+      const name = namespace.name.text + "." + declaration.name.text;
+      const recipe =
+        name === "v128.relaxed_dot_add"
+          ? {
+              args: ["a", "b", "c"],
+              generic: true,
+              body: `
+          if (!isInteger<T>() || !isSigned<T>() || sizeof<T>() != 4) ERROR("Expected i32");
+          ${dotAddSchedules[dotSchedule]}
+        `,
+            }
+          : recipes.get(name);
       if (!recipe) continue;
       const parameters = recipe.args.map((arg) => arg + ": v128").join(", ");
       const fallback = parse(

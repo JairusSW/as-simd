@@ -26,6 +26,33 @@ const products = `
   const lo = i16x8.extmul_low_i8x16_s(a, b);
   const hi = i16x8.extmul_high_i8x16_s(a, b);
 `;
+const pairwiseReduction = `
+  const even = i32x4.shuffle(left, right, 0, 2, 4, 6);
+  const odd = i32x4.shuffle(left, right, 1, 3, 5, 7);
+  return i32x4.add(i32x4.add(even, odd), c);
+`;
+const dotAddSchedules = {
+    parity: `
+    const evenA = i16x8.shr_s(i16x8.shl(a, 8), 8);
+    const evenB = i16x8.shr_s(i16x8.shl(b, 8), 8);
+    const oddA = i16x8.shr_s(a, 8);
+    const oddB = i16x8.shr_s(b, 8);
+    const even = i32x4.dot_i16x8_s(evenA, evenB);
+    const odd = i32x4.dot_i16x8_s(oddA, oddB);
+    return i32x4.add(i32x4.add(even, odd), c);
+  `,
+    halves: `
+    const left = i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_s(a), i16x8.extend_low_i8x16_s(b));
+    const right = i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_s(a), i16x8.extend_high_i8x16_s(b));
+    ${pairwiseReduction}
+  `,
+    portable: `
+    ${products}
+    const left = i32x4.extadd_pairwise_i16x8_s(lo);
+    const right = i32x4.extadd_pairwise_i16x8_s(hi);
+    ${pairwiseReduction}
+  `,
+};
 const recipes = new Map([
     ["v128.relaxed_swizzle", binary("i8x16.swizzle(a, b)")],
     ["v128.relaxed_trunc", unary("v128.trunc_sat<T>(a)", true)],
@@ -65,22 +92,6 @@ const recipes = new Map([
     `,
         },
     ],
-    [
-        "v128.relaxed_dot_add",
-        {
-            args: ["a", "b", "c"],
-            generic: true,
-            body: `
-      if (!isInteger<T>() || !isSigned<T>() || sizeof<T>() != 4) ERROR("Expected i32");
-      ${products}
-      const left = i32x4.extadd_pairwise_i16x8_s(lo);
-      const right = i32x4.extadd_pairwise_i16x8_s(hi);
-      const even = i32x4.shuffle(left, right, 0, 2, 4, 6);
-      const odd = i32x4.shuffle(left, right, 1, 3, 5, 7);
-      return i32x4.add(i32x4.add(even, odd), c);
-    `,
-        },
-    ],
     ["i8x16.relaxed_swizzle", binary("v128.relaxed_swizzle(a, b)")],
     ["i16x8.relaxed_q15mulr_s", binary("v128.relaxed_q15mulr<i16>(a, b)")],
     ["i16x8.relaxed_dot_i8x16_i7x16_s", binary("v128.relaxed_dot<i16>(a, b)")],
@@ -107,7 +118,7 @@ for (const [suffix, type] of [
     recipes.set("i32x4.relaxed_trunc_f32x4_" + suffix, unary(`v128.relaxed_trunc<${type}>(a)`));
     recipes.set("i32x4.relaxed_trunc_f64x2_" + suffix + "_zero", unary(`v128.relaxed_trunc_zero<${type}>(a)`));
 }
-export function lowerRelaxedBuiltins(source, parse) {
+export function lowerRelaxedBuiltins(source, parse, dotSchedule) {
     for (const namespace of source.statements) {
         if (!(namespace instanceof NamespaceDeclaration))
             continue;
@@ -116,7 +127,17 @@ export function lowerRelaxedBuiltins(source, parse) {
                 declaration.body ||
                 !declaration.decorators?.some((decorator) => decorator.decoratorKind === DecoratorKind.Builtin))
                 continue;
-            const recipe = recipes.get(namespace.name.text + "." + declaration.name.text);
+            const name = namespace.name.text + "." + declaration.name.text;
+            const recipe = name === "v128.relaxed_dot_add"
+                ? {
+                    args: ["a", "b", "c"],
+                    generic: true,
+                    body: `
+          if (!isInteger<T>() || !isSigned<T>() || sizeof<T>() != 4) ERROR("Expected i32");
+          ${dotAddSchedules[dotSchedule]}
+        `,
+                }
+                : recipes.get(name);
             if (!recipe)
                 continue;
             const parameters = recipe.args.map((arg) => arg + ": v128").join(", ");

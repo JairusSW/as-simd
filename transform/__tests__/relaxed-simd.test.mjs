@@ -147,7 +147,7 @@ const common = [
   "--use",
   `abort=${out}/input/trapAbort`,
 ];
-function compile(mode, features) {
+function compile(mode, features, profile) {
   const wasm = out + "/" + mode + ".wasm";
   const wat = out + "/" + mode + ".wat";
   execFileSync(
@@ -162,7 +162,18 @@ function compile(mode, features) {
       "-t",
       wat,
     ],
-    { stdio: "inherit" },
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        AS_SIMD_TARGET: "portable",
+        AS_SIMD_ENGINE: "",
+        AS_SIMD_OPTIMIZE: "1",
+        AS_SIMD_AUTO_INJECT: "1",
+        AS_SIMD_V128_FALLBACK: "1",
+        ...profile,
+      },
+    },
   );
   return { bytes: readFileSync(wasm), text: readFileSync(wat, "utf8") };
 }
@@ -176,6 +187,18 @@ assert.equal(withoutTransform.status, 1);
 assert.match(withoutTransform.stderr, /Feature 'relaxed-simd' is not enabled/);
 
 const strict = compile("strict", strictFeatures);
+const x64v8 = compile("x64-v8", strictFeatures, {
+  AS_SIMD_TARGET: "x64",
+  AS_SIMD_ENGINE: "v8",
+});
+const x64jsc = compile("x64-jsc", strictFeatures, {
+  AS_SIMD_TARGET: "x64",
+  AS_SIMD_ENGINE: "jsc",
+});
+const x64wago = compile("x64-wago", strictFeatures, {
+  AS_SIMD_TARGET: "x64",
+  AS_SIMD_ENGINE: "wago",
+});
 const swar = compile("swar", []);
 const relaxed = compile("native", [
   ...strictFeatures,
@@ -186,13 +209,19 @@ const relaxedOpcode = /\b(?:i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\.relaxed_/;
 assert.match(relaxed.text, relaxedOpcode);
 assert.doesNotMatch(strict.text, relaxedOpcode);
 assert.match(strict.text, /i16x8\.extmul_low_i8x16_s/);
+assert.match(x64v8.text, /i32x4\.dot_i16x8_s/);
+assert.match(x64v8.text, /i16x8\.shr_s/);
+assert.match(x64jsc.text, /i32x4\.dot_i16x8_s/);
+assert.match(x64jsc.text, /i16x8\.extend_high_i8x16_s/);
+assert.match(x64wago.text, /i32x4\.dot_i16x8_s/);
+assert.match(x64wago.text, /i16x8\.shr_s/);
 assert.doesNotMatch(
   swar.text,
   /^\s*(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\./m,
 );
 assert.doesNotMatch(swar.text, /\sv128[\s)]/);
 
-for (const { bytes } of [strict, swar]) {
+for (const { bytes } of [strict, x64v8, x64jsc, x64wago, swar]) {
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(bytes);

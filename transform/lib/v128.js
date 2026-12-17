@@ -38,8 +38,13 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
         !parser.options.hasFeature(4096) &&
         process.env["AS_SIMD_V128_FALLBACK"] !== "0") {
         const builtins = parser.sources.find(source => source.internalPath === libraryPrefix + "builtins");
+        const engine = process.env["AS_SIMD_ENGINE"];
+        const tunedDot = process.env["AS_SIMD_OPTIMIZE"] !== "0" && simdTarget() === "x64" &&
+            parser.options.optimizeLevelHint >= 3 && parser.options.shrinkLevelHint === 0;
+        const schedule = tunedDot && engine === "jsc" ? "halves"
+            : tunedDot && (engine === "v8" || engine === "wago") ? "parity" : "portable";
         if (builtins)
-            lowerRelaxedBuiltins(builtins, text => parseStatement(parser, text, builtins));
+            lowerRelaxedBuiltins(builtins, text => parseStatement(parser, text, builtins), schedule);
     }
     let rewritten = 0;
     let automaticWordStores = false;

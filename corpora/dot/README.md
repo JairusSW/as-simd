@@ -559,3 +559,58 @@ The M4 ran on AC power with background virtualization and indexing.
 
 Extract the archive and pass its `inline-scratch-results` directory
 to the report command to verify the results against fresh builds.
+
+## Four-byte dots with base SIMD
+
+When the Wasm target has SIMD but lacks Relaxed SIMD, the transform can
+still compile the ordinary `i32x4.relaxed_dot_i8x16_i7x16_add_s` call.
+The fallback uses signed byte products and a wrapping 32-bit accumulator,
+including inputs with bit 7 set. A pair of `-128 × -128` products has
+sum 32,768, so the four-byte fallback keeps that sum in a 32-bit lane.
+
+The [stream kernel](relaxed-fallback.ts) adds four signed byte products
+to each accumulator lane. It compares the automatic lowering with three
+handwritten base-SIMD schedules. One widens the products before pairwise
+addition. The AMD64 V8 schedule splits the even and odd byte lanes with
+packed shifts, then issues two halfword dot products. AMD64 Wago uses the
+same schedule. JavaScriptCore
+widens the low and high byte halves and issues the two halfword dots
+on those halves. The [JavaScript driver](measure-relaxed-fallback.mjs) and
+[Wago driver](measure-relaxed-fallback.go) check a separate signed scalar
+oracle and rotate the run order before recording throughput.
+
+Median MiB/s on Ryzen 5950X, pinned to logical CPU 2.
+
+| Runtime | 64 KiB, previous → selected | 1 MiB, previous → selected |
+| --- | ---: | ---: |
+| V8 | 13,475 → 18,847 (1.40×) | 13,482 → 19,187 (1.42×) |
+| JavaScriptCore | 7,295 → 11,961 (1.64×) | 7,210 → 11,713 (1.62×) |
+| Wago | 7,206 → 12,043 (1.67×) | 6,906 → 11,898 (1.72×) |
+
+The automatic V8 and JavaScriptCore exports share their selected handwritten
+function bodies. Wago was measured with the three handwritten controls
+before enabling the fastest one. Its tuned export also shares the measured
+parity body. [Samples and module hashes](relaxed-fallback-ryzen.json).
+
+```sh
+atock -t build -d 'as-simd: base SIMD byte-dot controls' -- sh -ec '
+  npm run build:transform
+  out=build/relaxed-dot
+  mkdir -p "$out"
+  for engine in v8 jsc wago; do
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+      corpora/dot/relaxed-fallback.ts --config none --runtime stub -O3 \
+      --initialMemory 112 --enable simd --transform ./transform -o "$out/$engine.wasm"
+  done
+  sh corpora/json-as/digit-runs/build-wago.sh "$out" corpora/dot/measure-relaxed-fallback.go
+'
+atock -t bench -d 'as-simd: compare base SIMD byte-dot schedules' -e 1m -- taskset -c 2 sh -ec '
+  node --no-liftoff corpora/dot/measure-relaxed-fallback.mjs build/relaxed-dot/v8.wasm
+  bun corpora/dot/measure-relaxed-fallback.mjs build/relaxed-dot/jsc.wasm
+  build/relaxed-dot/wago build/relaxed-dot/wago.wasm
+'
+```
+
+The commands assume a Ryzen host with both JavaScript runners on `PATH`.
+Each sample reports MiB/s of the byte stream, using 32 MiB of input per
+sample. The two input streams and the accumulator are loaded each pass.
