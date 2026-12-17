@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 action=${2:?build or measure}
-root=build/gradient-words
+root=${AS_SIMD_GRADIENT_ROOT:-build/gradient-words}
 fixture=corpora/byte-windows
 source="$root/gradient-fixture.ts"
 if [ "$action" = build ]; then

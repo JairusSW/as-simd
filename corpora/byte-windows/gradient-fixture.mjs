@@ -13,7 +13,9 @@ const windows = [
 const programs = windows.map(([kernel, lane, sign, taps, rows, stride]) => {
   const cursors = Array.from({ length: rows }, (_, row) => "abcde"[row]);
   const columns = Array.from({ length: taps }, (_, col) => cursors.map(row => row + col));
-  const pointers = cursors.slice(1).map((row, index) => `  let ${row}: usize = a + ${256 * (index + 1)};`);
+  const pointers = cursors.slice(1).map((row, index) => rows === 5
+    ? `  let ${row} = ${cursors[index]} + 256;`
+    : `  let ${row}: usize = a + ${256 * (index + 1)};`);
   const loads = columns.flatMap((words, col) => words.map((word, row) =>
     `    const ${word} = v128.load(${cursors[row]}, ${col * stride});`));
   function extrema(op, id) {

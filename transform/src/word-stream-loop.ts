@@ -76,8 +76,17 @@ export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAli
   for (const loop of fn.body.statements) {
     if (activePointers && loop instanceof VariableStatement) {
       for (const declaration of loop.declarations) {
-        if (declaration.flags & CommonFlags.Let && declaration.initializer &&
-            simpleType(declaration.type ?? undefined, "usize")) activePointers.add(declaration.name.text);
+        const initializer = declaration.initializer;
+        if (!(declaration.flags & CommonFlags.Let) || !initializer) continue;
+        const base = initializer instanceof BinaryExpression &&
+          (initializer.operator === Token.Plus || initializer.operator === Token.Minus) &&
+          initializer.right instanceof IntegerLiteralExpression &&
+          i64_to_f64(initializer.right.value) >= 0 && i64_to_f64(initializer.right.value) <= 0x7fffffff
+          ? initializer.left : initializer;
+        const source = wordStreamName(base);
+        const inferred = !declaration.type && source &&
+          (activePointers.has(source) || simpleType(params.get(source), "usize"));
+        if (simpleType(declaration.type ?? undefined, "usize") || inferred) activePointers.add(declaration.name.text);
       }
     }
     if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
