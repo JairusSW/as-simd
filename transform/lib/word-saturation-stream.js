@@ -1,5 +1,6 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { emitWordCursorLoop, indexedWordLocals, resolveWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
+import { wordEqualRunScanner } from "./word-equal-runs.js";
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive",
     "split-pair", "split-staged", "split-wide", "split-word"];
 export function matchWordSaturation(value, vector, lane, pointer, resolve) {
@@ -113,7 +114,7 @@ function saturationLoop(sat, prefix, width, schedule, stageWords) {
         return body.join("\n");
     });
 }
-export function wordSaturationBody(saturation, helper, prefix, schedule, stageWords = false, equal = "") {
+export function wordSaturationBody(saturation, helper, prefix, schedule, stageWords = false, equal = "", scanner) {
     const { bits, subtract } = saturation;
     const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" ? 4 : 2;
     const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
@@ -155,6 +156,10 @@ export function wordSaturationBody(saturation, helper, prefix, schedule, stageWo
         `if (dstEnd > limit || srcEnd > limit || mixEnd > limit ||
           (dst > src && u64(dst) < srcEnd) || (dst > mix && u64(dst) < mixEnd)) return 0;`}
       const done = blocks & ${~(width - 1)};
+      ${scanner ? `if (done >= 4096) {
+        const scanned = done & ~u32(3);
+        if (${scanner}(dst, src, mix, usize(scanned) << 4)) return scanned;
+      }` : ""}
       const stop = dst + (usize(done) << 4);
       const top: u64 = ${top};
       ${loop}
@@ -187,7 +192,7 @@ function groupedSaturationPrefix(helper) {
     blocks -= done;
   `;
 }
-export function streamWordSaturation(fn, prefix, schedule, vector, lane, definitions, statement) {
+export function streamWordSaturation(fn, prefix, schedule, vector, lane, definitions, statement, scannedLoops) {
     const result = [];
     for (const stream of [...wordStreamLoops(fn, 2, true), ...wordStreamLoops(fn, 3, true)]) {
         const { call, aliases } = stream;
@@ -206,7 +211,16 @@ export function streamWordSaturation(fn, prefix, schedule, vector, lane, definit
         if (!selected)
             continue;
         const helper = `${prefix}SatStream${definitions.length}`;
-        definitions.push(wordSaturationBody(sat, helper, prefix, selected));
+        const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
+        definitions.push(wordSaturationBody(sat, helper, prefix, selected, false, "", scanner));
+        if (scanner) {
+            const word = saturationWord(sat, prefix);
+            definitions.push(wordEqualRunScanner(scanner, (a, b, dst) => Array.from({ length: 8 }, (_, index) => {
+                const offset = index * 8;
+                return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
+            }).join("\n")));
+            scannedLoops.add(stream.loop);
+        }
         const complete = aliases.size > 0 || cursors.size === 2;
         const ordered = helper + "Ordered";
         if (complete)

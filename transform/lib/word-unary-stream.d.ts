@@ -12,5 +12,5 @@ export type CursorMapSchedule = "selected" | "word" | "tile";
 export declare function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number, pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined, scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago" | "predicate", specializeEqual: boolean, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, resolveHelper: (call: CallExpression) => WordHelper | undefined, definitions: string[], statement: (text: string) => Statement, shuffleStreams: ShuffleSchedule, injected: readonly string[], saturationSchedule?: (sat: Saturation) => SaturationSchedule | undefined, cursorMaps?: CursorMapSchedule, clampSchedule?: {
     width: number;
     perChannelOnly: boolean;
-}, predicateStreams?: WordPredicateMode, channelLabels?: (name: string) => boolean): WordStreamSetup[];
+}, predicateStreams?: WordPredicateMode, channelLabels?: (name: string) => boolean, scannedLoops?: ReadonlySet<Statement>): WordStreamSetup[];
 export {};

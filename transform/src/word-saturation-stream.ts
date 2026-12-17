@@ -3,6 +3,7 @@ import {
   emitWordCursorLoop, indexedWordLocals, resolveWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams,
   wordStreamLoops, wordStreamName, wordStreamSetup, type WordStreamSetup,
 } from "./word-stream-loop.js";
+import { wordEqualRunScanner } from "./word-equal-runs.js";
 
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive",
   "split-pair", "split-staged", "split-wide", "split-word"] as const;
@@ -142,7 +143,7 @@ function saturationLoop(sat: Saturation, prefix: string, width: number, schedule
 }
 
 export function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule,
-  stageWords = false, equal = "") {
+  stageWords = false, equal = "", scanner?: string) {
   const { bits, subtract } = saturation;
   const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" ? 4 : 2;
   const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
@@ -186,6 +187,10 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
         `if (dstEnd > limit || srcEnd > limit || mixEnd > limit ||
           (dst > src && u64(dst) < srcEnd) || (dst > mix && u64(dst) < mixEnd)) return 0;`}
       const done = blocks & ${~(width - 1)};
+      ${scanner ? `if (done >= 4096) {
+        const scanned = done & ~u32(3);
+        if (${scanner}(dst, src, mix, usize(scanned) << 4)) return scanned;
+      }` : ""}
       const stop = dst + (usize(done) << 4);
       const top: u64 = ${top};
       ${loop}
@@ -224,7 +229,7 @@ function groupedSaturationPrefix(helper: string): string {
 /** Check spans once before interleaving independent loads and grouping overflow tests. */
 export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, definitions: string[],
-  statement: (text: string) => Statement,
+  statement: (text: string) => Statement, scannedLoops?: Set<Statement>,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of [...wordStreamLoops(fn, 2, true), ...wordStreamLoops(fn, 3, true)]) {
@@ -239,7 +244,17 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
     const selected = schedule(sat);
     if (!selected) continue;
     const helper = `${prefix}SatStream${definitions.length}`;
-    definitions.push(wordSaturationBody(sat, helper, prefix, selected));
+    const scanner = scannedLoops && sat.subtract ? helper + "Scan" : undefined;
+    definitions.push(wordSaturationBody(sat, helper, prefix, selected, false, "", scanner));
+    if (scanner) {
+      const word = saturationWord(sat, prefix);
+      definitions.push(wordEqualRunScanner(scanner, (a, b, dst) =>
+        Array.from({ length: 8 }, (_, index) => {
+          const offset = index * 8;
+          return `store<u64>(${dst}, ${word}(load<u64>(${a}, ${offset}), load<u64>(${b}, ${offset})), ${offset});`;
+        }).join("\n")));
+      scannedLoops!.add(stream.loop);
+    }
     const complete = aliases.size > 0 || cursors.size === 2;
     const ordered = helper + "Ordered";
     if (complete) definitions.push(`

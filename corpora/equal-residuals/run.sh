@@ -8,6 +8,7 @@ revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
 fixtures="matched striped dense"
 mixed=${AS_SIMD_EQUAL_RESIDUALS_MIXED:-0}
+saturation=${AS_SIMD_EQUAL_RESIDUALS_SATURATION:-0}
 candidate=runs
 baselines="plain control"
 suite=uniform-mask-equal-residuals
@@ -15,6 +16,10 @@ if [ "$mixed" = 1 ]; then
   candidate=mixed
   baselines="plain native runs"
   suite=uniform-mask-mixed-residuals
+fi
+if [ "$saturation" = 1 ]; then
+  baselines="plain control prior"
+  suite=uniform-mask-saturated-residuals
 fi
 profiles="$baselines $candidate"
 
@@ -25,6 +30,11 @@ case "$action" in
       mkdir -p "$dir"
       set --
       for profile in $profiles; do
+        if [ "$profile" = prior ]; then
+          tar -xOzf corpora/equal-residuals/results/ryzen-equal-residuals.tar.gz "./swar/x64/$engine/runs.wasm" > "$dir/prior.wasm"
+          set -- "$@" "$dir/prior.wasm"
+          continue
+        fi
         simd=--disable
         runs=0
         masks=0
@@ -46,7 +56,7 @@ case "$action" in
         fi
         set -- "$@" "$dir/$profile.wasm"
       done
-      test "$(rg -c '^ +call .*MultiWordStream[0-9]+Scan$' "$dir/runs.wat")" = 4
+      test "$(rg -c '^ +call .*(MultiWordStream|SatStream)[0-9]+Scan$' "$dir/runs.wat")" = 4
       if [ "$mixed" = 1 ]; then
         test "$(rg -c '^ +call .*as-simd-mask-runs-dispatch$' "$dir/mixed.wat")" = 4
         set -- --large "$@"

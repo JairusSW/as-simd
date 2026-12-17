@@ -284,7 +284,7 @@ function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampSchedule, predicateStreams = false, channelLabels) {
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampSchedule, predicateStreams = false, channelLabels, scannedLoops) {
     const result = [];
     const clampWidth = clampSchedule?.width ?? 0;
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
@@ -322,6 +322,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const indexedCandidates = indexed || (hasShuffle || clampWidth) && shuffleStreams.indexed;
     for (const stream of [...loops, ...(indexedCandidates ? wordIndexedStreams(fn, true, true, byteStride) : [])]) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
+            continue;
+        if (scannedLoops?.has(stream.loop))
             continue;
         const forLoop = "pointer" in stream ? stream : undefined;
         const named = !!forLoop?.locals.length;

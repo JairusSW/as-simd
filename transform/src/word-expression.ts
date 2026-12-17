@@ -1849,8 +1849,10 @@ export function lowerWordExpressions(
       // JSC benefited consistently only for signed byte subtraction.
       return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
     };
+    const scannedSaturationLoops = process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1" &&
+      process.env["AS_SIMD_BULK_MEMORY"] !== "0" ? new Set<Statement>() : undefined;
     if ((streamSaturation || streamUnsignedSaturation) && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation,
-      call => laneOperation(call, injected)?.[0], definitions, statement));
+      call => laneOperation(call, injected)?.[0], definitions, statement, scannedSaturationLoops));
     if (((streamSaturation && x64IndexedSaturation) || streamUnsignedSaturation) && statement &&
       indexedOption !== "0" && !globalAliases?.has("usize")) {
       streamLoops.push(...streamIndexedWordSaturation(fn, prefix,
@@ -1878,7 +1880,7 @@ export function lowerWordExpressions(
           (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
           ? chooseSaturation : undefined, cursorMaps,
         streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates,
-        streamLabels || undefined));
+        streamLabels || undefined, scannedSaturationLoops));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
       if (count.lanes && !seen.has("popcnt")) mapCounts.set(loop, count);

@@ -1796,8 +1796,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return chooseSaturation(sat);
             return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
         };
+        const scannedSaturationLoops = process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1" &&
+            process.env["AS_SIMD_BULK_MEMORY"] !== "0" ? new Set() : undefined;
         if ((streamSaturation || streamUnsignedSaturation) && statement)
-            streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation, call => laneOperation(call, injected)?.[0], definitions, statement));
+            streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation, call => laneOperation(call, injected)?.[0], definitions, statement, scannedSaturationLoops));
         if (((streamSaturation && x64IndexedSaturation) || streamUnsignedSaturation) && statement &&
             indexedOption !== "0" && !globalAliases?.has("usize")) {
             streamLoops.push(...streamIndexedWordSaturation(fn, prefix, sat => sat.unsigned ? streamUnsignedSaturation ? unsignedSchedule : undefined :
@@ -1814,7 +1816,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && (indexedStreams !== "predicate" || streamPredicates !== false) && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, { reverse: reverseStream, permutation: permutationStream,
                 indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected, streamSaturation && (streamArm || saturationSchedule !== undefined) &&
                 (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
-                ? chooseSaturation : undefined, cursorMaps, streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates, streamLabels || undefined));
+                ? chooseSaturation : undefined, cursorMaps, streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates, streamLabels || undefined, scannedSaturationLoops));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
         if (mapCounts)
             for (const [loop, count] of packedMeters?.get(fn) ?? []) {

@@ -295,7 +295,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   shuffleStreams: ShuffleSchedule, injected: readonly string[],
   saturationSchedule?: (sat: Saturation) => SaturationSchedule | undefined,
   cursorMaps?: CursorMapSchedule, clampSchedule?: { width: number; perChannelOnly: boolean },
-  predicateStreams: WordPredicateMode = false, channelLabels?: (name: string) => boolean): WordStreamSetup[] {
+  predicateStreams: WordPredicateMode = false, channelLabels?: (name: string) => boolean,
+  scannedLoops?: ReadonlySet<Statement>): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   const clampWidth = clampSchedule?.width ?? 0;
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
@@ -331,6 +332,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const indexedCandidates = indexed || (hasShuffle || clampWidth) && shuffleStreams.indexed;
   for (const stream of [...loops, ...(indexedCandidates ? wordIndexedStreams(fn, true, true, byteStride) : [])]) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
+    if (scannedLoops?.has(stream.loop)) continue;
     const forLoop = "pointer" in stream ? stream : undefined;
     const named = !!forLoop?.locals.length;
     const pointer = forLoop?.pointer ?? wordStreamName;

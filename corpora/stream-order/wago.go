@@ -1247,10 +1247,12 @@ func main() {
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode",
 				"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode", "fp16Decode"}
-		case "uniform-mask-equal-residuals", "uniform-mask-mixed-residuals":
+		case "uniform-mask-equal-residuals", "uniform-mask-mixed-residuals", "uniform-mask-saturated-residuals":
 			profiles = []string{"plain", "control", "runs"}
 			if suite == "uniform-mask-mixed-residuals" {
 				profiles = []string{"plain", "native", "runs", "mixed"}
+			} else if suite == "uniform-mask-saturated-residuals" {
+				profiles = []string{"plain", "control", "prior", "runs"}
 			}
 			kernels = []string{"pcmResidual", "pcmClippedResidual", "byteResidual", "xorResidual"}
 		case "uniform-mask-streams", "uniform-mask-outline", "uniform-mask-probes", "uniform-mask-absorbing", "uniform-mask-split", "uniform-mask-fills", "uniform-mask-fill-split":
