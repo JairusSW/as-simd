@@ -101,6 +101,26 @@ oracle covers the cutoff, unaligned pointers, identical and overlapping
 buffers, and writes before a trap. Enable a schedule with
 `AS_SIMD_SHARED_SEED_PIPELINE=serial`, `vector`, `ahead`, or `words`.
 
+The following Ryzen results at 1 MiB cover all three kernels.
+Throughput comes from the
+stock SIMD pairs. Each speedup uses its own paired comparison.
+
+| Runtime and schedule | MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8, seed ahead | 9,134–9,293 | 1.73–1.96× | 0.97–1.02× | 1.35–1.53× |
+| JavaScriptCore, GP multiplies | 7,297–7,682 | 1.69–1.79× | 1.24–1.27× | 1.24–1.30× |
+| Wago, seed ahead | 6,916–7,289 | 1.18–1.21× | 0.98–1.09× | 1.05–1.14× |
+
+The two mixed pipelines improved on their serial controls by up to 6%
+on V8 and 9% on Wago. On JavaScriptCore, moving every multiply to GP
+gave the larger gain. The x64 JavaScriptCore speed profile selects
+`words` for eligible loops. V8 and Wago retain their prior defaults.
+Set `AS_SIMD_SHARED_SEED_PIPELINE=0` to isolate the previous lowering.
+The shipped JavaScriptCore module matches the timed build byte for
+byte. All six x64 deployment-cohort profiles kept their previous
+Wasm bytes.
+[Per-kernel rates, samples, and build hashes](results/pipeline-x64/).
+
 ```sh
 arch=x64
 atock -t build -- env PATH="$PATH" GOPATH="$(go env GOPATH)" \

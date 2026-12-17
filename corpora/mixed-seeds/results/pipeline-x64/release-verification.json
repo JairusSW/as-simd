@@ -1,0 +1,11 @@
+{
+  "jsc.wasm": "4e8f44666c8e39e0e6a7ea7103d595da158d26f26630d2d6ae0a89a9f3fb4dd1",
+  "v8.wasm": "e52bd6b51ff23ccfdecbddf59a97cb93dcc65bd679e28fb108e1d300e2c5ead5",
+  "wago.wasm": "e52bd6b51ff23ccfdecbddf59a97cb93dcc65bd679e28fb108e1d300e2c5ead5",
+  "cohort-jsc-enable.wasm": "2f2338eeed648f0d196e6089f4a29ee9f1d201dd7dde27b2d40430fd814b3734",
+  "cohort-jsc-disable.wasm": "6832cddced13a52879ac0ebaf6c6761f4afa32217cb0f5733de138790f919092",
+  "cohort-v8-enable.wasm": "45e368b38011f65361f6434dd79039bfa74d9ff53a82bd6f7a563e4738f89a31",
+  "cohort-v8-disable.wasm": "8a9f3f391c7edec53fc0b8fad589994e9c545d6a5e5562040b384c86aeeae2c5",
+  "cohort-wago-enable.wasm": "c0da260331e97b62e6cd6e6ed7043c46a1ab3b43084db9ce3936a02585e5efdc",
+  "cohort-wago-disable.wasm": "de1bb03a28cb902d006eed4c76a403ed599902339791aefbeae9a49bf8f7a2d5"
+}

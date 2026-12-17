@@ -47,7 +47,8 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         hand) source=hand; set -- ;;
         auto) fusion=1 ;;
       esac
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MIXED_TWO_LOADS=1 AS_SIMD_ARM_SCHEDULE=mixed \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SHARED_SEED_PIPELINE=0 \
+        AS_SIMD_MIXED_TWO_LOADS=1 AS_SIMD_ARM_SCHEDULE=mixed \
         AS_SIMD_MIXED_WORD_MEMORY=both AS_SIMD_MIXED_WORD_INPUTS=0 AS_SIMD_MIXED_WORD_SEED="$fusion" WAGO_PLUGINS= \
         node_modules/.bin/asc "corpora/mixed-seeds/$source.ts" --config none --enable simd \
           --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
@@ -86,7 +87,7 @@ if [ "$action" = verify-selected ]; then
       elif [ "$seedSetting" != default ]; then
         export AS_SIMD_MIXED_WORD_SEED="$seedSetting"
       fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" WAGO_PLUGINS= \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SHARED_SEED_PIPELINE=0 WAGO_PLUGINS= \
         node_modules/.bin/asc corpora/mixed-seeds/index.ts --config none --enable simd \
           --exportRuntime -O3 --transform ./transform -o "$target/$profile.wasm"
     done

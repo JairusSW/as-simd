@@ -924,7 +924,11 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
         const interleave = tuneRotateMixer ? 4 : Number(pipeline);
         const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
-        const seedPipeline = process.env["AS_SIMD_SHARED_SEED_PIPELINE"];
+        const seedPipeline = process.env["AS_SIMD_SHARED_SEED_PIPELINE"] ??
+            (target === "x64" && engine === "jsc" && pipeline === undefined && groupOption === undefined &&
+                process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
+                process.env["AS_SIMD_MIXED_WORD_MODE"] === undefined && process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined &&
+                process.env["AS_SIMD_MIXED_TWO_LOADS"] === undefined ? "words" : undefined);
         if (this.speedBuild && header && grouped && !tail && enableMixed && body.length === 4 &&
             (seedPipeline === "serial" || seedPipeline === "vector" || seedPipeline === "ahead" || seedPipeline === "words")) {
             const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-seed-" + seedPipeline, 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), `seed-${seedPipeline}`, undefined, 128);
