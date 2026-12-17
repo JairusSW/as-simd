@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { signedComparisonInput } from "./sign-threshold.js";
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -55,16 +56,21 @@ function mismatchComparison(expr: number): b.BinaryInfo | undefined {
   return allEqualComparison(zeroOperand(expr));
 }
 
-function testedBits(expr: number): { left: number; right?: number; maskWidth: number } | undefined {
+function testedBits(m: b.Module, expr: number): { left: number; right?: number; maskWidth: number } | undefined {
   const test = as<b.UnaryInfo>(expr, b.UnaryId);
   const width = test && masks.get(test.op);
   if (width === undefined || !test) return;
   const pred = as<b.BinaryInfo>(test.value, b.BinaryId);
   if (pred?.op === b.AndVec128) return { left: pred.left, right: pred.right, maskWidth: width };
+  if (pred) {
+    const sign = signedComparisonInput(m, pred);
+    // A wider bitmask observes the final comparison lane of each group.
+    if (sign?.negative) return { left: sign.input, maskWidth: Math.max(width, sign.width) };
+    return;
+  }
   // A bare mask or zero reduction can be ORed across blocks because each
   // tested bit is independent. The address matcher checks the load itself.
-  if (!pred) return { left: test.value, maskWidth: width };
-  return;
+  return { left: test.value, maskWidth: width };
 }
 
 export type CompareScanSchedule = "simd" | "mixed" | "offset" | "end-index";
@@ -124,7 +130,7 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
   if (saved && (!saved.isTee || advanced.has(saved.index) || saved.index === end)) return expr;
   const equality = mismatchComparison(saved?.value ?? mismatch) ??
     (positiveGuard && allEqualComparison(positiveGuard.ifTrue));
-  const bits = !equality ? testedBits(saved?.value ?? mismatch) : undefined;
+  const bits = !equality ? testedBits(m, saved?.value ?? mismatch) : undefined;
   const pred = equality ?? bits;
   if (!pred) return expr;
 

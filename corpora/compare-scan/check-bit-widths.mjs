@@ -12,7 +12,7 @@ for (const [engine, schedule] of [["v8", "simd"], ["wago", "end-index"]]) {
     env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_COMPARE_SCANS: schedule },
     stdio: "inherit",
   });
-  assert.equal((readFileSync(`${path}.wat`, "utf8").match(/loop .*as-simd-compare/g) ?? []).length, 4);
+  assert.equal((readFileSync(`${path}.wat`, "utf8").match(/loop .*as-simd-compare/g) ?? []).length, 7);
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${path}.wasm`));
   const base = api.memory.grow(1) * 65536;
   const bytes = new Uint8Array(api.memory.buffer);
@@ -29,5 +29,18 @@ for (const [engine, schedule] of [["v8", "simd"], ["wago", "end-index"]]) {
       }
     }
   }
+  for (const [method, stride, output] of [["asciiBlocks", 1, 16], ["signedWords", 4, 4], ["signedQwords", 8, 8]]) {
+    for (let at = 0; at < end - start; at++) {
+      bytes[start + at] = 128;
+      const hit = at < 256 && at % stride === stride - 1;
+      assert.equal(api[method](start, end), hit ? at - at % output : end - start, `${engine}/${method}/${at}`);
+      bytes[start + at] = 0;
+    }
+    const boundary = bytes.length - 96;
+    bytes[boundary + stride - 1] = 128;
+    assert.equal(api[method](boundary, bytes.length + 32), 0, `${engine}/${method}/early return`);
+    bytes[boundary + stride - 1] = 0;
+    assert.throws(() => api[method](boundary, bytes.length + 32), WebAssembly.RuntimeError);
+  }
 }
-console.log("Grouped scans preserved 16-, 32-, and 64-bit sign masks and runtime bit selection.");
+console.log("Grouped scans preserved 8-, 16-, 32-, and 64-bit sign tests, runtime bit selection, and trap order.");

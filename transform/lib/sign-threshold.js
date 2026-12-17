@@ -1,10 +1,54 @@
 import b from "assemblyscript/binaryen";
-import { integerSplat } from "./integer-splat.js";
+import { immutableConstantInput, integerSplat } from "./integer-splat.js";
 const signedMasks = [
     { width: 8, mask: b.BitmaskVecI8x16, lt: b.LtSVecI8x16, ge: b.GeSVecI8x16, gt: b.GtSVecI8x16, le: b.LeSVecI8x16 },
     { width: 16, mask: b.BitmaskVecI16x8, lt: b.LtSVecI16x8, ge: b.GeSVecI16x8, gt: b.GtSVecI16x8, le: b.LeSVecI16x8 },
     { width: 32, mask: b.BitmaskVecI32x4, lt: b.LtSVecI32x4, ge: b.GeSVecI32x4, gt: b.GtSVecI32x4, le: b.LeSVecI32x4 },
 ];
+const signedLanes = [...signedMasks,
+    { width: 64, lt: b.LtSVecI64x2, ge: b.GeSVecI64x2, gt: b.GtSVecI64x2, le: b.LeSVecI64x2 },
+];
+function signedLimit(m, expr, width) {
+    if (width !== 64)
+        return integerSplat(m, expr, width);
+    const info = b.getExpressionInfo(immutableConstantInput(m, expr));
+    if (info.id === b.ConstId) {
+        const bytes = info.value;
+        if (!Array.isArray(bytes))
+            return;
+        if (bytes.every(byte => byte === 0))
+            return 0;
+        if (bytes.every(byte => byte === 255))
+            return -1;
+    }
+    const splat = info;
+    if (splat.id === b.UnaryId && splat.op === b.SplatVecI64x2) {
+        const scalar = b.getExpressionInfo(immutableConstantInput(m, splat.value));
+        if (scalar.id !== b.ConstId)
+            return;
+        const value = scalar.value;
+        if (value === 0n || value === 0)
+            return 0;
+        if (value === -1n || value === -1)
+            return -1;
+    }
+    return undefined;
+}
+function matchSignComparison(m, cmp, lane) {
+    const right = signedLimit(m, cmp.right, lane.width);
+    const reverse = right === undefined;
+    const limit = right ?? signedLimit(m, cmp.left, lane.width);
+    const strict = reverse ? cmp.op === lane.gt || cmp.op === lane.le : cmp.op === lane.lt || cmp.op === lane.ge;
+    if (limit !== (strict ? 0 : lane.width === 64 ? -1 : 2 ** lane.width - 1))
+        return;
+    const input = reverse ? cmp.right : cmp.left;
+    const negative = reverse ? cmp.op === lane.gt || cmp.op === lane.ge : cmp.op === lane.lt || cmp.op === lane.le;
+    return { input, negative, width: lane.width };
+}
+export function signedComparisonInput(m, cmp) {
+    const lane = signedLanes.find(lane => [lane.lt, lane.ge, lane.gt, lane.le].some(op => op === cmp.op));
+    return lane && matchSignComparison(m, cmp, lane);
+}
 export function signedSignInput(m, mask) {
     const lane = signedMasks.find(lane => lane.mask === mask.op);
     if (mask.id !== b.UnaryId || !lane)
@@ -12,15 +56,7 @@ export function signedSignInput(m, mask) {
     const cmp = b.getExpressionInfo(mask.value);
     if (cmp.id !== b.BinaryId || ![lane.lt, lane.ge, lane.gt, lane.le].some(op => op === cmp.op))
         return;
-    const right = integerSplat(m, cmp.right, lane.width);
-    const reverse = right === undefined;
-    const limit = right ?? integerSplat(m, cmp.left, lane.width);
-    const strict = reverse ? cmp.op === lane.gt || cmp.op === lane.le : cmp.op === lane.lt || cmp.op === lane.ge;
-    if (limit !== (strict ? 0 : 2 ** lane.width - 1))
-        return;
-    const input = reverse ? cmp.right : cmp.left;
-    const negative = reverse ? cmp.op === lane.gt || cmp.op === lane.ge : cmp.op === lane.lt || cmp.op === lane.le;
-    return { input, negative, width: lane.width };
+    return matchSignComparison(m, cmp, lane);
 }
 export function signedSignThreshold(m, expr, words = true) {
     const mask = b.getExpressionInfo(expr);

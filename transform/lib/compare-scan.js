@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { signedComparisonInput } from "./sign-threshold.js";
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -52,7 +53,7 @@ function mismatchComparison(expr) {
     }
     return allEqualComparison(zeroOperand(expr));
 }
-function testedBits(expr) {
+function testedBits(m, expr) {
     const test = as(expr, b.UnaryId);
     const width = test && masks.get(test.op);
     if (width === undefined || !test)
@@ -60,9 +61,13 @@ function testedBits(expr) {
     const pred = as(test.value, b.BinaryId);
     if (pred?.op === b.AndVec128)
         return { left: pred.left, right: pred.right, maskWidth: width };
-    if (!pred)
-        return { left: test.value, maskWidth: width };
-    return;
+    if (pred) {
+        const sign = signedComparisonInput(m, pred);
+        if (sign?.negative)
+            return { left: sign.input, maskWidth: Math.max(width, sign.width) };
+        return;
+    }
+    return { left: test.value, maskWidth: width };
 }
 export function groupCompareScan(m, func, expr, schedule) {
     const loop = as(expr, b.LoopId);
@@ -127,7 +132,7 @@ export function groupCompareScan(m, func, expr, schedule) {
         return expr;
     const equality = mismatchComparison(saved?.value ?? mismatch) ??
         (positiveGuard && allEqualComparison(positiveGuard.ifTrue));
-    const bits = !equality ? testedBits(saved?.value ?? mismatch) : undefined;
+    const bits = !equality ? testedBits(m, saved?.value ?? mismatch) : undefined;
     const pred = equality ?? bits;
     if (!pred)
         return expr;

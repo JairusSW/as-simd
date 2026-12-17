@@ -9,6 +9,13 @@ original loop. The first block can return before validation of the
 full read spans, preserving mismatch results on inputs that would
 trap later. Shared memory keeps the original loop.
 
+The same grouping handles ASCII probes written as signed byte
+comparisons against zero. It ORs the raw input vectors and checks
+their sign bits once per group. For comparisons followed by a
+different-width bitmask, the pass preserves which signed lanes the
+mask observes. The sign-scan fixtures cover both operand orders and
+an early match before an inaccessible group.
+
 The pass handles byte and UTF-16 common prefixes and scans for the
 first changed fixed-size record. These standalone AssemblyScript
 fixtures use ordinary SIMD intrinsics. The hand comparison uses
