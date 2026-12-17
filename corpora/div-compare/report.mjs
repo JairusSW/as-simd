@@ -13,10 +13,11 @@ const kernels = {
   "repaired-compare": ["pcmMixedGate", "lumaMixedGate"],
   "packed-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "float-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
+  "float-pairs": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
-const twoControls = ["captured-shifts", "repaired-compare", "packed-limits", "float-limits"].includes(corpus);
+const twoControls = ["captured-shifts", "repaired-compare", "packed-limits", "float-limits", "float-pairs"].includes(corpus);
 const baselines = twoControls ? ["plain", "control"] : ["plain", "control", "hand"];
 reportStreams(results, {
   baselines,

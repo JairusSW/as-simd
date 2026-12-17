@@ -8,9 +8,10 @@ suite=captured-shifts
 if [ "${AS_SIMD_CAPTURE_REPAIRED_COMPARE:-0}" = 1 ]; then suite=repaired-compare; fi
 if [ "${AS_SIMD_CAPTURE_PACKED_LIMITS:-0}" = 1 ]; then suite=packed-limits; fi
 if [ "${AS_SIMD_CAPTURE_FLOAT_LIMITS:-0}" = 1 ]; then suite=float-limits; fi
+if [ "${AS_SIMD_CAPTURE_FLOAT_PAIRS:-0}" = 1 ]; then suite=float-pairs; fi
 out="build/$suite/$arch"
 runner_suite=captured-shifts
-if [ "$suite" = packed-limits ] || [ "$suite" = float-limits ]; then runner_suite=packed-limits; fi
+case "$suite" in packed-limits|float-limits|float-pairs) runner_suite=packed-limits ;; esac
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 kernel_bodies() {
   awk '/^ \(func .*\/((pcm|luma)MixedGate|pcmChannelLimits|pixelKeys|signedPixelFlags) / { body=1 }
@@ -44,6 +45,7 @@ case "$action" in
         repaired=0
         limits=0
         float_limits=0
+        float_pairs=0
         simd=disable
         set -- --transform ./transform
         if [ "$profile" = plain ]; then
@@ -57,6 +59,11 @@ case "$action" in
           limits=1
           repaired=1
           if [ "$profile" = auto ]; then float_limits=1; fi
+        elif [ "$suite" = float-pairs ]; then
+          limits=1
+          repaired=1
+          float_limits=1
+          if [ "$profile" = auto ]; then float_pairs=1; fi
         elif [ "$profile" = control ]; then
           shifts=0
         fi
@@ -64,6 +71,7 @@ case "$action" in
           export AS_SIMD_WORD_CAPTURED_SHIFTS="$shifts" AS_SIMD_WORD_REPAIRED_COMPARE="$repaired"
           export AS_SIMD_WORD_PACKED_LIMITS="$limits" AS_SIMD_EXTENDED_NARROW_MASKS=1
           export AS_SIMD_WORD_PACKED_FLOAT_LIMITS="$float_limits"
+          export AS_SIMD_WORD_FLOAT_PAIRS="$float_pairs"
           compile "$simd" "$dir/$profile" "$@"
         )
       done
@@ -83,10 +91,14 @@ case "$action" in
         echo "$dir/auto.wasm still allocates vector objects" >&2
         exit 1
       fi
-      if [ "$suite" = float-limits ] && kernel_bodies "$dir/auto.wat" | grep -Eq '^[[:space:]]+f32\.'; then
-        echo "$dir/auto.wasm still uses f32 instructions in the cutoff kernels" >&2
-        exit 1
-      fi
+      case "$suite" in
+        float-limits|float-pairs)
+          if kernel_bodies "$dir/auto.wat" | grep -Eq '^[[:space:]]+f32\.'; then
+            echo "$dir/auto.wasm still uses f32 instructions in the comparison kernels" >&2
+            exit 1
+          fi
+          ;;
+      esac
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm"
       node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/control.wasm" "$dir/auto.wasm"
     done
@@ -112,7 +124,9 @@ JS
   verify)
     unset AS_SIMD_WORD_CAPTURED_SHIFTS AS_SIMD_WORD_REPAIRED_COMPARE AS_SIMD_EXTENDED_NARROW_MASKS AS_SIMD_WORD_PACKED_LIMITS
     unset AS_SIMD_WORD_PACKED_FLOAT_LIMITS
-    if [ "$suite" != float-limits ]; then
+    unset AS_SIMD_WORD_FLOAT_PAIRS
+    if [ "$suite" != float-pairs ]; then export AS_SIMD_WORD_FLOAT_PAIRS=0; fi
+    if [ "$suite" != float-limits ] && [ "$suite" != float-pairs ]; then
       export AS_SIMD_WORD_PACKED_FLOAT_LIMITS=0
       if [ "$suite" != packed-limits ]; then export AS_SIMD_WORD_PACKED_LIMITS=0; fi
     fi

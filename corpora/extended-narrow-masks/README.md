@@ -226,6 +226,33 @@ atock -t test -- env AS_SIMD_CAPTURE_FLOAT_LIMITS=1 \
   sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
+## Comparing two halfword inputs converted to f32
+
+The tuned x64 SWAR profiles for V8, JavaScriptCore, and Wago also fold comparisons between two runtime inputs when both conversions preserve every halfword value. The transform compares the original integer lanes and adjusts the mask for mixed signedness. `AS_SIMD_WORD_FLOAT_PAIRS=0` disables the rule, and `AS_SIMD_WORD_FLOAT_PAIRS=1` enables it in other SIMD-free profiles.
+
+[`float-pairs.ts`](float-pairs.ts) covers PCM channel limits, unsigned pixel keys, and mixed-sign pixel masks. The oracle checks all six comparisons, swaps operand order in the upper half, and compares unaligned accesses and boundary traps with stock SIMD.
+
+At 1 MiB on Ryzen, the geometric mean across the three kernels was:
+
+| Runtime | Speedup vs. previous SWAR, aligned / shifted | Stock SIMD throughput, aligned / shifted |
+| --- | ---: | ---: |
+| V8 | 5.65× / 5.95× | 31% / 40% |
+| JavaScriptCore | 7.03× / 6.53× | 84% / 81% |
+| Wago | 8.31× / 7.54× | 55% / 72% |
+
+The aligned JavaScriptCore pixel-key kernel went from 907 to 8,202 MiB/s against the previous SWAR lowering. [Aligned results](results/float-pairs/x64-phase-0.md) · [Shifted results](results/float-pairs/x64-phase-1.md) · [Raw samples and hashes](results/float-pairs).
+
+```sh
+arch=x64
+atock -t build -- env AS_SIMD_CAPTURE_FLOAT_PAIRS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: runtime f32 halfword comparisons' -e 90s -- \
+  env AS_SIMD_CAPTURE_FLOAT_PAIRS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" float-pairs
+atock -t test -- env AS_SIMD_CAPTURE_FLOAT_PAIRS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
+```
+
 ## Reproduce the original comparison
 
 ```sh
