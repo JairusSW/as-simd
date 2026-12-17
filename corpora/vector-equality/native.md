@@ -412,3 +412,12 @@ loop**. Narrow loads for status flags matched the full-word schedule
 on V8 and JavaScriptCore. V8 lost 29–36% to full words for the other
 two programs, so this schedule remains opt-in.
 [Wasm and raw comparisons](sparse-fields-trimmed-arm64.tar.gz).
+
+`trim32` keeps the comparison in 32-bit registers when every selected
+field fits a subword load. At 1 MiB, this raised V8's record-ID and
+combined-field rates by **57%** and **43%** versus the earlier narrow
+loads. The new rates were within 3% of the handwritten loops. Wago
+reached **36,151 MiB/s** on the combined field, or **1.77× stock SIMD**
+and **1.40× handwritten AssemblyScript**. The 32-bit schedule remains
+opt-in while its default coverage is evaluated.
+[Raw comparisons](sparse-fields-trim32-arm64.tar.gz).
