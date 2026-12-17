@@ -5,7 +5,7 @@ type UniformByte = 0 | 255;
 type RunAction = { fill: UniformByte } | { source: number };
 type Run = { byte: UniformByte; action: RunAction };
 type Input = { cursor: number; align: number };
-type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "tuned";
+type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned";
 type Probe = { cursor: number; byte: UniformByte | "both"; scan: number };
 
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
@@ -71,6 +71,12 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   const pending = new Set(cursors);
   if (cursors.length !== pending.size || body.length !== cursors.length + 1 || pending.has(count) || pending.has(saved))
     return 0;
+  // The isolated continuation receives the updated parameters. It starts
+  // with fresh non-parameter locals, just as the original entry loop did.
+  if (mode === "split") {
+    const parameters = b.expandType(b.getFunctionInfo(func).params).length;
+    if (count >= parameters || cursors.some(cursor => cursor >= parameters)) return 0;
+  }
   for (const expr of body.slice(1)) {
     if (b.getExpressionId(expr) !== b.LocalSetId) return 0;
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
@@ -79,7 +85,7 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
         !pending.delete(set.index)) return 0;
   }
 
-  const absorbing = mode === "absorbing" || tuned && !right;
+  const absorbing = mode === "absorbing" || mode === "split" || tuned && !right;
   const gated = mode === "gate" || mode === "either" || absorbing;
   const reversible = mode === "either" && !right && op !== b.AndNotVec128;
   if (mode !== "outline" && !tuned && !gated)

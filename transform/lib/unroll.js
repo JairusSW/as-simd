@@ -547,10 +547,14 @@ export class VectorLoopUnroller {
     rewrite(expr, func) {
         const isolateAliasFallback = this.equalInputSchedule === "isolate";
         const returnAfterAlias = this.equalInputSchedule === "terminal" || isolateAliasFallback;
-        const original = this.outlineTail || returnAfterAlias ? b.getFunctionInfo(func) : undefined;
+        const configuredMasks = process.env["AS_SIMD_MASK_RUNS"];
+        const splitMasks = configuredMasks === "split";
+        const original = this.outlineTail || returnAfterAlias || splitMasks ? b.getFunctionInfo(func) : undefined;
+        const entryLoop = original?.results === b.none &&
+            (original.body === expr || this.singleLoopBody(original.body, expr));
         const terminalLoop = original?.results === b.none &&
             (isolateAliasFallback
-                ? original.body === expr || this.singleLoopBody(original.body, expr)
+                ? entryLoop
                 : this.endsWithLoop(original.body, expr));
         const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout" || returnAfterAlias;
         const binaryAlias = this.tunedTerminalAlias && terminalLoop ? "terminal" : this.equalInputs;
@@ -585,7 +589,7 @@ export class VectorLoopUnroller {
         let result = fallback;
         if (alias) {
             if (alias.usesHelper && returnAfterAlias && terminalLoop) {
-                const dense = isolateAliasFallback ? this.isolateAliasFallback(func, fallback) : fallback;
+                const dense = isolateAliasFallback ? this.isolateDenseContinuation(func, fallback, "dense") : fallback;
                 result = this.module.block(null, [this.module.if(alias.condition, this.module.return()), dense]);
             }
             else if (alias.nested && returnAfterAlias && terminalLoop) {
@@ -614,9 +618,10 @@ export class VectorLoopUnroller {
         const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
         const fixedRuns = process.env["AS_SIMD_RESUME_FIXED_POINT"] === "1";
         const tunedMasks = target === "x64" && (engine === "v8" || engine === "jsc");
-        const maskRuns = process.env["AS_SIMD_MASK_RUNS"] ?? (tunedMasks ? "tuned" : undefined);
+        const maskRuns = configuredMasks ?? (tunedMasks ? "tuned" : undefined);
         const uniformMasks = maskRuns === "simd" || maskRuns === "mixed" || maskRuns === "outline" ||
-            maskRuns === "gate" || maskRuns === "either" || maskRuns === "absorbing" || maskRuns === "tuned";
+            maskRuns === "gate" || maskRuns === "either" || maskRuns === "absorbing" || maskRuns === "tuned" ||
+            maskRuns === "split" && entryLoop;
         if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || uniformMasks) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);
@@ -635,8 +640,11 @@ export class VectorLoopUnroller {
                     : 0;
                 const fixed = !masked && fixedRuns ? resumeFixedPoint(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-fixed-runs") : 0;
                 const prefix = masked || copy || fixed || (uniformPrefix ? uniformOutputPrefix(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
-                if (prefix)
+                if (prefix) {
+                    if (masked && splitMasks)
+                        result = this.isolateDenseContinuation(func, result, "mask-dense");
                     result = this.module.block(null, [prefix, result]);
+                }
             }
         }
         if (dynamicReciprocal && loop && header && guard && control && body) {
@@ -669,10 +677,10 @@ export class VectorLoopUnroller {
         const fast = reuseNativeWindows(this.module, func, body.slice(0, -1), control.counter, control.saved, loop.name, schedule);
         return fast ? this.module.block(null, [fast, expr]) : expr;
     }
-    isolateAliasFallback(func, fallback) {
+    isolateDenseContinuation(func, fallback, suffix) {
         const m = this.module;
         const functionInfo = b.getFunctionInfo(func);
-        const name = functionInfo.name + ".as-simd-dense";
+        const name = functionInfo.name + ".as-simd-" + suffix;
         if (m.getFunction(name))
             return fallback;
         m.addFunction(name, functionInfo.params, b.none, functionInfo.vars, m.copyExpression(fallback));

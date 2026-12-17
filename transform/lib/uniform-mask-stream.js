@@ -65,6 +65,11 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
     const pending = new Set(cursors);
     if (cursors.length !== pending.size || body.length !== cursors.length + 1 || pending.has(count) || pending.has(saved))
         return 0;
+    if (mode === "split") {
+        const parameters = b.expandType(b.getFunctionInfo(func).params).length;
+        if (count >= parameters || cursors.some(cursor => cursor >= parameters))
+            return 0;
+    }
     for (const expr of body.slice(1)) {
         if (b.getExpressionId(expr) !== b.LocalSetId)
             return 0;
@@ -74,7 +79,7 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
             !pending.delete(set.index))
             return 0;
     }
-    const absorbing = mode === "absorbing" || tuned && !right;
+    const absorbing = mode === "absorbing" || mode === "split" || tuned && !right;
     const gated = mode === "gate" || mode === "either" || absorbing;
     const reversible = mode === "either" && !right && op !== b.AndNotVec128;
     if (mode !== "outline" && !tuned && !gated)
