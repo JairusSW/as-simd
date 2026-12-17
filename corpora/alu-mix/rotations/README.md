@@ -132,6 +132,29 @@ passed the same mask oracle for both deployment targets, and all three
 previous ARM64 constant-mask default modules rebuilt byte for byte.
 [Raw timings and V8 instructions](results/arm64-masked-mixer-runtime.tar.gz).
 
+### GP arithmetic on every block
+
+`AS_SIMD_MASKED_MIXER=all-vector` keeps the mask selection in SIMD and
+uses GP arithmetic for both lanes on every block. `all-words` computes
+the selection in GP registers as well. The four-block guard and vector
+stores are the same as in the alternating comparison.
+
+At 256 KiB on M4 Max, the preferred schedule for each runtime reached
+these input rates and direct ratios against stock SIMD:
+
+| Runtime | Schedule | Aligned MiB/s | Unaligned MiB/s |
+| --- | --- | ---: | ---: |
+| V8 | Alternating, GP select | 18,411 (1.77×) | 17,799 (1.77×) |
+| JavaScriptCore | GP arithmetic on every block, SIMD select | 18,251 (1.57×) | 17,652 (1.58×) |
+| Wago | Alternating, SIMD select | 12,095 (1.19×) | 12,205 (1.22×) |
+
+JavaScriptCore’s all-vector profile also reached at least 1.51× stock
+SIMD at 64 KiB. At 1 MiB its throughput fell below the alternating
+schedule in both placements. Set `AS_SIMD_MASKED_MIXER_ALL_GP=1`
+along with `AS_SIMD_MASKED_MIXER_RUNTIME=1` to reproduce the sweep.
+Use `build/masked-mixer-runtime-all/$arch/results` for the aligned report.
+[Samples, hashes, and emitted loops](results/arm64-masked-mixer-runtime-all.tar.gz).
+
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
 guarded serial and interleaved modules.
