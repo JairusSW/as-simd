@@ -18,10 +18,10 @@ const asciiPrefix = `
   }
 `;
 
-type Utf16LengthSchedule = "seams" | "ascii" | "resume";
+type Utf16LengthSchedule = "seams" | "ascii" | "resume" | "outlined" | "outlined-ascii";
 
-const entryDispatch = `
-  if (ASC_FEATURE_SIMD) {
+const entryDispatch = (outline: boolean) => `
+  if (ASC_FEATURE_SIMD${outline ? " && len >= 256" : ""}) {
     const prefix = __lengthSeams(src, len);
     i = <i32>(prefix >> 32);
     total = <i32>prefix;
@@ -37,7 +37,18 @@ const resumeDispatch = `
   }
 `;
 
-const kernel = (mode: Utf16LengthSchedule) => `
+const outlinedDispatch = `
+  if (len - i >= 256) {
+    const prefix = __lengthSeams(src, len, i);
+    i += <i32>(prefix >> 32);
+    total += <i32>prefix;
+  }
+`;
+
+const kernel = (mode: Utf16LengthSchedule) => {
+  const resume = mode === "outlined";
+  const outline = resume || mode === "outlined-ascii";
+  return `
 @inline
 function __lengthHigh(a: v128, b: v128): v128 {
   return i8x16.shuffle(a,b, 1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31);
@@ -75,14 +86,14 @@ function __lengthCarry(a: v128, b: v128): i32 {
   return (2 * popcnt(low)) | <i32>((high >> 31) << 8);
 }
 
-@inline
-function __lengthSeams(src: usize, len: i32): u64 {
+${outline ? "" : "@inline"}
+function __lengthSeams(src: usize, len: i32${resume ? ", first: i32" : ""}): u64 {
   // A valid pair crossing the original vector boundary can keep this scan
   // running after the source would enter its scalar tail. Check the whole
   // span so a later wide access cannot introduce a trap before validation.
-  if (len < 256 || <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
-  let pos = 0;
-${mode === "ascii" ? asciiPrefix : ""}  let total = pos;
+  if (${resume ? "len - first" : "len"} < 256 || <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
+  let pos = ${resume ? "first" : "0"};
+${mode === "ascii" || mode === "outlined-ascii" ? asciiPrefix : ""}  let total = ${resume ? "0" : "pos"};
   while (pos <= len - 32) {
     // Each lane in the merged sum receives at most 128 increments.
     const limit = pos + min<i32>(len - pos, 1024);
@@ -120,14 +131,15 @@ ${mode === "ascii" ? asciiPrefix : ""}  let total = pos;
                       i32x4.extract_lane(words,2) + i32x4.extract_lane(words,3));
     if (rejected) break;
   }
-  return (<u64><u32>pos << 32) | <u32>total;
+  return (<u64><u32>${resume ? "(pos - first)" : "pos"} << 32) | <u32>total;
 }
 function __lengthDispatch(): void {
-  ${mode === "resume" ? resumeDispatch : entryDispatch}
+  ${resume ? outlinedDispatch : mode === "resume" ? resumeDispatch : entryDispatch(outline)}
 }
 `;
+};
 
-export function scheduleUtf16Length(parser: Parser, mode: Utf16LengthSchedule): boolean {
+export function scheduleUtf16Length(parser: Parser, mode: Utf16LengthSchedule): Source | undefined {
   for (const owner of parser.sources) {
     const entry = owner.statements.find(statement =>
       statement instanceof FunctionDeclaration && statement.name.text === "utf8_length_from_utf16",
@@ -138,7 +150,7 @@ export function scheduleUtf16Length(parser: Parser, mode: Utf16LengthSchedule): 
       continue;
 
     const wide = entry.body.statements[3] as IfStatement;
-    if (!(wide.ifTrue instanceof BlockStatement)) return false;
+    if (!(wide.ifTrue instanceof BlockStatement)) return;
     const source = new Source(SourceKind.User, owner.normalizedPath, kernel(mode));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
@@ -147,18 +159,18 @@ export function scheduleUtf16Length(parser: Parser, mode: Utf16LengthSchedule): 
     try {
       for (let i = 0; i < 7; i++) {
         const declaration = parser.parseTopLevelStatement(tokenizer);
-        if (!(declaration instanceof FunctionDeclaration)) return false;
+        if (!(declaration instanceof FunctionDeclaration)) return;
         declarations.push(declaration);
       }
     } finally {
       parser.currentSource = previous;
     }
     const dispatch = declarations.pop()?.body;
-    if (!(dispatch instanceof BlockStatement)) return false;
+    if (!(dispatch instanceof BlockStatement)) return;
     owner.statements.push(...declarations);
-    if (mode === "resume") wide.ifTrue.statements.splice(1, 0, ...dispatch.statements);
+    if (mode === "resume" || mode === "outlined") wide.ifTrue.statements.splice(1, 0, ...dispatch.statements);
     else entry.body.statements.splice(3, 0, ...dispatch.statements);
-    return true;
+    return owner;
   }
-  return false;
+  return undefined;
 }

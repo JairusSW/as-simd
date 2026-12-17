@@ -24,9 +24,10 @@ Twitter throughput from 5,233 to 63,841 MiB/s on M4 V8 and from
 
 The ARM64 V8, JavaScriptCore, and Wago profiles run a leading ASCII scan
 and continue in the seam-aware loop. AMD64 V8 starts that loop when the
-original wide loop reaches a pair it cannot handle. Both apply at `-O3`
-and use the original UTF-16 code for short input, malformed text, and
-memory-edge cases.
+original wide loop reaches a pair it cannot handle. AMD64 JavaScriptCore
+uses the outlined resume schedule described below. The profiles apply at
+`-O3` and use the original UTF-16 code for short input, malformed text,
+and memory-edge cases.
 
 The compiler applies this specialization to the normalized source of
 the pinned utf-as module. The build confirms that the automatic and
@@ -51,12 +52,72 @@ The M4 sweep ran on AC power.
 | Ryzen 7 7800X3D | JavaScriptCore, opt-in | 5,497 | 2,664 | 4,669 | 44,344 |
 | Ryzen 7 7800X3D | Wago, opt-in | 4,273 | 2,804 | 4,190 | 33,384 |
 
-AMD64 JavaScriptCore and Wago keep their prior defaults. The forced
-resume schedule reached 0.87× and 0.84× their respective controls on
-Canada. AMD64 V8 stayed within 1.5% of its previous rates on the synthetic
+The capture left the AMD64 JavaScriptCore and Wago defaults alone. The
+forced resume schedule reached 0.87× and 0.84× their respective controls
+on Canada. AMD64 V8 stayed within 1.5% of its previous rates on the synthetic
 ASCII, BMP, and supplementary inputs. The SIMD-free column uses the
 upstream scalar SWAR implementation with the transform.
 [M4 automatic samples](auto-results/arm64), [Ryzen automatic samples](auto-results/x64).
+
+## Outlined UTF-16 sizing on Ryzen
+
+`AS_SIMD_UTF16_LENGTH=outlined` keeps the original wide loop and calls
+the seam-aware routine only when the loop stops with at least 256 units
+remaining. The helper checks the complete input span before reading
+ahead. `outlined-ascii` uses a separate sizing routine from the start
+of long inputs. Both retain a Wasm call to the helper, while `resume`
+inlines the seam loop into the original routine.
+
+The sweep uses the complete Canada and Twitter JSON documents and the
+four synthetic fixtures. Canada is entirely ASCII. Twitter has a
+surrogate pair crossing an original eight-lane boundary. Every variant
+is checked against an independent byte-length oracle, with separate
+checks for malformed text and memory-edge traps. The build also checks
+that the opposite conversion emits the same function body.
+
+On the Ryzen 9 5950X, JavaScriptCore's outlined resume schedule measured
+as follows. Each cell shows the result at 64-byte alignment and after
+shifting the input by one byte. Throughput counts MiB/s of UTF-16 input.
+
+| Input | Stock SIMD MiB/s | Outlined MiB/s | Outlined vs. matched control |
+| --- | ---: | ---: | ---: |
+| Canada | 63,894 / 62,485 | 62,437 / 60,201 | 1.020× / 0.987× |
+| Twitter | 5,215 / 5,635 | 35,019 / 38,156 | 11.315× / 11.934× |
+| Crossing pairs | 2,845 / 2,809 | 5,741 / 5,710 | 1.863× / 1.570× |
+
+Stock SIMD and outlined use separate pairs against the matched as-simd
+control. The existing inlined resume schedule ran at 0.941× and 0.916×
+its JavaScriptCore controls on Canada. The outlined schedule reached
+0.987–1.153× control across ASCII, BMP, and supplementary inputs.
+On shifted Canada, the two module orders measured 1.008× and 0.966×
+using the median time for each module.
+AMD64 JavaScriptCore now selects it by default. V8 keeps the inlined
+resume schedule, which held higher BMP and supplementary throughput.
+Wago's outlined entry schedule reached 21,465–23,008 MiB/s on Twitter,
+but measured 0.846× control on shifted Canada, so it stays opt-in.
+[Raw samples and hashes](outlined-results/x64).
+
+```sh
+arch=x64
+out=build/utf-length-groups
+runner="$out/runner"
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- sh -ec '
+  npm run build:transform
+  node corpora/utf-length/groups/build.mjs "$1" outlined
+  node corpora/utf-length/groups/fixtures.mjs "$2/input"
+  node corpora/utf-length/groups/check.mjs "$2/plain.wasm" "$2/$1"/*/*.wasm
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$3" corpora/stream-order/wago.go "$4"
+' sh "$arch" "$out" "$runner" "$revision"
+atock -t bench -d 'as-simd: outlined UTF-16 sizing' -e 2m -- \
+  env UTF_LENGTH_SWEEP=outlined sh corpora/utf-length/groups/measure.sh \
+  "$arch" "$out/input" "$out/outlined-results" "$runner/wago"
+for phase in 0 1; do
+  UTF_LENGTH_SWEEP=outlined AS_SIMD_BUFFER_PHASE="$phase" \
+    node corpora/utf-length/groups/report.mjs "$arch" "$out/input" "$out/outlined-results/phase-$phase"
+done
+atock -t test -- node corpora/utf-length/groups/build.mjs "$arch" outlined-preset
+```
 
 ## Reproduce
 

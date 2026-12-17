@@ -7,6 +7,10 @@ import { hostSnapshot } from "../../host-snapshot.mjs";
 const [fixture, ...files] = process.argv.slice(2);
 assert.equal(files.length, 2);
 const input = readFileSync(fixture);
+const phaseSetting = process.env.AS_SIMD_BUFFER_PHASE;
+const bufferPhase = phaseSetting === undefined ? undefined : Number(phaseSetting);
+assert.ok(bufferPhase === undefined || Number.isInteger(bufferPhase) && bufferPhase >= 0 &&
+  bufferPhase < 64 && String(bufferPhase) === phaseSetting);
 const expected = Buffer.byteLength(input.toString("utf16le"), "utf8");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = await Promise.all(files.map(async file => {
@@ -14,7 +18,8 @@ const variants = await Promise.all(files.map(async file => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("abort"); } },
   });
-  const base = api.memory.grow(Math.ceil(input.length / 65536)) * 65536;
+  const padding = bufferPhase ?? 0;
+  const base = api.memory.grow(Math.ceil((input.length + padding) / 65536)) * 65536 + padding;
   new Uint8Array(api.memory.buffer, base, input.length).set(input);
   const call = () => api.utf8_length_from_utf16(base, input.length / 2);
   assert.equal(call(), expected);
@@ -33,6 +38,6 @@ for (let round = -2; round < 9; round++) {
   if (round >= 0) samples.push(elapsed);
 }
 console.log(JSON.stringify({
-  ...host, arch: process.arch, size: input.length, calls, inputSha256: hash(input),
+  ...host, arch: process.arch, size: input.length, calls, inputSha256: hash(input), bufferPhase,
   moduleSha256: variants.map(v => v.hash), samples,
 }));

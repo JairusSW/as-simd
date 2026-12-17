@@ -747,7 +747,7 @@ The ARM64 V8, JavaScriptCore, and Wago profiles batch eligible halfword mask cou
 
 At `-O3` on x64, the transform folds two signed SIMD bounds on one vector into a wrapping bias and one comparison. Set `AS_SIMD_VECTOR_RANGES=0` to compare against the separate bounds. [PCM16 measurements and reproduction](corpora/mask-helpers#bounded-pcm16-levels).
 
-With `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles and the AMD64 V8 profile recognize the verified utf-as length implementation and keep sizing UTF-16 in SIMD across valid surrogate pairs at vector boundaries. Set `AS_SIMD_UTF16_LENGTH=0` to restore the previous profile. [Complete-document sizing benchmarks](corpora/utf-length/groups).
+With `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles and the AMD64 V8 and JavaScriptCore profiles recognize the verified utf-as length implementation and keep sizing UTF-16 in SIMD across valid surrogate pairs at vector boundaries. AMD64 JavaScriptCore keeps seam handling in a separate Wasm function to limit overhead on the ASCII path. Set `AS_SIMD_UTF16_LENGTH=0` to restore the previous profile. [Complete-document sizing benchmarks](corpora/utf-length/groups).
 
 The ARM64 V8 and JavaScriptCore profiles use packed escape parity and bracket counts in the recognized json-as structural scanner at `-O3`. V8 also uses a shorter SIMD tail for small input spans. At the same optimization level with Wasm SIMD disabled, the transform lowers that SIMD scanner to allocation-free packed integer words. Set `AS_SIMD_JSON_STRUCTURAL=0` to restore the previous lowering. [Structural scan benchmarks](corpora/json-as/structural).
 

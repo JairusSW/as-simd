@@ -6,6 +6,12 @@ out=$3
 wago=$4
 shift 4
 if [ "$#" -eq 0 ]; then set -- ascii bmp supplementary crossing canada twitter; fi
+if [ "${UTF_LENGTH_SWEEP:-group}" = outlined ] && [ "${AS_SIMD_BUFFER_PHASE+x}" != x ]; then
+  for phase in 0 1; do
+    AS_SIMD_BUFFER_PHASE="$phase" sh "$0" "$arch" "$inputs" "$out/phase-$phase" "$wago" "$@"
+  done
+  exit
+fi
 root=build/utf-length-groups
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 baseline=control
@@ -13,11 +19,12 @@ case "${UTF_LENGTH_SWEEP:-group}" in
   group) suite=utf16-length-group; modes="plain hand1 hand2 hand3 hand4";;
   seams) suite=utf16-length-seams; modes="plain hand5 hand6";;
   auto) suite=utf16-length-auto; modes="plain hand6 auto swar"; baseline=installed-control;;
+  outlined) suite=utf16-length-outlined; modes="plain resume outlined outlined-ascii";;
   *) exit 2;;
 esac
 mkdir -p "$out"
 for mode in $modes; do
-  case "$mode" in auto|swar) ;; *) cp "$root/$mode.wasm" "$root/$arch/wago/";; esac
+  case "$mode" in auto|swar|resume|outlined|outlined-ascii) ;; *) cp "$root/$mode.wasm" "$root/$arch/wago/";; esac
 done
 for fixture in "$@"; do
   input="$inputs/$fixture.utf16le"
@@ -29,7 +36,7 @@ for fixture in "$@"; do
       for mode in $modes; do
         control="$root/$arch/$engine/$baseline.wasm"
         case "$mode" in
-          auto|swar) candidate="$root/$arch/$engine/$mode.wasm";;
+          auto|swar|resume|outlined|outlined-ascii) candidate="$root/$arch/$engine/$mode.wasm";;
           *) candidate="$root/$mode.wasm";;
         esac
         if [ "$order" = forward ]; then set -- "$control" "$candidate"

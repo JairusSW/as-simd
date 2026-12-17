@@ -11,24 +11,24 @@ mkdirSync(out, { recursive: true });
 const dir = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const path = dir + "/assembly/utf/length.ts";
 const source = readFileSync(path, "utf8");
-const hand = readFileSync("corpora/utf-length/groups/hand.ts", "utf8");
-const marker = "  let i: i32 = 0;\n  let total: i32 = 0;";
-assert.equal(source.split(marker).length, 2);
-writeFileSync(out + "/hand.ts", (source + "\n" + hand).replace(marker, marker + `
-  if (ASC_FEATURE_SIMD) {
-    const prefix = UTF_LENGTH_MODE < 5 ? __lengthPrefix(src, len) : __lengthSeams(src, len);
-    i = <i32>(prefix >> 32);
-    total = <i32>prefix;
-  }
-`));
 
-function functionBodies(path) {
+function functionBodies(path, outlineParams) {
   const module = b.readBinary(readFileSync(path));
   try {
     return ["utf16_length_from_utf8", "utf8_length_from_utf16"].map(name => {
       const target = b.getExportInfo(module.getExport(name)).value;
       const { params, results, vars, body } = b.getFunctionInfo(module.getFunction(target));
-      return { params, results, vars, body: b.emitText(body) };
+      const text = b.emitText(body);
+      if (outlineParams && name === "utf8_length_from_utf16") {
+        const calls = [...text.matchAll(/\(call \$([^\s)]+)/g)];
+        assert.equal(calls.length, 1, `${path}: expected one outlined call`);
+        const target = b.getFunctionInfo(module.getFunction(calls[0][1]));
+        assert.deepEqual(b.expandType(target.params), Array(outlineParams).fill(b.i32));
+        assert.equal(target.results, b.i64);
+        const helper = b.emitText(target.body);
+        assert.ok(helper.includes("v128.load") && helper.includes("i8x16.bitmask"), `${path}: expected the packed sizing body`);
+      }
+      return { params, results, vars, body: text };
     });
   } finally {
     module.dispose();
@@ -42,7 +42,55 @@ function build(input, output, env, args, simd = true, cwd = process.cwd()) {
     ...args, "-o", output + ".wasm",
   ], { stdio: "inherit", env, cwd });
 }
+if (stage === "outlined-preset") {
+  assert.equal(arch, "x64");
+  for (const [engine, expected] of [["v8", "resume"], ["jsc", "outlined"], ["wago", "control"]]) {
+    const base = out + "/" + arch + "/" + engine;
+    build("installed.ts", base + "/default", { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine },
+      ["--transform", resolve("transform")], true, out);
+    assert.ok(readFileSync(base + "/default.wasm").equals(readFileSync(base + "/" + expected + ".wasm")),
+      `${arch}/${engine} default should match ${expected} byte for byte`);
+    console.log(`${arch}/${engine} default matches ${expected} byte for byte`);
+  }
+  process.exit(0);
+}
+
 build(path, out + "/plain", clean, []);
+if (stage === "outlined") {
+  mkdirSync(out + "/node_modules", { recursive: true });
+  const utfAs = out + "/node_modules/utf-as";
+  if (!existsSync(utfAs)) symlinkSync(dir, utfAs);
+  else assert.equal(realpathSync(utfAs), realpathSync(dir));
+  writeFileSync(out + "/installed.ts",
+    'export { utf16_length_from_utf8, utf8_length_from_utf16 } from "utf-as/assembly/utf/length";\n');
+  const transform = ["--transform", resolve("transform")];
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const base = out + "/" + arch + "/" + engine;
+    mkdirSync(base, { recursive: true });
+    for (const mode of ["control", "resume", "outlined", "outlined-ascii"]) {
+      build("installed.ts", base + "/" + mode, {
+        ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF16_LENGTH: mode === "control" ? "0" : mode,
+      }, transform, true, out);
+    }
+    const control = functionBodies(base + "/control.wasm");
+    for (const mode of ["outlined", "outlined-ascii"]) {
+      const entry = functionBodies(base + "/" + mode + ".wasm", mode === "outlined" ? 3 : 2);
+      assert.deepEqual(entry[0], control[0], "the UTF-8 input entry should stay unchanged");
+    }
+  }
+  process.exit(0);
+}
+
+const hand = readFileSync("corpora/utf-length/groups/hand.ts", "utf8");
+const marker = "  let i: i32 = 0;\n  let total: i32 = 0;";
+assert.equal(source.split(marker).length, 2);
+writeFileSync(out + "/hand.ts", (source + "\n" + hand).replace(marker, marker + `
+  if (ASC_FEATURE_SIMD) {
+    const prefix = UTF_LENGTH_MODE < 5 ? __lengthPrefix(src, len) : __lengthSeams(src, len);
+    i = <i32>(prefix >> 32);
+    total = <i32>prefix;
+  }
+`));
 for (let mode = 1; mode <= 6; mode++)
   build(out + "/hand.ts", out + "/hand" + mode, clean, ["--use", "UTF_LENGTH_MODE=" + mode]);
 for (const engine of ["v8", "jsc", "wago"]) {
@@ -97,7 +145,9 @@ if (stage === "auto" || stage === "preset") {
     assert.deepEqual(auto, functionBodies(base + "/hand-transformed.wasm"));
     if (stage === "preset") {
       build("installed.ts", base + "/default", profile, transform, true, out);
-      const expected = arch === "arm64" || engine === "v8" ? "auto" : "installed-control";
+      const expected = arch === "arm64" || engine === "v8" ? "auto" : engine === "jsc" ? "outlined" : "installed-control";
+      if (expected === "outlined")
+        build("installed.ts", base + "/outlined", { ...profile, AS_SIMD_UTF16_LENGTH: "outlined" }, transform, true, out);
       assert.ok(readFileSync(base + "/default.wasm").equals(readFileSync(base + "/" + expected + ".wasm")),
         arch + " " + engine + " must select the qualified module");
       build("api.ts", base + "/api", profile, transform, true, out);

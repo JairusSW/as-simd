@@ -4,7 +4,7 @@ import binaryen from "assemblyscript/binaryen";
 export default class AsSimdTransform extends Transform {
     private fieldAccessors;
     private fallbackSources;
-    private flacCopyHelpers;
+    private outlinedHelpers;
     private isolatedJsonSource;
     private wordScratchPreset;
     private sampledWordEquality;

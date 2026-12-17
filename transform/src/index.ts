@@ -93,7 +93,7 @@ function indexedCopySchedule(speedBuild: boolean): "1" | "paired" | undefined {
 export default class AsSimdTransform extends Transform {
   private fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
-  private flacCopyHelpers: string[] = [];
+  private outlinedHelpers: string[] = [];
   private isolatedJsonSource: string | undefined;
   private wordScratchPreset: "1" | "float" | "private" | undefined;
   private sampledWordEquality = false;
@@ -102,7 +102,7 @@ export default class AsSimdTransform extends Transform {
     this.isolatedJsonSource = undefined;
     this.fieldAccessors = new FieldAccessors();
     this.fallbackSources = 0;
-    this.flacCopyHelpers = [];
+    this.outlinedHelpers = [];
     this.wordScratchPreset = undefined;
     this.sampledWordEquality = false;
     if (process.env["AS_SIMD_AUTO_INJECT"] === "0") return;
@@ -122,7 +122,7 @@ export default class AsSimdTransform extends Transform {
     const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs ? "1" : "0");
     if (serialMemory && options.hasFeature(Feature.Simd) && flacAliases && speedProfile &&
         (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split" || flacCopy === "entry"))
-      this.flacCopyHelpers = fuseFlacCopyCrc(parser, flacCopy);
+      this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy);
     if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
         specializeXjbDecimalCarry(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] specialized the final xjb-as decimal digit");
@@ -240,12 +240,16 @@ export default class AsSimdTransform extends Transform {
     if (speedProfile) {
       if (armJs || (simdTarget() === "arm64" && engine === "wago")) utfLengthPreset = "ascii";
       else if (simdTarget() === "x64" && engine === "v8") utfLengthPreset = "resume";
+      else if (simdTarget() === "x64" && engine === "jsc") utfLengthPreset = "outlined";
     }
     const utfLength = process.env["AS_SIMD_UTF16_LENGTH"] ?? utfLengthPreset;
-    if (canSpecialize && (utfLength === "seams" || utfLength === "ascii" || utfLength === "resume") &&
-        scheduleUtf16Length(parser, utfLength) &&
-        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
-      console.error("[as-simd] batched UTF-16 sizing across surrogate boundaries");
+    if (canSpecialize && (utfLength === "seams" || utfLength === "ascii" || utfLength === "resume" ||
+        utfLength === "outlined" || utfLength === "outlined-ascii")) {
+      const sized = scheduleUtf16Length(parser, utfLength);
+      if (sized && (utfLength === "outlined" || utfLength === "outlined-ascii"))
+        this.outlinedHelpers.push(sized.internalPath + "/__lengthSeams");
+      if (sized && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error("[as-simd] batched UTF-16 sizing across surrogate boundaries");
     }
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
       utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
@@ -576,7 +580,7 @@ export default class AsSimdTransform extends Transform {
 
   private optimizeModule(module: binaryen.Module): void {
     preserveUtfLeadingHelper(module);
-    preserveFunctions(module, this.flacCopyHelpers);
+    preserveFunctions(module, this.outlinedHelpers);
 
     if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
         process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
@@ -596,7 +600,7 @@ export default class AsSimdTransform extends Transform {
       try {
         probe.setFeatures(module.getFeatures());
         preserveUtfLeadingHelper(probe);
-        preserveFunctions(probe, this.flacCopyHelpers);
+        preserveFunctions(probe, this.outlinedHelpers);
         if (!this.optimizeExpressions(probe, false, false)) return;
       } finally {
         probe.dispose();

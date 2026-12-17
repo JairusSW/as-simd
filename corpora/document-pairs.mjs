@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 export function reportDocumentPairs({
   arch, inputDir, results, modes, baselineProfile, kernel, modulePath, jsName,
+  bufferPhase,
   jsEngines = ["v8", "jsc"],
   fixture = name => ({ file: name + ".utf16le", kernel, work: bytes => bytes.length }),
 }) {
@@ -52,6 +53,7 @@ export function reportDocumentPairs({
         assert.equal(row.size, size);
         assert.equal(row.calls, calls);
         assert.equal(row.inputSha256, inputSha256);
+        if (bufferPhase !== undefined) assert.equal(row.bufferPhase, bufferPhase);
         assert.equal(row.sha256, moduleHash(profile, "wago"));
         assert.equal(row.medianNS, median(row.samplesNS));
         return row.medianNS;
@@ -70,6 +72,7 @@ export function reportDocumentPairs({
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.deepEqual(row.moduleSha256, i ? names.toReversed() : names);
           assert.equal(row.inputSha256, inputSha256);
+          if (bufferPhase !== undefined) assert.equal(row.bufferPhase, bufferPhase);
           assert.equal(row.size, size);
           assert.equal(row.calls, calls);
           return row.samples;
