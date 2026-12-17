@@ -1,6 +1,7 @@
 import { scheduleBlakeColumns, scheduleBlakePairedColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { preserveUtfLeadingHelper } from "./utf-supplementary-encode.js";
+import { LaneComparisons } from "./vector-range.js";
 import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { scheduleJsonEscapeResume, schedulePackedJsonStrings } from "./packed-json-strings.js";
@@ -753,6 +754,7 @@ export default class AsSimdTransform extends Transform {
         const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
         let scalarFloatComparisons = 0;
         let laneIntervals = 0;
+        let laneComparisons = 0;
         let widenedShuffles = 0;
         let nanMasks = 0;
         let modularLanes = 0;
@@ -808,6 +810,15 @@ export default class AsSimdTransform extends Transform {
                 const widener = new ShuffleWidener(module);
                 widener.run();
                 widenedShuffles = widener.rewrites;
+            }
+            const compareLanes = process.env["AS_SIMD_LANE_COMPARISONS"];
+            if (speedBuild && (compareLanes === "1" ||
+                (compareLanes === undefined && simdTarget() === "x64"))) {
+                const compares = new LaneComparisons(module);
+                compares.run();
+                laneComparisons = compares.rewrites;
+                if (debug && laneComparisons)
+                    console.error(`[as-simd] simplified ${laneComparisons} unsigned lane comparisons`);
             }
             vectors.run();
             if (speedBuild && process.env["AS_SIMD_MODULAR_LANES"] !== "0") {
@@ -1165,7 +1176,7 @@ export default class AsSimdTransform extends Transform {
                 process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
             laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES, intervalMode !== "no-i32-scalar");
         }
-        return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + modularLanes + stats.rewrites + loops + constants +
+        return laneComparisons + laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + modularLanes + stats.rewrites + loops + constants +
             byteReductions + recordBatches + nativeByteMaps +
             wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }

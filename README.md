@@ -665,6 +665,8 @@ The ARM64 profile narrows wide SIMD shifts when a byte mask removes the cross-by
 
 Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, Boolean and lane operations over vector loads can keep intermediate values in two integer words, including loads addressed by sums and differences of `usize` locals. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
 
+The x64 SIMD profile simplifies unsigned lane comparisons when masks, shifts, or widening prove that the operands share their sign bit. Comparisons at the unsigned midpoint reduce to sign tests. [Code and runtime comparisons](corpora/lane-comparisons).
+
 For SIMD-free integer workloads, `AS_SIMD_WORD_ARITHMETIC=1` enables the experimental packed-arithmetic profile. It splits eligible vector locals into integer words and selects addition and rotation schedules using `AS_SIMD_TARGET` and `AS_SIMD_ENGINE`. On x64 and ARM64 it also simplifies packed unsigned byte min and max and fuses wrapping 16-bit gain and bias. Keep using the ordinary AssemblyScript vector operations. [BLAKE3 builds and runtime comparisons](corpora/blake3/README.md#packed-additions-and-rotations), [byte min/max benchmarks](corpora/byte-windows), [16-bit gain and bias benchmarks](corpora/broadcast-multiply).
 
 Set `AS_SIMD_WORD_HELPERS=1` alongside that profile to retain the two-word representation across eligible private functions using ordinary `v128` parameters and return values. [Helper benchmarks and reproduction](corpora/README.md#simd-free-vector-helpers).

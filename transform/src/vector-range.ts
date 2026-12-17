@@ -1,5 +1,7 @@
 import b from "assemblyscript/binaryen";
-import { integerSplat } from "./integer-splat.js";
+import { immutableConstantInput, integerSplat } from "./integer-splat.js";
+import { LocalValues } from "./local-values.js";
+import { ExpressionRewriter } from "./visitor.js";
 
 const widths = [
   { bits: 8, eq: b.EqVecI8x16, ne: b.NeVecI8x16, signed: [b.LtSVecI8x16, b.LeSVecI8x16, b.GtSVecI8x16, b.GeSVecI8x16],
@@ -9,6 +11,139 @@ const widths = [
   { bits: 32, eq: b.EqVecI32x4, ne: b.NeVecI32x4, signed: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4],
     unsigned: [b.LtUVecI32x4, b.LeUVecI32x4, b.GtUVecI32x4, b.GeUVecI32x4] },
 ] satisfies { bits: 8 | 16 | 32; eq: number; ne: number; signed: number[]; unsigned: number[] }[];
+
+type Width = typeof widths[number]["bits"];
+type Sign = 0 | 1 | undefined;
+const unsignedComparisons = new Map(widths.flatMap(width => width.unsigned.map((op, relation) =>
+  [op, { width, relation }] as const)));
+const widenUnsigned = new Map([
+  [b.ExtendLowUVecI8x16ToVecI16x8, 16], [b.ExtendHighUVecI8x16ToVecI16x8, 16],
+  [b.ExtendLowUVecI16x8ToVecI32x4, 32], [b.ExtendHighUVecI16x8ToVecI32x4, 32],
+  [b.Load8x8UVec128, 16], [b.Load16x4UVec128, 32],
+]);
+const rightShifts = new Map([[b.ShrUVecI8x16, 8], [b.ShrUVecI16x8, 16], [b.ShrUVecI32x4, 32]]);
+const leftShifts = new Map([[b.ShlVecI8x16, 8], [b.ShlVecI16x8, 16], [b.ShlVecI32x4, 32]]);
+const unsignedMin = new Map([[b.MinUVecI8x16, 8], [b.MinUVecI16x8, 16], [b.MinUVecI32x4, 32]]);
+const unsignedMax = new Map([[b.MaxUVecI8x16, 8], [b.MaxUVecI16x8, 16], [b.MaxUVecI32x4, 32]]);
+
+class LaneSigns extends LocalValues {
+  private readonly signs = new Map<string, Sign>();
+
+  sign(expr: number, bits: Width, bit = bits - 1, depth = 24): Sign {
+    if (!depth || !expr) return;
+    const m = this.module;
+    const value = immutableConstantInput(m, expr);
+    const node = b.getExpressionInfo(value);
+    const next = (at: number, position = bit) => this.sign(at, bits, position, depth - 1);
+    switch (node.id) {
+      case b.ConstId: {
+        const bytes = (node as b.ConstInfo).value;
+        if (!Array.isArray(bytes)) return;
+        const stride = bits / 8;
+        const offset = bit >> 3;
+        const shift = bit & 7;
+        const expected = (bytes[offset] >>> shift & 1) as 0 | 1;
+        return bytes.every((byte, i) => i % stride !== offset || (byte >>> shift & 1) === expected) ? expected : undefined;
+      }
+      case b.LocalGetId: {
+        const { index } = node as b.LocalGetInfo;
+        if (!this.complete || index < this.firstLocal) return;
+        const key = `${index}:${bits}:${bit}`;
+        if (this.signs.has(key)) return this.signs.get(key);
+        // All writes must preserve the proof. Locals start at zero even on
+        // paths where no assignment dominates the comparison.
+        this.signs.set(key, undefined);
+        const result = (this.writes.get(index) ?? []).every(write => next(write) === 0) ? 0 : undefined;
+        this.signs.set(key, result);
+        return result;
+      }
+      case b.LocalSetId: {
+        const set = node as b.LocalSetInfo;
+        if (set.isTee) return next(set.value);
+        return;
+      }
+      case b.UnaryId:
+      case b.SIMDLoadId: {
+        if (widenUnsigned.get((node as b.UnaryInfo | b.SIMDLoadInfo).op) === bits && bit >= bits / 2) return 0;
+        const literal = integerSplat(m, value, bits);
+        if (literal !== undefined) return (literal >>> bit & 1) as 0 | 1;
+        return;
+      }
+      case b.SIMDShiftId: {
+        const { op, vec, shift } = node as b.SIMDShiftInfo;
+        const left = leftShifts.get(op) === bits;
+        if (!left && rightShifts.get(op) !== bits) return;
+        const count = b.getExpressionInfo(immutableConstantInput(m, shift)) as b.ConstInfo;
+        if (count.id !== b.ConstId || typeof count.value !== "number") return;
+        const offset = count.value & (bits - 1);
+        const position = bit + (left ? -offset : offset);
+        return position < 0 || position >= bits ? 0 : next(vec, position);
+      }
+      case b.SelectId: {
+        const { ifTrue, ifFalse } = node as b.SelectInfo;
+        const first = next(ifTrue);
+        return first !== undefined && next(ifFalse) === first ? first : undefined;
+      }
+      case b.BinaryId: {
+        const { op, left, right } = node as b.BinaryInfo;
+        const and = op === b.AndVec128 || bit === bits - 1 && unsignedMin.get(op) === bits;
+        const or = op === b.OrVec128 || bit === bits - 1 && unsignedMax.get(op) === bits;
+        if (!and && !or && op !== b.XorVec128) return;
+        const a = next(left), c = next(right);
+        if (and && (a === 0 || c === 0)) return 0;
+        if (or && (a === 1 || c === 1)) return 1;
+        if (a === undefined || c === undefined) return;
+        return op === b.XorVec128 ? (a ^ c) as 0 | 1 : a;
+      }
+    }
+    return undefined;
+  }
+}
+
+/** Use the signed vector compare when unsigned ordering has the same sign bit. */
+export class LaneComparisons extends ExpressionRewriter {
+  rewrites = 0;
+  private facts?: LaneSigns;
+
+  runFunction(fn: number): void {
+    this.facts = undefined;
+    super.runFunction(fn);
+  }
+
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) !== b.BinaryId) return expr;
+    const { op, left, right } = b.getExpressionInfo(expr) as b.BinaryInfo;
+    const match = unsignedComparisons.get(op);
+    if (!match) return expr;
+    const { width, relation } = match;
+    const { bits } = width;
+    const m = this.module;
+    const rhs = integerSplat(m, right, bits);
+    const bound = rhs ?? integerSplat(m, left, bits);
+    const normal = rhs === undefined ? relation ^ 2 : relation;
+    if (bound !== undefined && bound + Number(normal === 1 || normal === 2) === 2 ** (bits - 1)) {
+      // At the midpoint the unsigned comparison is just the sign test.
+      const lanes = bits === 8 ? m.i8x16 : bits === 16 ? m.i16x8 : m.i32x4;
+      const input = rhs === undefined ? right : left;
+      const zero = lanes.splat(m.i32.const(0));
+      this.rewrites++;
+      return normal < 2 ? lanes.ge_s(input, zero) : lanes.lt_s(input, zero);
+    }
+
+    const facts = this.facts ??= new LaneSigns(m, this.currentFunction);
+    const first = facts.sign(left, bits);
+    if (first === undefined || facts.sign(right, bits) !== first) return expr;
+    // Reuse the original operands in order. They can trap or write locals.
+    this.rewrites++;
+    const lanes = bits === 8 ? m.i8x16 : bits === 16 ? m.i16x8 : m.i32x4;
+    switch (relation) {
+      case 0: return lanes.lt_s(left, right);
+      case 1: return lanes.le_s(left, right);
+      case 2: return lanes.gt_s(left, right);
+      default: return lanes.ge_s(left, right);
+    }
+  }
+}
 
 /** A lane whose selected upper bits are all clear or all set occupies one
  * end of the unsigned range. Compare it directly against that boundary. */

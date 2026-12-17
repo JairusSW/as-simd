@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
+import "./lane-comparisons.test.mjs";
 
 const output = "build/transform-tests";
 const fixture = "transform/__tests__/canonical-simd-fixture.ts";
