@@ -21,6 +21,7 @@ export declare function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined;
 export declare function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined;
 export declare function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "control" | undefined;
 export declare function qwordConstantSchedule(): "sparse" | "narrow" | "auto" | undefined;
+export declare function qwordConstantOrder(): "early" | "early-all" | undefined;
 export declare function tunedI64ProductSchedule(loads: number, combinedInputs: boolean): "gp" | "mixed" | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
 export declare function wordProfileEnabled(option: string): boolean;

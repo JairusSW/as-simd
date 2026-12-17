@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, qwordConstantSchedule, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, qwordConstantOrder, qwordConstantSchedule, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -129,7 +129,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 squareRoots: false, integerConversions: true, integerOperandPairs: true,
             });
         this.factorProducts = integerProductFactoring(speedBuild);
-        const qwordOrder = process.env["AS_SIMD_QWORD_CONSTANTS_ORDER"];
+        const qwordOrder = speedBuild && qwordConstantOrder();
         const qwordConstants = speedBuild && qwordConstantSchedule();
         if (qwordConstants && (qwordOrder === "early-all" || qwordOrder === "early" && qwordConstants !== "narrow"))
             this.earlyQwordConstants = new QwordConstantProducts(module, qwordOrder === "early" ? "sparse" : qwordConstants);
@@ -973,8 +973,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                         this.asciiFunctions.add(b.getFunctionInfo(this.currentFunction).name);
                 }
                 if (rewritten === expr && this.unroll) {
-                    if (this.earlyQwordConstants)
-                        expr = rewritten = this.earlyQwordConstants.runLoop(expr, this.currentFunction);
+                    if (this.earlyQwordConstants) {
+                        expr = this.earlyQwordConstants.runLoop(expr, this.currentFunction);
+                        rewritten = expr;
+                    }
                     if (this.foldedMagnitude.has(this.currentFunction) && !this.scheduled.has(this.currentFunction))
                         this.deferredMagnitude.add(this.currentFunction);
                     else

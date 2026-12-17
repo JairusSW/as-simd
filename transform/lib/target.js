@@ -161,6 +161,16 @@ export function qwordConstantSchedule() {
         return target === "arm64" ? "auto" : "narrow";
     return undefined;
 }
+export function qwordConstantOrder() {
+    const setting = process.env["AS_SIMD_QWORD_CONSTANTS_ORDER"];
+    if (setting !== undefined)
+        return setting === "early" || setting === "early-all" ? setting : undefined;
+    const target = simdTarget();
+    if (process.env["AS_SIMD_QWORD_CONSTANTS"] !== undefined || (target !== "arm64" && target !== "x64"))
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return engine === "v8" ? "early" : engine === "jsc" ? "early-all" : undefined;
+}
 export function tunedI64ProductSchedule(loads, combinedInputs) {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
