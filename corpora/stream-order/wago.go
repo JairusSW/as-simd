@@ -1249,8 +1249,11 @@ func main() {
 		case "float-formats-round-grid":
 			profiles = []string{"plain", "control", "hand", "shift", "mul"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode"}
-		case "float-formats-nan-masks":
+		case "float-formats-nan-masks", "float-formats-nan-locals":
 			profiles = []string{"plain", "control", "signed", "float", "bias"}
+			if os.Args[5] == "float-formats-nan-locals" {
+				profiles = []string{"plain", "control", "hand", "local", "auto"}
+			}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode", "bf16Encode"}
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
@@ -1654,7 +1657,7 @@ func main() {
 	if maskedMixer {
 		calls = 4194304 / length
 	}
-	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "clamp-stream") {
+	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "float-formats-nan-locals" || os.Args[5] == "clamp-stream") {
 		calls = max(1, 4194304/length)
 	}
 	if fixedRuns || (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||

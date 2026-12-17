@@ -260,8 +260,15 @@ the bfloat16 rounding bias. V8 E3M2 lost up to 4% in the comparison.
 Set `AS_SIMD_FLOAT_NAN_MASK=0` and `AS_SIMD_BF16_ROUND_MASK=0` to
 restore the previous encoders. The generic IR rewrite accepts raw
 binary32 and binary64 NaN tests over sign-cleared vectors in user code.
-Set `AS_SIMD_FLOAT_NAN_TESTS=2` for the floating comparison or `1` for
-the equivalent signed integer comparison where available.
+For native AMD64 speed builds targeting V8, JavaScriptCore, or Wago, the
+generic pass also uses the original input of a saved magnitude when it can
+prove the correspondence across every assignment. The NaN check and the
+sign-clearing operation can then use the same input independently.
+`AS_SIMD_FLOAT_NAN_TESTS=0` disables the generic pass. Mode `1` uses the
+equivalent signed integer comparison for unsigned FP32 predicates, mode
+`2` uses a floating comparison on the saved magnitude, and mode `3` also
+recovers the original input. An explicit `AS_SIMD_FLOAT_NAN_MASK` setting
+controls the library schedule and leaves the generic pass opt-in.
 
 On M4 Max at 1 MiB, the floating comparison averaged 0.98× the prior
 V8 profile and 0.95–0.96× the prior JavaScriptCore profile. Wago
@@ -288,6 +295,50 @@ On ARM64 use `arch=arm64` and replace `taskset -c 2` with
 regenerate `finite.bin` and `nonfinite.bin` there with
 `corpora/float-formats/input.mjs` using `nan-masks-finite` and
 `nan-masks-nonfinite` respectively. Run the same report command.
+
+### Automatic NaN checks through locals
+
+The [standalone AssemblyScript fixture](nan-locals.ts) canonicalizes NaNs
+in nonnegative FP32 and FP64 magnitude streams. It uses only built-in SIMD
+instructions. The qualification command compares the default and disabled
+profiles against a bitwise oracle on unaligned buffers, including signed
+zero, infinities, and signaling and quiet NaNs.
+
+On a Ryzen 5950X, the generic pass replaced all 29 integer NaN predicates
+in the seven packed encoders. The V8, JavaScriptCore, and Wago builds were
+each byte-identical to their corresponding hand-tuned floating comparison
+build. Each run compared stock SIMD (`plain`), the transform with this rule
+disabled (`control`), the handwritten floating comparisons (`hand`), the
+comparison on the saved magnitude (`local`), and the automatic original-input
+comparison (`auto`). All profiles in this experiment use the same BF16
+rounding schedule.
+
+The table shows the ranges of geometric means over the seven encoders
+at 1 MiB, with finite and non-finite-heavy fixtures at byte offsets 0 and 1.
+
+| Runtime | Automatic vs. stock SIMD | Automatic vs. transform control |
+| --- | ---: | ---: |
+| V8 | 1.60–1.61× | 1.09–1.15× |
+| JavaScriptCore | 1.12–1.13× | 1.10–1.11× |
+| Wago | 1.22–1.24× | 1.10–1.12× |
+
+For aligned finite input, V8 E2M3 rose from 2,960 to 6,284 MiB/s against
+stock SIMD. For aligned non-finite input, JavaScriptCore E5M2 rose from
+5,281 to 5,931 MiB/s when the comparison used the original input instead
+of the saved magnitude. Wago BF16 reached 15,468 MiB/s on offset
+non-finite input versus the control's 13,018 MiB/s.
+
+The [AMD64 capture](results/nan-locals-x64.tar.gz) includes the Wasm files,
+raw timing samples, hashes, and a throughput table. To reproduce it on AMD64:
+
+```sh
+export AS_SIMD_NAN_LOCAL=1 AS_SIMD_PAIRED_SIZES=1048576
+atock -t test -- sh -ec 'npm run build:transform; sh corpora/float-formats/nan-masks.sh x64 build; sh corpora/float-formats/nan-masks.sh x64 qualify'
+atock -t build -- sh corpora/float-formats/nan-masks.sh x64 runner
+atock -t bench -d 'as-simd: compare NaN local scheduling' -- taskset -c 2 \
+  sh corpora/float-formats/nan-masks.sh x64 measure
+sh corpora/float-formats/nan-masks.sh x64 report
+```
 
 ### Strict FP32 and FP64 dot products without SIMD
 

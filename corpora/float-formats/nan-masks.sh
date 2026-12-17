@@ -4,9 +4,18 @@ cd "$(dirname "$0")/../.."
 
 arch=${1:?target architecture}
 action=${2:?build, qualify, runner, measure or report}
-root=${AS_SIMD_NAN_MASK_DIR:-build/float-nan-masks/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+suite=float-formats-nan-masks
+baselines="control plain"
 candidates="signed float bias"
+default_root=build/float-nan-masks/$arch
+if [ "${AS_SIMD_NAN_LOCAL:-0}" = 1 ]; then
+  suite=float-formats-nan-locals
+  baselines="control plain hand local"
+  candidates=auto
+  default_root=build/float-nan-locals/$arch
+fi
+root=${AS_SIMD_NAN_MASK_DIR:-$default_root}
 case "$action" in
   build)
     asc=node_modules/.bin/asc
@@ -17,16 +26,18 @@ case "$action" in
       dir="$root/$engine"
       mkdir -p "$dir"
       compile() {
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FLOAT_NAN_MASK="$mask" AS_SIMD_BF16_ROUND_MASK="$bias" \
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FLOAT_NAN_MASK="$mask" AS_SIMD_BF16_ROUND_MASK="$bias" AS_SIMD_FLOAT_NAN_TESTS="$tests" \
           "$asc" "$@"
       }
-      for profile in plain control $candidates; do
-        mask=0 bias=0
+      for profile in $baselines $candidates; do
+        mask=0 bias=0 tests=0
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
           signed) mask=1 ;;
-          float) mask=2 ;;
+          float|hand) mask=2 ;;
+          local) tests=2 ;;
+          auto) tests=3 ;;
           bias) mask=2; bias=1 ;;
         esac
         compile corpora/float-formats/bench-nan-masks.ts --config none --enable simd -O3 --exportRuntime "$@" \
@@ -43,9 +54,20 @@ case "$action" in
     ;;
   qualify)
     test "$arch" = x64
-    unset AS_SIMD_FLOAT_NAN_MASK AS_SIMD_BF16_ROUND_MASK
+    unset AS_SIMD_FLOAT_NAN_MASK AS_SIMD_BF16_ROUND_MASK AS_SIMD_FLOAT_NAN_TESTS
     for engine in v8 jsc wago; do
       dir="$root/$engine"
+      if [ "$suite" = float-formats-nan-locals ]; then
+        cmp "$dir/hand.wasm" "$dir/auto.wasm"
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FLOAT_NAN_TESTS=0 node_modules/.bin/asc \
+          corpora/float-formats/nan-locals.ts --config none --enable simd -O3 --transform ./transform \
+          -o "$dir/normalize-control.wasm"
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          corpora/float-formats/nan-locals.ts --config none --enable simd -O3 --transform ./transform \
+          -o "$dir/normalize-default.wasm"
+        node corpora/float-formats/check-nan-locals.mjs "$dir/normalize-control.wasm" "$dir/normalize-default.wasm"
+        continue
+      fi
       expected=float
       if [ "$engine" = wago ]; then expected=bias; fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
@@ -64,16 +86,18 @@ case "$action" in
         results="$root/$fixture/phase-$phase"
         if [ "$action" = measure ]; then
           AS_SIMD_PAIRED_INPUT="$input" AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$results" \
-            AS_SIMD_PAIRED_BASELINES="control plain" \
-            sh corpora/measure-paired-streams.sh "$root" float-formats-nan-masks "$revision" $candidates
+            AS_SIMD_PAIRED_BASELINES="$baselines" \
+            sh corpora/measure-paired-streams.sh "$root" "$suite" "$revision" $candidates
         else
-          node --input-type=module - "$root" "$results" "$input" "$phase" <<'JS'
+          node --input-type=module - "$root" "$results" "$input" "$phase" "$baselines" "$candidates" <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase] = process.argv.slice(2);
+const [build, results, input, phase, baselineList, candidateList] = process.argv.slice(2);
+const baselines = baselineList.split(" ");
+const candidates = candidateList.split(" ");
 reportStreams(results, {
   build, input, bufferPhase: Number(phase),
-  baselines: ["control", "plain"], candidates: ["signed", "float", "bias"],
-  profiles: ["plain", "control", "signed", "float", "bias"],
+  baselines, candidates, profiles: [...baselines, ...candidates],
+  sizes: (process.env.AS_SIMD_PAIRED_SIZES ?? "65536 1048576").split(" ").map(Number),
   kernels: ["fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode", "bf16Encode"],
 });
 JS
