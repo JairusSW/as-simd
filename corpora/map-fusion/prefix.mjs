@@ -6,9 +6,12 @@ const [action, dir] = process.argv.slice(2);
 const kernels = ["prefixLuma", "prefixPcm", "prefixGainBias"];
 const profiles = ["plain", "hand", "control", "ordered", "grouped"];
 if (action === "report") {
-  const [results = dir + "/results", tail = "17"] = process.argv.slice(4);
+  const [results = dir + "/results", tail = "17", phase = "0", ...lengths] = process.argv.slice(4);
+  const sizes = lengths.length ? lengths.map(Number) : [65536, 1048576];
+  const bufferPhase = Number(phase);
+  assert.ok(Number.isInteger(bufferPhase) && bufferPhase >= 0 && bufferPhase < 64);
   reportStreams(results, {
-    build: dir, kernels, profiles, mapPrefixTail: Number(tail),
+    build: dir, kernels, profiles, bufferPhase, sizes, mapPrefixTail: Number(tail),
     baselines: ["plain", "hand", "control"], candidates: ["ordered", "grouped"],
   });
   process.exit();
