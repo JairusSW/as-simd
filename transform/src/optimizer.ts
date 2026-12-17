@@ -61,7 +61,7 @@ import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
-import { boxSumRow, boxSumWidth, isBoxSumAddition } from "./box-sums.js";
+import { boxSumRow, boxSumWidth, isBoxSumArithmetic } from "./box-sums.js";
 import { foldHighLaneMask, fuseVectorRange } from "./vector-range.js";
 import { fuseLaneIntervals } from "./lane-intervals.js";
 import { fuseLaneEquality } from "./lane-equality.js";
@@ -351,8 +351,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly unscheduled = new Set<number>();
   private readonly scheduled = new Set<number>();
   private readonly deferredMagnitude = new Set<number>();
-  private readonly boxSumAdds = boxSumWidth() ? new Map<number, number>() : undefined;
-  private readonly boxSumRows = this.boxSumAdds && new Map<number, Map<number, number>>();
+  private readonly boxSumOps = boxSumWidth() ? new Map<number, number>() : undefined;
+  private readonly boxSumRows = this.boxSumOps && new Map<number, Map<number, number>>();
 
   scheduleInlinedLoops(): number {
     if (!this.lateLoops || !this.unroll) return 0;
@@ -361,7 +361,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     let probe = "as-simd.inline-loop-probe";
     while (this.module.getFunction(probe)) probe += ".";
     for (const func of this.unscheduled) {
-      const boxSumCandidate = (this.boxSumAdds?.get(func) ?? 0) >= 5 &&
+      const boxSumCandidate = (this.boxSumOps?.get(func) ?? 0) >= 5 &&
         [...(this.boxSumRows?.get(func)?.values() ?? [])].filter(loads => loads >= 3).length >= 2;
       const lateCount = this.inlineExits.has(func) || this.conditionalCounts.has(func);
       const general = this.deferredMagnitude.has(func) || (this.packedLoads.has(func) && lateCount);
@@ -799,9 +799,9 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = this.floatComparisons.lower(expr, this.currentFunction);
           if (rewritten !== expr) break;
         }
-        if (this.boxSumAdds && isBoxSumAddition((b.getExpressionInfo(expr) as b.BinaryInfo).op)) {
+        if (this.boxSumOps && isBoxSumArithmetic((b.getExpressionInfo(expr) as b.BinaryInfo).op)) {
           const func = this.currentFunction;
-          this.boxSumAdds.set(func, (this.boxSumAdds.get(func) ?? 0) + 1);
+          this.boxSumOps.set(func, (this.boxSumOps.get(func) ?? 0) + 1);
         }
         if (this.morphologyStages && b.getExpressionType(expr) === b.v128) {
           rewritten = fuseMorphologyStages(this.module, this.currentFunction, expr, this.morphologyMemory);

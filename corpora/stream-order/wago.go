@@ -116,7 +116,7 @@ func main() {
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
 	stencilRows := len(os.Args) == 6 && (os.Args[5] == "morphology-stencil-rows" || os.Args[5] == "morphology-stencil-rows-index")
-	boxSums := len(os.Args) == 6 && (os.Args[5] == "box-sums" || os.Args[5] == "wide-box-sums")
+	boxSums := len(os.Args) == 6 && (os.Args[5] == "box-sums" || os.Args[5] == "wide-box-sums" || os.Args[5] == "weighted-box-sums")
 	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates" || os.Args[5] == "affine-gates" || os.Args[5] == "float-ranges" || os.Args[5] == "round-gates" || os.Args[5] == "dynamic-round-gates" || os.Args[5] == "int-float-gates" || os.Args[5] == "int-float-pairs" || os.Args[5] == "extended-narrow-masks" || os.Args[5] == "captured-shifts" || os.Args[5] == "packed-limits" || os.Args[5] == "native-float-pairs" || os.Args[5] == "lane-intervals")
 	fourMaskInputs := stencilRows || boxSums || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
@@ -373,6 +373,9 @@ func main() {
 		case "wide-box-sums":
 			profiles = []string{"plain", "hand", "auto", "1", "2"}
 			kernels = []string{"sumBytes4x17", "sumHalfwords4x13", "sumWords4x17"}
+		case "weighted-box-sums":
+			profiles = []string{"plain", "hand", "auto"}
+			kernels = []string{"edgeHalfwords4x9", "weightedEdgeHalfwords4x9", "weightedEdgeWords4x5"}
 		case "sqrt-gates":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"iqGate", "distanceLimit", "radiusGate64"}

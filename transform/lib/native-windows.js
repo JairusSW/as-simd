@@ -393,7 +393,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         as(outer.right, b.BinaryId)?.op === minimum) : undefined;
     if (gradient && !extrema)
         return 0;
-    const operation = extrema?.[0] ?? mask?.combine ?? outer.op;
+    const operation = sumResult?.add ?? extrema?.[0] ?? mask?.combine ?? outer.op;
     if (rows && !rowMask && !sum && !extremaWidth.has(operation))
         return 0;
     let { layout, minimum } = schedule;
@@ -404,21 +404,32 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const maxTaps = sum ? 85 : rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
         gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const { readLoad, rowAliases } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
+    const rowWeights = new Map();
     let sumBias = 0;
-    function read(expr, kind, depth, inputs) {
+    function read(expr, kind, depth, inputs, weight = 1) {
         const load = readLoad(expr);
         if (load) {
             if (inputs.length >= maxTaps)
                 return false;
+            if (sumResult) {
+                const prior = rowWeights.get(load.source);
+                if (!weight || (prior !== undefined && prior !== weight))
+                    return false;
+                rowWeights.set(load.source, weight);
+            }
             inputs.push(load);
             return true;
         }
         const op = as(expr, b.BinaryId);
-        if (!op && sumResult) {
+        if (sumResult) {
+            const terms = sumResult.terms(expr);
+            if (terms) {
+                return depth < maxTaps - 1 && terms.every(([value, factor]) => read(value, kind, depth + 1, inputs, sumResult.normalize(Math.imul(weight, factor))));
+            }
             const bias = integerSplat(m, expr, sumResult.bits);
             if (bias === undefined)
                 return false;
-            sumBias = (sumBias + bias) >>> 0;
+            sumBias = (sumBias + Math.imul(weight, bias)) >>> 0;
             return true;
         }
         return !!op && op.op === kind && depth < maxTaps - 1 &&
@@ -591,7 +602,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         const op = maximum ? signed ? b.MaxSVecI8x16 : b.MaxUVecI8x16 : signed ? b.MinSVecI8x16 : b.MinUVecI8x16;
         mergeColumn = (a, d) => raw._BinaryenBinary(m.ptr, op, a, d);
     }
+    const weighted = [...rowWeights.values()].some(weight => weight !== 1);
     const column = (offset) => {
+        if (sumResult && weighted)
+            return sumResult.column(sources.map(source => ({ value: loadAt(source, offset), weight: rowWeights.get(source) })));
         let vectors = sources.map(source => loadAt(source, offset)).map(value => rowMask ? value : testMask(value));
         if (!rectangular || layout.includes("-chain"))
             return vectors.reduce(combine);

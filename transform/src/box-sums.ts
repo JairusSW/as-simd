@@ -1,11 +1,12 @@
 import b from "assemblyscript/binaryen";
 import { simdTarget } from "./target.js";
+import { integerSplat } from "./integer-splat.js";
 
-const lanes = new Map([
-  [b.AddVecI8x16, { bytes: 1, logical: b.ShrUVecI8x16, arithmetic: b.ShrSVecI8x16 }],
-  [b.AddVecI16x8, { bytes: 2, logical: b.ShrUVecI16x8, arithmetic: b.ShrSVecI16x8 }],
-  [b.AddVecI32x4, { bytes: 4, logical: b.ShrUVecI32x4, arithmetic: b.ShrSVecI32x4 }],
-]);
+const lanes = [
+  { bytes: 1, add: b.AddVecI8x16, sub: b.SubVecI8x16, mul: undefined, logical: b.ShrUVecI8x16, arithmetic: b.ShrSVecI8x16 },
+  { bytes: 2, add: b.AddVecI16x8, sub: b.SubVecI16x8, mul: b.MulVecI16x8, logical: b.ShrUVecI16x8, arithmetic: b.ShrSVecI16x8 },
+  { bytes: 4, add: b.AddVecI32x4, sub: b.SubVecI32x4, mul: b.MulVecI32x4, logical: b.ShrUVecI32x4, arithmetic: b.ShrSVecI32x4 },
+];
 
 export function boxSumWidth(): string | undefined {
   const width = process.env["AS_SIMD_NATIVE_BOX_SUM"];
@@ -18,8 +19,8 @@ export function boxSumWidth(): string | undefined {
   return;
 }
 
-export function isBoxSumAddition(op: number): boolean {
-  return lanes.has(op);
+export function isBoxSumArithmetic(op: number): boolean {
+  return lanes.some(lane => lane.add === op || lane.sub === op);
 }
 
 export function boxSumRow(load: b.LoadInfo): number | undefined {
@@ -39,13 +40,56 @@ export function boxSumResult(m: b.Module, expr: number) {
   const shift = b.getExpressionId(expr) === b.SIMDShiftId ? b.getExpressionInfo(expr) as b.SIMDShiftInfo : undefined;
   const root = shift?.vec ?? expr;
   const add = binary(root);
-  const lane = add && lanes.get(add.op);
+  const lane = add && lanes.find(lane => lane.add === add.op || lane.sub === add.op);
   if (!add || !lane || (shift && (b.getExpressionId(shift.shift) !== b.ConstId ||
       (shift.op !== lane.logical && shift.op !== lane.arithmetic)))) return;
   const bits: 8 | 16 | 32 = lane.bytes === 1 ? 8 : lane.bytes === 2 ? 16 : 32;
   const ops = lane.bytes === 1 ? m.i8x16 : lane.bytes === 2 ? m.i16x8 : m.i32x4;
+  const modulus = 2 ** bits;
+  const normalize = (weight: number) => {
+    const reduced = (weight >>> 0) % modulus;
+    return reduced < modulus / 2 ? reduced : reduced - modulus;
+  };
   return {
-    input: root, bytes: lane.bytes, bits,
+    input: root, bytes: lane.bytes, bits, add: lane.add, normalize,
+    terms(expr: number): [value: number, weight: number][] | undefined {
+      if (b.getExpressionId(expr) === b.SIMDShiftId) {
+        const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
+        const opcode = bits === 8 ? b.ShlVecI8x16 : bits === 16 ? b.ShlVecI16x8 : b.ShlVecI32x4;
+        const amount = b.getExpressionInfo(shift.shift) as b.ConstInfo;
+        if (shift.op === opcode && amount.id === b.ConstId && typeof amount.value === "number")
+          return [[shift.vec, normalize(2 ** (amount.value & (bits - 1)))]];
+      }
+      const op = binary(expr);
+      if (!op) return;
+      if (op.op === lane.add || op.op === lane.sub)
+        return [[op.left, 1], [op.right, op.op === lane.add ? 1 : -1]];
+      if (op.op !== lane.mul) return;
+      const right = integerSplat(m, op.right, bits);
+      const weight = right ?? integerSplat(m, op.left, bits);
+      if (weight) return [[right === undefined ? op.right : op.left, normalize(weight)]];
+      return undefined;
+    },
+    column(values: readonly { value: number; weight: number }[]): number {
+      const positive: number[] = [], negative: number[] = [];
+      for (const { value, weight } of values) {
+        const magnitude = Math.abs(weight);
+        let scaled = value;
+        if (magnitude !== 1) {
+          scaled = Number.isInteger(Math.log2(magnitude)) ? ops.shl(value, m.i32.const(Math.log2(magnitude))) :
+            lane.bytes === 2 ? m.i16x8.mul(value, m.i16x8.splat(m.i32.const(magnitude))) :
+              m.i32x4.mul(value, m.i32x4.splat(m.i32.const(magnitude)));
+        }
+        (weight < 0 ? negative : positive).push(scaled);
+      }
+      const sum = (terms: number[]): number => {
+        if (!terms.length) return ops.splat(m.i32.const(0));
+        if (terms.length === 1) return terms[0];
+        const middle = terms.length >= 4 ? 2 : 1;
+        return ops.add(sum(terms.slice(0, middle)), sum(terms.slice(middle)));
+      };
+      return negative.length ? ops.sub(sum(positive), sum(negative)) : sum(positive);
+    },
     finish(value: number, bias: number) {
       const normalized = bias ? ops.add(value, ops.splat(m.i32.const(bias))) : value;
       if (!shift) return normalized;

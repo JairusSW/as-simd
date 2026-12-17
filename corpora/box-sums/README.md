@@ -101,3 +101,57 @@ atock -t build -- sh corpora/box-sums/run.sh build-wide "$arch"
 atock -t bench -d 'as-simd: wide box sums' -- sh corpora/box-sums/run.sh measure-wide "$arch"
 node corpora/box-sums/report.mjs "$out/results" "$out" 0 wide
 ```
+
+## Weighted edge filters
+
+The same scheduler handles rectangular filters with a constant weight
+for each row. It moves the signed weights inside the shared vertical
+sum, so each input column is loaded and weighted once as the window
+advances. The matcher accepts wrapping lane adds, subtracts, constant
+multiplications, and left shifts. It requires the weight to be identical
+across every tap of a row. An optional output bias or right shift stays
+after the full sum.
+
+The [weighted corpus](weighted.ts) contains a 4×9 halfword edge filter
+with weights `[1, 1, -1, -1]`, a weighted 4×9 halfword edge filter with
+`[1, 2, -2, -1]`, and a 4×5 word filter with `[3, 1, -2, -2]`. The
+handwritten baseline rolls a SIMD prefix sum. The scalar oracle checks
+lane wrapping, unaligned rows, exact aliases, forward overlaps, tails,
+and partial writes when an access traps.
+
+On Ryzen 5950X at 1 MiB per row, the transformed Wasm uses four new
+vector loads per output vector after seeding. The stock 4×9 filters
+load 36 vectors per output vector. The 4×5 word loop also reduces
+multiplications by three from five per output vector to one.
+
+| Runtime | Filter | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | 4×9 halfwords | 13,074 | 4.67× | 2.28× |
+| V8 | Weighted 4×9 halfwords | 13,027 | 4.89× | 2.25× |
+| V8 | Weighted 4×5 words | 13,243 | 3.36× | 2.24× |
+| JavaScriptCore | 4×9 halfwords | 10,886 | 3.82× | 2.28× |
+| JavaScriptCore | Weighted 4×9 halfwords | 10,097 | 3.68× | 2.05× |
+| JavaScriptCore | Weighted 4×5 words | 11,865 | 2.42× | 1.92× |
+| Wago | 4×9 halfwords | 4,943 | 2.36× | 1.42× |
+| Wago | Weighted 4×9 halfwords | 4,825 | 2.56× | 1.46× |
+| Wago | Weighted 4×5 words | 4,994 | 1.79× | 1.45× |
+
+The AMD64 run used logical CPU 2, AssemblyScript 0.28.21, Node 26.4.0,
+Bun 1.4.0, and Wago `227dfd64`. Throughput counts one row of input.
+The JavaScript comparisons use separate pairs for stock and handwritten
+SIMD. The archive contains both process orders, both input sizes,
+module hashes, and the measured Wasm. [Raw timings and full report](results/weighted-x64-samples.tar.gz).
+
+The ARM64 and AMD64 weighted builds passed the scalar oracle. All 24
+application exports passed across both targets and every engine.
+Their complete Wasm modules and the unweighted wide box-sum modules
+matched the previous revision byte for byte.
+
+```sh
+arch=x64
+out=build/weighted-box-sums/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/run.sh build-weighted "$arch"
+atock -t bench -d 'as-simd: weighted edge filters' -- sh corpora/box-sums/run.sh measure-weighted "$arch"
+node corpora/box-sums/report.mjs "$out/results" "$out" 0 weighted
+```

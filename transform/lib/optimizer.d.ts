@@ -85,7 +85,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly unscheduled;
     private readonly scheduled;
     private readonly deferredMagnitude;
-    private readonly boxSumAdds;
+    private readonly boxSumOps;
     private readonly boxSumRows;
     scheduleInlinedLoops(): number;
     private readonly wholeEquality;

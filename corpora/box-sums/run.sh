@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, measure, verify, build-wide or measure-wide}
+action=${1:?build, measure, verify, build-wide, measure-wide, build-weighted or measure-weighted}
 arch=${2:?arm64 or x64}
 out=build/box-sums/$arch
 source=corpora/box-sums/index.ts
@@ -9,14 +9,19 @@ if [ "$action" = build-wide ] || [ "$action" = measure-wide ]; then
   out=build/wide-box-sums/$arch
   source=corpora/box-sums/wide.ts
 fi
+if [ "$action" = build-weighted ] || [ "$action" = measure-weighted ]; then
+  out=build/weighted-box-sums/$arch
+  source=corpora/box-sums/weighted.ts
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
-  build|build-wide)
+  build|build-wide|build-weighted)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
       profiles="plain hand 1 2 4 4-index"
       if [ "$action" = build-wide ]; then profiles="plain hand auto 1 2 4 4-index"; fi
+      if [ "$action" = build-weighted ]; then profiles="plain hand auto"; fi
       for profile in $profiles; do
         set -- --transform ./transform
         hand=0
@@ -32,7 +37,9 @@ case "$action" in
         )
         wasm-tools validate "$dir/$profile.wasm"
       done
-      if [ "$action" = build-wide ]; then
+      if [ "$action" = build-weighted ]; then
+        node corpora/box-sums/check.mjs --weighted "$dir/"*.wasm
+      elif [ "$action" = build-wide ]; then
         node corpora/box-sums/check.mjs --wide "$dir/"*.wasm
       else
         node corpora/box-sums/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/1.wasm" "$dir/2.wasm" "$dir/4.wasm" "$dir/4-index.wasm"
@@ -56,6 +63,10 @@ JS
   measure-wide)
     export AS_SIMD_INPUT_SPANS=4 AS_SIMD_INPUT_HALO=64 AS_SIMD_PAIRED_BASELINES="plain hand"
     sh corpora/measure-paired-streams.sh "$out" wide-box-sums "$revision" auto 1 2
+    ;;
+  measure-weighted)
+    export AS_SIMD_INPUT_SPANS=4 AS_SIMD_INPUT_HALO=32 AS_SIMD_PAIRED_BASELINES="plain hand"
+    sh corpora/measure-paired-streams.sh "$out" weighted-box-sums "$revision" auto
     ;;
   verify)
     unset AS_SIMD_NATIVE_BOX_SUM AS_SIMD_NATIVE_WINDOWS
