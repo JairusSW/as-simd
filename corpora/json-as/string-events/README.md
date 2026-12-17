@@ -330,7 +330,8 @@ revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_CLASSIC_DIR="$root" AS_SIMD_FIRST_LANE_ARCH="$arch"
 export AS_SIMD_JSON_STRING_EVENTS_CORPUS=owned-events
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
-atock -t test -d 'as-simd: prepare owned Classic string scans' -- sh -eu -c '
+atock -t test -d 'as-simd: prepare owned Classic string scans' -- env "PATH=$PATH" \
+  GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -eu -c '
   npm run build:transform
   AS_SIMD_JSON_EVENTS_CHECK_MODES=0,owned-mask,owned-nibbles node corpora/json-as/string-events/check.mjs
   sh corpora/json-as/classic.sh prepare
