@@ -1,4 +1,4 @@
-export function crossSignSaturation(ops, width, add, signedResult, a, signedA, b, signedB) {
+export function crossSignSaturation(ops, width, add, signedResult, a, signedA, b, signedB, unsignedClamp = false) {
     const top = 1 << (width - 1);
     const center = (value) => ops.xor(value, ops.splat(top));
     if (signedA === signedB) {
@@ -9,6 +9,10 @@ export function crossSignSaturation(ops, width, add, signedResult, a, signedA, b
                 ops.subUnsigned(center(a), center(b));
         if (signedResult)
             return ops.minUnsigned(ops.addUnsigned(a, b), ops.splat(top - 1));
+        if (unsignedClamp) {
+            const plusOne = ops.subUnsigned(center(a), ops.xor(b, ops.splat(top - 1)));
+            return ops.subUnsigned(plusOne, ops.splat(1));
+        }
         return;
     }
     if (signedResult) {
@@ -21,6 +25,11 @@ export function crossSignSaturation(ops, width, add, signedResult, a, signedA, b
     }
     if (!add && signedA) {
         return ops.subUnsigned(ops.maxSigned(a, ops.splat(0)), b);
+    }
+    if (unsignedClamp) {
+        if (add)
+            return center(ops.addSigned(signedA ? a : center(a), signedB ? b : center(b)));
+        return center(ops.subSigned(center(a), b));
     }
     return;
 }

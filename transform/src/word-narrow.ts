@@ -388,9 +388,11 @@ function matchNarrowing(
         return intrinsic(root.range, ns, "splat", [scalar]);
       },
       xor: (a, b) => intrinsic(root.range, "v128", "xor", [a, b]),
+      addSigned: laneBinary("add_sat_s"),
       addUnsigned: laneBinary("add_sat_u"), subUnsigned: laneBinary("sub_sat_u"), subSigned: laneBinary("sub_sat_s"),
       minUnsigned: laneBinary("min_u"), maxSigned: laneBinary("max_s"),
-    }, width, add, signed, low.a, low.signed, low.b, low.signedB);
+    }, width, add, signed, low.a, low.signed, low.b, low.signedB,
+    process.env["AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP"] === "1");
     if (!replacement) return;
     return { replacement, used };
   }

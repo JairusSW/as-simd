@@ -137,9 +137,10 @@ export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false, boxI
                     return expr;
                 return crossSignSaturation({
                     splat: value => lane.splat(m.i32.const(value)), xor: m.v128.xor,
+                    addSigned: lane.add_saturate_s,
                     addUnsigned: lane.add_saturate_u, subUnsigned: lane.sub_saturate_u, subSigned: lane.sub_saturate_s,
                     minUnsigned: lane.min_u, maxSigned: lane.max_s,
-                }, bytesOut ? 8 : 16, add, signed, a.value, a.signed, c.value, c.signed) ?? expr;
+                }, bytesOut ? 8 : 16, add, signed, a.value, a.signed, c.value, c.signed, process.env["AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP"] === "1") ?? expr;
             }
             if (add)
                 return signed
