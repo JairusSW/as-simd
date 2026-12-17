@@ -368,3 +368,19 @@ Use the build and measurement commands above with
 `out="$root/clamped-events-$arch/results"`. The Classic comparison
 uses stock SIMD, the matched transform, and the clamping transform
 across all 16 layouts.
+
+On M4 Max, the complete Classic parse comparison produced the
+following geometric means across the 16 layouts:
+
+| Runtime | Clamped vs. stock SIMD | Clamped vs. matched as-simd |
+| --- | ---: | ---: |
+| V8 | 0.988× | 0.992× |
+| JavaScriptCore | 0.972× | 0.998× |
+| Wago | 0.983× | 0.980× |
+
+Wago's minified CITM Catalog fell from 1,337 to 1,159 MiB/s against
+the matched profile. The clamped rule remains opt-in. The capture
+used json-as `05a114f0`, AssemblyScript 0.28.20, Node 26.4.0,
+Bun 1.4.0, and Wago `40aa8e2f` built with Go 1.27.4. It resumed
+the same module pairs after the initial run stopped at Bun startup.
+[Module and input hashes, paired samples, and replayed rates](results/arm64-clamped-events/).
