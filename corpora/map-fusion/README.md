@@ -150,6 +150,41 @@ tar -xzf corpora/map-fusion/prefix-chain-arm64.tar.gz -C "$capture"
 node corpora/map-fusion/prefix.mjs report "$capture" "$capture/unaligned" 16384 1 1048576
 ```
 
+#### Staging loads across a four-vector group
+
+Portable speed builds stage the loads for each four-vector group
+when fusing three or four unequal passes. For the PCM chain, the
+grouped Wasm body issues two vector loads before the first arithmetic
+instruction. The staged body issues all eight. The guard proves that
+later inputs are disjoint from the destination and that an earlier
+store cannot change a later load in the group.
+
+The 1 MiB Wago measurements show MiB/s followed by the speedup
+over unstaged four-vector fusion in the same capture.
+
+| Host | Placement | Luma | PCM |
+| --- | --- | ---: | ---: |
+| M4 Max | Aligned | 36,022 (1.14×) | 24,896 (1.10×) |
+| M4 Max | Unaligned | 31,098 (1.10×) | 26,105 (1.10×) |
+| Ryzen 5950X | Aligned | 18,960 (1.05×) | 13,118 (1.03×) |
+| Ryzen 5950X | Unaligned | 8,582 (1.01×) | 8,009 (1.01×) |
+
+V8 and JavaScriptCore measured 0.98–1.02× the unstaged schedule.
+Carrying one byte offset across the staged loop reached 1.10–1.15×
+unstaged on M4 Wago, and 0.85–0.94× in the aligned Ryzen Wago run.
+The repeated Ryzen aligned PCM capture shows meaningful run-to-run
+variation. The unchanged unstaged module measured 5,520 MiB/s in the
+earlier archive and 12,686 MiB/s in this one. In the new unaligned
+capture, staged Wago PCM reached 1.65× stock and 0.84× handwritten
+SIMD. The named runtime profiles emit different Wasm, so the default
+selection here applies to portable builds.
+[M4 paired schedules](prefix-layouts-arm64.tar.gz) ·
+[Ryzen paired schedules](prefix-layouts-ryzen.tar.gz).
+
+To replay, extract either archive into an empty directory and run
+`AS_SIMD_MAP_PREFIX_CHAIN=1 AS_SIMD_MAP_PREFIX_LAYOUTS=1 node corpora/map-fusion/prefix.mjs report "$capture" "$capture/unaligned" 16384 1 1048576`,
+where `capture` is the extraction directory.
+
 ## Three- and four-pass pipelines
 
 The chain suite fuses PCM mixing, attenuation and clipping, luma
