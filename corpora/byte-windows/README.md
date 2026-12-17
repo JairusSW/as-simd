@@ -12,30 +12,37 @@ comparisons combined with Boolean operations and thresholding after
 an integer extremum. Its bounds and overlap checks keep the original
 iteration order around writes that could affect a later read or trap.
 
-The AMD64 speed profile uses SIMD trees on V8 and Wago. On
-JavaScriptCore it uses trees for three or five taps and packed masks
-for nine taps. The packed path compares a vector once and extracts
-its bitmask, combines overlapping intervals with scalar shifts and
-Boolean operations, and expands the result to byte lanes for the store.
-For nine taps this takes four shift-and-combine stages. The first
-Ryzen sweep put this packed layout 1.14–1.30× ahead of the SIMD tree
-on JavaScriptCore at 1 MiB.
+The ARM64 speed profiles use SIMD trees on all three engines. AMD64
+uses trees on V8 and Wago. AMD64 JavaScriptCore uses trees for three
+or five taps and paired masks for nine taps. The paired path compares
+each SIMD vector once and extracts its bitmask. It packs two vectors
+and their right halo into a 64-bit GP register, applies four stages of
+shifts and Boolean operations, then expands the two results for SIMD
+stores. On Ryzen JavaScriptCore at 1 MiB the paired nine-tap schedule
+was 1.21–1.24× the previous one-vector mask layout and 1.35–1.59× the
+SIMD tree. The trees were faster on Ryzen V8 and Wago and on all
+three M4 engines.
 
-In the direct default comparisons on Ryzen 5950X, these are the
-1 MiB nine-tap dilation results over two cutoffs and both alignments.
-The MiB/s column uses cutoff 95 and aligned buffers, paired with
-stock SIMD.
+These are the 1 MiB nine-tap dilation results over both cutoffs and
+alignments. The MiB/s column uses cutoff 95 and aligned buffers,
+paired with stock SIMD. The selected AMD64 code matches the measured
+functions. The V8 and Wago AMD64 rates are from the prior direct
+capture of those same binaries.
 
-| Runtime | MiB/s | vs. stock SIMD | vs. handwritten SIMD |
-| --- | ---: | ---: | ---: |
-| V8 | 19,349 | 3.29–3.35× | 1.75–2.02× |
-| JavaScriptCore | 11,548 | 1.40–1.53× | 1.00–1.21× |
-| Wago | 12,923 | 3.25–3.45× | 2.15–2.28× |
+| Host | Runtime | MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| Ryzen 5950X | V8 | 19,349 | 3.29–3.35× | 1.75–2.02× |
+| Ryzen 5950X | JavaScriptCore | 15,436 | 1.77–1.88× | 1.31–1.51× |
+| Ryzen 5950X | Wago | 12,923 | 3.25–3.45× | 2.15–2.28× |
+| M4 Max | V8 | 27,103 | 1.99–2.00× | 1.53–1.57× |
+| M4 Max | JavaScriptCore | 27,146 | 1.94–2.03× | 1.43–1.50× |
+| M4 Max | Wago | 22,663 | 4.35–4.41× | 4.42–4.47× |
 
-On JavaScriptCore the three- and five-tap defaults were 1.12–1.33×
-stock SIMD and 0.82–1.08× the handwritten versions at 1 MiB. The
-fixtures check all 256 cutoffs, shared-memory fallback, overlap,
-exact read limits, and writes before traps. Set
+On AMD64 JavaScriptCore the three- and five-tap defaults were
+1.12–1.33× stock SIMD and 0.82–1.08× handwritten SIMD at 1 MiB in the
+prior capture. On Mac V8 the three-tap tree reached 1.08–1.25× stock
+and 0.96–1.11× handwritten SIMD. The fixtures check all 256 cutoffs,
+shared-memory fallback, overlap, exact read limits, and writes before traps. Set
 `AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY=0` to disable the automatic
 runtime-threshold schedule.
 
@@ -50,12 +57,21 @@ atock -t bench -d 'as-simd: runtime morphology' -- taskset -c 2 \
 sh corpora/byte-windows/runtime-morphology.sh x64 report
 ```
 
+Set `AS_SIMD_MORPHOLOGY_NATIVE_PAIRS=1` for the paired-mask schedule
+comparison. Use `arm64` in place of `x64` and omit `taskset` on the Mac.
 For the default comparison, set `AS_SIMD_MORPHOLOGY_DEFAULT=1` and
-`AS_SIMD_RUNTIME_MORPHOLOGY_DIR=build/runtime-morphology-default/x64`
-before building. The `qualify` action checks the selected functions
-against the first build. The
-[Ryzen archive](runtime-morphology-ryzen.tar.gz) includes exact
-modules and raw samples at 64 KiB and 1 MiB.
+`AS_SIMD_RUNTIME_MORPHOLOGY_DIR=build/runtime-morphology/default/<arch>`
+with the desired architecture. The `qualify` action checks the default
+against the paired-mask comparison build in `build/runtime-morphology/<arch>`.
+
+The [paired-mask archive](runtime-morphology-native-pairs.tar.gz)
+contains exact modules, sample checksums, raw timings, and reports
+for the two schedule sweeps and the direct ARM64 comparison. To replay
+a report, extract the archive and copy `input.bin` from the corresponding
+local build into the capture directory. Verify `INPUT-SHA256SUMS` and set
+`AS_SIMD_RUNTIME_MORPHOLOGY_DIR` to the capture directory for the
+`report` action. The [original Ryzen archive](runtime-morphology-ryzen.tar.gz)
+contains the earlier one-vector mask and default comparisons.
 
 ### Runtime thresholds without SIMD
 
