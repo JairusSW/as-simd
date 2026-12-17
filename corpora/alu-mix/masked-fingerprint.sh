@@ -43,9 +43,10 @@ if [ "$mode" = build ]; then
   done
 elif [ "$mode" = measure ]; then
   wago=${3:?pass the Wago stream runner}
+  export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
   receipts="$out/results"
+  if [ "$AS_SIMD_BUFFER_PHASE" != 0 ]; then receipts="$out/results-phase$AS_SIMD_BUFFER_PHASE"; fi
   mkdir -p "$receipts"
-  export AS_SIMD_BUFFER_PHASE=0
   for size in 65536 1048576; do
     for order in forward reverse; do
       for engine in v8 jsc; do

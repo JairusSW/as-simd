@@ -294,7 +294,7 @@ for (const file of readdirSync(receipts)) {
   const inPlace = suite === "alignment-in-place";
   const selected = suite === "alignment-selected" || suite === "alignment-width";
   const unary = suite === "alignment-unary";
-  const expectedPhase = mixed ? 0 : phase;
+  const expectedPhase = masked ? phase ?? 0 : mixed ? 0 : phase;
   const phased = mixed || anchor || inPlace || selected || unary || rotatedFingerprint || forwardedWindows ||
     suite === "adler-factor-weights" && phase !== undefined ||
     suite.startsWith("stream-ternary-tile") || suite === "native-magnitude-compose" || equalInputMaps ||
