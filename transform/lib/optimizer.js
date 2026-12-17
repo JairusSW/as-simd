@@ -15,7 +15,7 @@ import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fuseMaskedAverage, fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
 import { factorWeightedSum, fuseIntegerAffine, QwordConstantProducts } from "./native-integer-affine.js";
-import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
+import { fuseFloatNarrow, fuseSignedFloatPack, lowerFloatClamp } from "./float-clamp.js";
 import { FloatComparisons } from "./float-compare.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
@@ -179,6 +179,9 @@ export class VectorOptimizer extends ExpressionRewriter {
             if (engine === "v8")
                 this.floatPack = { kind: "relaxed", nearestBytesOnly: true };
         }
+        const signedFloatPack = process.env["AS_SIMD_SIGNED_FLOAT_PACK"];
+        if (signedFloatPack === "bits" || signedFloatPack === "relaxed" || signedFloatPack === "int-clamp")
+            this.signedFloatPack = signedFloatPack;
         const q15 = process.env["AS_SIMD_Q15_NATIVE"];
         const measuredQ15 = target !== "x64" ? undefined :
             engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;
@@ -322,6 +325,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     floatPack;
+    signedFloatPack;
     popcountInputs = new Map();
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -570,6 +574,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             let narrowed = packedGain ? fuseFractionalQ15(this.module, this.currentFunction, expr, this.q15Boost) : expr;
             if (narrowed === expr && blend)
                 narrowed = fuseFloatBlend(this.module, this.currentFunction, expr, blend, this.byteFloatBlend);
+            if (narrowed === expr && this.floatNarrow && this.speedBuild && this.signedFloatPack)
+                narrowed = fuseSignedFloatPack(this.module, this.currentFunction, expr, this.signedFloatPack);
             if (narrowed === expr && this.floatNarrow)
                 narrowed = fuseFloatNarrow(this.module, expr, this.speedBuild ? this.floatPack : undefined);
             if (narrowed !== expr) {

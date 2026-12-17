@@ -20,7 +20,12 @@ if (signed) edge.push(
 if (ties) {
   const bits = new DataView(new ArrayBuffer(4));
   for (let i = 0; i < 256; i++) {
-    for (const sample of [i + 0.5, (i + 0.375) / 255]) {
+    const samples = [(i + 0.375) / 255];
+    if (signed) {
+      samples.push((i - 127.5) / 128, (i - 127.5) / 32768);
+      samples.push((i - 32896.5) / 32768, (i + 32639.5) / 32768);
+    } else samples.unshift(i + 0.5);
+    for (const sample of samples) {
       bits.setFloat32(0, sample, true);
       const tie = bits.getUint32(0, true);
       edge.push(tie - 1, tie, tie + 1);

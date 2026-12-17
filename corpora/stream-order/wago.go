@@ -168,7 +168,7 @@ func main() {
 		(os.Args[5] == "arm64-chacha" || strings.HasPrefix(os.Args[5], "chacha-"))
 	taggedComposed := len(os.Args) == 6 && os.Args[5] == "tagged-composed"
 	nativeQ15 := len(os.Args) == 6 && os.Args[5] == "native-q15"
-	quantizePack := len(os.Args) == 6 && os.Args[5] == "quantize-pack"
+	quantizePack := len(os.Args) == 6 && (os.Args[5] == "quantize-pack" || os.Args[5] == "quantize-pack-signed")
 	halfRangeWindows := len(os.Args) == 6 && os.Args[5] == "half-range-windows"
 	neutralCopyResume := len(os.Args) == 6 && os.Args[5] == "neutral-copy-resume"
 	fixedRuns := len(os.Args) == 6 && os.Args[5] == "fixed-runs"
@@ -1251,6 +1251,9 @@ func main() {
 		case "quantize-pack":
 			profiles = []string{"plain", "control", "hand", "bits", "relaxed"}
 			kernels = []string{"imageBytes", "normalizedBytes", "depthU16"}
+		case "quantize-pack-signed":
+			profiles = []string{"plain", "control", "hand", "bits", "relaxed", "int-clamp"}
+			kernels = []string{"signedImageBytes", "audioPCM8", "audioPCM16"}
 		case "float-formats-quantize-signed":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"signedImageBytes", "audioPCM8", "audioPCM16"}
