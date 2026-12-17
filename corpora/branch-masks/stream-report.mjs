@@ -7,14 +7,18 @@ const [root, payload, corpus, baselineMode] = process.argv.slice(2);
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputSha256 = sha(payload);
 const channel = corpus === "channel-bias" || corpus === "channel-threshold";
-const names = corpus === "channel-threshold" ? ["headroom", "highlights", "maskedColor", "quietStereo"] :
+const label = corpus === "channel-label";
+const names = label ? ["calibratedColor", "pcmLabels"] :
+  corpus === "channel-threshold" ? ["headroom", "highlights", "maskedColor", "quietStereo"] :
   corpus === "channel-bias" ? ["colorKnee", "stereoLimiter", "stereoOffset", "tint"] :
   corpus === "delta" ? ["brightening", "increasedCounters", "positivePcm", "signedDelta"] :
   ["changedCounters", "floorDepth", "lowerEnvelope", "shadowBlend"];
-const profiles = channel ? ["plain", "native-control", "native", "hand"] :
+const profiles = label ? ["plain", "polyfill", "control", "auto", "native", "hand"] :
+  channel ? ["plain", "native-control", "native", "hand"] :
   baselineMode === "shipped" ? ["plain", "shipped", "auto"] :
   ["plain", "polyfill", "control", "auto", "native-control", "native", "hand"];
-const comparisons = channel ? [["plain", "native"], ["native-control", "native"], ["hand", "native"]] :
+const comparisons = label ? [["plain", "native"], ["hand", "native"], ["plain", "auto"], ["polyfill", "auto"], ["control", "auto"]] :
+  channel ? [["plain", "native"], ["native-control", "native"], ["hand", "native"]] :
   baselineMode === "shipped" ? [["shipped", "auto"], ["plain", "auto"]] : [
   ["plain", "auto"], ["polyfill", "auto"], ["control", "auto"],
   ["plain", "native"], ["native-control", "native"], ["hand", "native"],

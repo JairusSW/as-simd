@@ -324,7 +324,7 @@ whole vector. The rule applies when it reduces the instruction count.
 The transform test covers every byte value and exercises signed and
 unsigned halfword boundaries.
 
-Build the [RGBA label fixture](channel-label.ts) with plain,
+Build the [RGBA and PCM label fixtures](channel-label.ts) with plain,
 handwritten, automatic native, and SIMD-free variants. The packed rule
 recognizes nested comparisons against literal byte or halfword vectors
 and uses the same input intervals as the native rule. The check compares the
@@ -348,4 +348,23 @@ for mode in 0 1; do
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$mode.wasm"
 done
 node corpora/branch-masks/check-channel-label.mjs "$out"
+```
+
+The throughput harness includes the stock and handwritten SIMD builds,
+the optimized native build, the plain polyfill, and both packed builds
+with the label fold disabled and enabled. It measures V8,
+JavaScriptCore, and Wago at both buffer sizes and alignments.
+
+```sh
+export AS_SIMD_CHANNEL_LABEL_CORPUS=1
+arch=arm64
+input=build/twitter.min.json
+runner=build/channel-label-runner
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > "$input"
+atock -t build -- sh corpora/branch-masks/stream.sh "$arch" build
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$runner"
+atock -t bench -d "as-simd: clipped channel labels" -- \
+  sh corpora/branch-masks/stream.sh "$arch" measure "$input" "$runner/wago"
+node corpora/branch-masks/stream-report.mjs "build/channel-label/$arch" "$input" channel-label
 ```

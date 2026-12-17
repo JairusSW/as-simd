@@ -99,7 +99,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
-	wordPredicateMaps := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "word-predicate-maps") || strings.HasPrefix(os.Args[5], "word-positive-deltas") || os.Args[5] == "channel-bias" || os.Args[5] == "channel-threshold")
+	wordPredicateMaps := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "word-predicate-maps") || strings.HasPrefix(os.Args[5], "word-positive-deltas") || os.Args[5] == "channel-bias" || os.Args[5] == "channel-threshold" || os.Args[5] == "channel-label")
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
@@ -894,6 +894,9 @@ func main() {
 		case "channel-threshold":
 			profiles = []string{"plain", "native-control", "native", "hand"}
 			kernels = []string{"highlights", "maskedColor", "quietStereo", "headroom"}
+		case "channel-label":
+			profiles = []string{"plain", "polyfill", "control", "auto", "native", "hand"}
+			kernels = []string{"calibratedColor", "pcmLabels"}
 		case "generic-unsigned":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"genericByteDelta", "genericPCMResidual", "genericTagMask", "genericFingerprint"}

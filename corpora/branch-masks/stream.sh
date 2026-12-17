@@ -18,6 +18,12 @@ if [ "${AS_SIMD_CHANNEL_BIAS_CORPUS:-0}" = 1 ] || [ "${AS_SIMD_CHANNEL_THRESHOLD
   profiles="plain native-control native hand"
   pairs="plain:native native-control:native hand:native"
 fi
+if [ "${AS_SIMD_CHANNEL_LABEL_CORPUS:-0}" = 1 ]; then
+  suite=channel-label
+  fixture=$suite
+  profiles="plain polyfill control auto native hand"
+  pairs="plain:native hand:native plain:auto polyfill:auto control:auto"
+fi
 if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
   suite="$suite-shipped"
   profiles="plain shipped auto"
@@ -69,6 +75,11 @@ case "$action" in
               ;;
             hand) entry="$source"; set -- --use HAND_CHANNEL_BIAS=1 "$@" ;;
           esac
+        elif [ "$fixture" = channel-label ]; then
+          case "$profile" in
+            auto|native) thresholds=1 ;;
+            hand) entry="$source"; set -- --use HAND_CHANNEL_LABEL=1 "$@" ;;
+          esac
         fi
         if [ "$profile" = shipped ]; then
           set -- env -u AS_SIMD_OPTIMIZE -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE \
@@ -88,6 +99,10 @@ case "$action" in
       done
       if [ "$fixture" = channel-bias ] || [ "$fixture" = channel-threshold ]; then
         node corpora/branch-masks/channel-bias-check.mjs "$dir" "$fixture" "$suite"
+        node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" "$dir/hand.wasm"
+        continue
+      fi
+      if [ "$fixture" = channel-label ]; then
         node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" "$dir/hand.wasm"
         continue
       fi
