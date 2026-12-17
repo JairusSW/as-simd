@@ -634,7 +634,8 @@ export default class AsSimdTransform extends Transform {
         }
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
         if (speedBuild && (recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
-            recordCount === "trim8" || recordCount === "trim32" || sparseRecordSchedule(speedBuild)) &&
+            recordCount === "trim8" || recordCount === "trim32" || recordCount === "packed-mixed8" ||
+            sparseRecordSchedule(speedBuild)) &&
             (module.getFeatures() & binaryen.Features.SIMD128))
             exposeNativeRecordMasks(module);
         if (debug && interleaved?.size)

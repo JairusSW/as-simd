@@ -5,21 +5,30 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
-  --sparse-fields-selected)
+  --sparse-fields-selected|--sparse-fields-packed-mixed)
   engine=${2:?pass v8, jsc or wago}
   target=${3:-arm64}
+  packed_mixed=0
+  if [ "$1" = "--sparse-fields-packed-mixed" ]; then
+    packed_mixed=1
+    out="$out/packed-mixed"
+  fi
   out="$out/sparse-fields-selected-$target-$engine"
   mkdir -p "$out"
   for profile in plain shipping selected; do
     set -- --transform ./transform
     export AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine"
-    unset AS_SIMD_SPARSE_RECORD_COUNT
+    unset AS_SIMD_SPARSE_RECORD_COUNT AS_SIMD_NATIVE_RECORD_COUNT
     if [ "$profile" = plain ]; then set --; fi
-    if [ "$profile" = shipping ]; then export AS_SIMD_SPARSE_RECORD_COUNT=0; fi
+    if [ "$packed_mixed" = 1 ]; then
+      if [ "$profile" = selected ]; then export AS_SIMD_NATIVE_RECORD_COUNT=packed-mixed8; fi
+    elif [ "$profile" = shipping ]; then
+      export AS_SIMD_SPARSE_RECORD_COUNT=0
+    fi
     node_modules/.bin/asc corpora/vector-equality/sparse-fields.ts --config none --enable simd -O3 \
       --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done
-  node corpora/vector-equality/check-sparse-fields.mjs "$out" "$engine" "$target"
+  node corpora/vector-equality/check-sparse-fields.mjs "$out" "$engine" "$target" "$packed_mixed"
   exit
   ;;
   --sparse-fields|--sparse-fields-trimmed|--sparse-fields-trim32|--sparse-fields-candidates)

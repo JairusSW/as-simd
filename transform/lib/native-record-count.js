@@ -149,10 +149,11 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     }
     const x64Mixed = schedule === "x64-field-mixed8";
     const x64Trimmed = schedule === "x64-field-trim32";
+    const packedMixed = schedule === "packed-mixed8";
     const fieldSchedule = schedule === "field-words8" || schedule === "field-mixed8" || x64Mixed || x64Trimmed;
-    const mixed = schedule === "mixed8" || schedule === "field-mixed8" || x64Mixed;
-    let trimmed = schedule === "trim8" || schedule === "trim32" || x64Trimmed;
-    const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed;
+    const mixed = schedule === "mixed8" || schedule === "field-mixed8" || x64Mixed || packedMixed;
+    let trimmed = schedule === "trim8" || schedule === "trim32" || x64Trimmed || packedMixed;
+    const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed && !mixed;
     if ((fieldSchedule || trimmed) && sampled === undefined)
         return 0;
     const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
@@ -163,8 +164,8 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     const maskBytes = Array.isArray(maskValue) || maskValue instanceof Uint8Array ? maskValue : undefined;
     const positions = [];
     const shuffle = schedule === "shuffle4";
-    if (shuffle) {
-        if (maskBytes?.length !== 16 || maskBytes.some(byte => byte !== 0 && byte !== 255))
+    if (shuffle || packedMixed) {
+        if (maskBytes?.length !== 16 || shuffle && maskBytes.some(byte => byte !== 0 && byte !== 255))
             return 0;
         for (const [byte, value] of maskBytes.entries())
             if (value)
@@ -184,6 +185,8 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         }
         lowMask = maskWord(maskBytes, 0);
         highMask = maskWord(maskBytes, 8);
+        if (packedMixed && [lowMask, highMask].some(bits => (narrowField(bits)?.bytes ?? 0) > 4))
+            return 0;
         if (fieldSchedule) {
             const low = narrowField(lowMask), high = narrowField(highMask);
             if (!low && !high)
@@ -206,7 +209,8 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     }
     const addVar = (type) => b
         ._BinaryenFunctionAddVar(func, type);
-    const narrow = schedule === "narrow4" || schedule === "narrow8" || mixed || (shuffle && positions.length <= 4);
+    const packed = shuffle || packedMixed;
+    const narrow = packed ? positions.length <= 4 : schedule === "narrow4" || schedule === "narrow8" || mixed;
     const stages = [];
     const masks = [];
     const wordTests = [];
@@ -257,7 +261,7 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
             continue;
         }
         const eq = narrow ? m.i32x4.eq : m.i64x2.eq;
-        const mask = sampled === undefined ? eq(a, c) :
+        const mask = packedMixed ? m.v128.xor(a, c) : sampled === undefined ? eq(a, c) :
             eq(m.v128.and(m.v128.xor(a, c), m.copyExpression(sampled)), m.v128.const(Array(16).fill(0)));
         if (mixed) {
             const slot = addVar(b.v128);
@@ -269,7 +273,7 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     }
     if (!maxOffsets.size)
         return 0;
-    const tests = wordsOnly ? [] : shuffle ? compareSampledRecords(m, masks, positions, equal) :
+    const tests = wordsOnly ? [] : packed ? compareSampledRecords(m, masks, positions, equal, packedMixed ? maskBytes : undefined) :
         schedule === "narrow8" ? [...packRecordMasks(m, masks.slice(0, 4), true, equal),
             ...packRecordMasks(m, masks.slice(4), true, equal)] : packRecordMasks(m, masks, narrow, equal);
     const total = wordsOnly ? 0 : addVar(b.v128);
@@ -307,7 +311,7 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         ...(wordsOnly ? [] : [m.local.set(update.index, m.i32.add(get(update.index), extract))]),
     ]));
 }
-function compareSampledRecords(m, differences, positions, equal) {
+function compareSampledRecords(m, differences, positions, equal, maskBytes) {
     const narrow = positions.length <= 4;
     const selected = Array.from({ length: narrow ? 4 : 8 }, (_, i) => positions[i % positions.length]);
     const pair = [...selected, ...selected.map(byte => byte + 16)];
@@ -315,12 +319,15 @@ function compareSampledRecords(m, differences, positions, equal) {
     const lo = m.i8x16.shuffle(differences[0], differences[1], mask);
     const hi = m.i8x16.shuffle(differences[2], differences[3], mask);
     const zero = () => m.v128.const(new Uint8Array(16));
+    const bits = maskBytes && Array.from({ length: 16 }, (_, i) => maskBytes[selected[i % selected.length]]);
+    const inspect = (value) => bits && bits.some(byte => byte !== 255)
+        ? m.v128.and(value, m.v128.const(bits)) : value;
     if (!narrow) {
         const cmp = equal ? m.i64x2.eq : m.i64x2.ne;
-        return [cmp(lo, zero()), cmp(hi, zero())];
+        return [cmp(inspect(lo), zero()), cmp(inspect(hi), zero())];
     }
     const merged = m.i8x16.shuffle(lo, hi, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
-    return [equal ? m.i32x4.eq(merged, zero()) : m.i32x4.ne(merged, zero())];
+    return [equal ? m.i32x4.eq(inspect(merged), zero()) : m.i32x4.ne(inspect(merged), zero())];
 }
 export function packRecordMasks(m, masks, narrow, equal) {
     const tests = [];

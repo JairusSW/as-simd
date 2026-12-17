@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [root, mode, target = "arm64"] = process.argv.slice(2);
+const [root, mode, target = "arm64", experiment] = process.argv.slice(2);
+const packedMixed = experiment === "1";
 const compare32 = mode === "sparse-fields-trim32";
 const candidates = mode === "sparse-fields-candidates";
 const trimmed = mode === "sparse-fields-trimmed" || compare32;
@@ -33,12 +34,19 @@ for (const profile of profiles) {
       const useSparse = name === "statusFlags" || (target === "arm64") === (engine === "wago");
       const sparseLoop = engine && profile === "selected" && useSparse;
       const found = loop.exec(body);
-      if (engine) assert.equal(found?.[2] === "-sparse", Boolean(sparseLoop), `${profile}/${name}`);
+      if (engine && !packedMixed) assert.equal(found?.[2] === "-sparse", Boolean(sparseLoop), `${profile}/${name}`);
       if (profile === "shipping") shippingBodies.set(name, body);
-      if (profile === "selected" && !useSparse) assert.equal(body, shippingBodies.get(name), name);
+      if (profile === "selected" && !packedMixed && !useSparse) assert.equal(body, shippingBodies.get(name), name);
       const selectedSubwords = sparseLoop && engine === "wago" &&
         (target === "arm64" ? name === "idAndType" : name === "statusFlags");
-      if (profile === "trim8" || profile === "trim32" || selectedSubwords) {
+      if (packedMixed && profile === "selected") {
+        assert.ok(found && !found[2], name);
+        const code = found[3];
+        assert.equal(code.match(/\bv128\.load\b/g)?.length ?? 0, 8);
+        assert.doesNotMatch(code, /\bi64\.load\b/);
+        assert.equal(code.match(/\bi32\.load\b/g)?.length ?? 0, name === "statusFlags" ? 0 : 8);
+        assert.equal(code.match(/\bi32\.load8_u\b/g)?.length ?? 0, name === "recordId" ? 0 : 8);
+      } else if (!packedMixed && (profile === "trim8" || profile === "trim32" || selectedSubwords)) {
         assert.ok(found, name);
         const loopBody = found[3];
         assert.doesNotMatch(loopBody, /\b(?:v128|i64)\.load\b/);
@@ -47,7 +55,7 @@ for (const profile of profiles) {
           name === "statusFlags" ? 0 : 16);
         assert.equal(loopBody.match(/\bi(?:32|64)\.load8_[su]\b/g)?.length ?? 0,
           name === "recordId" ? 0 : 16);
-      } else if (!engine || sparseLoop) {
+      } else if (!packedMixed && (!engine || sparseLoop)) {
         assert.ok(found, `${profile}/${name}`);
         const gpRecords = profile === "words8" || sparseLoop && engine === "wago" ? 8 :
           profile === "mixed8" || sparseLoop ? 4 : 0;

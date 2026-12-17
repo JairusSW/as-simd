@@ -511,7 +511,7 @@ export class VectorLoopUnroller {
         }
         if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4" ||
             recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
-            recordCount === "trim8" || recordCount === "trim32" ||
+            recordCount === "trim8" || recordCount === "trim32" || recordCount === "packed-mixed8" ||
             recordCount === "shuffle4")
             this.recordCount = recordCount;
         const armDeltaCount = engine === "v8" ? "extract" : "staged";
