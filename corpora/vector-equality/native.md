@@ -364,3 +364,8 @@ The bulk path starts at 4,096 records (64 KiB), retaining the existing
 loop for shorter or potentially trapping inputs. Set
 `AS_SIMD_SPARSE_RECORD_COUNT=0` to compare with the shipping schedules
 from before this change.
+
+Build the paired default and shipping modules with
+`sh corpora/vector-equality/build.sh --sparse-fields-selected ENGINE`
+and pass `sparse-fields-selected` to the existing timing and reporting
+scripts. The 65,504-byte case is two records short of the bulk cutoff.
