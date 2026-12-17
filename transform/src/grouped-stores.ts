@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { integerSplat } from "./integer-splat.js";
+import { immutableConstantInput, integerSplat } from "./integer-splat.js";
 import { binary, constant, local } from "./byte-loop.js";
 import { mixedLaneStore, splitSharedSeed } from "./mixed-lanes.js";
 import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
@@ -1142,6 +1142,195 @@ const zeroCopyOperations = new Set([
   b.OrVec128, b.XorVec128, b.AndNotVec128,
 ]);
 
+type ResumableScan = {
+  label: string;
+  count: number;
+  cursors: readonly number[];
+  input: number;
+  store: number;
+  dirty: (address: () => number) => number;
+  sampleGate?: (address: () => number) => number;
+  copy?: (bytes: number) => number;
+};
+
+/** Once the caller has proved the spans, move between neutral runs and dense groups. */
+function resumableScan(m: b.Module, func: number, scan: ResumableScan): number {
+  const { label, count, cursors, input, store, dirty, sampleGate, copy } = scan;
+  const i = m.i32;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
+  const streak = raw._BinaryenFunctionAddVar(func, b.i32);
+  const step = raw._BinaryenFunctionAddVar(func, b.i32);
+  const width = 8;
+  const bytes = (blocks: number) => i.shl(blocks, i.const(4));
+  const address = () => i.add(get(input), bytes(get(tested)));
+  const advance = (blocks: () => number) => [
+    ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
+    m.local.set(count, i.sub(get(count), blocks())),
+  ];
+  const admitted = label + "-admitted", sample = label + "-sample", dense = label + "-dense";
+  const scanLabel = label + "-scan", active = label + "-active", exit = label + "-end";
+  const scanRun = m.block(active, [m.loop(scanLabel, m.block(null, [
+    m.br(active, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
+    m.br(active, dirty(address)),
+    m.local.set(tested, i.add(get(tested), i.const(width))),
+    m.br(scanLabel),
+  ]))]);
+  const update = Array.from({ length: width }, (_, j) => new StreamOffsets(m, j * 16).copy(store));
+  const sampleNeutral = sampleGate
+    ? m.if(sampleGate(address), i.eqz(dirty(address)), i.const(0))
+    : i.eqz(dirty(address));
+  const more = () => i.ge_u(get(count), i.const(width));
+  return m.block(exit, [
+    // The samples only select a schedule. Every skipped vector is checked.
+    m.local.set(step, i.and(i.shr_u(get(count), i.const(3)), i.const(-width))),
+    m.local.set(tested, i.const(0)),
+    m.block(admitted, [m.loop(sample, m.block(null, [
+      m.br(admitted, sampleNeutral),
+      m.br(sample, i.lt_u(m.local.tee(tested, i.add(get(tested), get(step)), b.i32),
+        i.shl(get(step), i.const(3)))),
+    ])), m.br(exit)]),
+    m.loop(label, m.block(null, [
+      m.local.set(tested, i.const(0)),
+      scanRun,
+      m.if(get(tested), m.block(null, [
+        ...(copy ? [copy(bytes(get(tested)))] : []),
+        ...advance(() => get(tested)),
+      ])),
+      m.br(exit, i.eqz(more())),
+      // After a neutral run, check again after the first active group.
+      // Otherwise amortize the next scan over 4 KiB of ordinary work.
+      m.local.set(streak, m.select(get(tested), i.const(1), i.const(32))),
+      m.loop(dense, m.block(null, [
+        ...update,
+        ...advance(() => i.const(width)),
+        m.br(dense, i.and(more(), i.ne(m.local.tee(streak, i.sub(get(streak), i.const(1)), b.i32), i.const(0)))),
+      ])),
+      m.br(label, more()),
+    ])),
+  ]);
+}
+
+const absoluteWidth = new Map([
+  [b.AbsVecI8x16, 1], [b.AbsVecI16x8, 2], [b.AbsVecI32x4, 4], [b.AbsVecI64x2, 8],
+  [b.AbsVecF32x4, 4], [b.AbsVecF64x2, 8],
+]);
+const clampComparison = new Map([
+  [b.MinSVecI8x16, b.GtSVecI8x16], [b.MaxSVecI8x16, b.LtSVecI8x16],
+  [b.MinUVecI8x16, b.GtUVecI8x16], [b.MaxUVecI8x16, b.LtUVecI8x16],
+  [b.MinSVecI16x8, b.GtSVecI16x8], [b.MaxSVecI16x8, b.LtSVecI16x8],
+  [b.MinUVecI16x8, b.GtUVecI16x8], [b.MaxUVecI16x8, b.LtUVecI16x8],
+  [b.MinSVecI32x4, b.GtSVecI32x4], [b.MaxSVecI32x4, b.LtSVecI32x4],
+  [b.MinUVecI32x4, b.GtUVecI32x4], [b.MaxUVecI32x4, b.LtUVecI32x4],
+]);
+
+type FixedRun = { load: b.LoadInfo; input: number } &
+  ({ mask: number[]; ones: boolean } | { change: (word: number) => number });
+
+function fixedLiteral(m: b.Module, expr: number): number[] | undefined {
+  const node = b.getExpressionInfo(immutableConstantInput(m, expr));
+  if (node.id === b.ConstId) {
+    const value = (node as b.ConstInfo).value;
+    if (Array.isArray(value)) return value;
+  }
+  const splat = node as b.UnaryInfo;
+  if (splat.id === b.UnaryId && splat.op === b.SplatVecI64x2) {
+    const scalar = b.getExpressionInfo(immutableConstantInput(m, splat.value)) as b.ConstInfo;
+    const bits: unknown = scalar.value;
+    if (scalar.id === b.ConstId && typeof bits === "bigint")
+      return Array.from({ length: 16 }, (_, byte) => Number((bits >> BigInt((byte % 8) * 8)) & 255n));
+  }
+  for (const width of [8, 16, 32] as const) {
+    const value = integerSplat(m, expr, width);
+    if (value !== undefined) return Array.from({ length: 16 }, (_, byte) => value >>> ((byte * 8) % width) & 255);
+  }
+  return undefined;
+}
+
+function fixedRun(m: b.Module, expr: number): FixedRun | undefined {
+  const read = (expr: number) => {
+    const load = b.getExpressionInfo(expr) as b.LoadInfo;
+    const input = load.id === b.LoadId && load.type === b.v128 && load.bytes === 16 && !load.isAtomic && !load.offset
+      ? local(load.ptr) : undefined;
+    return input === undefined ? undefined : { load, input };
+  };
+  const value = b.getExpressionInfo(expr);
+  if (value.id === b.UnaryId) {
+    const unary = value as b.UnaryInfo;
+    const width = absoluteWidth.get(unary.op);
+    const source = width && read(unary.value);
+    if (width && source) return {
+      ...source, mask: Array.from({ length: 16 }, (_, byte) => (byte + 1) % width === 0 ? 128 : 0), ones: false,
+    };
+  }
+  if (value.id === b.BinaryId) {
+    const { op, left, right } = value as b.BinaryInfo;
+    const first = read(left);
+    const source = first ?? (op !== b.AndNotVec128 ? read(right) : undefined);
+    if (source) {
+      const operand = first ? right : left;
+      const literal = fixedLiteral(m, operand);
+      if (literal) {
+        const comparison = clampComparison.get(op);
+        if (comparison !== undefined) return {
+          ...source, change: word => raw._BinaryenBinary(m.ptr, comparison, word, m.copyExpression(operand)),
+        };
+        if (op === b.AndVec128 || op === b.AndNotVec128 || op === b.OrVec128) return {
+          ...source, mask: op === b.AndVec128 ? literal.map(byte => byte ^ 255) : literal,
+          ones: op === b.OrVec128,
+        };
+      }
+    }
+  }
+  const map = fixedPointMap(m, expr);
+  const source = map && read(map.input);
+  if (!map || !source) return;
+  if (map.test === "saturated") return { ...source, mask: Array(16).fill(255), ones: true };
+  return { ...source, change: word => m.v128.xor(fixedPointResult(m, map, m.copyExpression(word)), word) };
+}
+
+/** Bypass writes to exact aliases when the existing bytes already equal the mapped result. */
+export function resumeFixedPoint(m: b.Module, func: number, body: number[], count: number, saved: number, label: string): number {
+  if (!m.hasMemory() || m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+      m.getMemoryInfo().shared || (body.length !== 2 && body.length !== 3) || b.getExpressionId(body[0]) !== b.StoreId) return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  const dst = local(store.ptr);
+  if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
+  const map = fixedRun(m, store.value);
+  if (!map) return 0;
+  const cursors = dst === map.input ? [dst] : [dst, map.input];
+  const pending = new Set(cursors);
+  if (body.length !== cursors.length + 1 || pending.has(count) || pending.has(saved)) return 0;
+  for (const expr of body.slice(1)) {
+    if (b.getExpressionId(expr) !== b.LocalSetId) return 0;
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    const add = binary(set.value, b.AddInt32);
+    if (set.isTee || !add || local(add.left) !== set.index || !constant(add.right, 16) ||
+        !pending.delete(set.index)) return 0;
+  }
+  const i = m.i32, l = m.i64;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const size = i.and(i.ge_u(get(count), i.const(4096)), i.lt_u(get(count), i.const(0x10000000)));
+  const valid = l.le_u(l.add(l.extend_u(get(dst)), l.shl(l.extend_u(get(count)), l.const(4))),
+    l.shl(l.extend_u(m.memory.size()), l.const(16)));
+  const equal = dst === map.input ? size : i.and(size, i.eq(get(dst), get(map.input)));
+  const test = (address: () => number, width: number) => {
+    const words = Array.from({ length: width }, (_, j) => m.v128.load(j * 16, map.load.align, address()));
+    if ("change" in map) return anyChanged(m, words.map(map.change), false);
+    const present = map.ones ? m.v128.not(words.reduce((a, word) => m.v128.and(a, word))) :
+      words.reduce((a, word) => m.v128.or(a, word));
+    return m.v128.any_true(m.v128.and(present, m.v128.const(map.mask)));
+  };
+  const sampleGate = "mask" in map ? (address: () => number) => {
+    const mask = new DataView(Uint8Array.from(map.mask).buffer).getBigInt64(0, true);
+    const word = l.load(0, Math.min(map.load.align, 8), address());
+    return l.eq(l.and(map.ones ? l.xor(word, l.const(-1)) : word, l.const(mask)), l.const(0));
+  } : (address: () => number) => i.eqz(test(address, 1));
+  return m.if(m.if(equal, valid, i.const(0)), resumableScan(m, func, {
+    label, count, cursors, input: map.input, store: body[0], dirty: address => test(address, 8), sampleGate,
+  }));
+}
+
 /** Copy the unchanged spans of a sparse out-of-place map and hand dense input back. */
 export function copyNeutralRuns(m: b.Module, func: number, body: number[], count: number, saved: number,
   label: string, mode: "simd" | "mixed" | "resume" | "resume-mixed" | "in-place"): number {
@@ -1186,72 +1375,41 @@ export function copyNeutralRuns(m: b.Module, func: number, body: number[], count
   const valid = [...cursors.map(cursor => l.le_u(end(cursor), limit())), baseSafe, disjoint(delta),
     i.ne(get(src), get(delta))].reduce((a, value) => i.and(a, value));
   const size = i.and(i.ge_u(get(count), i.const(4096)), i.lt_u(get(count), i.const(0x10000000)));
-  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
-  const streak = raw._BinaryenFunctionAddVar(func, b.i32);
   const width = 8;
   const bytes = (blocks: number) => i.shl(blocks, i.const(4));
-  const advance = (blocks: () => number) => [
-    ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
-    m.local.set(count, i.sub(get(count), blocks())),
-  ];
-  const address = () => i.add(get(delta), bytes(get(tested)));
   const vectors = mode === "mixed" || mode === "resume-mixed" ? 4 : width;
-  function changed(): number {
+  function changed(address: () => number): number {
     const lanes = Array.from({ length: vectors }, (_, j) => m.v128.load(j * 16, 1, address()));
     const vector = anyChanged(m, lanes, false);
     if (vectors === width) return vector;
     const words = Array.from({ length: 2 * (width - vectors) }, (_, j) => l.load(vectors * 16 + j * 8, 1, address()));
     return i.or(vector, l.ne(words.reduce((a, word) => l.or(a, word)), l.const(0)));
   }
+  if (resumable) {
+    const eligible = inPlace ? i.and(size, i.eq(get(dst), get(src))) : size;
+    return m.if(m.if(eligible, valid, i.const(0)), resumableScan(m, func, {
+      label, count, cursors, input: delta, store: body[0], dirty: changed,
+      sampleGate: inPlace ? address => l.eq(l.load(0, 1, address()), l.const(0)) : undefined,
+      copy: inPlace ? undefined : length =>
+        m.if(i.ne(get(dst), get(src)), m.memory.copy(get(dst), get(src), length)),
+    }));
+  }
+
+  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
+  const streak = raw._BinaryenFunctionAddVar(func, b.i32);
+  const advance = (blocks: () => number) => [
+    ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
+    m.local.set(count, i.sub(get(count), blocks())),
+  ];
+  const address = () => i.add(get(delta), bytes(get(tested)));
   const scan = label + "-scan", active = label + "-active", exit = label + "-end";
   const scanRun = m.block(active, [m.loop(scan, m.block(null, [
     m.br(active, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
-    m.br(active, changed()),
+    m.br(active, changed(address)),
     m.local.set(tested, i.add(get(tested), i.const(width))),
     m.br(scan),
   ]))]);
   const update = Array.from({ length: width }, (_, j) => new StreamOffsets(m, j * 16).copy(body[0]));
-  if (resumable) {
-    const admitted = label + "-admitted", sample = label + "-sample", dense = label + "-dense";
-    const step = raw._BinaryenFunctionAddVar(func, b.i32);
-    const copy = inPlace ? [] : [
-      m.if(i.ne(get(dst), get(src)), m.memory.copy(get(dst), get(src), bytes(get(tested)))),
-    ];
-    const sampleNeutral = inPlace
-      ? m.if(l.eq(l.load(0, 1, address()), l.const(0)), i.eqz(changed()), i.const(0))
-      : i.eqz(changed());
-    const more = () => i.ge_u(get(count), i.const(width));
-    const eligible = inPlace ? i.and(size, i.eq(get(dst), get(src))) : size;
-    return m.if(m.if(eligible, valid, i.const(0)), m.block(exit, [
-      // A bounded probe skips the specialized loop for dense input. It
-      // selects a schedule only. Every skipped vector is checked again.
-      m.local.set(step, i.and(i.shr_u(get(count), i.const(3)), i.const(-width))),
-      m.local.set(tested, i.const(0)),
-      m.block(admitted, [m.loop(sample, m.block(null, [
-        m.br(admitted, sampleNeutral),
-        m.br(sample, i.lt_u(m.local.tee(tested, i.add(get(tested), get(step)), b.i32),
-          i.shl(get(step), i.const(3)))),
-      ])), m.br(exit)]),
-      m.loop(label, m.block(null, [
-        m.local.set(tested, i.const(0)),
-        scanRun,
-        m.if(get(tested), m.block(null, [
-          ...copy,
-          ...advance(() => get(tested)),
-        ])),
-        m.br(exit, i.eqz(more())),
-        // After a neutral run, check again after the first active group.
-        // Otherwise amortize the next scan over 4 KiB of ordinary work.
-        m.local.set(streak, m.select(get(tested), i.const(1), i.const(32))),
-        m.loop(dense, m.block(null, [
-          ...update,
-          ...advance(() => i.const(width)),
-          m.br(dense, i.and(more(), i.ne(m.local.tee(streak, i.sub(get(streak), i.const(1)), b.i32), i.const(0)))),
-        ])),
-        m.br(label, more()),
-      ])),
-    ]));
-  }
   return m.if(m.if(size, valid, i.const(0)), m.block(exit, [
     m.br(exit, m.v128.any_true(m.v128.load(0, 1, get(delta)))),
     m.local.set(streak, i.const(0)),

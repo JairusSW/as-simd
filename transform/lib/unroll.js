@@ -13,7 +13,7 @@ import { bulkEqualInputLoop, bulkRemainingBytes, bulkVectorMemory } from "./bulk
 import { repeatCopyMode } from "./pattern-fill.js";
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
-import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./grouped-stores.js";
+import { copyNeutralRuns, groupVectorStores, resumeFixedPoint, uniformOutputPrefix } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeBoxSumSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
@@ -608,7 +608,8 @@ export class VectorLoopUnroller {
         const copyRuns = neutralCopy === "simd" || neutralCopy === "mixed" || neutralCopy === "resume" ||
             neutralCopy === "resume-mixed" || neutralCopy === "in-place";
         const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
-        if (this.speedBuild && (uniformPrefix || copyRuns) &&
+        const fixedRuns = process.env["AS_SIMD_RESUME_FIXED_POINT"] === "1";
+        if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);
             const header = loop && node(loop.body, b.BlockId);
@@ -621,7 +622,8 @@ export class VectorLoopUnroller {
                 const copy = copyRuns
                     ? copyNeutralRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-neutral-copy", neutralCopy)
                     : 0;
-                const prefix = copy || (uniformPrefix ? uniformOutputPrefix(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
+                const fixed = fixedRuns ? resumeFixedPoint(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-fixed-runs") : 0;
+                const prefix = copy || fixed || (uniformPrefix ? uniformOutputPrefix(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
                 if (prefix)
                     result = this.module.block(null, [prefix, result]);
             }

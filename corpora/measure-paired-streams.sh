@@ -20,7 +20,7 @@ for length in ${AS_SIMD_PAIRED_SIZES:-65536 1048576}; do
           second=$candidate
           if [ "$order" = reverse ]; then first=$candidate; second=$baseline; fi
           "$runtime" corpora/applications/run.mjs "$out/$engine/$first.wasm" "$out/$engine/$second.wasm" \
-            "$input" "$length" 4194304 > "$results/$engine-$length-$baseline-$candidate-$order.jsonl"
+            "$input" "$length" "${AS_SIMD_PAIRED_JS_ROUND_BYTES:-4194304}" > "$results/$engine-$length-$baseline-$candidate-$order.jsonl"
         done
       done
     done

@@ -739,6 +739,40 @@ atock -t bench -d 'as-simd: selected in-place map schedule' -e 2m -- \
 node corpora/bitmap/report-neutral-resume.mjs build/neutral-copy-selected/x64 first-input late 1048576 1
 ```
 
+### Resuming unary maps at fixed points
+
+The unary schedule checks whether a group already equals its mapped
+value. It recognizes integer and floating-point absolute value, signed
+and unsigned integer clamps, constant bit masks, and the existing
+brightness and threshold maps. The optimizer requires the source and
+destination to be the same buffer, proves the complete span, and
+resumes checking after active groups. The absolute-value check uses
+the sign bits, including the signs of zero and NaN. Integer minimum
+values may be recomputed and still wrap as in the original operation.
+
+Set `AS_SIMD_RESUME_FIXED_POINT=1` for the experimental schedule.
+The corpus resets the original buffer before each timed call. Its
+late-active fixture contains two bursts among runs of already-mapped
+values. The dense fixture forces each lane to change. Both are checked
+against an independent scalar oracle, including tails, unaligned
+buffers, overlapping writes and traps.
+
+```sh
+arch=x64
+root="build/fixed-runs/$arch"
+atock -t build -- env PATH="$PATH" GOPATH="$(go env GOPATH)" \
+  GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+  npm run build:transform
+  sh corpora/bitmap/fixed-run.sh "$1" build
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner-build"
+  mkdir -p "$2/runner"
+  cp "$2/runner-build/wago" "$2/runner/wago"
+' sh "$arch" "$root"
+atock -t bench -d 'as-simd: fixed-point unary maps' -e 5m -- \
+  env PATH="$PATH" sh corpora/bitmap/fixed-run.sh "$arch" measure
+node corpora/bitmap/report-fixed-run.mjs "$root" 1048576 pcmMagnitude late 0
+```
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

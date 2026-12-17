@@ -165,7 +165,8 @@ func main() {
 	quantizePack := len(os.Args) == 6 && os.Args[5] == "quantize-pack"
 	halfRangeWindows := len(os.Args) == 6 && os.Args[5] == "half-range-windows"
 	neutralCopyResume := len(os.Args) == 6 && os.Args[5] == "neutral-copy-resume"
-	bitwiseGroups := neutralCopyResume || len(os.Args) == 6 &&
+	fixedRuns := len(os.Args) == 6 && os.Args[5] == "fixed-runs"
+	bitwiseGroups := neutralCopyResume || fixedRuns || len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-end-tiles" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-copy" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
@@ -244,7 +245,7 @@ func main() {
 	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
 	stableAverage := len(os.Args) == 6 && os.Args[5] == "stable-average"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || neutralCopyResume || fixedPoint || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || neutralCopyResume || fixedPoint || fixedRuns || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -1350,6 +1351,9 @@ func main() {
 		case "fixed-point-maps":
 			profiles = []string{"control", "auto"}
 			kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage"}
+		case "fixed-runs":
+			profiles = []string{"plain", "control", "auto"}
+			kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage", "depthClamp", "pixelMask", "floatEnvelope"}
 		case "stable-average":
 			profiles = []string{"control", "equal", "rounded"}
 			kernels = []string{"lumaBlend", "blendStable16"}
@@ -1542,7 +1546,7 @@ func main() {
 	if packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid") {
 		calls = max(1, 4194304/length)
 	}
-	if (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||
+	if fixedRuns || (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||
 		(stableAverage && os.Getenv("AS_SIMD_STABLE_AVERAGE_SINGLE_PASS") == "1") {
 		calls = 1
 	}
