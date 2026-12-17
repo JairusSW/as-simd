@@ -585,6 +585,8 @@ Please send all issues to [GitHub Issues](https://github.com/JairusSW/as-simd/is
 
 Compile the same AssemblyScript entry point with `--transform as-simd --enable simd -O3` to use the portable optimizer. Source code can use the standard lane namespaces, vector constructors, and vector loads and stores. Omit `--enable simd` to select the two-word SWAR fallback.
 
+Portable SWAR speed builds fold widened saturating arithmetic back into byte or halfword lanes and use packed integer operations for signed clamps. The PCM and luma corpus runs the same Wasm on V8, JavaScriptCore, and Wago with the target and engine both unset. [Portable saturation reproductions](corpora/saturating-mix/CROSS-SIGN.md#one-portable-wasm-build-for-both-hosts).
+
 For complete XXH64 hashing at 64 KiB, the default transform converts two pairs of SIMD accumulators to four scalar 64-bit words. On a Ryzen 7 7800X3D this delivered 2.06× pure SIMD throughput on V8 and 2.69× on JavaScriptCore, within 0.1% of the handwritten GP implementation in direct comparisons. On an Apple M4 Max, enabling the same rule improved 64 KiB throughput by 3.19× on V8 and 4.30× on JavaScriptCore. [XXH64 implementation and measurements](corpora/README.md#complete-xxh64-hashing).
 
 The transform can accumulate integer lane sums in SIMD registers across iterations. A complete grayscale raster comparison measuring absolute error, squared error and brightness reached 2.28–2.30× plain SIMD on Ryzen/V8 and 1.58–1.59× on M4/JavaScriptCore. The portable profile also folds per-record flag intersections, unions and XOR checksums in vector registers. [Raster comparison](corpora/README.md#horizontal-integer-sums-and-grayscale-image-comparison), [bitwise reductions](corpora/README.md#bitwise-reductions-across-records).

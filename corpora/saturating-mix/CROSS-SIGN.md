@@ -109,3 +109,40 @@ previous fallback. M4 V8 retains the previous native lowering.
 Both captures used phase zero for the native and SIMD-free pairs.
 [M4 archive](unsigned-clamps-arm64.tar.gz) ·
 [Ryzen archive](unsigned-clamps-ryzen.tar.gz).
+
+## One portable Wasm build for both hosts
+
+Set neither `AS_SIMD_TARGET` nor `AS_SIMD_ENGINE` when compiling to use
+the portable SIMD-free speed defaults. They apply the mixed-signedness
+identities, fold same-signed widening and narrowing, and compute signed
+saturation directly on packed words. The SIMD-enabled portable build
+keeps its existing rules. `AS_SIMD_WORD_WIDENED_SATURATION=0` disables
+the widening fusion. `AS_SIMD_WORD_SIGNED_SATURATION=0` selects the
+previous signed clamp implementation.
+
+The build checks 21 kernels against a numeric oracle and the original
+SIMD implementation. At 1 MiB on M4 Max, these are geometric means in
+MiB/s from direct pairs with the previous portable fallback.
+
+| Runtime | Optimized SWAR | vs. previous portable SWAR |
+| --- | ---: | ---: |
+| V8 | 7,447 | 47.8× |
+| JavaScriptCore | 8,497 | 46.0× |
+| Wago | 5,870 | 45.3× |
+
+All 17 widened kernels exceeded 1.5× the previous portable fallback.
+The four direct signed clamps started from an already packed baseline.
+The Wago PCM mix reached **7,250 MiB/s**, up **139×** in the direct
+pair. The full portable module shrank from 19,734 to 12,897 bytes.
+The default emitted the measured Wasm byte for byte and allocated no
+vectors during the oracle runs. [M4 raw timings, input, and shared Wasm](portable-saturation-arm64.tar.gz).
+
+```sh
+atock -t build -d 'as-simd: build portable saturation' -- env "PATH=$PATH" sh -ec '
+  sh corpora/saturating-mix/portable.sh build build/twitter.min.json
+  sh corpora/saturating-mix/portable.sh runner
+'
+atock -t bench -d 'as-simd: portable saturation' -e 10m -- \
+  env "PATH=$PATH" AS_SIMD_BUN="$(command -v bun)" sh corpora/saturating-mix/portable.sh measure
+node corpora/saturating-mix/cross-sign.mjs report-portable build/portable-saturation
+```
