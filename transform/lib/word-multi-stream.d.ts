@@ -1,5 +1,9 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
-export type WordPredicateMode = false | "all" | "halfword-extrema" | "signed-halfword-extrema" | "halfword-extrema-and-delta";
+export type WordPredicateMode = false | "all" | {
+    signedExtremaOnly: boolean;
+    delta32: boolean;
+    byteBlend: boolean;
+};
 type EqualWordInputs = {
     left: number;
     right: number;

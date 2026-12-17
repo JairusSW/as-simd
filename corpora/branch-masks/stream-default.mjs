@@ -27,13 +27,15 @@ if (fixture === "stream") {
     const measured = arch === "arm64" || engine !== "jsc" || name === "lowerEnvelope";
     assert.equal(selected, body(measured ? "auto" : "control", name), `${engine}/${name}`);
   }
-  assert.equal(body("default-disable", "shadowBlend"), body("control", "shadowBlend"), `${engine}/shadowBlend`);
-  if (arch === "x64") {
+  const blend = arch === "x64" && engine === "v8" ? "auto" : "control";
+  assert.equal(body("default-disable", "shadowBlend"), body(blend, "shadowBlend"), `${engine}/shadowBlend`);
+  if (arch === "x64" && engine === "jsc") {
     assert.equal(body("default-disable", "changedCounters"), body("control", "changedCounters"), `${engine}/changedCounters`);
   }
-} else if (arch === "arm64") {
+} else {
   for (const name of ["brightening", "increasedCounters", "positivePcm", "signedDelta"]) {
-    assert.equal(body("default-disable", name), body("auto", name), `${engine}/${name}`);
+    const measured = arch !== "x64" || engine !== "jsc" || name === "brightening" || name === "positivePcm";
+    assert.equal(body("default-disable", name), body(measured ? "auto" : "baseline-disable", name), `${engine}/${name}`);
   }
 }
 const useNative = engine === "wago" && (fixture === "stream" || arch === "arm64");

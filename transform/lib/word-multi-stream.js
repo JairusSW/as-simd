@@ -38,6 +38,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     let bitwiseOnly = true;
     let hasPredicate = false;
     const deltaOption = process.env["AS_SIMD_POSITIVE_DELTA"];
+    const policy = predicates && predicates !== "all" ? predicates : undefined;
     function match(value) {
         value = resolve(value);
         if (--budget < 0 || !(value instanceof CallExpression))
@@ -85,14 +86,15 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
         const delta = left.subtraction ?? right.subtraction;
         const threshold = left.subtraction ? right.order : left.order;
         const positiveDelta = method === "and" && delta && threshold &&
-            (deltaOption === "1" || deltaOption === undefined && predicates === "halfword-extrema-and-delta" &&
-                (threshold.type === "u8" || threshold.type === "i16" || delta.bits === "32")) &&
+            (deltaOption === "1" || deltaOption === undefined && policy &&
+                (threshold.type === "u8" || threshold.type === "i16" || policy.delta32 && delta.bits === "32")) &&
             threshold.type.slice(1) === delta.bits &&
             delta.left === (threshold.less ? threshold.right : threshold.left) &&
             delta.right === (threshold.less ? threshold.left : threshold.right);
         return {
             order,
             positiveDelta: !!positiveDelta,
+            byteBlend: !!(blend && selection?.type === "u8"),
             subtraction: wrapping?.[1] === "sub" && left.source !== undefined && right.source !== undefined
                 ? { left: left.source, right: right.source, bits: wrapping[2].slice(1) } : undefined,
             halfwordExtremum: (forward || reverse) && (selection?.type === "i16" || selection?.type === "u16")
@@ -164,10 +166,11 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     const value = match(expr);
     if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3))
         return;
-    if (hasPredicate && (predicates === "halfword-extrema" && !value.halfwordExtremum ||
-        predicates === "signed-halfword-extrema" && value.halfwordExtremum !== "i16" ||
-        predicates === "halfword-extrema-and-delta" && !value.halfwordExtremum && !value.positiveDelta))
-        return;
+    if (hasPredicate && policy) {
+        const extremum = policy.signedExtremaOnly ? value.halfwordExtremum === "i16" : value.halfwordExtremum !== undefined;
+        if (!extremum && !value.positiveDelta && !(policy.byteBlend && value.byteBlend))
+            return;
+    }
     const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
     if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length && !hasPredicate)
         return;

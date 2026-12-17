@@ -128,6 +128,11 @@ sizes and alignments on Ryzen, the signed PCM envelope reached
 and 1.45–1.70× on Wago. The unsigned depth map reached 1.37–1.57×
 on V8 and 1.42–1.65× on Wago.
 
+The direct shipping comparison confirms the two extrema choices. It
+also puts V8's packed luma blend at 1.15–1.42× the previous AMD64
+fallback across both sizes and placements, so that profile selects it
+for unsigned bytes. [Ryzen packed measurements](results/shipped/predicate-maps-x64.tar.gz).
+
 ARM64 and AMD64 Wago select the native byte blend. Both placements and sizes favored
 those choices relative to the previous profiles. The other packed
 comparison maps remain opt-in through `AS_SIMD_WORD_PREDICATE_STREAM=1`.
@@ -191,7 +196,9 @@ and wider inputs, and verify output and trap behavior.
 
 The ARM64 Wago profile selects the measured native byte, signed halfword,
 and 32-bit forms. ARM64 V8, JavaScriptCore, and Wago select the same lane
-forms in SIMD-free builds. To try every supported native form, set
+forms in SIMD-free builds. AMD64 V8 and Wago also select all four
+measured packed forms. AMD64 JavaScriptCore selects unsigned bytes and
+signed halfwords. To try every supported native form, set
 `AS_SIMD_POSITIVE_DELTA=1`. Add `AS_SIMD_WORD_PREDICATE_STREAM=1`
 to try the additional packed forms.
 
@@ -208,6 +215,19 @@ placements. Throughput measures one input stream.
 This packed build reached 25–48% of the corresponding stock SIMD
 throughput. The native build uses the independent native selection above.
 [Packed delta measurements](results/shipped/positive-deltas-arm64.tar.gz).
+
+The same direct comparison on Ryzen 9 5950X produced these ratios
+against the shipping SIMD-free profile:
+
+| Runtime | Brightening | Positive PCM | Unsigned counter | Signed counter |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.58–1.87× | 1.79–2.16× | 1.32–1.51× | 1.30–1.48× |
+| JavaScriptCore | 1.10–1.15× | 1.25–1.34× | 0.80–0.85× | 0.94–1.08× |
+| Wago | 1.62–1.74× | 1.59–1.65× | 1.51–1.67× | 1.64–1.72× |
+
+The optimized packed PCM path reached 4,960–5,213 MiB/s on V8,
+4,080–4,350 on JavaScriptCore, and 3,933–4,246 on Wago.
+[Ryzen packed delta measurements](results/shipped/positive-deltas-x64.tar.gz).
 
 The selected native functions match the measured Wasm bodies. The
 default build passed the 24-program oracle and kept all nine deployment

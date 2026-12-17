@@ -127,6 +127,11 @@ case "$action" in
       done
       node corpora/stream-order/traps.mjs --large-groups \
         "$dir/plain.wasm" "$dir/default-disable.wasm" "$dir/default-enable.wasm"
+      if [ "$fixture" = delta ] && [ "$arch" = x64 ] && [ "$engine" = jsc ]; then
+        env -u AS_SIMD_WORD_PREDICATE_STREAM AS_SIMD_POSITIVE_DELTA=0 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          node_modules/.bin/asc "$source" --config none -O3 --disable simd --exportRuntime \
+          --transform ./transform -o "$dir/baseline-disable.wasm"
+      fi
       node corpora/branch-masks/stream-default.mjs "$arch" "$engine" "$dir" "$fixture"
     done
     ;;

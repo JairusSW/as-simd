@@ -920,8 +920,11 @@ export function lowerWordExpressions(
   const unaryOption = process.env["AS_SIMD_WORD_UNARY_STREAM"];
   const unaryWidth = Number(unaryOption ?? (streamArm || predicateOption === "1" ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
-  const predicateDefault = streamArm ? "halfword-extrema-and-delta" : x64Saturation
-    ? engine === "jsc" ? "signed-halfword-extrema" : "halfword-extrema" : false;
+  const predicateDefault = (streamArm || x64Saturation) && {
+    signedExtremaOnly: x64Saturation && engine === "jsc",
+    delta32: !x64Saturation || engine !== "jsc",
+    byteBlend: x64Saturation && engine === "v8",
+  };
   let streamPredicates: WordPredicateMode = allowStream && (streamUnary || unaryOption === undefined) && (
     predicateOption === "1" ? "all" : predicateOption === undefined && predicateDefault);
   const clampOption = process.env["AS_SIMD_WORD_CLAMP_STREAM"];
