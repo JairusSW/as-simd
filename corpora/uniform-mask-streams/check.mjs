@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
 const large = files[0] === "--large";
-if (large) files.shift();
+const equal = files[0] === "--equal";
+if (large || equal) files.shift();
 const [plain, ...candidates] = files;
 assert.ok(plain && candidates.length);
 const apis = await Promise.all([plain, ...candidates].map(async file => {
@@ -12,7 +13,8 @@ const apis = await Promise.all([plain, ...candidates].map(async file => {
   });
   return instance.exports;
 }));
-const names = ["bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"];
+const names = equal ? ["pcmResidual", "pcmClippedResidual", "byteResidual", "xorResidual"] :
+  ["bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"];
 const size = 262144;
 const initialSizes = apis.map(api => api.memory.grow(size / 65536) * 65536);
 const bytes = new Uint8Array(size);
@@ -42,10 +44,18 @@ const samples = [
   })),
   [[1, 70017, size - 257, 210001], 0xffffffff],
 ];
+if (equal) {
+  const pointers = [1, 70017, 140033, 210001];
+  for (const count of [4095, 4096, 4099, 4103]) samples.push([pointers, count]);
+  samples.push([[70017, 70017, 140033, 210001], 4103], [[70018, 70017, 140033, 210001], 4103],
+    [[1, 70017, size - 4099 * 16 + 1, 210001], 4099]);
+}
 
 for (const name of names) {
   for (const [locations, count] of samples) {
-    for (const fixture of ["alternating", "zero", "ones", "dense", "left-zero", "left-ones", "left-alternating"]) {
+    const fixtures = equal ? ["equal", "striped", "dense"] :
+      ["alternating", "zero", "ones", "dense", "left-zero", "left-ones", "left-alternating"];
+    for (const fixture of fixtures) {
       bytes.set(dense);
       const mask = locations[fixture.startsWith("left-") ? 1 : 2];
       for (let offset = 0; offset < Math.min(16 * count, size - mask); offset++) {
@@ -57,6 +67,15 @@ for (const name of names) {
       // Put a nonuniform byte at the end of a group whose scalar probe
       // sees all zeros. Only a complete group may authorize a shortcut.
       if (fixture.endsWith("alternating") && mask + 127 < size) bytes[mask + 127] = 33;
+      if (fixture === "equal" || fixture === "striped") {
+        const source = locations[1];
+        const length = Math.min(count * 16, size - mask, size - source);
+        for (let offset = 0; offset < length; offset += 4096) {
+          if (fixture === "striped" && (offset / 4096) % 2) continue;
+          bytes.copyWithin(mask + offset, source + offset, source + Math.min(length, offset + 4096));
+        }
+        if (length >= 64) bytes[mask + 63] ^= 1;
+      }
       const outputs = apis.map((api, j) => {
         const base = initialSizes[j];
         const view = new Uint8Array(api.memory.buffer, base, size);
@@ -79,7 +98,8 @@ for (const name of names) {
     }
   }
 }
-console.log("Uniform-mask fills and copies match stock SIMD for mixed groups, exact and partial aliases, and writes before traps.");
+console.log(equal ? "Residual maps match stock SIMD for equal runs, exact and partial aliases, and writes before traps." :
+  "Uniform-mask fills and copies match stock SIMD for mixed groups, exact and partial aliases, and writes before traps.");
 
 if (large) {
   const span = 1048576;

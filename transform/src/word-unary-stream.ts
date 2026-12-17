@@ -15,6 +15,7 @@ import { matchWordSaturation, wordSaturationBody, type Saturation, type Saturati
 import type { WordHelper } from "./word-helpers.js";
 import { permuteWordBytes, shuffleLaneBytes } from "./word-byte-routing.js";
 import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
+import { wordEqualRunScanner } from "./word-equal-runs.js";
 
 function integer(expr: Expression): number | undefined {
   if (expr instanceof IntegerLiteralExpression) return i64_to_f64(expr.value);
@@ -302,6 +303,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
   const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
   const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"];
+  const equalRuns = process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1" && process.env["AS_SIMD_BULK_MEMORY"] !== "0";
   const cursorAll = cursorSetting === "all";
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
@@ -319,7 +321,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const loops = wordWidth || floatWidth || hasShuffle || clampWidth || channelLabels
     ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth || !!channelLabels) : [];
   if (clampWidth) loops.push(...wordStreamLoops(fn, 1, true));
-  if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps || predicateStreams)
+  if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps || predicateStreams || equalRuns)
     loops.push(...wordStreamLoops(fn, 3, !!predicateStreams));
   if (wide || cursorBulk || predicateStreams || cursorArithmetic && (cursorAll || specializeEqual))
     loops.push(...wordStreamLoops(fn, 4, !!predicateStreams));
@@ -362,12 +364,14 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const mapMethod = cursorMaps && vector(expr);
     const directLoads = (call: CallExpression): boolean =>
       call.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
+    const equalRun = equalRuns && !forLoop && expr.args.length === 2 && directLoads(expr) &&
+      (vector(expr) === "xor" || /^(sub<[iu](8|16|32|64)>|sub_sat<i(8|16)>)$/.test(lane(expr) ?? ""));
     const halfwordSub = mapOperation === "sub<i16>" || mapOperation === "sub<u16>";
     // Restrict the automatic schedule to measured operation shapes.
     const xorTree = cursorMaps === "selected" && mapMethod === "xor" &&
       expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "load") &&
       expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "xor" && directLoads(arg));
-    const cursorMap = !forLoop && (cursorMaps === "selected"
+    const cursorMap = equalRun ? "word" : !forLoop && (cursorMaps === "selected"
       ? (xorTree || (mapMethod === "andnot" || halfwordSub) && directLoads(expr)) && "word"
       : cursorMaps);
     const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap || predicateStreams;
@@ -375,7 +379,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve,
         forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide, predicateStreams) : undefined;
     const wideCandidate = multiCandidate?.sources.length === 4;
-    const scheduledMap = cursorMap && multiCandidate && (cursorMaps === "selected"
+    const scheduledMap = cursorMap && multiCandidate && (equalRun ? multiCandidate.sources.length === 2 : cursorMaps === "selected"
       ? xorTree ? multiCandidate.sources.length === 3 && multiCandidate.sources.includes(stream.dst)
         : multiCandidate.sources.length === 2
       : multiCandidate.bitwiseOnly ||
@@ -524,6 +528,14 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const cursors = [...params, "dst"];
     const normalLoop = emitWordCursorLoop(cursors, width, layout,
       addresses => emit(addresses.slice(0, -1), addresses.at(-1)!, width * 16, false));
+    const scan = equalRun && multi && scheduledMap
+      ? `if (done >= 4096 && ${name}Scan(dst, src, mix, usize(done) << 4)) return done;` : "";
+    if (scan) {
+      // The caller proves bounds and forward-safe overlap before a
+      // 64-byte group can skip its original per-lane arithmetic.
+      definitions.push(wordEqualRunScanner(name + "Scan",
+        (a, b, dst) => emit([`(${a})`, `(${b})`], `(${dst})`, 64, false)));
+    }
     const scaleLoop = float && scale && emitWordCursorLoop(cursors, width, layout,
       ([src, dst]) => emitScale(prefix, float.apply, scale, width, type, dst, src));
     const sampled = scaleSchedule === "sample";
@@ -565,6 +577,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
           : `if (${outside} || ${overlap}) return 0;`}
         const done = blocks & ${~(width - 1)};
         const stop = dst + (usize(done) << 4);
+        ${scan}
         ${fastLoop}
         return done;
       }

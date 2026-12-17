@@ -616,6 +616,14 @@ export default class AsSimdTransform extends Transform {
   private optimizeModule(module: binaryen.Module): void {
     preserveUtfLeadingHelper(module);
     preserveFunctions(module, this.outlinedHelpers);
+    if (process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1") {
+      const scanners: string[] = [];
+      for (let i = 0; i < module.getNumFunctions(); ++i) {
+        const { name } = binaryen.getFunctionInfo(module.getFunctionByIndex(i));
+        if (/\/__as_simd_words_*MultiWordStream\d+Scan$/.test(name)) scanners.push(name);
+      }
+      preserveFunctions(module, scanners);
+    }
 
     if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
         process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
