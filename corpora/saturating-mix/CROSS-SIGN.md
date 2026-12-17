@@ -13,13 +13,31 @@ PCM sign bit. Flipping the result's sign bit converts it back to signed
 PCM. The SIMD-free build applies the same identities before lowering
 the lane operations into packed words. Set
 `AS_SIMD_WORD_WIDENED_SATURATION=1` to request the SIMD-free narrowing
-pass explicitly.
+pass explicitly. On ARM64, JavaScriptCore and Wago select the native
+rewrite automatically. The ARM64 SIMD-free speed profiles for all three
+runtimes also select it. Set `AS_SIMD_CROSS_SIGN_SATURATION=0` to
+retain the previous lowering.
 
 The build compares stock SIMD, the previous optimizer, handwritten
 narrow arithmetic, automatic native code, the direct polyfill, and
 both optimized SIMD-free builds. The oracle covers every byte pair
 and signed and unsigned halfword boundaries. The build also checks the
 generated instruction shapes, aliases, tails, and writes before traps.
+
+## M4 Max results
+
+Native JavaScriptCore improved by **1.87–2.17×** at 64 KiB and
+**1.24–1.25×** at 1 MiB against the previous optimizer. At 1 MiB,
+Wago improved by **1.24–1.36×** against the previous optimizer and
+**1.23–1.32×** against handwritten SIMD. The 1 MiB V8 native results
+ranged from 0.93× to 1.01× against the previous optimizer.
+
+For signed PCM plus an unsigned level at 1 MiB, the automatic
+SIMD-free build reached 10,539 MiB/s on V8, 11,633 on JavaScriptCore,
+and 8,091 on Wago. They were 166×, 153×, and 155× the previous
+SIMD-free path. The JavaScript SIMD-free pairs used allocator-selected
+placement. The native and Wago pairs used phase zero.
+[Paired timings, input, and Wasm](cross-sign-arm64.tar.gz).
 
 ```sh
 arch=arm64
