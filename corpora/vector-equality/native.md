@@ -450,3 +450,11 @@ For status flags it reached 33,675 and 31,902 MiB/s, or 1.61× and
 Its status-flags comparison reached **31,866 MiB/s (1.42× the prior
 default)** with `trim32`.
 [Ryzen paired results against the prior defaults](sparse-fields-candidates-ryzen.tar.gz).
+
+The Wago ARM64 default now uses narrow GP loads when a mask selects
+two whole subwords of different widths. For the combined field, the
+selected schedule achieved 22,107 MiB/s at 16 KiB, 30,020 MiB/s at
+64 KiB, and 36,192 MiB/s at 1 MiB. These were 1.065×, 1.054×, and
+1.085× the prior default in paired Wago runs. At 1 MiB the selected
+schedule reached 1.775× stock SIMD.
+[Wasm, input fixtures, and raw Wago pairs](sparse-fields-subword-arm64.tar.gz).
