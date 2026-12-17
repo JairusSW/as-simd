@@ -63,3 +63,13 @@ export function rotatedHigh(p: usize): u32 {
     i8x16.bitmask(i8x16.eq(value, i8x16.splat(-94))),
   );
 }
+
+export function gatedComplement(p: usize): u32 {
+  const value = v128.load(p);
+  return popcnt(~(
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-119))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-118))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-115))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-96)))
+  ));
+}

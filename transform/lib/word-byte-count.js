@@ -351,9 +351,42 @@ function countBody(mask, mode, rotate) {
     const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
     const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
         `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
+    const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
+    const gate = (gateMode === "word" || gateMode === "block") && terms.length >= 3 && packedByteGate(mask.yes, invert);
+    if (gate) {
+        const mayMatch = (word) => `((((${word}Gate - ${splat(1)}) & ~${word}Gate) & ${splat(128)}) != 0)`;
+        const tests = ["lo", "hi"].map(word => `const ${word}Gate = (${word} ^ ${splat(gate.value)}) & ${splat(gate.care)};`);
+        const gated = gateMode === "block" ? `${tests.join("\n")}
+      if (!(${mayMatch("lo")} || ${mayMatch("hi")})) return ${invert ? upper + 16 : upper};
+      ${locals}
+      const counts = i32(${count});` : `${tests.join("\n")}
+      ${locals}
+      const counts = i32((${mayMatch("lo")} ? popcnt<u64>(${emit("lo")}) : 0) +
+        (${mayMatch("hi")} ? popcnt<u64>(${emit("hi")}) : 0));`;
+        return `${gated}\nreturn ${signedCount};`;
+    }
     return `${locals}
     const counts = i32(${count});
     return ${signedCount};`;
+}
+function packedByteGate(set, invert) {
+    let all = 255, any = 0, count = 0;
+    for (const byte of allBytes) {
+        if (set[byte] === invert)
+            continue;
+        all &= byte;
+        any |= byte;
+        ++count;
+    }
+    if (count < 3 || count > 8)
+        return;
+    const varying = all ^ any;
+    let rest = varying;
+    for (let i = 0; i < 5; ++i)
+        rest &= rest - 1;
+    if (rest)
+        return;
+    return { care: varying ^ 255, value: all };
 }
 function rotateBytes(word, base, lowOnly) {
     const bias = (-base) & 255;

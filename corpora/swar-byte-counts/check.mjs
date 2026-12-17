@@ -66,6 +66,8 @@ for (const file of files) {
         assert.equal(api.rotatedInverted(base), 32 - selected, `${file} rotated complement, byte ${byte}, lane ${lane}`);
         const high = bytes.subarray(0, 16).filter(value => [219, 221, 251, 253, 162].includes(value)).length;
         assert.equal(api.rotatedHigh(base), high, `${file} high-bit set, byte ${byte}, lane ${lane}`);
+        const gated = bytes.subarray(0, 16).filter(value => [137, 138, 141, 160].includes(value)).length;
+        assert.equal(api.gatedComplement(base), 32 - gated, `${file} gated complement, byte ${byte}, lane ${lane}`);
       }
     }
     continue;

@@ -328,9 +328,42 @@ function countBody(mask: Mask, mode: string, rotate: boolean): string | undefine
   // the adjacent bit positions so one popcount can count all sixteen.
   const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
     `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
+  const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
+  const gate = (gateMode === "word" || gateMode === "block") && terms.length >= 3 && packedByteGate(mask.yes, invert);
+  if (gate) {
+    // The subtraction can set a flag in a following byte after a borrow.
+    // Only the existence of a flag matters, and the first borrow needs a zero byte.
+    const mayMatch = (word: string) => `((((${word}Gate - ${splat(1)}) & ~${word}Gate) & ${splat(128)}) != 0)`;
+    const tests = ["lo", "hi"].map(word => `const ${word}Gate = (${word} ^ ${splat(gate.value)}) & ${splat(gate.care)};`);
+    const gated = gateMode === "block" ? `${tests.join("\n")}
+      if (!(${mayMatch("lo")} || ${mayMatch("hi")})) return ${invert ? upper + 16 : upper};
+      ${locals}
+      const counts = i32(${count});` : `${tests.join("\n")}
+      ${locals}
+      const counts = i32((${mayMatch("lo")} ? popcnt<u64>(${emit("lo")}) : 0) +
+        (${mayMatch("hi")} ? popcnt<u64>(${emit("hi")}) : 0));`;
+    return `${gated}\nreturn ${signedCount};`;
+  }
   return `${locals}
     const counts = i32(${count});
     return ${signedCount};`;
+}
+
+function packedByteGate(set: readonly boolean[], invert: boolean): { care: number; value: number } | undefined {
+  let all = 255, any = 0, count = 0;
+  for (const byte of allBytes) {
+    if (set[byte] === invert) continue;
+    all &= byte;
+    any |= byte;
+    ++count;
+  }
+  if (count < 3 || count > 8) return;
+  const varying = all ^ any;
+  // Five or fewer varying bits keeps the conservative class small.
+  let rest = varying;
+  for (let i = 0; i < 5; ++i) rest &= rest - 1;
+  if (rest) return;
+  return { care: varying ^ 255, value: all };
 }
 
 function rotateBytes(word: string, base: number, lowOnly: boolean): string {
