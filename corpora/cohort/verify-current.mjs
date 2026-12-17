@@ -128,28 +128,38 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
       assert.equal(git("rev-parse", `${buildCommit}^{commit}`), buildCommit);
       if (matchingRuns) {
         assert.equal(current.arch, manifest.arch, "architecture");
-        assert.equal(current.asc, manifest.asc, "AssemblyScript version");
+        // Reuse follows the executable bytes. Rebuilding an archived
+        // source revision still checks the original compiler separately.
         const native = portable ? "portable" : engine;
         const profiles = swarOnly ? [] : ["plain", "hand", native];
         if (swar || swarOnly) profiles.push("polyfill", `swar-${native}`);
-        const changed = profiles.filter(profile => {
+        const unbuilt = [], changed = [];
+        for (const profile of profiles) {
+          assert.match(manifest.sha256[profile], /^[0-9a-f]{64}$/);
+          if (current.sha256[profile] === undefined) {
+            unbuilt.push(profile);
+            continue;
+          }
           const bytes = readFileSync(join(modules, `${profile}.wasm`));
           const digest = createHash("sha256").update(bytes).digest("hex");
           assert.equal(digest, current.sha256[profile], `${arch}/${profile}`);
-          assert.match(manifest.sha256[profile], /^[0-9a-f]{64}$/);
-          return digest !== manifest.sha256[profile];
-        });
-        if (changed.length) {
+          if (digest !== manifest.sha256[profile]) changed.push(profile);
+        }
+        if (changed.length || unbuilt.length) {
           if (json) {
             for (const { size } of saved) console.log(JSON.stringify({
-              status: "changed", arch, engine, phase, size, commit, buildCommit,
-              track: swarOnly ? "swar-only" : directSwar ? "direct-swar" : "native", changed,
+              status: changed.length ? "changed" : "unbuilt", arch, engine, phase, size, commit, buildCommit,
+              track: swarOnly ? "swar-only" : directSwar ? "direct-swar" : "native", changed, unbuilt,
             }));
             return;
           }
           const phaseLabel = phase === undefined ? "" : `, phase ${phase}`;
           const track = swarOnly ? "SWAR only" : directSwar ? "native and SWAR" : "native";
-          console.log(`${arch}/${engine} ${track}${phaseLabel} needs fresh timing (${changed.join(", ")} changed).`);
+          const issues = [
+            ...(changed.length ? [`${changed.join(", ")} changed`] : []),
+            ...(unbuilt.length ? [`${unbuilt.join(", ")} unbuilt`] : []),
+          ];
+          console.log(`${arch}/${engine} ${track}${phaseLabel} needs matching timing (${issues.join(" and ")}).`);
           return;
         }
       } else {
