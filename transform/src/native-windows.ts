@@ -151,13 +151,14 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
     "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
     "rows-gradient2", "rows-gradient4", "rows-gradient8",
+    "rows-gradient-tree4",
     "horizontal-gradient2", "horizontal-gradient4", "horizontal-gradient8",
     "horizontal-gradient-load4", "horizontal-gradient-load8", "horizontal-gradient-preload4",
     "horizontal-gradient-tree4",
     "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout)) return;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
   const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ||
-    layout === "horizontal-gradient-tree4" && requested === 4096 ? requested : undefined;
+    (layout === "horizontal-gradient-tree4" || layout === "rows-gradient-tree4") && requested === 4096 ? requested : undefined;
   const laneMinimum = minimumOverride ?? 4096;
   const laneWindows = speedBuild && setting === undefined && target === "arm64" && laneSetting !== "0"
     ? engine === "wago" || engine === "v8"
@@ -244,16 +245,20 @@ function separableExtrema(
 /** Share the raw loads, then advance the lower and upper bounds independently. */
 function separableGradient(
   m: b.Module, slot: () => number, combine: (kind: number, left: number, right: number) => number,
-  extrema: readonly number[], subtract: number, column: (offset: number) => number,
+  extrema: readonly number[], subtract: number, rows: readonly number[],
+  load: (row: number, offset: number) => number,
   destination: () => number, width: number, taps: number, tapStride: number,
 ) {
-  const seedTaps = 3;
+  // One vertical column already costs a load per row. Share its two
+  // extrema before joining horizontal subwindows.
+  const seedTaps = rows.length === 1 ? 3 : 1;
   const shifts = separableShifts(taps, tapStride, seedTaps);
   const halo = shifts.length;
   const masks = shifts.map(shift => Array.from({ length: 16 }, (_, lane) => lane + shift));
   const slots = shifts.map((_, level) =>
     Array.from({ length: width + halo - level }, () => [slot(), slot()]));
-  const input = Array.from({ length: seedTaps }, slot);
+  const input = rows.flatMap(row =>
+    Array.from({ length: seedTaps }, (_, tap) => ({ row, tap, local: slot() })));
   const get = (index: number) => m.local.get(index, b.v128);
   const reduce = (level: number, index: number) => extrema.map((kind, bound) => {
     const a = slots[level][index][bound];
@@ -264,10 +269,10 @@ function separableGradient(
   const steps: number[] = [];
   for (let i = 0; i < width + halo; i++) {
     const work = i < halo ? seed : steps;
-    for (const [tap, local] of input.entries())
-      work.push(m.local.set(local, column(i * 16 + tap * tapStride)));
+    for (const { row, tap, local } of input)
+      work.push(m.local.set(local, load(row, i * 16 + tap * tapStride)));
     for (const [bound, kind] of extrema.entries())
-      work.push(m.local.set(slots[0][i][bound], input.map(get).reduce((a, b) => combine(kind, a, b))));
+      work.push(m.local.set(slots[0][i][bound], input.map(({ local }) => get(local)).reduce((a, b) => combine(kind, a, b))));
     // Advance each level as soon as its right-hand input is available.
     // Only the right edge of each level survives to the next group.
     for (let level = 1; level < halo && level <= i; level++) {
@@ -306,9 +311,10 @@ export function reuseNativeWindows(
   const rows = schedule.layout.startsWith("rows-");
   const binary = schedule.layout.startsWith("binary-");
   const sum = schedule.layout.startsWith("rows-sum");
-  const rectangular = sum || schedule.layout.startsWith("rows-tree");
+  const rectangularGradient = schedule.layout === "rows-gradient-tree4";
+  const rectangular = sum || rectangularGradient || schedule.layout.startsWith("rows-tree");
   const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
-  const gradientTree = schedule.layout === "horizontal-gradient-tree4";
+  const gradientTree = rectangularGradient || schedule.layout === "horizontal-gradient-tree4";
   const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
@@ -573,13 +579,13 @@ export function reuseNativeWindows(
     steps.push(m.local.set(flags[0], at(flags[width])));
     return finish(steps, [load(0)], width + 1);
   }
+  if (gradientTree && extrema) {
+    const { steps, seed, needed } = separableGradient(m, () => slot(b.v128),
+      (kind, a, b) => raw._BinaryenBinary(m.ptr, kind, a, b), extrema, outer.op, sources, loadAt,
+      () => address(dst), width, taps, tapStride);
+    return finish(steps, seed, needed);
+  }
   if (horizontalGradient && extrema) {
-    if (gradientTree) {
-      const { steps, seed, needed } = separableGradient(m, () => slot(b.v128),
-        (kind, a, b) => raw._BinaryenBinary(m.ptr, kind, a, b), extrema, outer.op, column, () => address(dst),
-        width, taps, tapStride);
-      return finish(steps, seed, needed);
-    }
     const reduce = (kind: number, a: number, x: number, y: number) => raw._BinaryenBinary(m.ptr, kind,
       raw._BinaryenBinary(m.ptr, kind, m.local.get(a, b.v128), m.local.get(x, b.v128)), m.local.get(y, b.v128));
     const output = (i: number, [a, x, y]: number[]) => m.v128.store(i * 16, 1, address(dst),

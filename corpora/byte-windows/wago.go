@@ -153,12 +153,20 @@ func gradientReference(kernel string, rowCount int, input, output []byte) {
 		laneBytes, step, taps = 4, 4, 5
 	case "gradientRGBA5":
 		step, taps = 4, 5
+	case "gradientGray5x5":
+		rowCount, taps = 5, 5
+	case "gradientSigned7x3":
+		laneBytes, step, taps = 2, 2, 7
+	case "gradientDepth5x3":
+		laneBytes, step, taps = 4, 4, 5
+	case "gradientRGBA5x3":
+		step, taps = 4, 5
 	}
 	load := func(index int) int64 {
 		switch laneBytes {
 		case 2:
 			value := binary.LittleEndian.Uint16(input[index:])
-			if kernel == "gradientSigned7" {
+			if kernel == "gradientSigned7" || kernel == "gradientSigned7x3" {
 				return int64(int16(value))
 			}
 			return int64(value)
@@ -223,8 +231,9 @@ func main() {
 	}
 	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
 	wideGradient := windowSuite == "rows-gradient-horizontal-wide"
+	rectangularGradient := windowSuite == "rows-gradient-rectangular"
 	horizontalGradient := windowSuite == "rows-gradient-horizontal" || wideGradient
-	gradient := windowSuite == "rows-gradient" || horizontalGradient
+	gradient := windowSuite == "rows-gradient" || horizontalGradient || rectangularGradient
 	rows := windowSuite == "rows" || windowSuite == "rows-wide" || windowSuite == "rows-gradient"
 	rowWidth := 3
 	if windowSuite == "rows-wide" {
@@ -314,6 +323,9 @@ func main() {
 	}
 	if wideGradient {
 		kernels = []string{"gradientGray9", "gradientSigned7", "gradientDepth5", "gradientRGBA5"}
+	}
+	if rectangularGradient {
+		kernels = []string{"gradientGray5x5", "gradientSigned7x3", "gradientDepth5x3", "gradientRGBA5x3"}
 	}
 	for _, kernel := range kernels {
 		expected := make([]byte, length)

@@ -52,6 +52,11 @@ if [ "$suite" = rows-gradient-horizontal-wide ]; then
   profiles="plain hand current horizontal-gradient-tree4"
   pairs="plain:horizontal-gradient-tree4 hand:horizontal-gradient-tree4 current:horizontal-gradient-tree4"
 fi
+if [ "$suite" = rows-gradient-rectangular ]; then
+  output=build/rectangular-gradient
+  profiles="plain hand current rows-gradient-tree4"
+  pairs="plain:rows-gradient-tree4 hand:rows-gradient-tree4 current:rows-gradient-tree4"
+fi
 dir="${AS_SIMD_ROWS_DIR:-$output}/$target"
 if [ "${AS_SIMD_ROWS_PROFILE:-}" = selected ]; then
   profiles="plain hand current default"
