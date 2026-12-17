@@ -7,6 +7,7 @@ import {
 import { integerConstantValue } from "./swar.js";
 import { immutableConstantInput } from "./integer-splat.js";
 import type { IntegerProductFactoring } from "./target.js";
+import { ExpressionRewriter } from "./visitor.js";
 
 const families = [
   [
@@ -141,6 +142,66 @@ function vectorLiteral(m: b.Module, width: AffineWidth, lanes: readonly bigint[]
   return m.v128.const(lanes.flatMap((value) =>
     Array.from({ length: width / 8 }, (_, byte) => Number((value >> BigInt(byte * 8)) & 255n)),
   ));
+}
+
+function signedDigits(value: bigint) {
+  const digits: { shift: number; negative: boolean }[] = [];
+  const negative = value < 0n;
+  let magnitude = negative ? -value : value;
+  for (let shift = 0; magnitude; shift++, magnitude >>= 1n) {
+    if (!(magnitude & 1n)) continue;
+    const subtract = (magnitude & 3n) === 3n;
+    digits.push({ shift, negative: subtract !== negative });
+    if (subtract) magnitude++;
+  }
+  return digits;
+}
+
+const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
+
+/** Lower wrapping qword scaling after the loop scheduler has assigned GP
+ * work. Each SIMD rewrite evaluates its input exactly once. */
+export class QwordConstantProducts extends ExpressionRewriter {
+  constructor(m: b.Module, private readonly schedule: "sparse" | "narrow" | "auto") {
+    super(m);
+  }
+
+  protected rewrite(expr: number): number {
+    const m = this.module;
+    const product = stage(m, expr);
+    if (product?.op !== "mul" || product.width !== 64) return expr;
+    const [lo, hi] = product.constants.map(value => BigInt.asUintN(64, value));
+    if (lo === hi && this.schedule !== "narrow" && lo !== 0n) {
+      const digits = signedDigits(BigInt.asIntN(64, lo));
+      const first = digits.findIndex(digit => !digit.negative);
+      const cost = digits.filter(digit => digit.shift !== 0).length + digits.length - 1 + Number(first < 0);
+      if (cost <= 4) {
+        const slot = digits.length > 1 ? raw._BinaryenFunctionAddVar(this.currentFunction, b.v128) : undefined;
+        const input = (initial: boolean) => slot === undefined ? product.input :
+          initial ? m.local.tee(slot, product.input, b.v128) : m.local.get(slot, b.v128);
+        const scale = (input: number, shift: number) => shift ? m.i64x2.shl(input, m.i32.const(shift)) : input;
+        const head = Math.max(first, 0);
+        let result = scale(input(true), digits[head].shift);
+        for (const [index, digit] of digits.entries()) {
+          if (index === head) continue;
+          const term = scale(input(false), digit.shift);
+          result = first >= 0 && digit.negative ? m.i64x2.sub(result, term) : m.i64x2.add(result, term);
+        }
+        return first < 0 ? m.i64x2.neg(result) : result;
+      }
+    }
+    if (this.schedule === "sparse" || lo > 0xffffffffn || hi > 0xffffffffn) return expr;
+    const slot = raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
+    const get = () => m.local.get(slot, b.v128);
+    // (low + high * 2^32) * scale = low * scale + (high * scale) * 2^32.
+    // Keep both low products wide and clear the even lanes in the cross term
+    // with zero coefficients. The shuffle moves only register values.
+    const lowWords = m.i8x16.shuffle(m.local.tee(slot, product.input, b.v128), get(),
+      [0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11]);
+    const lowProducts = m.i64x2.extmul_low_i32x4_u(lowWords, vectorLiteral(m, 32, [lo, hi, 0n, 0n]));
+    const cross = m.i32x4.mul(get(), vectorLiteral(m, 32, [0n, lo, 0n, hi]));
+    return m.i64x2.add(lowProducts, cross);
+  }
 }
 
 /** Factor a shared modular scale from independent inputs. The two source

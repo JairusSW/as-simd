@@ -26,6 +26,7 @@ import { ShuffleWidener, UpperLaneInterleaver } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
+import { QwordConstantProducts } from "./native-integer-affine.js";
 import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-count.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
@@ -779,6 +780,10 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] fused ${wordScans} packed-word scan groups`);
         }
         const loops = vectors.scheduleInlinedLoops();
+        const qwordConstants = process.env["AS_SIMD_QWORD_CONSTANTS"];
+        if (nativeSimd && speedBuild && (qwordConstants === "sparse" || qwordConstants === "narrow" || qwordConstants === "auto")) {
+            new QwordConstantProducts(module, qwordConstants).run();
+        }
         if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "local") {
             const rewrites = optimizeSparseFunctions(module);
             if (debug)

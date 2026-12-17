@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+
+arch=${1:?target architecture}
+action=${2:?build, runner or measure}
+out=build/qword-constants/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+case "$action" in
+  build)
+    mkdir -p "$out"
+    cp "${3:?input fixture}" "$out/input.bin"
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      mkdir -p "$dir"
+      for profile in plain control hand sparse narrow auto; do
+        hand=0 schedule=0
+        set -- --transform ./transform
+        case "$profile" in
+          plain) set -- ;;
+          hand) hand=1; set -- ;;
+          sparse|narrow|auto) schedule=$profile ;;
+        esac
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_QWORD_CONSTANTS="$schedule" \
+          node_modules/.bin/asc corpora/qword-constants/index.ts --config none --enable simd --disable relaxed-simd \
+            -O3 --exportRuntime --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+      done
+      set -- "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/sparse.wasm" "$dir/narrow.wasm" "$dir/auto.wasm"
+      node corpora/check.mjs "$@"
+      node corpora/stream-order/traps.mjs --large-groups "$@"
+    done
+    ;;
+  runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  measure) sh corpora/measure-paired-streams.sh "$out" qword-constants "$revision" sparse narrow auto ;;
+  *) exit 2 ;;
+esac

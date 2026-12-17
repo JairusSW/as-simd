@@ -151,7 +151,7 @@ func main() {
 	orderedStreams := len(os.Args) == 6 && os.Args[5] == "ordered-streams"
 	integerAffine := len(os.Args) == 6 && os.Args[5] == "integer-affine-scale-chains"
 	wideStreams := len(os.Args) == 6 && os.Args[5] == "native-wide-stream"
-	qwordProducts := len(os.Args) == 6 && (os.Args[5] == "qword-products" || os.Args[5] == "integer-fir" || strings.HasPrefix(os.Args[5], "affine-products"))
+	qwordProducts := len(os.Args) == 6 && (os.Args[5] == "qword-products" || os.Args[5] == "qword-constants" || os.Args[5] == "integer-fir" || strings.HasPrefix(os.Args[5], "affine-products"))
 	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
@@ -1173,6 +1173,9 @@ func main() {
 		case "qword-products":
 			profiles = []string{"plain", "native", "hand", "gp", "mixed"}
 			kernels = []string{"pcgAdvance", "recordTags", "channelProducts", "weightedAccumulate"}
+		case "qword-constants":
+			profiles = []string{"plain", "control", "hand", "sparse", "narrow", "auto"}
+			kernels = []string{"polynomialStep", "rowOffset", "counterHash", "generatorStep"}
 		case "affine-products":
 			profiles = []string{"plain", "control", "hand", "factored", "mixed"}
 			kernels = []string{"counterMerge", "counterResidual", "sensorSum", "pcmDifference"}
