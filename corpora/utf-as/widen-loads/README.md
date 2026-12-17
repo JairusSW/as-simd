@@ -297,3 +297,57 @@ payloads=../json-as/assembly/__benches__/payloads
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF decoder schedules' -- \
   sh corpora/utf-as/widen-loads/measure.sh "$dir" "$payloads" "$dir/results" hub x64 "$WAGO_RUNNER"
 ```
+## Sampled entry on AMD64
+
+The AMD64 V8 and JavaScriptCore speed profiles can enter the
+supplementary decoder before the ordinary mixed-width loop. The
+entry checks the leading tags and, for an ASCII start, samples the
+middle of a long input. It can copy a heading in complete 64-byte
+ASCII blocks, then dispatch into the packed supplementary loop.
+The unchanged mixed-width decoder handles the first unmatched
+window. Bounds, overlap, and the two live lookup tables remain
+checked before any speculative supplementary stores.
+
+Ryzen 5950X throughput in MiB/s of UTF-8 input, paired against the
+previous as-simd build. The V8 default interleaves SIMD and GP work
+across two windows. JavaScriptCore uses one window at a time.
+
+| Fixture | V8 previous → selected | JavaScriptCore previous → selected |
+| --- | ---: | ---: |
+| Supplementary | 1,850 → 7,625 (4.12×) | 1,657 → 7,611 (4.59×) |
+| Supplementary after ASCII | 2,055 → 7,791 (3.79×) | 1,832 → 8,185 (4.47×) |
+| Supplementary after BMP | 1,963 → 1,961 (1.00×) | 1,756 → 1,769 (1.01×) |
+| Repeated short runs | 2,417 → 2,409 (1.00×) | 2,193 → 2,203 (1.00×) |
+
+The first version put the entry check inside the mixed decoder and
+slowed Twitter JSON by 7–10%. The isolated wrapper keeps the same
+ordinary decoder body for both JS engines. Across three complete JSON
+documents and four HTML documents, the isolated selections ranged
+from 0.998–1.031× on V8 and 0.987–1.009× on JavaScriptCore.
+Wago keeps its continuation-mask dispatch, which also finds runs
+after BMP text. These are throughput comparisons against installed
+utf-as with and without as-simd.
+[Inline entry samples](entry-inline-x64.tar.gz) ·
+[Isolated entry samples and Wasm](entry-cold-x64.tar.gz).
+
+The checks cover every supplementary Unicode code point, malformed
+bytes, mutable lookup entries, overlapping buffers, and partial writes
+before a trap. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to restore the previous
+AMD64 JavaScript decoder. Use the pinned utf-as source and the cached
+HTML files whose hashes are listed in the capture. Refetching those
+pages can produce different inputs.
+
+```sh
+export UTF_ENTRY_COLD=1
+atock -t test -- sh -ec '
+  npm run build:transform
+  sh corpora/utf-as/widen-loads/entry.sh x64 build
+  sh corpora/utf-as/widen-loads/entry.sh x64 qualify
+  sh corpora/utf-as/widen-loads/entry.sh x64 runner
+'
+capture=$(mktemp -d)
+tar -xzf corpora/utf-as/widen-loads/entry-cold-x64.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+UTF_FIXED_ROOT="$capture" node corpora/utf-as/fixed-width/report.mjs \
+  x64 late ../json-as/assembly/__benches__/payloads "$capture/results" '' plain cold cold-pair
+```

@@ -126,6 +126,12 @@ lock. System snapshots recorded background desktop activity and a Zig
 process. Wago uses the same fixture bytes as the native comparison.
 [Raw samples for all eight inputs](corpora/utf-as/native-simdutf/results/gates-x64)
 
+The newer Ryzen 5950X comparison measured the isolated supplementary
+entry against the previous utf-as builds. It reached **7,791 MiB/s** on
+V8 and **8,185 MiB/s** on JavaScriptCore after an ASCII heading, while
+complete JSON and HTML stayed near parity. The comparison did not
+retime native simdutf. [Sampled AMD64 entry results](corpora/utf-as/widen-loads/README.md#sampled-entry-on-amd64).
+
 ### Wago
 
 An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,044 to 9,365 MiB/s** for an ASCII heading followed by a supplementary run and from **2,483 to 6,575 MiB/s** for alternating runs. That batch measured stock utf-as against the optional fused decoder. The native simdutf comparison uses the batched V8 and JavaScriptCore harness. [Wago decoder measurements](corpora/utf-as/widen-loads/README.md)
