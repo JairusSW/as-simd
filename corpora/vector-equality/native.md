@@ -472,3 +472,17 @@ Build a stock, current-default, and experimental comparison with
 `sh corpora/vector-equality/build.sh --sparse-fields-packed-mixed ENGINE TARGET`.
 Measure and report the `sparse-fields-selected` suite with
 `AS_SIMD_EQUALITY_MODULES=build/corpora/vector-equality/packed-mixed`.
+
+On M4 Max at 1 MiB, the experimental schedule measured the following
+MiB/s and paired ratios to each runtime's current default.
+
+| Program | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Record ID | 55,524 (1.00×) | 55,524 (1.00×) | 46,758 (0.90×) |
+| Status flags | 52,188 (0.98×) | 55,411 (1.00×) | 46,288 (0.91×) |
+| ID and type | 39,646 (0.86×) | 44,419 (0.81×) | 32,471 (0.93×) |
+
+At 64 KiB, JavaScriptCore's ID and status flags improved by 3% and
+5%. The combined field lost 9–10% on both JavaScript engines, so
+the schedule remains opt-in.
+[Wasm, inputs, and paired M4 measurements](sparse-fields-packed-mixed-arm64.tar.gz).
