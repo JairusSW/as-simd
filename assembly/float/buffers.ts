@@ -262,8 +262,8 @@ export function encodeFloats(
     if (ASC_FEATURE_SIMD) {
       while (count >= 8) {
         const x = v128.load(src), y = v128.load(src, 16);
-        const low = encodeFourFloats(x, format, saturate);
-        const high = encodeFourFloats(y, format, saturate);
+        const low = encodeFourFloats(x, format, saturate, false, true);
+        const high = encodeFourFloats(y, format, saturate, false, true);
         v128.store(dst, i16x8.narrow_i32x4_u(low, high));
         src += 32;
         dst += 16;

@@ -1,22 +1,12 @@
 import b from "assemblyscript/binaryen";
+import { LocalValues } from "./local-values.js";
 import { ExpressionRewriter } from "./visitor.js";
 type Mode = "1" | "2" | "3";
 type Width = 32 | 64;
-declare class LocalFacts extends ExpressionRewriter {
-    private readonly func;
-    private readonly prologue;
-    private readonly initializers;
-    private readonly earlyReads;
-    private readonly writes;
+declare class LocalFacts extends LocalValues {
     private readonly signless;
-    private readonly firstLocal;
     private readonly snapshots;
     private readonly snapshotWrites;
-    private complete;
-    constructor(m: b.Module, func: number);
-    protected visit(expr: number): number;
-    protected rewrite(expr: number): number;
-    constant(expr: number): number;
     magnitude(expr: number, width: Width): boolean;
     unmasked(expr: number, width: Width): number;
     installSnapshots(): void;

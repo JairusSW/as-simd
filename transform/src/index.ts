@@ -46,6 +46,7 @@ import { channelBiasMode, exposeChannelBiasInputs } from "./saturated-bias.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { NaNMasks } from "./nan-mask.js";
+import { ModularLanes } from "./modular-lanes.js";
 import { byteFloatBlendEnabled, floatBlendSchedule } from "./float-blend.js";
 import { exposeFloatInputs } from "./float-reciprocal.js";
 import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
@@ -532,8 +533,15 @@ export default class AsSimdTransform extends Transform {
         !options.globalAliases?.has("AS_SIMD_MINIFLOAT_GRID") &&
         parser.sources.some(source => source.internalPath === "assembly/float/vector" ||
           source.internalPath === "~lib/as-simd/assembly/float/vector")) {
-      if (floatGrid === "shift" || floatGrid === "mul") {
-        (options.globalAliases ??= new Map()).set("AS_SIMD_MINIFLOAT_GRID", floatGrid === "mul" ? "2" : "1");
+      const explicitGrid = { shift: "1", mul: "2", "cap-bits": "3", "cap-mul": "4" } as const;
+      if (floatGrid === "shift" || floatGrid === "mul" || floatGrid === "cap-bits" || floatGrid === "cap-mul") {
+        (options.globalAliases ??= new Map()).set("AS_SIMD_MINIFLOAT_GRID", explicitGrid[floatGrid]);
+      } else if (floatGrid === undefined && simdTarget() === "x64" &&
+          process.env["AS_SIMD_CAPPED_BUFFER_GRID"] !== "0" &&
+          (engine === "v8" || engine === "jsc" || engine === "wago") &&
+          !options.globalAliases?.has("AS_SIMD_COMPACT_BUFFER_GRID") &&
+          !options.globalAliases?.has("AS_SIMD_CAPPED_BUFFER_GRID")) {
+        (options.globalAliases ??= new Map()).set("AS_SIMD_CAPPED_BUFFER_GRID", engine === "v8" ? "1" : engine === "jsc" ? "2" : "3");
       } else if (floatGrid === undefined && tunedFloatGrid && !options.globalAliases?.has("AS_SIMD_COMPACT_BUFFER_GRID")) {
         (options.globalAliases ??= new Map()).set("AS_SIMD_COMPACT_BUFFER_GRID", armWago ? "1" : "2");
       }
@@ -740,6 +748,7 @@ export default class AsSimdTransform extends Transform {
     let laneIntervals = 0;
     let widenedShuffles = 0;
     let nanMasks = 0;
+    let modularLanes = 0;
     if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
@@ -754,6 +763,11 @@ export default class AsSimdTransform extends Transform {
         widenedShuffles = widener.rewrites;
       }
       vectors.run();
+      if (speedBuild && process.env["AS_SIMD_MODULAR_LANES"] !== "0") {
+        const modular = new ModularLanes(module);
+        modular.run();
+        modularLanes = modular.rewrites;
+      }
       const tunedNaNTests = simdTarget() === "x64" &&
         (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago") &&
         process.env["AS_SIMD_FLOAT_NAN_MASK"] === undefined;
@@ -909,7 +923,7 @@ export default class AsSimdTransform extends Transform {
     if (debug) {
       console.error(
         `[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +
-          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles + nanMasks} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
+          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles + nanMasks + modularLanes} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
       );
     }
     let scratch = 0;
@@ -1009,7 +1023,7 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
       laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES, intervalMode !== "no-i32-scalar");
     }
-    return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + stats.rewrites + loops + constants +
+    return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + modularLanes + stats.rewrites + loops + constants +
       byteReductions + recordBatches +
       wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
   }

@@ -235,6 +235,31 @@ import { FloatFormat } from "./formats";
   return i32x4.add(i32x4.sub(sum, grid), offset);
 }
 
+// Clamp to the FP32 value of the last output code, treating reserved codes
+// as ordinary encodings for this calculation. Rounding on the destination
+// grid is monotone, and the cap is exactly representable on that grid.
+@inline function roundCappedFloatGrid(magnitude: v128, fractionBits: i32, bias: i32, cap: i32, multiply: bool): v128 {
+  const shift = 23 - fractionBits;
+  const first = 128 - bias;
+  const ceiling = ((first - 1) << 23) + (cap << shift);
+  const bounded = i32x4.min_u(magnitude, i32x4.splat(ceiling));
+  if (multiply) {
+    const exponent = i32x4.max_u(i32x4.shr_u(bounded, 23), i32x4.splat(first));
+    const grid = i32x4.shl(i32x4.add(exponent, i32x4.splat(shift)), 23);
+    const scale = (1 << fractionBits) - (1 << 23);
+    const offset = i32x4.add(i32x4.mul(exponent, i32x4.splat(scale)),
+      i32x4.splat(-(shift << 23) - (first << fractionBits)));
+    return i32x4.add(f32x4.add(bounded, grid), offset);
+  }
+  const exponent = v128.and(i32x4.max_u(bounded, i32x4.splat(first << 23)), i32x4.splat(0x7f800000));
+  const grid = i32x4.add(exponent, i32x4.splat(shift << 23));
+  // The grid has zero mantissa. Keep enough bits for a rounding carry
+  // out of the significand before adding the destination exponent.
+  const sum = v128.and(f32x4.add(bounded, grid), i32x4.splat((4 << fractionBits) - 1));
+  const offset = i32x4.shr_u(i32x4.sub(exponent, i32x4.splat(first << 23)), shift);
+  return i32x4.add(sum, offset);
+}
+
 @inline function encodeMiniFloats(
   values: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, saturate: bool, finite: bool,
   gridSchedule: i32,
@@ -243,8 +268,16 @@ import { FloatFormat } from "./formats";
   const signPosition = exponentBits + fractionBits;
   const magnitude = v128.and(values, i32x4.splat(0x7fffffff));
   const signs = i32x4.shl(i32x4.shr_u(values, 31), signPosition);
+  const lastCode = (1 << signPosition) - 1;
+  const infinity = lastCode ^ ((1 << fractionBits) - 1);
+  const maxFinite = specials == 2 ? infinity - 1 : specials == 1 ? lastCode - 1 : lastCode;
+  const nanCode = specials == 2 ? infinity | (1 << (fractionBits - 1)) : specials == 1 ? lastCode : 0;
+  const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nanCode;
+  const capped = gridSchedule == 3 || gridSchedule == 4;
   let result: v128;
-  if (gridSchedule != 0) {
+  if (capped) {
+    result = roundCappedFloatGrid(magnitude, fractionBits, bias, overflow, gridSchedule == 4);
+  } else if (gridSchedule != 0) {
     result = roundMiniFloatGrid(magnitude, exponentBits, fractionBits, bias, gridSchedule == 2);
   } else {
     const roundedBias = i32x4.add(i32x4.splat((1 << (shift - 1)) - 1),
@@ -260,13 +293,8 @@ import { FloatFormat } from "./formats";
     result = v128.bitselect(fraction, normal, subnormal);
   }
 
-  const lastCode = (1 << signPosition) - 1;
-  const infinity = lastCode ^ ((1 << fractionBits) - 1);
-  const maxFinite = specials == 2 ? infinity - 1 : specials == 1 ? lastCode - 1 : lastCode;
-  const nanCode = specials == 2 ? infinity | (1 << (fractionBits - 1)) : specials == 1 ? lastCode : 0;
-  const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nanCode;
-  // Every overflow code is either the maximum finite value or its successor.
-  const code = v128.or(i32x4.min_u(result, i32x4.splat(overflow)), signs);
+  const bounded = capped ? result : i32x4.min_u(result, i32x4.splat(overflow));
+  const code = v128.or(bounded, signs);
   if (finite) return code;
   const nan = floatNaNMask(values, magnitude);
   return v128.bitselect(i32x4.splat(nanCode), code, nan);
@@ -294,14 +322,20 @@ import { FloatFormat } from "./formats";
 ): v128 {
   const explicitGrid = isDefined(AS_SIMD_MINIFLOAT_GRID) ? AS_SIMD_MINIFLOAT_GRID : 0;
   const bufferGrid = isDefined(AS_SIMD_COMPACT_BUFFER_GRID) ? AS_SIMD_COMPACT_BUFFER_GRID : 0;
-  const grid = isDefined(AS_SIMD_MINIFLOAT_GRID) ? explicitGrid : compactBuffer ? bufferGrid : 0;
+  const cappedProfile = isDefined(AS_SIMD_CAPPED_BUFFER_GRID) ? AS_SIMD_CAPPED_BUFFER_GRID : 0;
+  const multiplyGrid = format == FloatFormat.E4M3FN ||
+    (format == FloatFormat.E3M2 && cappedProfile != 2) ||
+    (format == FloatFormat.E5M2 && cappedProfile != 1);
+  const grid = isDefined(AS_SIMD_MINIFLOAT_GRID) ? explicitGrid : !compactBuffer ? 0 :
+    cappedProfile != 0 ? (multiplyGrid ? 4 : 3) : bufferGrid;
   switch (format) {
     case FloatFormat.E2M1: return encodeMiniFloats(values, 2, 1, 1, 0, true, finite, grid);
     case FloatFormat.E2M3: return encodeMiniFloats(values, 2, 3, 1, 0, true, finite, grid);
     case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true, finite, grid);
     case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate, finite, grid);
     case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate, finite, grid);
-    default: return explicitGrid != 0 ? encodeMiniFloats(values, 5, 10, 15, 2, false, finite, explicitGrid) :
+    default: return grid != 0 && (isDefined(AS_SIMD_MINIFLOAT_GRID) || cappedProfile != 0) ?
+      encodeMiniFloats(values, 5, 10, 15, 2, false, finite, grid) :
       encodeHalfVector(values);
   }
 }

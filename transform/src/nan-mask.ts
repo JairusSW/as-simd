@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { immutableConstantInput } from "./integer-splat.js";
-import { vectorLoopExpressions } from "./loop-constants.js";
+import { isLocalGet as isGet, localIndex, LocalValues } from "./local-values.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 type Mode = "1" | "2" | "3";
@@ -9,8 +9,6 @@ const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
   _BinaryenBinarySetLeft(expr: number, value: number): void;
   _BinaryenBinarySetRight(expr: number, value: number): void;
-  _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
-  SideEffects: { ReadsLocal: number; WritesLocal: number };
 };
 
 const predicates = new Map<number, { width: Width; reverse: boolean; ordered: boolean; unsigned?: true }>([
@@ -28,68 +26,10 @@ const predicates = new Map<number, { width: Width; reverse: boolean; ordered: bo
   [b.GeSVecI64x2, { width: 64, reverse: true, ordered: true }],
 ]);
 
-const isGet = (expr: number) => b.getExpressionId(expr) === b.LocalGetId;
-const localIndex = (expr: number) => (b.getExpressionInfo(expr) as b.LocalGetInfo).index;
-
-class LocalFacts extends ExpressionRewriter {
-  private readonly prologue = new Set<number>();
-  private readonly initializers = new Map<number, number>();
-  private readonly earlyReads = new Set<number>();
-  private readonly writes = new Map<number, number[]>();
+class LocalFacts extends LocalValues {
   private readonly signless: Record<Width, Map<number, boolean>> = { 32: new Map(), 64: new Map() };
-  private readonly firstLocal: number;
   private readonly snapshots: Record<Width, Map<number, number>> = { 32: new Map(), 64: new Map() };
   private readonly snapshotWrites: { value: number; left: boolean; slot: number }[] = [];
-  private complete = true;
-
-  constructor(m: b.Module, private readonly func: number) {
-    super(m);
-    const { body, params } = b.getFunctionInfo(func);
-    this.firstLocal = b.expandType(params).length;
-    if (b.getExpressionId(body) === b.BlockId) {
-      for (const child of (b.getExpressionInfo(body) as b.BlockInfo).children) {
-        const id = b.getExpressionId(child);
-        if (id === b.NopId) continue;
-        if (id !== b.LocalSetId) break;
-        this.prologue.add(child);
-      }
-    }
-    this.visit(body);
-  }
-
-  protected visit(expr: number): number {
-    if (!expr || !this.complete) return expr;
-    const id = b.getExpressionId(expr);
-    if (id === b.NopId || id === b.UnreachableId) return expr;
-    if (vectorLoopExpressions.has(id) || id === b.CallId || id === b.CallIndirectId) return super.visit(expr);
-    // Opaque proposals are fine when they cannot hide a write or an early read.
-    const { ReadsLocal, WritesLocal } = raw.SideEffects;
-    const effects = raw._BinaryenExpressionGetSideEffects(expr, this.module.ptr);
-    if (effects & (ReadsLocal | WritesLocal)) this.complete = false;
-    return expr;
-  }
-
-  protected rewrite(expr: number): number {
-    const id = b.getExpressionId(expr);
-    if (id === b.LocalSetId) {
-      const { index, value } = b.getExpressionInfo(expr) as b.LocalSetInfo;
-      const list = this.writes.get(index);
-      if (list) list.push(value);
-      else this.writes.set(index, [value]);
-      if (this.prologue.has(expr)) this.initializers.set(index, value);
-    } else if (id === b.LocalGetId) {
-      const index = localIndex(expr);
-      if (!this.initializers.has(index)) this.earlyReads.add(index);
-    }
-    return expr;
-  }
-
-  constant(expr: number): number {
-    if (!this.complete || !isGet(expr)) return expr;
-    const index = localIndex(expr);
-    if (this.writes.get(index)?.length !== 1 || this.earlyReads.has(index)) return expr;
-    return this.initializers.get(index) ?? expr;
-  }
 
   magnitude(expr: number, width: Width): boolean {
     if (!this.complete || !isGet(expr)) return false;
