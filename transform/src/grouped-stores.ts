@@ -142,7 +142,7 @@ export function groupVectorStores(
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
     "i64-product-gp" | "i64-product-mixed" | "i64-product-auto" |
     "seed-serial" | "seed-vector" | "seed-ahead" | "seed-words" | "masked-mixer-vector" | "masked-mixer-words" | "masked-mixer-control" |
-    "masked-mixer-all-vector" | "masked-mixer-all-words",
+    "masked-mixer-all-vector" | "masked-mixer-all-words" | "masked-mixer-split" | "masked-mixer-parallel" | "masked-mixer-split-parallel",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -233,15 +233,19 @@ export function groupVectorStores(
   const seedPipeline = selection === "seed-words" ? "words" :
     selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead" ? "mixed" : undefined;
   const allMaskedGp = selection === "masked-mixer-all-vector" || selection === "masked-mixer-all-words";
+  const splitMaskedStores = selection === "masked-mixer-split" || selection === "masked-mixer-split-parallel";
+  const parallelMask = selection === "masked-mixer-parallel" || selection === "masked-mixer-split-parallel";
   const maskedSeed = selection === "masked-mixer-vector" || selection === "masked-mixer-control" ||
     selection === "masked-mixer-all-vector" ? "vector" :
-    selection === "masked-mixer-words" || selection === "masked-mixer-all-words" ? "words" : undefined;
+    selection === "masked-mixer-words" || selection === "masked-mixer-all-words" || splitMaskedStores || parallelMask ? "words" : undefined;
   const words = kind === "interleaved-words"
     ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product,
       seedPipeline, maskedSeed ? {
         mode: maskedSeed,
         tunedInputs: process.env["AS_SIMD_MASKED_MIXER"] === undefined ? body.length - 2 : undefined,
         allGp: allMaskedGp,
+        splitStores: splitMaskedStores,
+        parallelMask,
       } : undefined)
     : undefined;
   const interleaveInputs = words?.interleaveInputs;

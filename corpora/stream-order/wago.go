@@ -103,7 +103,7 @@ func main() {
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
-	maskedMixer := maskedRuntime || len(os.Args) == 6 && os.Args[5] == "masked-mixer"
+	maskedMixer := maskedRuntime || len(os.Args) == 6 && (os.Args[5] == "masked-mixer" || os.Args[5] == "masked-mixer-constant")
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
@@ -269,7 +269,7 @@ func main() {
 				profiles = append(profiles, "vector-inputs", "inputs-gp-store", "simd", "all-gp")
 			}
 			kernels = []string{"saltedFinalize"}
-		case "masked-mixer", "masked-mixer-runtime", "masked-mixer-runtime-all":
+		case "masked-mixer", "masked-mixer-runtime", "masked-mixer-runtime-all", "masked-mixer-constant":
 			profiles = []string{"plain", "hand", "control", "vector", "words"}
 			kernels = []string{"maskedFingerprint"}
 			if maskedRuntime {
@@ -277,6 +277,9 @@ func main() {
 			}
 			if suite == "masked-mixer-runtime-all" {
 				profiles = append(profiles, "all-vector", "all-words")
+			}
+			if suite == "masked-mixer-constant" {
+				profiles = append(profiles, "all-words", "split", "parallel", "split-parallel")
 			}
 		case "ordered-streams":
 			profiles = []string{"plain", "control", "ordered4", "ordered8", "ordered16"}

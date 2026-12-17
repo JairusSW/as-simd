@@ -32,6 +32,8 @@ export declare function mixedLaneStore(m: b.Module, func: number, expr: number, 
     mode: "vector" | "words";
     tunedInputs?: number;
     allGp: boolean;
+    splitStores: boolean;
+    parallelMask: boolean;
 }): {
     body: number;
     period: number;

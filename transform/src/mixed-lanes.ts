@@ -242,7 +242,7 @@ export function mixedLaneStore(
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
   pipelineSeed?: "mixed" | "words",
-  maskedSeed?: { mode: "vector" | "words"; tunedInputs?: number; allGp: boolean },
+  maskedSeed?: { mode: "vector" | "words"; tunedInputs?: number; allGp: boolean; splitStores: boolean; parallelMask: boolean },
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -474,7 +474,7 @@ export function mixedLaneStore(
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const composeSeed = (seedSetting === "1" || compoundSeed) &&
     loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
-  const memorySchedule = maskedSeed ? "store" : process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
+  const memorySchedule = maskedSeed ? maskedSeed.splitStores ? undefined : "store" : process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
     (compoundSeed ? "both" : combineInputs ? "load" : armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
   const vectorStore = memorySchedule === "store" || memorySchedule === "both";
@@ -593,6 +593,13 @@ export function mixedLaneStore(
       case b.SIMDTernaryId: {
         const v = n as b.SIMDTernaryInfo;
         if (maskedSeed?.mode === "vector") return extractWord(high, () => m.copyExpression(expr));
+        if (maskedSeed?.parallelMask && b.getExpressionId(v.c) === b.ConstId) {
+          // A constant needs no dependency on either input. The two masks
+          // can issue independently before their disjoint fields merge.
+          const mask = lane(v.c, high);
+          return m.i64.or(m.i64.and(lane(v.a, high), mask),
+            m.i64.and(lane(v.b, high), m.i64.xor(m.copyExpression(mask), m.i64.const(-1))));
+        }
         return selectWord(m, lane(v.a, high), lane(v.b, high), lane(v.c, high), newLocal());
       }
       case b.BinaryId: {

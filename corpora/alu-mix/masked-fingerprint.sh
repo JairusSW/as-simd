@@ -23,6 +23,11 @@ if [ "${AS_SIMD_MASKED_MIXER_RUNTIME:-0}" = 1 ]; then
     pairs="$pairs plain:all-vector plain:all-words vector:all-vector words:all-words hand:all-vector hand:all-words"
   fi
 fi
+if [ "${AS_SIMD_MASKED_MIXER_CONSTANT_SWEEP:-0}" = 1 ]; then
+  test -z "$inputSpans"
+  suite=masked-mixer-constant
+  profiles="$profiles all-words split parallel split-parallel"
+fi
 out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
@@ -34,7 +39,7 @@ if [ "$mode" = build ]; then
       set --
       case "$profile" in
         hand) set -- --use HAND_MIXED=1 ;;
-        control|vector|words|all-vector|all-words) set -- --transform ./transform ;;
+        control|vector|words|all-vector|all-words|split|parallel|split-parallel) set -- --transform ./transform ;;
       esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASKED_MIXER="$profile" \
         node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime -O3 \
@@ -62,6 +67,10 @@ if [ "$mode" = build ]; then
     rg -q 'i64x2\.extract_lane' "$dir/vector-loop.wat"
     rg -q 'i64\.mul' "$dir/words-loop.wat"
     rg -q 'i64\.load' "$dir/words-loop.wat"
+    if [ "$suite" = masked-mixer-constant ]; then
+      rg -q 'i64\.store' "$dir/split-loop.wat"
+      rg -q 'i64\.or' "$dir/parallel-loop.wat"
+    fi
     if [ "$inputSpans" = 3 ]; then
       node corpora/alu-mix/check-masked-runtime.mjs "$@"
     else
@@ -71,6 +80,13 @@ if [ "$mode" = build ]; then
   done
 elif [ "$mode" = measure ]; then
   wago=${3:?pass the Wago stream runner}
+  if [ "$suite" = masked-mixer-constant ]; then
+    mkdir -p "$out/runner"
+    ln -sfn "$(realpath "$wago")" "$out/runner/wago"
+    AS_SIMD_PAIRED_BASELINES="plain hand control words" AS_SIMD_PAIRED_INPUT="$payload" \
+      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" vector all-words split parallel split-parallel
+    exit
+  fi
   export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
   receipts="$out/results"
   if [ "$AS_SIMD_BUFFER_PHASE" != 0 ]; then receipts="$out/results-phase$AS_SIMD_BUFFER_PHASE"; fi

@@ -459,7 +459,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
-    const memorySchedule = maskedSeed ? "store" : process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
+    const memorySchedule = maskedSeed ? maskedSeed.splitStores ? undefined : "store" : process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
         (compoundSeed ? "both" : combineInputs ? "load" : armVectorStore ? "store" : undefined);
     const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
     const vectorStore = memorySchedule === "store" || memorySchedule === "both";
@@ -565,6 +565,10 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                 const v = n;
                 if (maskedSeed?.mode === "vector")
                     return extractWord(high, () => m.copyExpression(expr));
+                if (maskedSeed?.parallelMask && b.getExpressionId(v.c) === b.ConstId) {
+                    const mask = lane(v.c, high);
+                    return m.i64.or(m.i64.and(lane(v.a, high), mask), m.i64.and(lane(v.b, high), m.i64.xor(m.copyExpression(mask), m.i64.const(-1))));
+                }
                 return selectWord(m, lane(v.a, high), lane(v.b, high), lane(v.c, high), newLocal());
             }
             case b.BinaryId: {

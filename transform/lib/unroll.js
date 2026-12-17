@@ -953,7 +953,8 @@ export class VectorLoopUnroller {
         const maskedMixer = maskedMixerSetting ?? (tunedMaskedMixer ? defaultMaskedMixer : undefined);
         if (this.speedBuild && header && grouped && !tail && (body.length === 4 || runtimeMask) &&
             (maskedMixer === "control" || enableMixed && (maskedMixer === "vector" || maskedMixer === "words" ||
-                maskedMixer === "all-vector" || maskedMixer === "all-words"))) {
+                maskedMixer === "all-vector" || maskedMixer === "all-words" ||
+                maskedMixer === "split" || maskedMixer === "parallel" || maskedMixer === "split-parallel"))) {
             const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-masked-mixer", 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), `masked-mixer-${maskedMixer}`, tunedMaskedMixer && runtimeMask ? 16384 : undefined, tunedMaskedMixer ? 4096 : 128);
             if (staged)
                 return this.module.block(null, [staged, expr]);
