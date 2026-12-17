@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { reportStreams } from "../report-paired-streams.mjs";
+
+const [action, dir] = process.argv.slice(2);
+const kernels = ["prefixLuma", "prefixPcm", "prefixGainBias"];
+const profiles = ["plain", "hand", "control", "ordered", "grouped"];
+if (action === "report") {
+  const [results = dir + "/results", tail = "17"] = process.argv.slice(4);
+  reportStreams(results, {
+    build: dir, kernels, profiles, mapPrefixTail: Number(tail),
+    baselines: ["plain", "hand", "control"], candidates: ["ordered", "grouped"],
+  });
+  process.exit();
+}
+assert.equal(action, "check");
+const variants = [];
+const size = 262144;
+const initial = Uint8Array.from({ length: size }, (_, i) => (i * 29 + (i >>> 3) + (i >>> 13)) & 127);
+for (const profile of profiles) {
+  const path = `${dir}/${profile}`;
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path + ".wasm"), {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  const base = api.memory.grow(size / 65536) * 65536;
+  variants.push({ api, base, profile });
+  const text = readFileSync(path + ".wat", "utf8").split(/^ \(func /m);
+  for (const kernel of kernels) {
+    const body = text.find(part => part.split(" ", 1)[0].endsWith("/" + kernel));
+    assert.ok(body, `${profile}/${kernel}`);
+    if (profile === "grouped") assert.match(body, /loop [^\n]*-as-simd-fused-prefix-group4/);
+    else if (profile === "ordered") {
+      assert.match(body, /loop [^\n]*-as-simd-fused-prefix\n/);
+      assert.doesNotMatch(body, /-as-simd-fused-prefix-group4/);
+    } else assert.doesNotMatch(body, /-as-simd-fused-prefix/);
+  }
+}
+
+let total = 0, traps = 0;
+function compare(kernel, [dst, src, aux], blocks, shorter, compareHand = false) {
+  let expected;
+  for (const { api, base, profile } of variants) {
+    if (profile === "hand" && !compareHand) continue;
+    const memory = new Uint8Array(api.memory.buffer, base, size);
+    memory.set(initial);
+    let result, trapped = false;
+    try {
+      result = api[kernel](base + dst, base + src, base + aux, blocks, shorter);
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError, error);
+      trapped = true;
+    }
+    if (profile === "plain") {
+      if (trapped) traps++;
+      expected = { result, trapped, memory: Buffer.from(memory) };
+    } else {
+      const label = [kernel, profile, dst, src, aux, blocks, shorter].join("/");
+      assert.equal(trapped, expected.trapped, label);
+      assert.equal(result, expected.result, label);
+      assert.equal(Buffer.compare(memory, expected.memory), 0, label);
+    }
+  }
+  total++;
+}
+for (const kernel of kernels) {
+  for (const blocks of [0, 1, 7, 8, 9, 16, 31, 32, 257, 4095, 4096, 4097]) {
+    for (const shorter of new Set([0, Math.max(0, blocks - 1), blocks, blocks + 2])) {
+      compare(kernel, [1, 70003, 140007], blocks, shorter, true);
+      for (const layout of [[1, 16, 140007], [16, 1, 140007], [1, 1, 140007],
+        [1, 70003, 1], [1, 70003, 18], [18, 70003, 1], [1, 70003, 16 * shorter + 1]]) {
+        compare(kernel, layout, blocks, shorter);
+      }
+    }
+  }
+  for (const blocks of [8, 9, 31, 257, 4097]) {
+    for (const shorter of [blocks - 1, blocks + 2]) {
+      for (const position of [0, 1, 2]) {
+        const counts = position === 2 && kernel === "prefixPcm" ? Math.min(blocks, shorter) : Math.max(blocks, shorter);
+        for (const skew of [-1, 0, 1, 15]) {
+          const layout = [1, 70003, 140007];
+          layout[position] = size - 16 * counts + skew;
+          compare(kernel, layout, blocks, shorter);
+        }
+      }
+    }
+  }
+  compare(kernel, [1, 70003, 140007], 0xffffffff, 8);
+  compare(kernel, [1, 70003, 140007], 8, 0xffffffff);
+}
+assert.ok(traps > 0);
+console.log(`Unequal-bound map schedules agreed on ${total} cases, including ${traps} traps and preceding writes.`);

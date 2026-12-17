@@ -19,6 +19,35 @@ in-place, and overlapping buffers, including exact boundaries and
 traps after partial writes. A second fixture checks the loop indices and
 offsets that remain live after the pair.
 
+### Adjacent passes with unequal bounds
+
+The common-prefix schedule applies both pointwise operations while both
+passes cover the current vector. It then resumes each original loop at
+the first unfused vector. The full-span guard covers both source and
+destination extents and excludes aliases that could let the reordered
+second pass affect later reads. The original loops handle shorter spans,
+unsafe overlap, and possible traps. The fused path restores each loop's
+final index and byte offset, including a scratch offset shared across
+both passes.
+
+The corpus models luma blending inside an image, a PCM sidechain limiter
+over a track with a shorter active mix, and floating-point gain and bias
+over different extents. `AS_SIMD_MAP_COMMON_PREFIX=ordered` uses one
+vector per fused iteration. `grouped` processes four vectors per
+iteration before its one-vector tail.
+
+```sh
+arch=arm64
+atock -t test -d 'as-simd: qualify map prefixes' -- env "PATH=$PATH" sh -ec '
+  npm run build:transform
+  sh corpora/map-fusion/prefix.sh "$1" build build/twitter.min.json
+  sh corpora/map-fusion/prefix.sh "$1" runner
+' sh "$arch"
+atock -t bench -d 'as-simd: unequal map bounds' -e 3m -- \
+  env "PATH=$PATH" AS_SIMD_BUN="$(command -v bun)" sh corpora/map-fusion/prefix.sh "$arch" measure
+node corpora/map-fusion/prefix.mjs report "build/map-prefix/$arch"
+```
+
 ## Three- and four-pass pipelines
 
 The chain suite fuses PCM mixing, attenuation and clipping, luma

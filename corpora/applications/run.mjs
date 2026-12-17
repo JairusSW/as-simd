@@ -23,6 +23,10 @@ const threeInputLoop = process.env.AS_SIMD_INPUT_SPANS === "3";
 if (fourInputs || threeInputLoop) assert.equal(outputSpans, 1);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const inputAlias = process.env.AS_SIMD_INPUT_ALIAS;
+const prefixTailText = process.env.AS_SIMD_MAP_PREFIX_TAIL;
+const prefixTail = prefixTailText === undefined ? undefined : Number(prefixTailText);
+assert.ok(prefixTail === undefined || Number.isInteger(prefixTail) && prefixTail > 0 && prefixTail < length / 16 &&
+  !threeInputLoop && !fourInputs && !outputAlias && !inputAlias && outputSpans === 1);
 const overlapText = process.env.AS_SIMD_FORWARD_OVERLAP;
 const overlap = overlapText === undefined ? undefined : Number(overlapText);
 if (threeInputLoop) assert.ok(outputAlias === undefined && inputAlias === undefined && overlap === undefined);
@@ -54,6 +58,7 @@ if (inputAlias) provenance.inputAlias = inputAlias;
 if (overlap !== undefined) provenance.forwardOverlap = overlap;
 if (fourInputs) provenance.inputSpans = 4;
 if (threeInputLoop) provenance.inputSpans = 3;
+if (prefixTail !== undefined) provenance.mapPrefixTail = prefixTail;
 if (phase !== undefined) provenance.bufferPhases = [];
 if (skew !== undefined) {
   provenance.outputPhases = [];
@@ -97,6 +102,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
   if (inputAlias || fourInputs) assert.equal(fn.length, fourInputs ? 6 : 4, name);
   if (threeInputLoop) assert.equal(fn.length, 5, name);
+  if (prefixTail !== undefined) assert.equal(fn.length, 5, name);
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
   if (overlap !== undefined) assert.equal(fn.length, 4, name);
   const calls = variants.map(({ exports, base, outputOffset }) => {
@@ -108,6 +114,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       case 3: return () => exports[name](dst, base, blocks);
       case 4: return () => exports[name](aliasFirst ? base : dst, base, secondSource, blocks);
       case 5:
+        if (prefixTail !== undefined) return () => exports[name](dst, base, secondSource, blocks, blocks - prefixTail);
         if (threeInputLoop) return () => exports[name](dst, base, secondSource, secondSource + length + 16, blocks);
         assert.equal(outputSpans, 2, name);
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);

@@ -156,6 +156,7 @@ func main() {
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
+	mapPrefixes := len(os.Args) == 6 && os.Args[5] == "map-prefix"
 	mapChannel := len(os.Args) == 6 && os.Args[5] == "map-channel-chain"
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4" ||
@@ -1076,6 +1077,9 @@ func main() {
 		case "map-word-uniform":
 			profiles = []string{"control", "extrema", "saturation", "auto"}
 			kernels = []string{"pcmMixChain", "lumaMaskChain", "floatBlendChain"}
+		case "map-prefix":
+			profiles = []string{"plain", "hand", "control", "ordered", "grouped"}
+			kernels = []string{"prefixLuma", "prefixPcm", "prefixGainBias"}
 		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {
@@ -1581,7 +1585,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (maskedMixer || boxSums || floatGates || overlapStreams || packedMaskStreams || pcmStreams || structuralMask || sparseWordSets || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || integerAffine || wideStreams || qwordProducts || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || wordPredicateMaps || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "outside-ranges" || suite == "label-threshold" || suite == "json-indent-splats" || suite == "json-indent-union" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapPrefixes || maskedMixer || boxSums || floatGates || overlapStreams || packedMaskStreams || pcmStreams || structuralMask || sparseWordSets || signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || integerAffine || wideStreams || qwordProducts || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || wordResiduals || wordPredicateMaps || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || suite == "conditional-gates" || suite == "difference-gates" || suite == "clip-gates" || suite == "narrow-masks" || suite == "quantize-affine" || suite == "outside-ranges" || suite == "label-threshold" || suite == "json-indent-splats" || suite == "json-indent-union" || suite == "saturated-threshold" || suite == "saturated-bias" || suite == "saturated-bias-map" || suite == "threshold-meter" || suite == "threshold-meter-words" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
 			raster || genericLanes || suite == "image-moments" || suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "end-tiles-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "word-cursor-layout" || suite == "word-permutation-stream" || suite == "word-indexed-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapChannel || mapReduction || chachaSwizzle || bitwiseGroups || taggedComposed || nativeQ15 || quantizePack || halfRangeWindows || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure || thresholdWindows || floatReciprocal || morphologyStages || ternaryLogic || fourInputLogic || mixedSeeds || populationStream || scanExtrema || floatStreams || projectedByteSets || wideLaneCounts) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1615,6 +1619,15 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
+	prefixTail := 0
+	if mapPrefixes {
+		var err error
+		prefixTail, err = strconv.Atoi(os.Getenv("AS_SIMD_MAP_PREFIX_TAIL"))
+		if err != nil || prefixTail <= 0 || prefixTail >= length/16 {
+			panic("map-prefix requires a positive tail smaller than the vector count")
+		}
+		calls = 4194304 / length
+	}
 	if maskedMixer {
 		calls = 4194304 / length
 	}
@@ -1841,6 +1854,9 @@ func main() {
 	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
+			if mapPrefixes {
+				return []uint64{v.args[0], v.args[1], v.args[2], v.args[3], v.args[3] - uint64(prefixTail)}
+			}
 			if fourMaskInputs {
 				third := v.args[1] + uint64(2*(length+16))
 				return []uint64{v.args[0], v.args[1], v.args[2], third, third + uint64(length+16), v.args[3]}
@@ -2023,6 +2039,9 @@ func main() {
 			}
 			if warmup != 2 {
 				receipt["warmup"] = warmup
+			}
+			if mapPrefixes {
+				receipt["mapPrefixTail"] = prefixTail
 			}
 			if outputAlias != "" {
 				receipt["outputAlias"] = outputAlias
