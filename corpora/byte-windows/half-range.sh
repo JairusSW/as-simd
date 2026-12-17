@@ -5,12 +5,17 @@ action=${1:?build, verify-profile or measure}
 arch=${2:?arm64 or x64}
 out=build/window-half-range/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+profiles="plain control tile sample hand"
+if [ "${AS_SIMD_HALF_RANGE_BANDS:-0}" = 1 ]; then
+  out=build/window-half-range-bands/$arch
+  profiles="plain control sample band16 band64 hand"
+fi
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain control tile sample hand; do
+      for profile in $profiles; do
         src=half-range
         set -- --config none -O3 --use HAND=0 --exportRuntime
         case "$profile" in
@@ -25,12 +30,15 @@ case "$action" in
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
-      if cmp -s "$dir/control.wasm" "$dir/tile.wasm" || cmp -s "$dir/tile.wasm" "$dir/sample.wasm"; then
-        echo "$arch/$engine must emit three distinct packed schedules" >&2
-        exit 1
-      fi
-      node corpora/byte-windows/check-native.mjs --wide --bands \
-        "$dir/plain.wasm" "$dir/control.wasm" "$dir/tile.wasm" "$dir/sample.wasm" "$dir/hand.wasm"
+      set --
+      for profile in $profiles; do
+        if [ "$profile" != control ] && cmp -s "$dir/control.wasm" "$dir/$profile.wasm"; then
+          echo "$arch/$engine did not emit a distinct $profile module" >&2
+          exit 1
+        fi
+        set -- "$@" "$dir/$profile.wasm"
+      done
+      node corpora/byte-windows/check-native.mjs --wide --bands "$@"
     done
     node --input-type=module - "$out" <<'NODE'
 import { writeFileSync } from "node:fs";
@@ -45,6 +53,10 @@ const data = Uint8Array.from({ length: 65536 }, () => {
 writeFileSync(out + "/full.bin", data);
 writeFileSync(out + "/low.bin", data.map(byte => byte & 127));
 writeFileSync(out + "/high.bin", data.map(byte => byte | 128));
+writeFileSync(out + "/bands.bin", data.map((byte, i) => {
+  const section = i >>> 11;
+  return section % 8 === 6 ? byte : (byte & 127) | ((section & 1) << 7);
+}));
 NODE
     sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
     ;;
@@ -93,11 +105,19 @@ NODE
     done
     ;;
   measure)
-    for fixture in low high full; do
+    fixtures="low high full"
+    baselines="plain control hand"
+    candidates="tile sample"
+    if [ "${AS_SIMD_HALF_RANGE_BANDS:-0}" = 1 ]; then
+      fixtures="low high full bands"
+      baselines="plain control sample hand"
+      candidates="band16 band64"
+    fi
+    for fixture in $fixtures; do
       for phase in 0 1; do
         AS_SIMD_PAIRED_INPUT="$out/$fixture.bin" AS_SIMD_PAIRED_PHASE="$phase" \
-          AS_SIMD_PAIRED_RESULTS="$out/$fixture/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control hand" \
-          sh corpora/measure-paired-streams.sh "$out" half-range-windows "$revision" tile sample
+          AS_SIMD_PAIRED_RESULTS="$out/$fixture/phase-$phase" AS_SIMD_PAIRED_BASELINES="$baselines" \
+          sh corpora/measure-paired-streams.sh "$out" half-range-windows "$revision" $candidates
       done
     done
     ;;

@@ -232,6 +232,47 @@ function halfRangeLoop(window, prefix, combine) {
       dst += 32;
     }`;
 }
+function verifiedBandLoop(window, prefix, combine, blocks) {
+    const full = rollingSteps(window, combine, undefined, 4);
+    const narrow = `${prefix}.halfRangeExtremum<${window.lane}, ${window.max ? "bool" : "i32"}>`;
+    const half = rollingSteps(window, narrow, undefined, 4);
+    function run(steps) {
+        return `${steps.seed.join("\n")}
+      while (dst != bandStop) {
+        ${steps.loop.join("\n")}
+        ${prefix}.write(dst, ${steps.results[0]}, ${steps.results[1]});
+        ${prefix}.write(dst + 16, ${steps.results[2]}, ${steps.results[3]});
+        ${steps.carry.join("\n")}
+        src += 32;
+        dst += 32;
+      }`;
+    }
+    const halo = Array.from({ length: full.levels }, (_, word) => `load<u64>(end, ${8 * word})`);
+    return `
+    const highBits: u64 = ${windowTopBits(window)};
+    while (dst != stop) {
+      const bytes = min<usize>(stop - dst, ${blocks * 16});
+      const bandStop = dst + bytes;
+      const end = src + bytes;
+      const top = load<u64>(src) & highBits;
+      let uniform = top == 0 || top == highBits;
+      if (uniform) {
+        let at = src;
+        while (at != end) {
+          const a = load<u64>(at), b = load<u64>(at, 8);
+          const c = load<u64>(at, 16), d = load<u64>(at, 24);
+          const flags = top == 0 ? a | b | c | d : a & b & c & d;
+          if ((flags & highBits) != top) { uniform = false; break; }
+          at += 32;
+        }
+        if (uniform) {
+          const flags = top == 0 ? ${halo.join(" | ")} : ${halo.join(" & ")};
+          uniform = (flags & highBits) == top;
+        }
+      }
+      if (uniform) { ${run(half)} } else { ${run(full)} }
+    }`;
+}
 function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = false) {
     const { laneBytes, tapStride, start, taps } = window;
     const combine = wordExtremum(window, prefix, borrow);
@@ -257,8 +298,10 @@ function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = fal
     const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] ?? (tunedHalfRange && start === 0 && tapStride === laneBytes &&
         ((taps === 5 && window.lane === "u8" && !window.max) ||
             (taps === 7 && (window.lane === "u8" || window.lane === "i16") && window.max)) ? "sample" : undefined);
-    const halfRange = mode === "tile" || mode === "sample";
-    const probe = mode === "sample" ? `
+    const band = /^(?:band)(16|64)$/.exec(mode ?? "");
+    const halfRange = mode === "tile" || mode === "sample" || band !== null;
+    const sampled = mode === "sample" || band !== null;
+    const probe = sampled ? `
     let narrowCount: u32 = 0;
     const stride = usize(blocks >> 2) << 4;
     for (let probe: usize = 0; probe < 4; ++probe) {
@@ -269,8 +312,9 @@ function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = fal
     }
     const tiled = narrowCount >= 2;
   ` : "const tiled = true;";
-    const dispatch = halfRange ? `if (tiled) { ${halfRangeLoop(window, prefix, combine)} }
-    ${mode === "sample" ? `else { ${previous} }` : ""}` : previous;
+    const dispatch = halfRange ? `if (tiled) {
+      ${band ? verifiedBandLoop(window, prefix, combine, Number(band[1])) : halfRangeLoop(window, prefix, combine)}
+    } ${sampled ? `else { ${previous} }` : ""}` : previous;
     const minimum = usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
     return `
     function ${helper}(dst: usize, src: usize, blocks: u32): u32 {

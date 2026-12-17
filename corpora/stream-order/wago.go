@@ -1411,6 +1411,9 @@ func main() {
 			kernels = []string{"variableWindow", "saturatingMix", "stereoGain", "positiveWindow", "reversePhase"}
 		case "half-range-windows":
 			profiles = []string{"plain", "control", "tile", "sample", "hand"}
+			if os.Getenv("AS_SIMD_HALF_RANGE_BANDS") == "1" {
+				profiles = []string{"plain", "control", "sample", "band16", "band64", "hand"}
+			}
 			kernels = []string{"minimum", "maximum", "parity", "minimum5", "maximum7", "signedMaximum7"}
 		case "bitwise-sparse":
 			profiles = []string{"plain", "control", "sparse4", "sparse8"}
