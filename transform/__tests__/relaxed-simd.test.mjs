@@ -112,6 +112,9 @@ writeFileSync(
     return i8x16.relaxed_swizzle(42);
   }
   class Custom { relaxed_swizzle(value: i32): i32 { return value; } }
+  function trapAbort(message: string | null, file: string | null, line: u32, column: u32): void {
+    unreachable();
+  }
   export function feature(): bool { return ASC_FEATURE_RELAXED_SIMD; }
   const scratch = new ArrayBuffer(80);
   export function storage(): usize { return changetype<usize>(scratch); }
@@ -134,7 +137,16 @@ writeFileSync(
 );
 
 const asc = "node_modules/.bin/asc";
-const common = [fixture, "--config", "none", "--runtime", "stub", "-O3"];
+const common = [
+  fixture,
+  "--config",
+  "none",
+  "--runtime",
+  "stub",
+  "-O3",
+  "--use",
+  `abort=${out}/input/trapAbort`,
+];
 function compile(mode, features) {
   const wasm = out + "/" + mode + ".wasm";
   const wat = out + "/" + mode + ".wat";
@@ -183,13 +195,7 @@ assert.doesNotMatch(swar.text, /\sv128[\s)]/);
 for (const { bytes } of [strict, swar]) {
   const {
     instance: { exports: api },
-  } = await WebAssembly.instantiate(bytes, {
-    env: {
-      abort() {
-        throw new Error("Wasm aborted");
-      },
-    },
-  });
+  } = await WebAssembly.instantiate(bytes);
   assert.equal(api.shadow(), 42);
   assert.equal(api.feature(), 0);
   api.check();
