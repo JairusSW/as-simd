@@ -76,6 +76,7 @@ case "$action" in
             hand) entry="$source"; set -- --use HAND_CHANNEL_BIAS=1 "$@" ;;
           esac
         elif [ "$fixture" = channel-label ]; then
+          select=0
           case "$profile" in
             auto|native) thresholds=1 ;;
             hand) entry="$source"; set -- --use HAND_CHANNEL_LABEL=1 "$@" ;;

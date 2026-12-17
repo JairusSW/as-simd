@@ -355,6 +355,25 @@ the optimized native build, the plain polyfill, and both packed builds
 with the label fold disabled and enabled. It measures V8,
 JavaScriptCore, and Wago at both buffer sizes and alignments.
 
+The M4 Max capture measured these multipliers across both input sizes
+and alignments. The packed comparison below uses the same optimizer
+with the label fold disabled as its baseline.
+
+| Runtime | RGBA native vs. stock | PCM native vs. stock | RGBA packed vs. control | PCM packed vs. control |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.81–3.26× | 2.36–3.95× | 1.44–1.45× | 1.01–1.07× |
+| JavaScriptCore | 1.06–1.99× | 1.19–1.60× | 1.31–1.34× | 1.10–1.12× |
+| Wago | 1.44–1.57× | 1.49–1.69× | 1.69–1.75× | 1.10–1.12× |
+
+The packed builds reached 456–699 MiB/s. The captured Wasm still
+allocates a managed vector for each iteration's input. The native builds
+reached 29,684–100,346 MiB/s across the measured pairs. The runner
+produced all 88 raw files before an in-flight edit invalidated the
+shell script's closing syntax. The standalone reporter verified all
+120 paired rows, and a rebuild with the matched flags produced
+byte-identical optimized packed modules.
+[Raw samples and module hashes](results/channel-label/arm64.tar.gz).
+
 ```sh
 export AS_SIMD_CHANNEL_LABEL_CORPUS=1
 arch=arm64
