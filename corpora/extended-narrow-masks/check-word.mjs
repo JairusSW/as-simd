@@ -41,7 +41,7 @@ for (const bits of [8, 16]) {
       }`);
       if (bits !== 16 || suffix === "u") continue;
       const floatName = `gate${names.size}`;
-      names.set(floatName, { bits, pair: false });
+      names.set(floatName, { bits, pair: false, floatLimits: true });
       const cast = part => `f32x4.convert_i32x4_${extension}(i32x4.extend_${part}_i16x8_${extension}(x))`;
       const high = extension === "s" ? "f32x4(-0.0, 0.0000001, 32767.0, 40000.5)" : "f32x4.splat(65534.5)";
       source.push(`export function ${floatName}(dst: usize, a: usize, unused: usize, count: u32): void {
@@ -53,6 +53,20 @@ for (const bits of [8, 16]) {
           a += 16; dst += 16;
         }
       }`);
+      for (const other of ["s", "u"]) {
+        const pairName = `gate${names.size}`;
+        names.set(pairName, { bits, pair: true, floatPair: true });
+        const rhs = part => `f32x4.convert_i32x4_${other}(i32x4.extend_${part}_i16x8_${other}(y))`;
+        source.push(`export function ${pairName}(dst: usize, a: usize, b: usize, count: u32): void {
+          while (count--) {
+            const x = v128.load(a), y = v128.load(b);
+            v128.store(dst, i16x8.narrow_i32x4_s(
+              f32x4.${predicate}(${cast("low")}, ${rhs("low")}),
+              f32x4.${reverse[predicate]}(${rhs("high")}, ${cast("high")})));
+            a += 16; b += 16; dst += 16;
+          }
+        }`);
+      }
     }
   }
 }
@@ -85,6 +99,7 @@ try {
         AS_SIMD_EXTENDED_NARROW_MASKS: enabled, AS_SIMD_WORD_REPAIRED_COMPARE: repaired,
         AS_SIMD_WORD_PACKED_LIMITS: repaired,
         AS_SIMD_WORD_PACKED_FLOAT_LIMITS: repaired,
+        AS_SIMD_WORD_FLOAT_PAIRS: repaired,
       },
     });
     return file;
@@ -111,10 +126,11 @@ try {
       text.matchAll(/^ \(func (\$\S+) [^\n]*\n([\s\S]*?)^ \)$/gm),
       ([, name, body]) => [name, body],
     ));
-    return new Map([...functions].filter(([name]) => /\/gate\d+$/.test(name)).map(([name, body]) => [
-      name.split("/").at(-1),
-      body.replace(/\bcall (\$\S*\/__as_simd_words\d+)\b/g, (call, target) => functions.get(target) ?? call),
-    ]));
+    return new Map(Array.from(text.matchAll(/^ \(export "(gate\d+)" \(func (\$[^)]+)\)\)$/gm), ([, name, target]) => {
+      const body = functions.get(target);
+      assert.ok(body, target);
+      return [name, body.replace(/\bcall (\$\S*\/__as_simd_words\d+)\b/g, (call, helper) => functions.get(helper) ?? call)];
+    }));
   };
   const controlBodies = bodies(readFileSync(`${root}/control.wat`, "utf8"));
   const optimizedBodies = bodies(wat);
@@ -123,11 +139,12 @@ try {
   assert.equal(optimizedBodies.size, names.size);
   assert.equal(fusedBodies.size, names.size);
   const boundaries = [0, 1, 32766, 32767, 32768, 32769, 65534, 65535];
-  for (const [name, { bits, pair, ordered, keepsConversion }] of names) {
-    if (pair) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
+  for (const [name, { bits, pair, ordered, keepsConversion, floatPair, floatLimits }] of names) {
+    if (pair && !floatPair) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
     if (keepsConversion) assert.match(fusedBodies.get(name), /\bf32\.convert_i32_u\b/, name);
-    else if (ordered || !pair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
+    else if (ordered || !pair || floatPair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
     else assert.equal(fusedBodies.get(name), optimizedBodies.get(name), name);
+    if (floatPair || floatLimits) assert.doesNotMatch(fusedBodies.get(name), /\bf32\.convert_i32_[su]\b/, name);
     const length = bits === 8 ? 65536 : 8192;
     const run = ({ api, start }) => {
       const left = start + 1, right = start + 65536 + 17, destination = start + 131072 + 33;

@@ -1025,6 +1025,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const packedLimits = packedLimitMode === undefined ? tunedMixedMasks : packedLimitMode === "1";
     const packedFloatLimitMode = process.env["AS_SIMD_WORD_PACKED_FLOAT_LIMITS"];
     const packedFloatLimits = packedFloatLimitMode === undefined ? tunedMixedMasks : packedFloatLimitMode === "1";
+    const packedFloatPairMode = process.env["AS_SIMD_WORD_FLOAT_PAIRS"];
+    const packedFloatPairs = packedFloatPairMode === undefined ? tunedMixedMasks : packedFloatPairMode === "1";
     const repairedMode = process.env["AS_SIMD_WORD_REPAIRED_COMPARE"];
     const repairedComparisons = speedBuild && !observableScratch && (repairedMode === undefined
         ? tunedMixedMasks
@@ -1239,7 +1241,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
             const quarter = widenedQuarter &&
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
-            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true, mixedMasks, packedLimits, packedFloatLimits }).masks;
+            const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { masks: true, mixedMasks, packedLimits, packedFloatLimits, packedFloatPairs }).masks;
             foldedWrapping ||= wrapping;
             if ((gain || wrapping || saturation || quarter || masks) && source.statements.includes(fn))
                 folded.add(fn.name.text);

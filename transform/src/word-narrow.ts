@@ -92,6 +92,7 @@ type NarrowOptions = {
   mixedMasks?: boolean | "ordered";
   packedLimits?: boolean;
   packedFloatLimits?: boolean;
+  packedFloatPairs?: boolean;
 };
 
 function intrinsic(range: Expression["range"], ns: string, method: string, args: Expression[], type?: string) {
@@ -198,7 +199,7 @@ function matchNarrowing(
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
   { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false,
-    packedLimits = false, packedFloatLimits = false }: NarrowOptions,
+    packedLimits = false, packedFloatLimits = false, packedFloatPairs = false }: NarrowOptions,
   injected: readonly string[],
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
@@ -232,7 +233,7 @@ function matchNarrowing(
     if (!signed) return;
     const inputs = new Set<string>();
     const replacement = mergeWordComparisonMasks(root, width, call, operation, lane, inputs, mixedMasks,
-      injected, packedLimits, packedFloatLimits);
+      injected, packedLimits, packedFloatLimits, packedFloatPairs);
     if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
       return { replacement, used };
     return;
@@ -400,7 +401,8 @@ function matchNarrowing(
 
 function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
   resolve: (expr: Expression) => CallExpression | undefined, operation: Method, lane: Method, inputs: Set<string>,
-  mixedMasks: boolean | "ordered", injected: readonly string[], packedLimits: boolean, packedFloatLimits: boolean) {
+  mixedMasks: boolean | "ordered", injected: readonly string[], packedLimits: boolean, packedFloatLimits: boolean,
+  packedFloatPairs: boolean) {
   const range = root.range, wide = bits * 2, span = 2 ** bits;
   const comparator = (expr: CallExpression) => /^(eq|ne|lt|le|gt|ge)<([iu])(16|32)>$/.exec(lane(expr) ?? "");
   const extension = (expr: Expression, part: "low" | "high") => {
@@ -410,8 +412,10 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     return match && match[1] === part && Number(match[3]) === bits && input instanceof IdentifierExpression ?
       { input, signed: match[2] === "i" } : undefined;
   };
-  const pair = (a: ReturnType<typeof extension>, b: ReturnType<typeof extension>) => {
-    if (!a || !b || a.signed !== b.signed || a.input.text !== b.input.text) return;
+  type LaneInput = NonNullable<ReturnType<typeof extension>>;
+  const sameInput = (a: LaneInput, b: LaneInput) => a.signed === b.signed && a.input.text === b.input.text;
+  const pair = (a: LaneInput, b: LaneInput) => {
+    if (!sameInput(a, b)) return;
     inputs.add(a.input.text);
     return Node.createIdentifierExpression(a.input.text, range);
   };
@@ -451,15 +455,19 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     if (packed.never.some(Boolean)) mask = intrinsic(range, "v128", "andnot", [mask, vector(packed.never)]);
     return mask;
   }
-  function readFloatHalf(comparison: CallExpression, part: "low" | "high") {
-    const predicate = /^(eq|ne|lt|le|gt|ge)<f32>$/.exec(lane(comparison) ?? "");
-    if (!predicate) return;
+  const floatRelation = (comparison: CallExpression) =>
+    /^(eq|ne|lt|le|gt|ge)<f32>$/.exec(lane(comparison) ?? "")?.[1] as LaneRelation | undefined;
+  function floatInput(expr: Expression, part: "low" | "high") {
+    const cast = resolve(expr);
+    const kind = cast?.args.length === 1 && lane(cast);
+    if (!cast || (kind !== "convert<i32>" && kind !== "convert<u32>")) return;
+    const input = extension(cast.args[0], part);
+    return input && (!input.signed || kind === "convert<i32>") ? input : undefined;
+  }
+  function readFloatHalf(comparison: CallExpression, part: "low" | "high", relation: LaneRelation) {
     for (const swap of [false, true]) {
-      const cast = resolve(comparison.args[swap ? 1 : 0]);
-      const kind = cast?.args.length === 1 && lane(cast);
-      if (!cast || (kind !== "convert<i32>" && kind !== "convert<u32>")) continue;
-      const input = extension(cast.args[0], part);
-      if (!input || (input.signed && kind === "convert<u32>")) continue;
+      const input = floatInput(comparison.args[swap ? 1 : 0], part);
+      if (!input) continue;
       const bound = resolve(comparison.args[swap ? 0 : 1]);
       if (!bound) return;
       const splat = bound.args.length === 1 && lane(bound) === "splat<f32>";
@@ -472,11 +480,24 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
         if (value === undefined) return;
         values.push(value);
       }
-      const relation = predicate[1] as LaneRelation;
       return { input, relation: swap ? reverseLaneRelation[relation] : relation,
         values: splat ? Array<number>(4).fill(values[0]) : values };
     }
     return undefined;
+  }
+  function compareInputs(relation: LaneRelation, a: LaneInput, b: LaneInput,
+    c: LaneInput, d: LaneInput, signedOrder: boolean): Expression | undefined {
+    const left = pair(a, c), right = pair(b, d);
+    if (!left || !right) return;
+    const mixed = a.signed !== b.signed;
+    const kind = relation === "eq" || relation === "ne" || signedOrder && (mixed || a.signed) ? "i" : "u";
+    const mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
+    if (!mixed) return mask;
+    const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, a.signed, signedOrder);
+    const zero = intrinsic(range, "v128", "splat", [literal(0, bits)], "i" + bits);
+    const checked = Node.createIdentifierExpression((checkLeft ? a : b).input.text, range);
+    const negative = intrinsic(range, "v128", "lt", [checked, zero], "i" + bits);
+    return intrinsic(range, "v128", truthWhenHigh ? "or" : "andnot", [mask, negative]);
   }
   let budget = 24;
   function merge(low: Expression, high: Expression): Expression | undefined {
@@ -485,8 +506,22 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     if (!a || !c || a.args.length !== 2 || c.args.length !== 2) return;
     const ao = comparator(a), co = comparator(c);
     if (!ao || !co) {
-      if (packedFloatLimits && bits === 16 && !ao && !co) {
-        const first = readFloatHalf(a, "low"), second = first && readFloatHalf(c, "high");
+      const lowRelation = bits === 16 && (packedFloatLimits || packedFloatPairs) ? floatRelation(a) : undefined;
+      const highRelation = lowRelation && floatRelation(c);
+      if (lowRelation && highRelation) {
+        if (packedFloatPairs) {
+          const lowLeft = floatInput(a.args[0], "low"), lowRight = floatInput(a.args[1], "low");
+          const highLeft = floatInput(c.args[0], "high"), highRight = floatInput(c.args[1], "high");
+          if (lowLeft && lowRight && highLeft && highRight) {
+            if (lowRelation === highRelation && sameInput(lowLeft, highLeft) && sameInput(lowRight, highRight))
+              return compareInputs(lowRelation, lowLeft, lowRight, highLeft, highRight, true);
+            if (lowRelation === reverseLaneRelation[highRelation] && sameInput(lowLeft, highRight) && sameInput(lowRight, highLeft))
+              return compareInputs(lowRelation, lowLeft, lowRight, highRight, highLeft, true);
+            return;
+          }
+        }
+        if (!packedFloatLimits) return;
+        const first = readFloatHalf(a, "low", lowRelation), second = first && readFloatHalf(c, "high", highRelation);
         if (first && second && first.relation === second.relation) {
           const input = pair(first.input, second.input);
           if (input) {
@@ -505,50 +540,36 @@ function mergeWordComparisonMasks(root: CallExpression, bits: 8 | 16,
     if (Number(ao[3]) !== wide || Number(co[3]) !== wide || ao[2] !== co[2]) return;
     const leftA = extension(a.args[0], "low"), leftC = extension(c.args[0], "high");
     const rightA = extension(a.args[1], "low"), rightC = extension(c.args[1], "high");
-    let relation = ao[1] as LaneRelation;
-    let signed: boolean;
-    let left: Expression | undefined, right: Expression | undefined;
-    let highMask: { input: string; truth: boolean } | undefined;
-    let packed: ReturnType<typeof planPackedThreshold> | undefined;
     if (leftA && leftC && rightA && rightC) {
+      const relation = ao[1] as LaneRelation;
       const mixed = leftA.signed !== rightA.signed;
       const equality = relation === "eq" || relation === "ne";
       if (relation !== co[1] || mixed && (!mixedMasks || mixedMasks === "ordered" && equality)) return;
-      left = pair(leftA, leftC);
-      right = pair(rightA, rightC);
-      signed = mixed || leftA.signed;
-      if (mixed) {
-        const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao[2] === "i");
-        highMask = { input: (checkLeft ? leftA : rightA).input.text, truth: truthWhenHigh };
-      }
-    } else {
-      const first = leftA ?? rightA, second = leftC ?? rightC;
-      if (!first || !second) return;
-      relation = leftA ? relation : reverseLaneRelation[relation];
-      if (relation !== (leftC ? co[1] : reverseLaneRelation[co[1] as LaneRelation])) return;
-      const lowCall = resolve(a.args[leftA ? 1 : 0]), highCall = resolve(c.args[leftC ? 1 : 0]);
-      const bound = threshold(lowCall), other = threshold(highCall);
-      const raw = bound === undefined || bound !== other ? undefined : narrowComparisonConstant(bits, first.signed, bound);
-      if (raw !== undefined) {
-        right = intrinsic(range, "v128", "splat", [literal(raw, bits)], "i" + bits);
-      } else {
-        if (!packedLimits) return;
-        const lowLimits = limits(lowCall, bound), highLimits = limits(highCall, other);
-        if (!lowLimits || !highLimits) return;
-        packed = planPackedThreshold(bits, [...lowLimits, ...highLimits], first.signed, ao[2] === "i", relation);
-        right = vector(packed.threshold);
-      }
-      left = pair(first, second);
-      signed = first.signed;
+      return compareInputs(relation, leftA, rightA, leftC, rightC, ao[2] === "i");
     }
-    if (!left || !right) return;
-    const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && signed ? "i" : "u";
+    const first = leftA ?? rightA, second = leftC ?? rightC;
+    if (!first || !second) return;
+    const relation = leftA ? ao[1] as LaneRelation : reverseLaneRelation[ao[1] as LaneRelation];
+    if (relation !== (leftC ? co[1] : reverseLaneRelation[co[1] as LaneRelation])) return;
+    const lowCall = resolve(a.args[leftA ? 1 : 0]), highCall = resolve(c.args[leftC ? 1 : 0]);
+    const bound = threshold(lowCall), other = threshold(highCall);
+    const raw = bound === undefined || bound !== other ? undefined : narrowComparisonConstant(bits, first.signed, bound);
+    let right: Expression;
+    let packed: ReturnType<typeof planPackedThreshold> | undefined;
+    if (raw !== undefined) {
+      right = intrinsic(range, "v128", "splat", [literal(raw, bits)], "i" + bits);
+    } else {
+      if (!packedLimits) return;
+      const lowLimits = limits(lowCall, bound), highLimits = limits(highCall, other);
+      if (!lowLimits || !highLimits) return;
+      packed = planPackedThreshold(bits, [...lowLimits, ...highLimits], first.signed, ao[2] === "i", relation);
+      right = vector(packed.threshold);
+    }
+    const left = pair(first, second);
+    if (!left) return;
+    const kind = relation === "eq" || relation === "ne" || ao[2] === "i" && first.signed ? "i" : "u";
     const mask = intrinsic(range, "v128", relation, [left, right], kind + bits);
-    if (packed) return applyMasks(mask, packed);
-    if (!highMask) return mask;
-    const zero = intrinsic(range, "v128", "splat", [Node.createIntegerLiteralExpression(i64_new(0), range)], "i" + bits);
-    const negative = intrinsic(range, "v128", "lt", [Node.createIdentifierExpression(highMask.input, range), zero], "i" + bits);
-    return intrinsic(range, "v128", highMask.truth ? "or" : "andnot", [mask, negative]);
+    return packed ? applyMasks(mask, packed) : mask;
   }
   return merge(root.args[0], root.args[1]);
 }
