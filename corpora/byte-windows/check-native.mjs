@@ -8,6 +8,8 @@ const rows = rectangular || files[0] === "--rows";
 if (wide || rows) files.shift();
 const bands = files[0] === "--bands";
 if (bands) files.shift();
+const channels = files[0] === "--channels";
+if (channels) files.shift();
 const bounded = files[0] === "--bounded";
 const large = bounded || files[0] === "--large";
 if (large) files.shift();
@@ -59,6 +61,20 @@ if (bands) {
     // Only the verified band's lookahead begins in the opposite half.
     const boundary = initial.map((byte, i) => (byte & 127) | (i >= src + bytes ? 128 : 0));
     inputs.push([boundary, [[17, src, 129], [src, src, 129], [src + 1, src, 129]]]);
+  }
+}
+if (channels) {
+  for (const period of [4, 8]) {
+    const pattern = initial.map((byte, i) => (byte & 127) | (i % period === 3 ? 128 : 0));
+    for (const src of [1024, 1027]) {
+      const spanning = [[17, src, 65], [17, src, 67], [17, src, 129], [src, src, 67], [src + 1, src, 67]];
+      inputs.push([pattern, spanning]);
+      for (const halo of [256, 1024]) {
+        const changed = pattern.slice();
+        changed[src + halo + 3] ^= 128;
+        inputs.push([changed, spanning]);
+      }
+    }
   }
 }
 for (const name of Object.keys(apis[0]).filter(name =>

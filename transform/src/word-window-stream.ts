@@ -1,4 +1,5 @@
 import type { CallExpression, Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
+import { simdTarget } from "./target.js";
 import {
   indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, type WordStreamSetup,
 } from "./word-stream-loop.js";
@@ -17,6 +18,31 @@ export type RowWordWindow = WordWindow & { rows: string[] };
 
 export function qualifiedPairedWindow(window: WordWindow): boolean {
   return window.taps === 3 && window.lane === "u8" && window.start === 0 && window.tapStride === window.laneBytes;
+}
+
+export function selectedChannelWindow({ lane, start, tapStride, taps }: WordWindow): boolean {
+  if (start || process.env["AS_SIMD_WORD_ARITHMETIC"] === "0" ||
+      process.env["AS_SIMD_WORD_WINDOWS"] !== undefined ||
+      process.env["AS_SIMD_WORD_STRIDED_WINDOWS"] !== undefined ||
+      process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] !== undefined) return false;
+  const rgba = lane === "u8" && tapStride === 4;
+  const rgba3 = rgba && taps === 3;
+  const rgba5 = rgba && taps === 5;
+  const stereo16 = lane === "i16" && tapStride === 4 && taps === 3;
+  const stereo32 = lane === "i32" && tapStride === 8 && taps === 3;
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (target === "arm64") {
+    if (engine === "wago") return rgba3 || rgba5 || stereo16 || stereo32;
+    if (engine === "jsc") return rgba5 || stereo16 || stereo32;
+    return engine === "v8" && (rgba5 || stereo32);
+  }
+  if (target === "x64") {
+    if (engine === "wago") return stereo16;
+    if (engine === "jsc") return rgba3 || rgba5 || stereo32;
+    return engine === "v8" && (rgba3 || rgba5 || stereo16 || stereo32);
+  }
+  return false;
 }
 
 type PairSchedule = "all" | "v8" | "jsc";
@@ -242,7 +268,17 @@ function windowTopBits({ laneBytes }: WordWindow): string {
   return `0x${highBits.toString(16)}`;
 }
 
-function halfRangeLoop(window: WordWindow, prefix: string, combine: string): string {
+function channelPattern(word: string, bytes: number, highBits: string): string {
+  if (bytes === 8) return "true";
+  const shift = bytes * 8;
+  return `((${word} ^ (${word} >> ${shift})) & (${highBits} >> ${shift})) == 0`;
+}
+
+function channelDifferences(words: readonly string[], reference: string): string {
+  return words.map(word => `(${word} ^ ${reference})`).join(" | ");
+}
+
+function halfRangeLoop(window: WordWindow, prefix: string, combine: string, channelBytes = 0): string {
   const narrow = `${prefix}.halfRangeExtremum<${window.lane}, ${window.max ? "bool" : "i32"}>`;
   const full = rollingSteps(window, combine, undefined, 4);
   const half = rollingSteps(window, narrow, undefined, 4);
@@ -253,13 +289,21 @@ function halfRangeLoop(window: WordWindow, prefix: string, combine: string): str
     ${prefix}.write(dst, ${steps.results[0]}, ${steps.results[1]});
     ${prefix}.write(dst + 16, ${steps.results[2]}, ${steps.results[3]});
     ${steps.carry.join("\n")}`;
+  const first = full.inputWords[0];
+  // The same channel occurs at offsets separated by tapStride. A periodic
+  // sign mask in the first word and the same signs in all other words
+  // prove matching high bits for every comparison in the tile.
+  const inRange = channelBytes ?
+    `${channelPattern(first, channelBytes, "highBits")} &&
+          ((${channelDifferences(full.inputWords.slice(1), first)}) & highBits) == 0` :
+    `((${full.inputWords.join(" | ")}) & highBits) == 0 ||
+          ((${full.inputWords.join(" & ")}) & highBits) == highBits`;
   return `
     ${full.seed.join("\n")}
     const highBits: u64 = ${windowTopBits(window)};
     while (dst != stop) {
       ${full.loop.slice(0, 4).join("\n")}
-      if (((${full.inputWords.join(" | ")}) & highBits) == 0 ||
-          ((${full.inputWords.join(" & ")}) & highBits) == highBits) {
+      if (${inRange}) {
         ${advance(half)}
       } else {
         ${advance(full)}
@@ -269,7 +313,7 @@ function halfRangeLoop(window: WordWindow, prefix: string, combine: string): str
     }`;
 }
 
-function verifiedBandLoop(window: WordWindow, prefix: string, combine: string, blocks: number): string {
+function verifiedBandLoop(window: WordWindow, prefix: string, combine: string, blocks: number, channelBytes = 0): string {
   const full = rollingSteps(window, combine, undefined, 4);
   const narrow = `${prefix}.halfRangeExtremum<${window.lane}, ${window.max ? "bool" : "i32"}>`;
   const half = rollingSteps(window, narrow, undefined, 4);
@@ -285,6 +329,9 @@ function verifiedBandLoop(window: WordWindow, prefix: string, combine: string, b
       }`;
   }
   const halo = Array.from({ length: full.levels }, (_, word) => `load<u64>(end, ${8 * word})`);
+  const flags = channelBytes ? channelDifferences(["a", "b", "c", "d"], "top") : "top == 0 ? a | b | c | d : a & b & c & d";
+  const haloFlags = channelBytes ? channelDifferences(halo, "top") : `top == 0 ? ${halo.join(" | ")} : ${halo.join(" & ")}`;
+  const expected = channelBytes ? "0" : "top";
   // The proof covers the carried input words past the band's final store.
   // The enclosing span guard allows these reads before any output writes.
   return `
@@ -294,19 +341,19 @@ function verifiedBandLoop(window: WordWindow, prefix: string, combine: string, b
       const bandStop = dst + bytes;
       const end = src + bytes;
       const top = load<u64>(src) & highBits;
-      let uniform = top == 0 || top == highBits;
+      let uniform = ${channelBytes ? channelPattern("top", channelBytes, "highBits") : "top == 0 || top == highBits"};
       if (uniform) {
         let at = src;
         while (at != end) {
           const a = load<u64>(at), b = load<u64>(at, 8);
           const c = load<u64>(at, 16), d = load<u64>(at, 24);
-          const flags = top == 0 ? a | b | c | d : a & b & c & d;
-          if ((flags & highBits) != top) { uniform = false; break; }
+          const flags = ${flags};
+          if ((flags & highBits) != ${expected}) { uniform = false; break; }
           at += 32;
         }
         if (uniform) {
-          const flags = top == 0 ? ${halo.join(" | ")} : ${halo.join(" & ")};
-          uniform = (flags & highBits) == top;
+          const flags = ${haloFlags};
+          uniform = (flags & highBits) == ${expected};
         }
       }
       if (uniform) { ${run(half)} } else { ${run(full)} }
@@ -336,12 +383,20 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
     } else {
       ${rolling()}
     }` : loop;
-  const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] ?? (tunedHalfRange && start === 0 && tapStride === laneBytes &&
+  const mode = process.env["AS_SIMD_WORD_WINDOW_HALF_RANGE"] ?? (selectedChannelWindow(window) ? "channels-sample" :
+    tunedHalfRange && start === 0 && tapStride === laneBytes &&
     ((taps === 5 && window.lane === "u8" && !window.max) ||
      (taps === 7 && (window.lane === "u8" || window.lane === "i16") && window.max)) ? "sample" : undefined);
   const band = /^(?:band)(16|64)$/.exec(mode ?? "");
-  const halfRange = mode === "tile" || mode === "sample" || band !== null;
-  const sampled = mode === "sample" || band !== null;
+  const channelBytes = tapStride > laneBytes && 8 % tapStride === 0 && mode?.startsWith("channels") ? tapStride : 0;
+  const channelBand = channelBytes ? /^channels(16|64)$/.exec(mode ?? "") : null;
+  const channelSample = channelBytes !== 0 && mode === "channels-sample";
+  const bandSize = band?.[1] ?? channelBand?.[1];
+  const sampled = mode === "sample" || bandSize !== undefined || channelSample;
+  const halfRange = mode === "tile" || sampled || channelBytes !== 0 && mode === "channels";
+  const probeRange = channelBytes
+    ? `${channelPattern("a", channelBytes, "top")} && ((a ^ b) & top) == 0`
+    : "((a | b) & top) == 0 || ((a & b) & top) == top";
   const probe = sampled ? `
     let narrowCount: u32 = 0;
     const stride = usize(blocks >> 2) << 4;
@@ -349,14 +404,14 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
       const at = src + probe * stride;
       const a = load<u64>(at), b = load<u64>(at, 8);
       const top: u64 = ${windowTopBits(window)};
-      narrowCount += u32(((a | b) & top) == 0 || ((a & b) & top) == top);
+      narrowCount += u32(${probeRange});
     }
     const tiled = narrowCount >= 2;
   ` : "const tiled = true;";
   const dispatch = halfRange ? `if (tiled) {
-      ${band ? verifiedBandLoop(window, prefix, combine, Number(band[1])) : halfRangeLoop(window, prefix, combine)}
+      ${bandSize ? verifiedBandLoop(window, prefix, combine, Number(bandSize), channelBytes) : halfRangeLoop(window, prefix, combine, channelBytes)}
     } ${sampled ? `else { ${previous} }` : ""}` : previous;
-  const minimum = usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
+  const minimum = channelSample ? 64 : usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
   // Leave two original vectors for the tail. Four reduction levels need
   // at most four words of read-ahead beyond the last fast store.
   return `

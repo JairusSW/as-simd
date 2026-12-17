@@ -23,7 +23,7 @@ import { wordLaneEquality } from "./word-lane-equality.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
-import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordGradients, streamWordWindows } from "./word-window-stream.js";
+import { qualifiedPairedWindow, selectedChannelWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordGradients, streamWordWindows } from "./word-window-stream.js";
 import { saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds, foldWordSelectedLabelThresholds, wordBiasLiteral } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
@@ -1815,7 +1815,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
             };
-            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined, orderedPairs));
+            const matchCursorWindow = (call) => {
+                const previous = matchWindow(call);
+                if (previous || !streamArm)
+                    return previous;
+                if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
+                    return undefined;
+                const window = widerWordWindow(call.args[1], injected, 3, undefined, undefined, true);
+                return window && selectedChannelWindow(window) ? window : undefined;
+            };
+            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchCursorWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined, orderedPairs));
             if (indexedWindows)
                 streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);

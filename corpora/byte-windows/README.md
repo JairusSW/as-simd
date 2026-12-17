@@ -1103,6 +1103,59 @@ contiguous unsigned five-byte minimum, unsigned seven-byte maximum,
 and signed seven-halfword maximum loops. Set
 `AS_SIMD_WORD_WINDOW_HALF_RANGE=0` to restore the rolling schedule.
 
+#### Channel-wise half ranges
+
+For interleaved windows, different channels can occupy opposite halves of
+their lane ranges. For example, an RGBA image can have dark RGB values and
+opaque alpha. The experimental channel schedules check that every tap
+compares lanes with the same high bit. A periodic sign mask in the first word
+and the same mask in subsequent words establish that condition for strides
+that divide eight bytes.
+
+`AS_SIMD_WORD_WINDOW_HALF_RANGE=channels` checks each two-vector tile.
+`channels16` and `channels64` sample the input and then verify runs of
+16 or 64 vectors, including the source words past the last store.
+The ordinary packed comparisons handle any run that fails the check.
+The same AssemblyScript source covers RGB, RGBA, signed stereo samples,
+and two-channel 32-bit data.
+
+```sh
+arch=arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/byte-windows/channel-half-range.sh build "$arch"
+atock -t bench -d 'as-simd: channel-wise packed extrema' -e 5m -- \
+  sh corpora/byte-windows/channel-half-range.sh measure "$arch"
+node corpora/byte-windows/channel-half-range-report.mjs "build/channel-half-range/$arch" channels 0
+```
+
+The selected defaults first sample the channel pattern and run the tile
+checks only when the sample qualifies. Selection is specific to each
+runtime and the three- or five-tap window shape. To reproduce the selected
+profiles, set `AS_SIMD_CHANNEL_ADAPTIVE=1` for the build, measurement, and
+report commands. Use `build/channel-half-range-adaptive/$arch` as the report
+directory. `verify-default` compares each exported kernel with the measured
+sampled or prior default body. Set `AS_SIMD_WORD_WINDOW_HALF_RANGE=0` to
+restore the prior defaults.
+
+At 1 MiB, aligned and one-byte-offset inputs with stable high bits per
+channel produced these paired results:
+
+| Host and runtime | Kernel | Input MiB/s | vs. prior SIMD-free default |
+| --- | --- | ---: | ---: |
+| M4 Max V8 | Five-tap RGBA dilation | 5,337–5,358 | 1.88–1.90× |
+| M4 Max JavaScriptCore | Five-tap RGBA dilation | 5,525–5,577 | 1.83× |
+| M4 Max Wago | Five-tap RGBA dilation | 5,035–5,037 | 2.07× |
+| Ryzen 5950X V8 | Five-tap RGBA dilation | 2,292–3,025 | 1.45–1.70× |
+| Ryzen 5950X JavaScriptCore | Five-tap RGBA dilation | 2,464–2,971 | 1.65–2.26× |
+| Ryzen 5950X Wago | Signed 16-bit stereo minimum | 1,898–2,760 | 1.16–1.18× |
+
+Each ratio comes from the prior-default pair. The stock SIMD pairs and
+the unrestricted-byte inputs are in the capture. The listed kernels
+reached 0.13–0.60× stock SIMD on the channel-patterned inputs. The build
+checks in-place and overlapping spans and changes confined to the next
+band's lookahead.
+[Exact modules, samples, and reports](channel-half-range-capture.tar.gz).
+
 These M4 Max results cover the three selected kernels. The first
 three columns compare the sampled schedule directly with the prior
 packed loop, across both sizes, placements, and execution orders.

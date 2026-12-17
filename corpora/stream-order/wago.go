@@ -169,7 +169,7 @@ func main() {
 	taggedComposed := len(os.Args) == 6 && os.Args[5] == "tagged-composed"
 	nativeQ15 := len(os.Args) == 6 && os.Args[5] == "native-q15"
 	quantizePack := len(os.Args) == 6 && (os.Args[5] == "quantize-pack" || os.Args[5] == "quantize-pack-signed")
-	halfRangeWindows := len(os.Args) == 6 && os.Args[5] == "half-range-windows"
+	halfRangeWindows := len(os.Args) == 6 && (os.Args[5] == "half-range-windows" || os.Args[5] == "channel-half-range")
 	neutralCopyResume := len(os.Args) == 6 && os.Args[5] == "neutral-copy-resume"
 	fixedRuns := len(os.Args) == 6 && os.Args[5] == "fixed-runs"
 	bitwiseGroups := neutralCopyResume || fixedRuns || len(os.Args) == 6 &&
@@ -1508,6 +1508,12 @@ func main() {
 				profiles = []string{"plain", "control", "sample", "band16", "band64", "hand"}
 			}
 			kernels = []string{"minimum", "maximum", "parity", "minimum5", "maximum7", "signedMaximum7"}
+		case "channel-half-range":
+			profiles = []string{"plain", "control", "channels", "channels16", "channels64"}
+			if os.Getenv("AS_SIMD_CHANNEL_ADAPTIVE") == "1" {
+				profiles = []string{"plain", "control", "shipping", "channels-sample"}
+			}
+			kernels = []string{"rgbDilate", "rgbaErode", "rgbaDilate5", "stereoMin", "stereoPeak"}
 		case "bitwise-sparse":
 			profiles = []string{"plain", "control", "sparse4", "sparse8"}
 			kernels = []string{"raidParity", "clearMask", "setMask"}
