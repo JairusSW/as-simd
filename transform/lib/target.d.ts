@@ -5,6 +5,8 @@ export declare function crossSignSaturationEnabled(native: boolean, unsignedClam
 export declare function nativeCopyWidth(speedBuild: boolean): 4 | 8 | undefined;
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
 export type IntegerProductFactoring = "all" | "qword";
+export type FirDotProfile = "zip2" | "zip4" | "split2" | "split4" | "v8" | "jsc" | "wago";
+export declare function firDotProfile(): FirDotProfile | undefined;
 export declare function weightedSumsEnabled(speedBuild: boolean): boolean;
 export declare function sqrtComparisonsEnabled(speedBuild: boolean): boolean;
 export declare function divisionComparisonsEnabled(speedBuild: boolean): boolean;

@@ -21,8 +21,8 @@ taps live. The scalar tests cover full-range integer input, Q15
 rounding, aliasing, tails, and writes preceding traps. A separate test
 checks the order of imported calls around a trapping load.
 
-The speed profiles use four-vector groups for ARM64 V8 and Wago, and
-two-vector groups for ARM64 JavaScriptCore and the three AMD64 runtimes.
+The rolling-schedule capture used four-vector groups for ARM64 V8 and Wago,
+and two-vector groups for ARM64 JavaScriptCore and the three AMD64 runtimes.
 Both hosts used AssemblyScript 0.28.20, Node 26.4.0, Bun 1.4.0, and Wago
 `227dfd64`. The Ryzen measurements ran on logical CPU 2. At 1 MiB,
 the geometric means across the three filters were:
@@ -72,6 +72,8 @@ samples before each dot. The `split2` and `split4` layouts compute even
 and odd outputs separately and interleave the finished outputs. Each
 layout passes the scalar oracle, including the aliasing and trapping
 cases. The interleaved four-channel FIR uses the rolling schedule.
+Wago `227dfd64` lowers the Wasm dot to `VPMADDWD` on AMD64. Its ARM64
+backend uses `SMULL`, `SMULL2`, and `ADDP` for the same dot.
 
 The table shows 1 MiB output spans on the Ryzen 5950X, across two
 buffer placements. Rates are median output MiB/s from the comparison with
@@ -87,8 +89,11 @@ from separate paired comparisons.
 
 Ryzen V8's `split4` smoothing rate was 0.54–0.60× the rolling
 control. On the M4 Max, the largest dot improvement over the rolling
-control at 1 MiB was 1.05× for Wago's slope kernel. The schedules in
-this experiment require an explicit `AS_SIMD_FIR_DOT` setting.
+control at 1 MiB was 1.05× for Wago's slope kernel. The AMD64 profiles
+select the winning dot schedules for dense eight-tap antisymmetric filters,
+and the Wago profile also selects `split4` for rounded seven-tap symmetric
+filters. ARM64 keeps the rolling schedules. Set `AS_SIMD_FIR_DOT=0`
+to disable the dot schedules, or select one of the four layouts explicitly.
 
 The [capture](results/halfword-dot-schedules.tar.gz) contains both sizes,
 both placements, the exact WebAssembly modules, raw samples, reports,
@@ -110,6 +115,7 @@ done
 ```
 
 To rebuild and measure, use the commands above with
-`AS_SIMD_FIR_DOT_CAPTURE=1` exported, set `out=build/integer-fir-dot/$arch`,
-and omit the `verify` command. The capture build checks all four dot
-schedules against the scalar oracle.
+`AS_SIMD_FIR_DOT_CAPTURE=1` exported and set `out=build/integer-fir-dot/$arch`.
+The capture build checks all four dot schedules against the scalar oracle.
+The verification command compares each default kernel with its selected
+capture and checks the default module against the same oracle.

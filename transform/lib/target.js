@@ -27,6 +27,15 @@ export function nativeCopyWidth(speedBuild) {
     const engine = process.env["AS_SIMD_ENGINE"];
     return simdTarget() === "x64" && (engine === "v8" || engine === "jsc") ? 4 : undefined;
 }
+export function firDotProfile() {
+    const setting = process.env["AS_SIMD_FIR_DOT"];
+    if (setting !== undefined)
+        return setting === "zip2" || setting === "zip4" || setting === "split2" || setting === "split4" ? setting : undefined;
+    if (process.env["AS_SIMD_ROLLING_FIR"] !== undefined || simdTarget() !== "x64")
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return engine === "v8" || engine === "jsc" || engine === "wago" ? engine : undefined;
+}
 function tunedFirWidth() {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
     if (engine !== "v8" && engine !== "jsc" && engine !== "wago")

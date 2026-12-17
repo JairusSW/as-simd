@@ -72,7 +72,10 @@ JS
     fi
     ;;
   verify)
-    unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR
+    unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR AS_SIMD_FIR_DOT
+    if [ "$dot_capture" = 0 ]; then
+      export AS_SIMD_FIR_DOT=0
+    fi
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       case "$arch-$engine" in
@@ -83,7 +86,30 @@ JS
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc corpora/integer-fir/index.ts --config none --enable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
-      cmp "$dir/$selected.wasm" "$dir/default.wasm"
+      if [ "$dot_capture" = 1 ]; then
+        for profile in default control zip2 split4; do
+          wasm-tools print "$dir/$profile.wasm" > "$dir/verify-$profile.wat"
+        done
+        for kernel in smoothPcm slopePcm channelFir; do
+          selected=control
+          case "$arch-$engine-$kernel" in
+            x64-wago-smoothPcm|x64-wago-slopePcm|x64-v8-slopePcm) selected=split4 ;;
+            x64-jsc-slopePcm) selected=zip2 ;;
+          esac
+          for profile in default "$selected"; do
+            awk -v kernel="$kernel" '
+              $1 == "(export" && $2 == "\"" kernel "\"" { id = substr($4, 1, length($4) - 2) }
+              /^  \(func / { inBody = (id != "" && $2 == "(;" id ";)") }
+              inBody { print }
+              inBody && /^  \)$/ { found = 1; exit }
+              END { if (!found) exit 1 }
+            ' "$dir/verify-$profile.wat" > "$dir/verify-$profile.body"
+          done
+          cmp "$dir/verify-$selected.body" "$dir/verify-default.body"
+        done
+      else
+        cmp "$dir/$selected.wasm" "$dir/default.wasm"
+      fi
       node corpora/integer-fir/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
     done
     ;;

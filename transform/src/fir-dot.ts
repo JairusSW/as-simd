@@ -2,8 +2,8 @@ import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
 import { readFirLoad } from "./fir-stream.js";
 import { integerSplat } from "./integer-splat.js";
+import type { FirDotProfile } from "./target.js";
 
-export type FirDotSchedule = "zip2" | "zip4" | "split2" | "split4";
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 function firTaps(m: b.Module, expr: number) {
@@ -66,7 +66,7 @@ function firTaps(m: b.Module, expr: number) {
 
 /** Pack two signed taps per output lane and keep their input vectors live. */
 export function dotFirLoads(m: b.Module, func: number, body: readonly number[], count: number, saved: number, label: string,
-  schedule: FirDotSchedule): number {
+  profile: FirDotProfile): number {
   if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything))
     return 0;
@@ -77,6 +77,18 @@ export function dotFirLoads(m: b.Module, func: number, body: readonly number[], 
   const filter = firTaps(m, store.value);
   if (!filter) return 0;
   const { source, first, last, taps, bias, shift } = filter;
+  let schedule = profile;
+  if (profile === "v8" || profile === "jsc" || profile === "wago") {
+    // Sparse weights may be cheaper after coefficient factoring. Keep the
+    // tuned schedules on the dense filter shapes measured in the corpus.
+    if (taps.some(([, weight]) => weight === 0)) return 0;
+    const antisymmetric = taps.length === 8 && shift === undefined && bias === 0 &&
+      taps.every(([, weight], index) => weight === -taps[taps.length - 1 - index][1]);
+    const symmetric = profile === "wago" && taps.length === 7 && shift !== undefined &&
+      taps.every(([, weight], index) => weight === taps[taps.length - 1 - index][1]);
+    if (!antisymmetric && !symmetric) return 0;
+    schedule = profile === "jsc" ? "zip2" : "split4";
+  }
   if (new Set([source, dst, count, saved]).size !== 4) return 0;
   const stepsByCursor = new Map<number, number>();
   for (const expr of body.slice(1)) {

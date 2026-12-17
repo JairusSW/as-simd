@@ -31,6 +31,16 @@ export function nativeCopyWidth(speedBuild: boolean): 4 | 8 | undefined {
 
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
 export type IntegerProductFactoring = "all" | "qword";
+export type FirDotProfile = "zip2" | "zip4" | "split2" | "split4" | "v8" | "jsc" | "wago";
+
+export function firDotProfile(): FirDotProfile | undefined {
+  const setting = process.env["AS_SIMD_FIR_DOT"];
+  if (setting !== undefined)
+    return setting === "zip2" || setting === "zip4" || setting === "split2" || setting === "split4" ? setting : undefined;
+  if (process.env["AS_SIMD_ROLLING_FIR"] !== undefined || simdTarget() !== "x64") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return engine === "v8" || engine === "jsc" || engine === "wago" ? engine : undefined;
+}
 
 function tunedFirWidth(): 2 | 4 | undefined {
   const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];

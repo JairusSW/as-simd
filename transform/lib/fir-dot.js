@@ -67,7 +67,7 @@ function firTaps(m, expr) {
         return;
     return { source, first, last, taps, bias, shift: rounded ? shift.shift : undefined };
 }
-export function dotFirLoads(m, func, body, count, saved, label, schedule) {
+export function dotFirLoads(m, func, body, count, saved, label, profile) {
     if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything))
         return 0;
@@ -81,6 +81,18 @@ export function dotFirLoads(m, func, body, count, saved, label, schedule) {
     if (!filter)
         return 0;
     const { source, first, last, taps, bias, shift } = filter;
+    let schedule = profile;
+    if (profile === "v8" || profile === "jsc" || profile === "wago") {
+        if (taps.some(([, weight]) => weight === 0))
+            return 0;
+        const antisymmetric = taps.length === 8 && shift === undefined && bias === 0 &&
+            taps.every(([, weight], index) => weight === -taps[taps.length - 1 - index][1]);
+        const symmetric = profile === "wago" && taps.length === 7 && shift !== undefined &&
+            taps.every(([, weight], index) => weight === taps[taps.length - 1 - index][1]);
+        if (!antisymmetric && !symmetric)
+            return 0;
+        schedule = profile === "jsc" ? "zip2" : "split4";
+    }
     if (new Set([source, dst, count, saved]).size !== 4)
         return 0;
     const stepsByCursor = new Map();
