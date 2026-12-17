@@ -223,3 +223,24 @@ To reproduce the shipping-baseline comparisons, build at `02c58a59` with
 `build/word-predicate-maps-shipped` and `build/word-positive-deltas-shipped`.
 Pass `stream shipped` or `delta shipped` after the payload when reporting.
 [Companion compare-and-select measurements](results/shipped/predicate-maps-arm64.tar.gz).
+
+## Clipped color and stereo offsets
+
+[The AssemblyScript fixtures](channel-bias.ts) use ordinary saturating
+addition, subtraction, and clipping on interleaved RGBA and PCM samples.
+Each channel can have its own constants. The transform tracks each lane's
+translation and the images of its two domain endpoints. It emits a single
+saturating operation when those values permit one. For the other measured
+chains it moves the clamp before a single wrapping addition. It preserves
+the original input read even when every output lane becomes constant.
+
+The build exhaustively checks every byte and halfword in every channel
+against a scalar reference. The transform test also compares generated
+signed and unsigned chains and checks that trapping loads leave the
+destination intact.
+
+Use `AS_SIMD_CHANNEL_BIAS=1` to enable the native rule. The benchmark
+build uses `AS_SIMD_CHANNEL_BIAS_CORPUS=1` with `stream.sh` and
+`out=build/channel-bias`. Pass `channel-bias` after the payload to
+`stream-report.mjs`. Run the transform test directly with
+`node transform/__tests__/channel-bias.test.mjs`.
