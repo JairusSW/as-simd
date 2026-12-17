@@ -101,6 +101,40 @@ node corpora/box-sums/report.mjs "$out/results" "$out" 0 grouped
 
 Set `AS_SIMD_NATIVE_GROUPED_BOX=0` at build time to disable this rewrite.
 
+### Packed-word lowering without Wasm SIMD
+
+The [portable fixtures](grouped-portable.ts) express the same stencils
+with ordinary AssemblyScript SIMD operations. With Wasm SIMD disabled,
+the transform keeps each group's columns in `u64` values. It assembles
+cross-word tap windows with shifts and ORs, then applies modular lane
+arithmetic. Each input row keeps its own span guard. The generic
+polyfill handles the tail, unsafe overlap, and potentially trapping
+spans.
+
+At 1 MiB per row on the M4 Max, packed-word lowering ran **81–138×**
+faster than the plain polyfill. It reached **25–38% of stock SIMD
+throughput**. The rates below come from the polyfill pairs.
+[Raw samples and Wasm modules](results/grouped-portable-arm64-samples.tar.gz).
+
+| Runtime | Laplacian MiB/s | Ridge MiB/s | Emboss MiB/s | Speedup over polyfill |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 5,200 | 2,468 | 2,383 | 90.97–138.22× |
+| JavaScriptCore | 5,429 | 2,477 | 2,423 | 81.23–121.27× |
+| Wago | 3,540 | 1,841 | 1,716 | 80.76–126.26× |
+
+```sh
+arch=arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/portable.sh build "$arch" portable-grouped
+atock -t test -- sh corpora/box-sums/portable.sh verify "$arch" portable-grouped
+atock -t bench -d 'as-simd: packed sparse integer stencils' -- sh corpora/box-sums/portable.sh measure "$arch" portable-grouped
+sh corpora/box-sums/portable.sh report "$arch" portable-grouped
+```
+
+The report compares against stock SIMD, native as-simd, the plain
+polyfill, and the scalar optimizer with the grouped rewrite disabled.
+Set `AS_SIMD_WORD_GROUPED_BOX=0` to disable this rewrite independently.
+
 ## Box sums across wider halos
 
 The scheduler carries horizontal partial sums across vector boundaries through 17 taps and a 64-byte halo. It combines complete vectors directly when a partial sum starts on a vector boundary. Otherwise it shuffles the two vectors that contain the partial sum. The span guard checks the full halo, aliasing, and pointer wraparound before reordering loads. The original loop still handles short, overlapping, and potentially trapping spans.

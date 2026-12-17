@@ -30,7 +30,7 @@ function gcd(a: number, b: number): number {
 
 type BoxTap = { offset: number; weight: number };
 type BoxTerm = { value: number; weight: number };
-type BoxGroup = { rows: { source: number; weight: number }[]; horizontal: BoxTap[] };
+export type BoxGroup = { rows: { source: number; weight: number }[]; horizontal: BoxTap[] };
 
 /** Rows with the same sparse horizontal kernel can share one vertical column.
  * Each row is already relative to its first real load. */

@@ -4,9 +4,9 @@ import b from "assemblyscript/binaryen";
 
 const wide = process.argv[2] === "--wide";
 const weighted = process.argv[2] === "--weighted";
-const grouped = process.argv[2] === "--grouped";
-const portable = process.argv[2] === "--portable";
-const separable = portable || process.argv[2] === "--separable";
+const grouped = process.argv[2] === "--grouped" || process.argv[2] === "--portable-grouped";
+const portable = process.argv[2] === "--portable" || process.argv[2] === "--portable-grouped";
+const separable = (portable && !grouped) || process.argv[2] === "--separable";
 if (separable) {
   const { factorBoxWeights } = await import("../../transform/lib/box-sums.js");
   const normalize = x => x << 16 >> 16;
@@ -56,7 +56,8 @@ const profiles = await Promise.all(process.argv.slice(wide || weighted || separa
       const called = portable ? [...body.matchAll(/\(call \$([^\s)]+)/g)].map(([, target]) =>
         b.emitText(b.getFunctionInfo(module.getFunction(target)).body)) : [];
       const required = portable ? "(i64.store" : "(i8x16.shuffle";
-      assert.ok([body, ...called].some(text => text.includes("(memory.size") && text.includes(required)),
+      assert.ok([body, ...called].some(text => text.includes("(memory.size") && text.includes(required) &&
+        (!portable || !grouped || text.includes("(i64.or") && text.includes("(i64.shr_u"))),
         `${file}: ${name} has a checked ${portable ? "packed word" : "vector"} sum loop`);
     }
     module.dispose();

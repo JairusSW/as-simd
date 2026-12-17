@@ -9,7 +9,7 @@ type BoxTerm = {
     value: number;
     weight: number;
 };
-type BoxGroup = {
+export type BoxGroup = {
     rows: {
         source: number;
         weight: number;

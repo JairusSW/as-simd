@@ -1,5 +1,5 @@
 import { CallExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
-import { factorBoxWeights } from "./box-sums.js";
+import { factorBoxWeights, groupBoxRows } from "./box-sums.js";
 import { resolveWordLocals, wordStreamLoops, wordStreamName, wordStreamSetup } from "./word-stream-loop.js";
 function literal(expr) {
     if (expr instanceof IntegerLiteralExpression) {
@@ -97,18 +97,24 @@ function matchBox(expr, aliases, vector, lane) {
     const taps = [...rows.values()].map(row => [...row].sort(([a], [b]) => a - b));
     const starts = taps.map(row => row[0][0]);
     const offsets = taps[0].map(([offset]) => offset - starts[0]);
-    if (offsets.length < 3 || offsets.length > 9 ||
-        taps.some((row, i) => row.length !== offsets.length ||
-            row.some(([offset], j) => offset !== starts[i] + offsets[j] || offsets[j] % (bits / 8))))
+    const regular = offsets.length >= 3 && offsets.length <= 9 &&
+        taps.every((row, i) => row.length === offsets.length &&
+            row.every(([offset], j) => offset === starts[i] + offsets[j] && offsets[j] % (bits / 8) === 0));
+    const factors = regular && factorBoxWeights(taps.map(row => row.map(([, weight]) => weight)), normalize);
+    const sharedTaps = taps.reduce((count, row) => count + row.length - 1, 0);
+    const groups = factors ? [{
+            rows: factors.vertical.map((weight, source) => ({ source, weight })),
+            horizontal: offsets.map((offset, i) => ({ offset, weight: factors.horizontal[i] })),
+        }] : sharedTaps >= 2 && process.env["AS_SIMD_WORD_GROUPED_BOX"] !== "0"
+        ? groupBoxRows(taps.map((row, source) => ({
+            source, taps: row.map(([offset, weight]) => ({ offset: offset - starts[source], weight })),
+        })), bits / 8) : undefined;
+    if (!groups)
         return;
-    const factors = factorBoxWeights(taps.map(row => row.map(([, weight]) => weight)), normalize);
-    if (!factors)
-        return;
-    return { rows: [...rows.keys()], starts, bits, bias: bias < 0 ? bias + 2 * mask : bias, shift,
-        vertical: factors.vertical, horizontal: offsets.map((offset, i) => ({ offset, weight: factors.horizontal[i] })) };
+    return { rows: [...rows.keys()], starts, bits, bias: bias < 0 ? bias + 2 * mask : bias, shift, groups };
 }
 function boxBody(box, helper, prefix, vectors) {
-    const { bits, starts, horizontal, vertical, bias, shift } = box;
+    const { bits, starts, groups, bias, shift } = box;
     const row = box.rows.map((_, i) => `row${i}`);
     const word = `${prefix}.packedWord`;
     const laneAdd = (a, b) => `${word}.add<u${bits}>(${a}, ${b})`;
@@ -134,18 +140,33 @@ function boxBody(box, helper, prefix, vectors) {
         const sum = (terms) => terms.length ? terms.reduce(laneAdd) : "u64(0)";
         return negative.length ? `${word}.sub<u${bits}>(${sum(positive)}, ${sum(negative)})` : sum(positive);
     }
-    const halo = horizontal[horizontal.length - 1].offset;
-    const carry = Math.ceil(halo / 8);
-    const columns = Array.from({ length: carry + 2 * vectors }, (_, i) => `column${i}`);
-    function load(index, seed) {
-        const inputs = row.map((name, i) => `load<u64>(${name}, ${starts[i] + index * 8})`);
-        return `${seed ? "let" : "const"} ${columns[index]} = ${combine(inputs.map((value, i) => ({ value, weight: vertical[i] })))};`;
-    }
-    function filter(index) {
-        let value = combine(horizontal.map(({ offset, weight }) => {
+    const halos = starts.slice();
+    const streams = groups.map(({ rows, horizontal }, group) => {
+        const halo = horizontal[horizontal.length - 1].offset;
+        for (const { source } of rows)
+            halos[source] += halo;
+        const carry = Math.ceil(halo / 8);
+        const columns = Array.from({ length: carry + 2 * vectors }, (_, i) => `column${group ? group + "_" : ""}${i}`);
+        const sign = rows.every(row => row.weight < 0) ? -1 : 1;
+        const load = (index, seed) => {
+            const inputs = rows.map(({ source, weight }) => ({
+                value: `load<u64>(${row[source]}, ${starts[source] + index * 8})`, weight: sign * weight,
+            }));
+            return `${seed ? "let" : "const"} ${columns[index]} = ${combine(inputs)};`;
+        };
+        const filter = (index) => combine(horizontal.map(({ offset, weight }) => {
             const first = index + (offset >> 3), distance = (offset & 7) * 8;
             return { value: distance ? `((${columns[first]} >> ${distance}) | (${columns[first + 1]} << ${64 - distance}))` : columns[first], weight };
         }));
+        return {
+            carry, sign, filter,
+            seed: columns.slice(0, carry).map((_, i) => load(i, true)),
+            prepare: columns.slice(carry).map((_, i) => load(i + carry, false)),
+            advance: columns.slice(0, carry).map((name, i) => `${name} = ${columns[i + 2 * vectors]};`),
+        };
+    });
+    function filter(index) {
+        let value = combine(streams.map(stream => ({ value: stream.filter(index), weight: stream.sign })));
         const replicated = BigInt(bias) * (0xffffffffffffffffn / ((1n << BigInt(bits)) - 1n));
         if (bias)
             value = laneAdd(value, `u64(0x${replicated.toString(16)})`);
@@ -153,22 +174,22 @@ function boxBody(box, helper, prefix, vectors) {
             value = `${word}.shr<${shift.type}>(${value}, ${shift.amount})`;
         return `store<u64>(dst, ${value}, ${index * 8});`;
     }
-    const tail = Math.max(1, Math.ceil(carry / 2));
+    const tail = Math.max(1, ...streams.map(stream => Math.ceil(stream.carry / 2)));
     const bytes = 16 * vectors;
     return `function ${helper}(dst: usize, ${row.map(name => `${name}: usize`).join(", ")}, blocks: u32): u32 {
     if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 32 || blocks >= 0x10000000) return 0;
     const span = u64(blocks) << 4;
     const limit = u64(memory.size()) << 16;
     if (u64(dst) + span > limit) return 0;
-    ${row.map((name, i) => `const end${i} = u64(${name}) + span + ${starts[i] + halo};
+    ${row.map((name, i) => `const end${i} = u64(${name}) + span + ${halos[i]};
       if (end${i} > limit || (u64(dst) > u64(${name}) + ${starts[i]} && u64(dst) < end${i})) return 0;`).join("\n")}
     const done = (blocks - ${tail}) & ${-vectors};
     const stop = dst + (usize(done) << 4);
-    ${columns.slice(0, carry).map((_, i) => load(i, true)).join("\n")}
+    ${streams.flatMap(stream => stream.seed).join("\n")}
     while (dst != stop) {
-      ${columns.slice(carry).map((_, i) => load(i + carry, false)).join("\n")}
+      ${streams.flatMap(stream => stream.prepare).join("\n")}
       ${Array.from({ length: 2 * vectors }, (_, i) => filter(i)).join("\n")}
-      ${columns.slice(0, carry).map((name, i) => `${name} = ${columns[i + 2 * vectors]};`).join("\n")}
+      ${streams.flatMap(stream => stream.advance).join("\n")}
       ${[...row, "dst"].map(name => `${name} += ${bytes};`).join("\n")}
     }
     return done;
