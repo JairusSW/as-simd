@@ -108,6 +108,30 @@ node corpora/stream-cursors/report-tiles.mjs corpora/applications/buffers.ts "bu
 Set `AS_SIMD_BUFFER_PHASE=1` for the measurement and report commands
 and read the unaligned samples from `results-phase1`.
 
+The explicit schedules also accept a third advancing input that supplies
+the mask. The grouped loop checks the mask span and its overlap with the
+destination along with the two color inputs. To reproduce, set
+`AS_SIMD_MASKED_MIXER_RUNTIME=1` for the build and measurement and use
+`build/masked-mixer-runtime/$arch/results` for the report. The runtime
+fixture checks every output byte and the writes made before a bounds trap.
+
+At 64 KiB, the runtime-mask comparison on M4 Max reached these rates.
+Each speedup uses the corresponding stock SIMD build with the same
+input placement.
+
+| Runtime | Selected mask | Aligned MiB/s | Unaligned MiB/s |
+| --- | --- | ---: | ---: |
+| V8 | GP | 17,727 (1.73×) | 16,990 (1.71×) |
+| JavaScriptCore | SIMD | 15,751 (1.39×) | 14,352 (1.35×) |
+| Wago | SIMD | 8,240 (1.17×) | 11,475 (1.20×) |
+
+At 1 MiB, these schedules ranged from 1.42–1.58× over guarded SIMD in
+V8, 0.88–1.61× in JavaScriptCore, and 1.05–1.23× in Wago. The batches
+ran on AC power with an active background VM. The optimized modules
+passed the same mask oracle for both deployment targets, and all three
+previous ARM64 constant-mask default modules rebuilt byte for byte.
+[Raw timings and V8 instructions](results/arm64-masked-mixer-runtime.tar.gz).
+
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
 guarded serial and interleaved modules.
