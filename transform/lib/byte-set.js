@@ -22,6 +22,7 @@ const projectByte = new Map([
     [b.AddVecI8x16, (a, b) => a + b], [b.SubVecI8x16, (a, b) => a - b],
 ]);
 const byteIdentity = Uint8Array.from({ length: 256 }, (_, i) => i);
+const raw = b;
 function operandWithConstant(expr, op, constant) {
     const n = b.getExpressionInfo(expr);
     if (n.id !== b.BinaryId || n.op !== op)
@@ -46,6 +47,7 @@ export class ByteSetRewriter {
     module;
     compactRotated;
     rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
+    clamped = process.env["AS_SIMD_CLAMPED_BYTE_SETS"] === "1";
     project;
     constructor(module, compactRotated = false, projectedDefault = "off") {
         this.module = module;
@@ -54,19 +56,19 @@ export class ByteSetRewriter {
         this.project = setting === undefined ? projectedDefault :
             setting === "1" ? "full" : setting === "ranges" ? "ranges" : "off";
     }
-    rewrite(expr) {
+    rewrite(expr, func) {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
             const root = b.getExpressionInfo(expr);
             if ([b.OrInt32, b.AndInt32, b.XorInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
-                const table = this.compileSet(root, expr, false) ||
-                    (this.project !== "off" && this.compileSet(root, expr, true));
+                const table = this.compileSet(root, expr, false, func) ||
+                    (this.project !== "off" && this.compileSet(root, expr, true, func));
                 if (table)
                     return table;
             }
         }
         return expr;
     }
-    compileSet(root, expr, projected) {
+    compileSet(root, expr, projected, func) {
         let budget = 80;
         const aliases = new Set();
         const operands = [];
@@ -230,6 +232,9 @@ export class ByteSetRewriter {
         if (!classified)
             classified = classifyByteRange(m, set, get, projected && simdTarget() === "arm64");
         const cost = comparisons + transforms;
+        if (!classified && cost >= 3 && func !== undefined && this.clamped &&
+            (!projected || this.project === "full"))
+            classified = classifyClampedByteSet(m, func, set, get);
         if (!classified && cost >= 4 && (this.rotated === "1" ||
             this.rotated === undefined && this.compactRotated && members.length <= 5))
             classified = classifyRotatedByteSet(m, members, get);
@@ -281,6 +286,44 @@ export class ByteSetRewriter {
             ? m.block(null, [...operands.map((x) => m.drop(x)), result], root.type)
             : result;
     }
+}
+function classifyClampedByteSet(m, func, set, get) {
+    for (const sign of [0, 128]) {
+        for (const descending of [false, true]) {
+            const first = sign ^ (descending ? 255 : 0);
+            const byte = (rank) => rank ^ first;
+            let run = 0;
+            while (run < 256 && set[byte(run)])
+                ++run;
+            if (run < 3 || run === 256)
+                continue;
+            const bound = byte(run - 1);
+            const keys = Array.from({ length: 16 }, (_, index) => (index + 1) & 15);
+            let occupied = 1 << (bound & 15);
+            keys[bound & 15] = bound;
+            let rank = run;
+            for (; rank < 256; ++rank) {
+                const value = byte(rank);
+                if (!set[value])
+                    continue;
+                const index = value & 15;
+                if (occupied & (1 << index))
+                    break;
+                keys[index] = value;
+                occupied |= 1 << index;
+            }
+            if (rank !== 256)
+                continue;
+            const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+            const limit = m.v128.const(Array(16).fill(bound));
+            const clamp = descending
+                ? (sign ? m.i8x16.min_s(get(), limit) : m.i8x16.min_u(get(), limit))
+                : (sign ? m.i8x16.max_s(get(), limit) : m.i8x16.max_u(get(), limit));
+            const index = m.v128.and(m.local.get(slot, b.v128), m.v128.const(Array(16).fill(15)));
+            return m.i8x16.eq(m.local.tee(slot, clamp, b.v128), m.i8x16.swizzle(m.v128.const(keys), index));
+        }
+    }
+    return 0;
 }
 function sparseByteTable(m, members, get) {
     for (const fold of [false, true]) {

@@ -37,11 +37,15 @@ if [ "$events" = escape-owned ]; then
   profiles="owned"
 fi
 if [ "$events" = long ] || [ "$events" = exact ] || [ "$events" = closes ] || [ "$events" = tiles ] ||
-  [ "$events" = escape-resume ] || [ "$events" = number-prefix ] || [ "$events" = owned-events ]; then
-  if [ "$events" = owned-events ]; then
-    out="$root/owned-events-$arch"
+  [ "$events" = escape-resume ] || [ "$events" = number-prefix ] || [ "$events" = owned-events ] || [ "$events" = clamped-events ]; then
+  if [ "$events" = owned-events ] || [ "$events" = clamped-events ]; then
+    out="$root/$events-$arch"
     profiles="owned-mask owned-nibbles"
     setting=AS_SIMD_JSON_STRING_EVENTS
+    if [ "$events" = clamped-events ]; then
+      profiles=1
+      setting=AS_SIMD_CLAMPED_BYTE_SETS
+    fi
     rebuild_native=1
     phases=parse
     phase_flags=--parse-only
@@ -112,7 +116,7 @@ build() {
     cat "$out/$model-$variant.build.log" >&2
     return 1
   fi
-  if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
+  if [ "$rebuild_native" = 1 ] && [ "$mode" != control ] && [ "$events" != clamped-events ]; then
     grep -Eq "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding|reused the packed JSON escape classification|packed the short JSON number prefix" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
@@ -165,7 +169,8 @@ case "${1:-}" in
     if [ "$events" = resume ]; then pairs=""; wago_profiles="wago-$control"; fi
     for mode in $profiles; do
       pairs="$pairs $control:$mode"
-      if [ "$events" = 1 ] || [ "$events" = escape-owned ] || [ "$events" = escape-resume ] || [ "$events" = owned-events ]; then
+      if [ "$events" = 1 ] || [ "$events" = escape-owned ] || [ "$events" = escape-resume ] ||
+        [ "$events" = owned-events ] || [ "$events" = clamped-events ]; then
         pairs="$pairs native:$mode"
       fi
       wago_profiles="$wago_profiles wago-$mode"

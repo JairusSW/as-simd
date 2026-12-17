@@ -267,3 +267,45 @@ complements.dispose();
 console.log(
   "Complemented predicates preserved every byte classification and all observable upper mask bits.",
 );
+
+const clamped = new b.Module();
+clamped.setFeatures(b.Features.SIMD128);
+clamped.setMemory(1, 1, "memory");
+process.env.AS_SIMD_CLAMPED_BYTE_SETS = "1";
+const signedByte = byte => byte << 24 >> 24;
+const endRanges = [
+  ["lt_u", 32, 34, byte => byte < 32, "max_u"],
+  ["lt_s", 32, 34, byte => signedByte(byte) < 32, "max_s"],
+  ["ge_u", 224, 34, byte => byte >= 224, "min_u"],
+  ["ge_s", 96, 34, byte => signedByte(byte) >= 96, "min_s"],
+  ["lt_u", 32, 47, byte => byte < 32, undefined],
+];
+for (const [i, [compare, edge, first, , opcode]] of endRanges.entries()) {
+  const name = "clamp" + i;
+  const input = () => clamped.local.get(1, b.v128);
+  const splat = value => clamped.v128.const(Array(16).fill(value));
+  const conditions = clamped.v128.or(clamped.i8x16[compare](input(), splat(edge)),
+    clamped.v128.or(clamped.i8x16.eq(input(), splat(first)), clamped.i8x16.eq(input(), splat(92))));
+  const func = clamped.addFunction(name, b.i32, b.i32, [b.v128], clamped.i32.const(0));
+  const classified = new ByteSetRewriter(clamped).rewrite(conditions, func);
+  if (opcode) assert.match(b.emitText(classified), new RegExp("i8x16\\." + opcode));
+  else assert.equal(classified, conditions, "colliding clamp sentinel");
+  b._BinaryenFunctionSetBody(func, clamped.block(null, [
+    clamped.local.set(1, clamped.v128.load(0, 1, clamped.local.get(0, b.i32))),
+    clamped.i8x16.bitmask(classified),
+  ], b.i32));
+  clamped.addFunctionExport(name, name);
+}
+assert.ok(clamped.validate());
+const { instance: { exports: clampApi } } = await WebAssembly.instantiate(clamped.emitBinary());
+const lanes = new Uint8Array(clampApi.memory.buffer, 1, 16);
+for (let byte = 0; byte < 256; byte++) {
+  for (let i = 0; i < lanes.length; ++i) lanes[i] = byte + i * 53;
+  for (const [i, [, , first, inRange]] of endRanges.entries()) {
+    const expected = lanes.reduce((mask, x, lane) =>
+      mask | ((x === first || x === 92 || inRange(x) ? 1 : 0) << lane), 0);
+    assert.equal(clampApi["clamp" + i](1), expected);
+  }
+}
+clamped.dispose();
+console.log("Clamped signed and unsigned byte ranges matched every lane and rejected a colliding sentinel.");

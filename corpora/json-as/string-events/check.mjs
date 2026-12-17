@@ -27,13 +27,22 @@ const modes = process.env.AS_SIMD_JSON_EVENTS_CHECK_MODES?.split(",") ??
 assert.equal(modes[0], "0");
 for (const mode of modes) {
   const file = out + "/" + mode + ".wasm";
+  const clamped = mode === "clamped-byte-sets";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
-    "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", file],
+    "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", file,
+    ...(clamped ? ["-t", out + "/" + mode + ".wat"] : [])],
   { env: { ...process.env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
-    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_JSON_STRING_EVENTS: mode, AS_SIMD_OPTIMIZE_DEBUG: "1" },
+    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8",
+    AS_SIMD_CLAMPED_BYTE_SETS: clamped ? "1" : "0",
+    AS_SIMD_JSON_STRING_EVENTS: clamped ? "0" : mode, AS_SIMD_OPTIMIZE_DEBUG: "1" },
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(build.status, 0, build.stderr);
-  if (mode !== "0") assert.match(build.stderr, /scheduled exact JSON cursor string events/);
+  if (clamped) {
+    const text = readFileSync(out + "/" + mode + ".wat", "utf8");
+    assert.match(text, /i8x16\.max_s/);
+    assert.match(text, /i8x16\.max_u/);
+    assert.match(text, /i8x16\.swizzle/);
+  } else if (mode !== "0") assert.match(build.stderr, /scheduled exact JSON cursor string events/);
   const bytes = readFileSync(file);
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("AssemblyScript abort"); } },

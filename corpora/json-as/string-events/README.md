@@ -346,3 +346,24 @@ node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 For replay, extract the capture and pass the extracted
 `arm64-results` or `x64-results` directory to the reporter with the
 corresponding rebuilt modules.
+
+## Clamping byte classes before lookup
+
+`AS_SIMD_CLAMPED_BYTE_SETS=1` recognizes sets containing a complete
+interval at an end of signed or unsigned byte order and a few other
+values. A SIMD min or max maps that interval to a single byte. The
+optimizer then checks it and the remaining values with one nibble
+lookup and compares the full result to reject nonmembers. The rule
+checks for key collisions before emitting the lookup.
+
+In json-as, the controls share one key, and quote and backslash each
+have their own. Signed max retains the conservative discard scanner's
+early exit on negative narrowed bytes. Unsigned max keeps the owned
+scanner's exact byte classification.
+
+Use the build and measurement commands above with
+`AS_SIMD_JSON_STRING_EVENTS_CORPUS=clamped-events`,
+`AS_SIMD_JSON_EVENTS_CHECK_MODES=0,clamped-byte-sets`, and
+`out="$root/clamped-events-$arch/results"`. The Classic comparison
+uses stock SIMD, the matched transform, and the clamping transform
+across all 16 layouts.

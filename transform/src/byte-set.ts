@@ -25,6 +25,7 @@ const projectByte = new Map<number, (a: number, b: number) => number>([
   [b.AddVecI8x16, (a, b) => a + b], [b.SubVecI8x16, (a, b) => a - b],
 ]);
 const byteIdentity = Uint8Array.from({ length: 256 }, (_, i) => i);
+const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
 function operandWithConstant(
   expr: number,
@@ -53,6 +54,7 @@ function complementedMask(expr: number): number {
 /** Compile unions and intersections of byte comparisons into nibble lookups. */
 export class ByteSetRewriter {
   private readonly rotated = process.env["AS_SIMD_ROTATED_BYTE_SETS"];
+  private readonly clamped = process.env["AS_SIMD_CLAMPED_BYTE_SETS"] === "1";
   private readonly project: "off" | "ranges" | "full";
   constructor(
     private readonly module: b.Module,
@@ -64,7 +66,7 @@ export class ByteSetRewriter {
       setting === "1" ? "full" : setting === "ranges" ? "ranges" : "off";
   }
 
-  rewrite(expr: number): number {
+  rewrite(expr: number, func?: number): number {
     if (expr && b.getExpressionId(expr) === b.BinaryId) {
       const root = b.getExpressionInfo(expr) as b.BinaryInfo;
       if (
@@ -72,15 +74,15 @@ export class ByteSetRewriter {
           root.op,
         )
       ) {
-        const table = this.compileSet(root, expr, false) ||
-          (this.project !== "off" && this.compileSet(root, expr, true));
+        const table = this.compileSet(root, expr, false, func) ||
+          (this.project !== "off" && this.compileSet(root, expr, true, func));
         if (table) return table;
       }
     }
     return expr;
   }
 
-  private compileSet(root: b.BinaryInfo, expr: number, projected: boolean): number {
+  private compileSet(root: b.BinaryInfo, expr: number, projected: boolean, func?: number): number {
     let budget = 80;
     const aliases = new Set<number>();
     const operands: number[] = [];
@@ -226,6 +228,9 @@ export class ByteSetRewriter {
     }
     if (!classified) classified = classifyByteRange(m, set, get, projected && simdTarget() === "arm64");
     const cost = comparisons + transforms;
+    if (!classified && cost >= 3 && func !== undefined && this.clamped &&
+        (!projected || this.project === "full"))
+      classified = classifyClampedByteSet(m, func, set, get);
     if (!classified && cost >= 4 && (this.rotated === "1" ||
         this.rotated === undefined && this.compactRotated && members.length <= 5))
       classified = classifyRotatedByteSet(m, members, get);
@@ -293,6 +298,42 @@ export class ByteSetRewriter {
       ? m.block(null, [...operands.map((x) => m.drop(x)), result], root.type)
       : result;
   }
+}
+
+/** Collapse a complete interval at either end of unsigned or signed byte order.
+ * The clamped interval and the remaining sparse values share one exact lookup. */
+function classifyClampedByteSet(m: b.Module, func: number, set: readonly boolean[], get: () => number): number {
+  for (const sign of [0, 128]) {
+    for (const descending of [false, true]) {
+      const first = sign ^ (descending ? 255 : 0);
+      const byte = (rank: number) => rank ^ first;
+      let run = 0;
+      while (run < 256 && set[byte(run)]) ++run;
+      if (run < 3 || run === 256) continue;
+      const bound = byte(run - 1);
+      const keys = Array.from({ length: 16 }, (_, index) => (index + 1) & 15);
+      let occupied = 1 << (bound & 15);
+      keys[bound & 15] = bound;
+      let rank = run;
+      for (; rank < 256; ++rank) {
+        const value = byte(rank);
+        if (!set[value]) continue;
+        const index = value & 15;
+        if (occupied & (1 << index)) break;
+        keys[index] = value;
+        occupied |= 1 << index;
+      }
+      if (rank !== 256) continue;
+      const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+      const limit = m.v128.const(Array(16).fill(bound));
+      const clamp = descending
+        ? (sign ? m.i8x16.min_s(get(), limit) : m.i8x16.min_u(get(), limit))
+        : (sign ? m.i8x16.max_s(get(), limit) : m.i8x16.max_u(get(), limit));
+      const index = m.v128.and(m.local.get(slot, b.v128), m.v128.const(Array(16).fill(15)));
+      return m.i8x16.eq(m.local.tee(slot, clamp, b.v128), m.i8x16.swizzle(m.v128.const(keys), index));
+    }
+  }
+  return 0;
 }
 
 /** Choose a collision-free four-bit key for a sparse byte set. A final

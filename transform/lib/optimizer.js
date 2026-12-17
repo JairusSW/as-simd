@@ -593,7 +593,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
         }
         if (expr && this.tables && b.getExpressionId(expr) === b.BinaryId) {
-            const rewritten = this.bytes.rewrite(expr);
+            const rewritten = this.bytes.rewrite(expr, this.currentFunction);
             if (rewritten !== expr) {
                 this.rewrites++;
                 return super.visit(rewritten);
