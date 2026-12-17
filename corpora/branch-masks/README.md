@@ -331,23 +331,15 @@ and uses the same input intervals as the native rule. The check compares the
 compiled function bodies with loop unrolling disabled and checks
 unaligned and overlapping buffers with both automatic variants.
 
+The same packed streaming path supports ordered comparisons with
+signed or unsigned lanes. The [ordered fixture](channel-order.ts)
+exercises reversed operands and both always-set and always-clear lanes.
+Its isolated native fold is also checked against
+[handwritten SIMD](channel-order-hand.ts).
+
 ```sh
-out=build/channel-label-check
-mkdir -p "$out"
-asc=./node_modules/.bin/asc
-entry=corpora/branch-masks/channel-label.ts
-"$asc" "$entry" --config none -O3 --enable simd -o "$out/plain.wasm"
-"$asc" corpora/branch-masks/channel-label-hand.ts --config none -O3 --enable simd -o "$out/hand.wasm"
-AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 \
-  "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/auto.wasm"
-AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 AS_SIMD_UNROLL=0 \
-  "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/fold.wasm"
-for mode in 0 1; do
-  AS_SIMD_CHANNEL_THRESHOLDS=$mode \
-    "$asc" "$entry" --config none -O3 --disable simd --transform ./transform -o "$out/swar-$mode.wasm"
-  wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$mode.wasm"
-done
-node corpora/branch-masks/check-channel-label.mjs "$out"
+atock -t test -- sh corpora/branch-masks/check-channel.sh
+atock -t test -- sh corpora/branch-masks/check-channel.sh ordered
 ```
 
 The throughput harness includes the stock and handwritten SIMD builds,
@@ -392,7 +384,7 @@ sizes and placements was:
 
 The rates use the matched packed-control pair. The ratios use the
 separate stock-SIMD pair. The allocating packed control reached
-approximately 50–79 MiB/s. The earlier capture used a different source
+approximately 46–78 MiB/s. The earlier capture used a different source
 shape, so the two archived runs are independent comparisons.
 [Streaming samples and module hashes](results/channel-label/arm64-streams.tar.gz).
 

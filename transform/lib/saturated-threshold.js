@@ -34,9 +34,24 @@ export function foldChannelThreshold(m, expr) {
     if (!bounds)
         return expr;
     const chain = channelBiasChain(m, right ? cmp.left : cmp.right, family);
-    if (!chain || (!chain.perChannel && bounds.every(value => value === bounds[0])))
+    if (!chain)
         return expr;
-    const relation = right ? match.relation : reverseRelation[match.relation];
+    const plan = channelThresholdPlan(chain, bounds, match.relation, right === undefined);
+    if (!plan)
+        return expr;
+    const vector = (lanes) => channelConstant(m, family.bits, lanes);
+    if (plan.constant)
+        return m.block(null, [m.drop(chain.base), vector(plan.constant)], b.v128);
+    const op = family.high[plan.relation === "gt" ? 0 : 1];
+    const folded = raw._BinaryenBinary(m.ptr, op, chain.base, vector(plan.bound));
+    if (!plan.correction)
+        return folded;
+    return m.v128[plan.correction.op](folded, vector(plan.correction.mask));
+}
+export function channelThresholdPlan(chain, bounds, order, reversed) {
+    if (!chain.perChannel && bounds.every(value => value === bounds[0]))
+        return;
+    const relation = reversed ? reverseRelation[order] : order;
     const greater = relation === "gt" || relation === "ge";
     const inclusive = relation === "ge" || relation === "lt";
     const values = chain.channels.map(({ lower, upper, delta }, i) => {
@@ -47,20 +62,16 @@ export function foldChannelThreshold(m, expr) {
             return { value: chain.max, forced: false };
         return { value: cutoff - delta, forced: undefined };
     });
-    const vector = (lanes) => channelConstant(m, family.bits, lanes);
-    if (values.every(({ forced }) => forced !== undefined)) {
-        const mask = vector(values.map(({ forced }) => forced === greater ? -1 : 0));
-        return m.block(null, [m.drop(chain.base), mask], b.v128);
-    }
+    if (values.every(({ forced }) => forced !== undefined))
+        return { constant: values.map(({ forced }) => forced === greater ? -1 : 0) };
     const fix = values.some(({ forced }) => forced === true);
     if (fix && chain.length === 1)
-        return expr;
-    const op = family.high[greater ? 0 : 1];
-    const folded = raw._BinaryenBinary(m.ptr, op, chain.base, vector(values.map(({ value }) => value)));
-    if (!fix)
-        return folded;
-    const mask = vector(values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0));
-    return greater ? m.v128.or(folded, mask) : m.v128.and(folded, mask);
+        return;
+    const correction = fix ? {
+        op: greater ? "or" : "and",
+        mask: values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0),
+    } : undefined;
+    return { relation: greater ? "gt" : "le", bound: values.map(({ value }) => value), correction };
 }
 export function channelLabelPlan(chain, labels, equal) {
     if (!chain.perChannel && labels.every(label => label === labels[0]))
@@ -86,7 +97,7 @@ export function channelLabelPlan(chain, labels, equal) {
     const maskEmpty = intervals.some(({ empty }) => empty);
     if (Number(rotate) + Number(maskEmpty) >= chain.length)
         return;
-    const correction = maskEmpty ? mask : undefined;
+    const correction = maskEmpty ? { mask, op: equal ? "and" : "or" } : undefined;
     if (singleton)
         return { relation: equal ? "eq" : "ne", bound: intervals.map(({ lower }) => lower), correction };
     if (lowerRail)
@@ -125,8 +136,7 @@ function foldChannelEquality(m, expr, cmp) {
         const result = compare(value, vector(plan.bound));
         if (!plan.correction)
             return result;
-        const mask = vector(plan.correction);
-        return equal ? m.v128.and(result, mask) : m.v128.or(result, mask);
+        return m.v128[plan.correction.op](result, vector(plan.correction.mask));
     }
     return expr;
 }

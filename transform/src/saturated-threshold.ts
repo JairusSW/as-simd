@@ -30,6 +30,15 @@ for (const family of families) {
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
 const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" } as const;
 
+type ChannelComparisonPlan = { constant: number[]; relation?: undefined } | {
+  constant?: undefined;
+  relation: SaturatedRelation;
+  bound: number[];
+  correction?: { mask: number[]; op: "and" | "or" };
+  unsigned?: true;
+  offsets?: number[];
+};
+
 /** Compare the unadjusted channels with cutoffs in the input domain. */
 export function foldChannelThreshold(m: b.Module, expr: number): number {
   const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
@@ -41,8 +50,21 @@ export function foldChannelThreshold(m: b.Module, expr: number): number {
   const bounds = right ?? channelValues(m, cmp.left, family);
   if (!bounds) return expr;
   const chain = channelBiasChain(m, right ? cmp.left : cmp.right, family);
-  if (!chain || (!chain.perChannel && bounds.every(value => value === bounds[0]))) return expr;
-  const relation = right ? match.relation : reverseRelation[match.relation];
+  if (!chain) return expr;
+  const plan = channelThresholdPlan(chain, bounds, match.relation, right === undefined);
+  if (!plan) return expr;
+  const vector = (lanes: number[]) => channelConstant(m, family.bits, lanes);
+  if (plan.constant) return m.block(null, [m.drop(chain.base), vector(plan.constant)], b.v128);
+  const op = family.high[plan.relation === "gt" ? 0 : 1];
+  const folded = raw._BinaryenBinary(m.ptr, op, chain.base, vector(plan.bound));
+  if (!plan.correction) return folded;
+  return m.v128[plan.correction.op](folded, vector(plan.correction.mask));
+}
+
+export function channelThresholdPlan(chain: ReturnType<typeof summarizeChannels>, bounds: number[],
+  order: typeof relations[number], reversed: boolean): ChannelComparisonPlan | undefined {
+  if (!chain.perChannel && bounds.every(value => value === bounds[0])) return;
+  const relation = reversed ? reverseRelation[order] : order;
   const greater = relation === "gt" || relation === "ge";
   const inclusive = relation === "ge" || relation === "lt";
   const values = chain.channels.map(({ lower, upper, delta }, i) => {
@@ -51,32 +73,22 @@ export function foldChannelThreshold(m: b.Module, expr: number): number {
     if (upper <= cutoff) return { value: chain.max, forced: false };
     return { value: cutoff - delta, forced: undefined };
   });
-  const vector = (lanes: number[]) => channelConstant(m, family.bits, lanes);
-  if (values.every(({ forced }) => forced !== undefined)) {
-    const mask = vector(values.map(({ forced }) => forced === greater ? -1 : 0));
-    return m.block(null, [m.drop(chain.base), mask], b.v128);
-  }
+  if (values.every(({ forced }) => forced !== undefined))
+    return { constant: values.map(({ forced }) => forced === greater ? -1 : 0) };
   const fix = values.some(({ forced }) => forced === true);
   // At the highest cutoff the comparison defaults to false for > and true
   // for <=. Only the lanes that need the opposite value need a mask.
-  if (fix && chain.length === 1) return expr;
-  const op = family.high[greater ? 0 : 1];
-  const folded = raw._BinaryenBinary(m.ptr, op, chain.base, vector(values.map(({ value }) => value)));
-  if (!fix) return folded;
-  const mask = vector(values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0));
-  return greater ? m.v128.or(folded, mask) : m.v128.and(folded, mask);
+  if (fix && chain.length === 1) return;
+  const correction = fix ? {
+    op: greater ? "or" as const : "and" as const,
+    mask: values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0),
+  } : undefined;
+  return { relation: greater ? "gt" : "le", bound: values.map(({ value }) => value), correction };
 }
 
 /** The preimage of a clipped label is empty, a singleton, or an interval. */
-export function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, labels: number[], equal: boolean):
-  { constant: number[]; relation?: undefined } | {
-    constant?: undefined;
-    relation: SaturatedRelation;
-    bound: number[];
-    correction?: number[];
-    unsigned?: true;
-    offsets?: number[];
-  } | undefined {
+export function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, labels: number[],
+  equal: boolean): ChannelComparisonPlan | undefined {
   if (!chain.perChannel && labels.every(label => label === labels[0])) return;
   const { channels, min, max } = chain;
   const intervals = channels.map(({ lower, upper, delta }, lane) => {
@@ -97,7 +109,7 @@ export function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, la
   const rotate = !singleton && !lowerRail && !upperRail && intervals.some(({ lower }) => lower !== 0);
   const maskEmpty = intervals.some(({ empty }) => empty);
   if (Number(rotate) + Number(maskEmpty) >= chain.length) return;
-  const correction = maskEmpty ? mask : undefined;
+  const correction = maskEmpty ? { mask, op: equal ? "and" as const : "or" as const } : undefined;
   if (singleton)
     return { relation: equal ? "eq" : "ne", bound: intervals.map(({ lower }) => lower), correction };
   if (lowerRail)
@@ -133,8 +145,7 @@ function foldChannelEquality(m: b.Module, expr: number, cmp: b.BinaryInfo): numb
     const value = plan.offsets ? v.add(chain.base, vector(plan.offsets)) : chain.base;
     const result = compare(value, vector(plan.bound));
     if (!plan.correction) return result;
-    const mask = vector(plan.correction);
-    return equal ? m.v128.and(result, mask) : m.v128.or(result, mask);
+    return m.v128[plan.correction.op](result, vector(plan.correction.mask));
   }
   return expr;
 }

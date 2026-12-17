@@ -1,15 +1,16 @@
 import { CallExpression, IdentifierExpression } from "assemblyscript/dist/assemblyscript.js";
 import { laneValue, summarizeChannels } from "./saturated-bias.js";
-import { channelLabelPlan } from "./saturated-threshold.js";
+import { channelLabelPlan, channelThresholdPlan } from "./saturated-threshold.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
 import { predicateWord } from "./word-multi-stream.js";
 export function wordChannelLabel(expr, method, lane, builtin, resolve = value => value) {
-    const comparison = /^(eq|ne)<[iu](8|16)>$/.exec(method);
+    const comparison = /^(eq|ne|gt|ge|lt|le)<([iu])(8|16)>$/.exec(method);
     if (!comparison || expr.args.length !== 2)
         return;
-    const bits = Number(comparison[2]);
-    const equal = comparison[1] === "eq";
+    const relation = comparison[1];
+    const equality = relation === "eq" || relation === "ne";
+    const bits = Number(comparison[3]);
     const count = 128 / bits;
     const constructor = `i${bits}x${count}`;
     const read = (value) => {
@@ -37,10 +38,10 @@ export function wordChannelLabel(expr, method, lane, builtin, resolve = value =>
     let input = resolve(expr.args[right ? 0 : 1]);
     const stages = [];
     const outer = input instanceof CallExpression && /^(add_sat|sub_sat|min|max)<([iu])(8|16)>$/.exec(lane(input) ?? "");
-    if (!outer || outer[3] !== comparison[2])
+    if (!outer || outer[3] !== comparison[3] || !equality && outer[2] !== comparison[2])
         return;
     const signed = outer[2] === "i";
-    const type = outer[2] + comparison[2];
+    const type = outer[2] + comparison[3];
     const operations = new Map(["add_sat", "sub_sat", "min", "max"].map(op => [`${op}<${type}>`, op]));
     while (input instanceof CallExpression && input.args.length === 2) {
         const op = operations.get(lane(input) ?? "");
@@ -56,10 +57,12 @@ export function wordChannelLabel(expr, method, lane, builtin, resolve = value =>
     if (!stages.length)
         return;
     const chain = summarizeChannels(bits, signed, stages);
-    const plan = channelLabelPlan(chain, labels.map(label => laneValue(bits, signed, label)), equal);
+    const bounds = labels.map(label => laneValue(bits, signed, label));
+    const plan = equality ? channelLabelPlan(chain, bounds, relation === "eq") :
+        channelThresholdPlan(chain, bounds, relation, right === undefined);
     if (!plan || plan.constant)
         return;
-    return { bits, input, plan, type: plan.unsigned ? `u${bits}` : type, equal };
+    return { bits, input, plan, type: plan.unsigned ? `u${bits}` : type };
 }
 export function channelLabelWord(match, prefix, word, start) {
     const { bits, plan } = match;
@@ -69,5 +72,5 @@ export function channelLabelWord(match, prefix, word, start) {
     };
     const value = plan.offsets ? `${prefix}.packedWord.add<i${bits}>(${word}, ${pack(plan.offsets)})` : word;
     const test = predicateWord(prefix, plan.relation, match.type, value, pack(plan.bound));
-    return plan.correction ? `(${test} ${match.equal ? "&" : "|"} ${pack(plan.correction)})` : test;
+    return plan.correction ? `(${test} ${plan.correction.op === "and" ? "&" : "|"} ${pack(plan.correction.mask)})` : test;
 }

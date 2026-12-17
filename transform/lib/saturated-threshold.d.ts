@@ -2,18 +2,23 @@ import b from "assemblyscript/binaryen";
 import { type summarizeChannels } from "./saturated-bias.js";
 declare const relations: readonly ["gt", "le", "ge", "lt"];
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
-export declare function foldChannelThreshold(m: b.Module, expr: number): number;
-export declare function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, labels: number[], equal: boolean): {
+type ChannelComparisonPlan = {
     constant: number[];
     relation?: undefined;
 } | {
     constant?: undefined;
     relation: SaturatedRelation;
     bound: number[];
-    correction?: number[];
+    correction?: {
+        mask: number[];
+        op: "and" | "or";
+    };
     unsigned?: true;
     offsets?: number[];
-} | undefined;
+};
+export declare function foldChannelThreshold(m: b.Module, expr: number): number;
+export declare function channelThresholdPlan(chain: ReturnType<typeof summarizeChannels>, bounds: number[], order: typeof relations[number], reversed: boolean): ChannelComparisonPlan | undefined;
+export declare function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, labels: number[], equal: boolean): ChannelComparisonPlan | undefined;
 export declare function saturatedRailRelation(bits: 8 | 16, signed: boolean, relation: "eq" | "ne", cutoff: number): typeof relations[number] | undefined;
 export declare function magnitudeThreshold(width: 8 | 16, relation: SaturatedRelation, signed: boolean, reversed: boolean, literal: number, ranges: boolean): {
     relation: SaturatedRelation;

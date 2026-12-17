@@ -4,6 +4,7 @@ import { join } from "node:path";
 import b from "assemblyscript/binaryen";
 
 const directory = process.argv[2] ?? "build/channel-label-check";
+const ordered = process.argv[3] === "ordered";
 const variants = Object.fromEntries(["plain", "hand", "fold", "auto", "swar-0", "swar-1"].map(mode =>
   [mode, readFileSync(join(directory, mode + ".wasm"))]));
 
@@ -18,7 +19,9 @@ function body(bytes, kernel) {
 }
 
 assert.ok(variants["swar-1"].length < variants["swar-0"].length);
-for (const [kernel, shape] of [["calibratedColor", /i8x16\.le_u/], ["pcmLabels", /i16x8\.gt_u/]]) {
+const kernels = ordered ? [["rgbaGate", /i8x16\.gt_u/], ["pcmCeiling", /i16x8\.le_s/]] :
+  [["calibratedColor", /i8x16\.le_u/], ["pcmLabels", /i16x8\.gt_u/]];
+for (const [kernel, shape] of kernels) {
   assert.equal(body(variants.hand, kernel), body(variants.fold, kernel));
   assert.match(body(variants.auto, kernel), shape);
   assert.doesNotMatch(body(variants.auto, kernel), /i(?:8x16|16x8)\.(?:add_sat_[su]|min_[su]|max_[su]|eq|ne)\b/);
@@ -38,10 +41,10 @@ for (const [kernel, shape] of [["calibratedColor", /i8x16\.le_u/], ["pcmLabels",
       const buffer = new Uint8Array(api.memory.buffer);
       const words = new DataView(api.memory.buffer);
       const length = 4096;
-      if (kernel === "calibratedColor") {
+      if (kernel === "calibratedColor" || kernel === "rgbaGate") {
         for (let i = 0; i < length; i++) buffer[src + i] = Math.floor(i / 4) + i % 4 * 37;
       } else {
-        const thresholds = [-14000, 25000, -600, 16000, -500, -500, -18700, 9000];
+        const thresholds = [ordered ? 11000 : -14000, 25000, -600, 16000, -500, -500, -18700, 9000];
         for (let i = 0; i < length / 2; i++) {
           const delta = (i >>> 3) % 3 - 1;
           words.setInt16(src + i * 2, thresholds[i % thresholds.length] + delta, true);
