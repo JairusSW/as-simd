@@ -131,6 +131,29 @@ tiled benchmark, set `AS_SIMD_REPEAT_COPY_SWEEP=tile` and use
 `word-control` builds use uncapped doubling, and the automatic
 builds use the capped schedule.
 
+### Cache-sized copies on Ryzen
+
+At 1 MiB, these ratios are geometric means across the three loop forms.
+Each entry compares the native capped schedule with uncapped doubling
+and with the handwritten cache tile.
+
+| Runtime | 17-byte gap vs. doubling | vs. handwritten | 4 KiB gap vs. doubling | vs. handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.15× | 0.99× | 1.20× | 1.01× |
+| JavaScriptCore | 1.14× | 1.00× | 1.22× | 0.99× |
+| Wago | 1.18× | 1.00× | 1.16× | 0.97× |
+
+The SIMD-free schedule gained 13–21% over uncapped doubling at 1 MiB
+and stayed within 1% of handwritten throughput. At 64 KiB, the SIMD-free
+JavaScriptCore profile lost 8% at the 17-byte gap. Large spans are the
+clearer candidate for capped copies. Disjoint buffers and the 15-byte
+gap stayed within 2% of uncapped doubling on both paths.
+
+This capture uses transform revision
+`c5869408af638a15ce41d0a23a5e4ba684362ff7` and the same CPU, input, and
+runtime versions as above.
+[Paired rates, archive, and module hashes](results/repeat-copy-tile-x64/).
+
 The capture used AssemblyScript 0.28.20 at transform revision
 `c5690861bf57077925ca3dbec20d3843cafe1729`, Node 26.4.0, Bun 1.4.0,
 and Wago built with Go 1.27.4. It used logical CPU 2, 64-byte-aligned
