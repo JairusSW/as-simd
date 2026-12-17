@@ -218,7 +218,7 @@ case "$action" in
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc corpora/erasure/portable.ts --config none -O3 --exportRuntime \
         --disable simd --transform ./transform -o "$tmp"
-      if [ ! -d "$out" ] && [ "$#" -eq 2 ]; then
+      if [ ! -f "$out/$engine/$profile.wasm" ] && [ "$#" -eq 2 ]; then
         tar -xOzf corpora/erasure/portable-erasure-capture.tar.gz "$arch/$engine/$profile.wasm" | cmp "$tmp" -
       else
         cmp "$tmp" "$out/$engine/$profile.wasm"
