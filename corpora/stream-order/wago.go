@@ -270,7 +270,7 @@ func main() {
 			if suite == "runtime-morphology-default" {
 				profiles = []string{"plain", "hand", "default"}
 			} else if suite == "runtime-morphology-swar" {
-				profiles = []string{"plain", "hand", "polyfill", "control", "lanes", "words"}
+				profiles = []string{"plain", "hand", "polyfill", "control", "words", "pairs"}
 			}
 			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			var err error
@@ -2059,6 +2059,14 @@ func main() {
 			}
 			got, ok := v.instance.Read(uint32(v.args[0]), uint32(outSize))
 			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
+				if ok {
+					for index, want := range expected {
+						if got[index] != want {
+							panic(fmt.Sprintf("%s: incorrect %s at byte %d (got %02x, expected %02x)",
+								v.name, kernel, index, got[index], want))
+						}
+					}
+				}
 				panic(v.name + ": incorrect " + kernel)
 			}
 			if outputAlias != "" {

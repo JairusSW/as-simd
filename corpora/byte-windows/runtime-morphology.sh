@@ -19,8 +19,8 @@ if [ "${AS_SIMD_MORPHOLOGY_DEFAULT:-0}" = 1 ]; then
   suite=runtime-morphology-default
 fi
 if [ "$swar" = 1 ]; then
-  baselines="plain hand polyfill control lanes"
-  candidate=words
+  baselines="plain hand polyfill control words"
+  candidate=pairs
   suite=runtime-morphology-swar
   round=1048576
 fi
@@ -48,8 +48,8 @@ compile() (
     packed) schedule=packed4; set -- --transform ./transform "$@" ;;
     control) set -- --transform ./transform "$@" ;;
     polyfill) optimize=0; set -- --transform ./transform "$@" ;;
-    lanes) layout=lanes; set -- --transform ./transform "$@" ;;
     words) layout=packed; set -- --transform ./transform "$@" ;;
+    pairs) layout=pairs; set -- --transform ./transform "$@" ;;
     default)
       unset AS_SIMD_NATIVE_BINARY_MORPHOLOGY AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/byte-windows/runtime-morphology.ts \
@@ -83,7 +83,7 @@ case "$action" in
         esac
       done
       if [ "$swar" = 1 ]; then
-        for profile in lanes words; do
+        for profile in words pairs; do
           test "$(rg -o 'RuntimeMorphology[0-9]+' "$dir/$profile.wat" | sort -u | wc -l | tr -d ' ')" = 3
         done
       else

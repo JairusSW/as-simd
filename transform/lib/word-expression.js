@@ -819,7 +819,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
     const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"];
     const runtimeWordMorphology = allowStream && injected.includes("i8x16") && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-        (runtimeWordLayout === "packed" || runtimeWordLayout === "lanes") ? runtimeWordLayout : undefined;
+        (runtimeWordLayout === "packed" || runtimeWordLayout === "pairs") ? runtimeWordLayout : undefined;
     const tunedMorphology = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
         (target === "arm64" || target === "x64") && streamEngine !== undefined;
     const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"] ??

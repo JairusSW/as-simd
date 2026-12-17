@@ -1,6 +1,7 @@
 import { AssertionExpression, CallExpression, IntegerLiteralExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { resolveWordLocals, wordStreamLoops, wordStreamName as name, wordStreamSetup } from "./word-stream-loop.js";
 import { simpleType } from "./source-tree.js";
+import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
 function call(expr, ns, op) {
     return expr instanceof CallExpression && expr.expression instanceof PropertyAccessExpression &&
@@ -277,17 +278,31 @@ function runtimeFlags(prefix, signed, offset, low) {
 function runtimeStreamBody(helper, prefix, window, layout) {
     const { combine, taps, signed, previous, invert } = window;
     const width = 2;
-    const packed = layout === "packed";
+    const pairs = layout === "pairs";
+    const gather = pairs ? "0x8040201008040201" : "0x0102040810204080";
     function body(low) {
         const flags = (offset) => {
             const value = runtimeFlags(prefix, signed, offset, low);
-            return packed ? `u32(((${value} >> 7) * 0x0102040810204080) >> 56)` : value;
+            return `u32(((${value} >> 7) * ${gather}) >> 56)`;
         };
         const steps = [];
-        for (let i = 0; i < width * 2; i++) {
+        for (let i = 0; i < width * 2; i += pairs ? 2 : 1) {
             const next = `next${i}`, result = `mask${i}`;
             steps.push(`const ${next} = ${flags((i + 1) * 8)};`);
-            if (packed) {
+            if (pairs) {
+                const halo = `halo${i}`;
+                steps.push(`const ${halo} = ${flags((i + 2) * 8)};
+          let ${result} = (carried << 16) | (${next} << 8) | ${halo};`);
+                for (const shift of windowShifts(taps, 1, 1))
+                    steps.push(`${result} ${combine}= ${result} << ${shift};`);
+                for (let half = 0; half < 2; half++) {
+                    const bits = `u64((${result} >> ${16 - 8 * half}) & 255)`;
+                    const flags = `((${bits} * ${gather}) & 0x8080808080808080)`;
+                    steps.push(`store<u64>(dst, ${invert ? "~" : ""}((${flags} >> 7) * 255), ${(i + half) * 8});`);
+                }
+                steps.push(`carried = ${halo};`);
+            }
+            else {
                 steps.push(`let ${result} = carried | (${next} << 8);`);
                 for (const shift of windowShifts(taps, 1, 1))
                     steps.push(`${result} ${combine}= ${result} >> ${shift};`);
@@ -296,15 +311,8 @@ function runtimeStreamBody(helper, prefix, window, layout) {
             | ((bits${i} & 128) << 49);
           store<u64>(dst, ${invert ? "~" : ""}(lanes${i} * 255), ${i * 8});`);
             }
-            else {
-                const shifted = Array.from({ length: taps - 1 }, (_, index) => {
-                    const shift = 8 * (index + 1);
-                    return shift === 64 ? next : `((carried >> ${shift}) | (${next} << ${64 - shift}))`;
-                });
-                steps.push(`const ${result} = ${["carried", ...shifted].join(" " + combine + " ")};
-          store<u64>(dst, ${invert ? "~" : ""}((${result} << 1) - (${result} >> 7)), ${i * 8});`);
-            }
-            steps.push(`carried = ${next};`);
+            if (!pairs)
+                steps.push(`carried = ${next};`);
         }
         return `
       let carried = ${flags(0)};
@@ -334,20 +342,47 @@ function runtimeStreamBody(helper, prefix, window, layout) {
 }
 function runtimeOrderedBody(helper, fast, prefix, window) {
     const { combine, taps, signed, previous, invert } = window;
+    const start = `
+    function ${helper}(dst: usize, src: usize, cutoff: u32, blocks: u32): u32 {
+      let done = ${fast}(dst, src, cutoff, blocks);
+      const offset = usize(done) << 4;
+      dst += offset;
+      src += offset;
+  `;
+    const advance = "src += 16; dst += 16;";
+    if (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "wago") {
+        const type = signed ? "i8" : "u8";
+        const relation = previous ? invert ? "<" : ">=" : invert ? "<=" : ">";
+        const reduce = combine === "|" ? ">" : "<";
+        const reads = Array.from({ length: taps - 1 }, (_, i) => `const tap${i} = load<${type}>(src + lane, ${i + 1});
+       if (tap${i} ${reduce} extreme) extreme = tap${i};`).join("\n");
+        return `${start}
+      const limit = u64(memory.size()) << 16;
+      const bound = <${type}>cutoff;
+      for (; done < blocks; ++done) {
+        if (u64(src) + ${16 + taps - 1} > limit) unreachable();
+        let lo: u64 = 0, hi: u64 = 0;
+        for (let lane: usize = 0; lane < 16; ++lane) {
+          let extreme = load<${type}>(src + lane);
+          ${reads}
+          const bit = u64(extreme ${relation} bound);
+          if (lane < 8) lo |= bit << (lane << 3);
+          else hi |= bit << ((lane - 8) << 3);
+        }
+        ${prefix}.write(dst, lo * 255, hi * 255);
+        ${advance}
+      }
+      return blocks;
+    }`;
+    }
     const flags = (offset, low) => Array.from({ length: taps }, (_, tap) => runtimeFlags(prefix, signed, offset + tap, low)).join(` ${combine} `);
     const expand = (word) => `${invert ? "~" : ""}((${word} << 1) - (${word} >> 7))`;
     const output = (low) => `
     const lo = ${flags(0, low)}, hi = ${flags(8, low)};
     ${prefix}.write(dst, ${expand("lo")}, ${expand("hi")});
   `;
-    const advance = "src += 16; dst += 16;";
     const fill = invert ? "u64(0)" : "u64.MAX_VALUE";
-    return `
-    function ${helper}(dst: usize, src: usize, cutoff: u32, blocks: u32): u32 {
-      let done = ${fast}(dst, src, cutoff, blocks);
-      const offset = usize(done) << 4;
-      dst += offset;
-      src += offset;
+    return `${start}
       const ordered = (cutoff & 255) ${signed ? "^ 128" : ""};
       ${previous ? `if (ordered == 0) {
         const limit = u64(memory.size()) << 16;
