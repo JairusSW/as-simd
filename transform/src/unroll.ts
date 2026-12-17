@@ -575,8 +575,10 @@ export class VectorLoopUnroller {
         recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
         recordCount === "trim8" || recordCount === "trim32" || recordCount === "packed-mixed8" ||
         recordCount === "shuffle4") this.recordCount = recordCount;
-    const armDeltaCount = engine === "v8" ? "extract" : "staged";
-    const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
+    const armDeltaCount = engine === "v8" ? "extract" : engine === "jsc" ? "narrow" : "staged";
+    const x64DeltaCount = engine === "v8" ? "narrow-gp8" : engine === "jsc" ? "narrow8" : engine === "wago" ? "narrow" : "";
+    const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild
+      ? arm64 ? armDeltaCount : target === "x64" ? x64DeltaCount : "" : "");
     if (deltaCount === "ordered" || deltaCount === "staged" || deltaCount === "staged8" ||
         deltaCount === "mixed" || deltaCount === "mixed8" || deltaCount === "extract" ||
         deltaCount === "narrow" || deltaCount === "narrow8" || deltaCount === "narrow-gp8") this.deltaCount = deltaCount;

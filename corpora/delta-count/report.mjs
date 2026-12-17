@@ -36,7 +36,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
     const records = read("wago-" + order);
     assert.equal(records.length, profiles.length * kernels.length);
     for (const row of records) {
-      assert.equal(row.arch, arch);
+      assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
       assert.equal(row.wagoRevision, revision);
       assert.equal(row.order, order);
       assert.equal(row.calls, calls);
