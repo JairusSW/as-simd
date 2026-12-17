@@ -47,11 +47,12 @@ function integerConstant(value: b.ConstInfo["value"]): bigint | undefined {
 }
 
 function lanes(m: b.Module, expr: number, family: Family): bigint[] | undefined {
-  let node = b.getExpressionInfo(immutableConstantInput(m, expr));
-  const splat = family.vector && node.id === b.UnaryId && (node as b.UnaryInfo).op === family.splat;
-  if (splat) node = b.getExpressionInfo(immutableConstantInput(m, (node as b.UnaryInfo).value));
-  if (node.id !== b.ConstId) return;
-  const { value } = node as b.ConstInfo;
+  const input = immutableConstantInput(m, expr);
+  const unary = family.vector && b.getExpressionId(input) === b.UnaryId ? b.getExpressionInfo(input) as b.UnaryInfo : undefined;
+  const splat = unary?.op === family.splat && unary !== undefined;
+  const ref = splat ? immutableConstantInput(m, unary.value) : input;
+  if (b.getExpressionId(ref) !== b.ConstId) return;
+  const { value } = b.getExpressionInfo(ref) as b.ConstInfo;
   if (family.vector && !splat) {
     if (!Array.isArray(value)) return;
     const view = new DataView(Uint8Array.from(value).buffer);
@@ -68,9 +69,8 @@ function lanes(m: b.Module, expr: number, family: Family): bigint[] | undefined 
 }
 
 function bound(m: b.Module, ref: number) {
-  const node = b.getExpressionInfo(ref);
-  if (node.id !== b.BinaryId) return;
-  const { op, left, right } = node as b.BinaryInfo;
+  if (!ref || b.getExpressionId(ref) !== b.BinaryId) return;
+  const { op, left, right } = b.getExpressionInfo(ref) as b.BinaryInfo;
   const comparison = comparisons.get(op);
   if (!comparison) return;
   const { family, signed } = comparison;
@@ -79,6 +79,7 @@ function bound(m: b.Module, ref: number) {
   if (!constants) return;
   const relation = !rightBound && comparison.relation < 4 ? comparison.relation ^ 2 : comparison.relation;
   const input = rightBound ? left : right;
+  if (b.getExpressionId(input) !== b.LocalGetId && b.getExpressionId(input) !== b.LocalSetId) return;
   const local = b.getExpressionInfo(input) as b.LocalGetInfo | b.LocalSetInfo;
   const direct = local.id === b.LocalGetId;
   if (!direct && (local.id !== b.LocalSetId || !(local as b.LocalSetInfo).isTee)) return;
@@ -142,20 +143,19 @@ export function fuseLaneIntervals(m: b.Module, expr: number, allowScalarI32 = tr
   } else if (node.id === b.IfId || node.id === b.SelectId) {
     const branch = node as b.IfInfo | b.SelectInfo;
     if (!branch.ifFalse) return expr;
-    const yes = b.getExpressionInfo(branch.ifTrue) as b.ConstInfo;
-    const no = b.getExpressionInfo(branch.ifFalse) as b.ConstInfo;
-    outside = yes.id === b.ConstId && yes.value === 1;
-    if (!outside && (no.id !== b.ConstId || no.value !== 0)) return expr;
+    outside = b.getExpressionId(branch.ifTrue) === b.ConstId && (b.getExpressionInfo(branch.ifTrue) as b.ConstInfo).value === 1;
+    if (!outside && (b.getExpressionId(branch.ifFalse) !== b.ConstId ||
+        (b.getExpressionInfo(branch.ifFalse) as b.ConstInfo).value !== 0)) return expr;
     left = branch.condition;
     right = outside ? branch.ifFalse : branch.ifTrue;
     eagerCondition = node.id === b.SelectId;
   } else return expr;
 
   let extend: number | undefined, offset = 0;
-  if (vector) {
+  if (vector && b.getExpressionId(left) === b.UnaryId && b.getExpressionId(right) === b.UnaryId) {
     const a = b.getExpressionInfo(left) as b.UnaryInfo;
     const c = b.getExpressionInfo(right) as b.UnaryInfo;
-    if (a.id === b.UnaryId && c.id === b.UnaryId && a.op === c.op) {
+    if (a.op === c.op) {
       const lane = maskExtends.get(a.op);
       if (lane !== undefined) {
         extend = a.op;

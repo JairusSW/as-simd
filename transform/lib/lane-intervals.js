@@ -27,13 +27,13 @@ function integerConstant(value) {
     return;
 }
 function lanes(m, expr, family) {
-    let node = b.getExpressionInfo(immutableConstantInput(m, expr));
-    const splat = family.vector && node.id === b.UnaryId && node.op === family.splat;
-    if (splat)
-        node = b.getExpressionInfo(immutableConstantInput(m, node.value));
-    if (node.id !== b.ConstId)
+    const input = immutableConstantInput(m, expr);
+    const unary = family.vector && b.getExpressionId(input) === b.UnaryId ? b.getExpressionInfo(input) : undefined;
+    const splat = unary?.op === family.splat && unary !== undefined;
+    const ref = splat ? immutableConstantInput(m, unary.value) : input;
+    if (b.getExpressionId(ref) !== b.ConstId)
         return;
-    const { value } = node;
+    const { value } = b.getExpressionInfo(ref);
     if (family.vector && !splat) {
         if (!Array.isArray(value))
             return;
@@ -52,10 +52,9 @@ function lanes(m, expr, family) {
     return Array(splat ? 128 / family.width : 1).fill(BigInt.asUintN(family.width, word));
 }
 function bound(m, ref) {
-    const node = b.getExpressionInfo(ref);
-    if (node.id !== b.BinaryId)
+    if (!ref || b.getExpressionId(ref) !== b.BinaryId)
         return;
-    const { op, left, right } = node;
+    const { op, left, right } = b.getExpressionInfo(ref);
     const comparison = comparisons.get(op);
     if (!comparison)
         return;
@@ -66,6 +65,8 @@ function bound(m, ref) {
         return;
     const relation = !rightBound && comparison.relation < 4 ? comparison.relation ^ 2 : comparison.relation;
     const input = rightBound ? left : right;
+    if (b.getExpressionId(input) !== b.LocalGetId && b.getExpressionId(input) !== b.LocalSetId)
+        return;
     const local = b.getExpressionInfo(input);
     const direct = local.id === b.LocalGetId;
     if (!direct && (local.id !== b.LocalSetId || !local.isTee))
@@ -140,10 +141,9 @@ export function fuseLaneIntervals(m, expr, allowScalarI32 = true) {
         const branch = node;
         if (!branch.ifFalse)
             return expr;
-        const yes = b.getExpressionInfo(branch.ifTrue);
-        const no = b.getExpressionInfo(branch.ifFalse);
-        outside = yes.id === b.ConstId && yes.value === 1;
-        if (!outside && (no.id !== b.ConstId || no.value !== 0))
+        outside = b.getExpressionId(branch.ifTrue) === b.ConstId && b.getExpressionInfo(branch.ifTrue).value === 1;
+        if (!outside && (b.getExpressionId(branch.ifFalse) !== b.ConstId ||
+            b.getExpressionInfo(branch.ifFalse).value !== 0))
             return expr;
         left = branch.condition;
         right = outside ? branch.ifFalse : branch.ifTrue;
@@ -152,10 +152,10 @@ export function fuseLaneIntervals(m, expr, allowScalarI32 = true) {
     else
         return expr;
     let extend, offset = 0;
-    if (vector) {
+    if (vector && b.getExpressionId(left) === b.UnaryId && b.getExpressionId(right) === b.UnaryId) {
         const a = b.getExpressionInfo(left);
         const c = b.getExpressionInfo(right);
-        if (a.id === b.UnaryId && c.id === b.UnaryId && a.op === c.op) {
+        if (a.op === c.op) {
             const lane = maskExtends.get(a.op);
             if (lane !== undefined) {
                 extend = a.op;

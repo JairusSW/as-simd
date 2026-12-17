@@ -4,6 +4,13 @@ import { fuseExposedIntervals, fuseLaneIntervals } from "../../transform/lib/lan
 
 {
   const scope = new b.Module();
+  const branch = scope.if(scope.local.get(0, b.i32), scope.nop(), scope.unreachable());
+  assert.equal(fuseLaneIntervals(scope, branch), branch);
+  scope.dispose();
+}
+
+{
+  const scope = new b.Module();
   const params = b.createType([b.i32, b.i32]);
   const get = index => scope.local.get(index, b.i32);
   const constant = value => scope.i32.const(value);
