@@ -180,17 +180,17 @@ export function streamBinaryMorphology(fn, prefix, width, definitions, parse, ex
     }
     return result;
 }
-function runtimePredicate(expr, resolve) {
-    if (!(expr instanceof CallExpression) || !(expr.expression instanceof PropertyAccessExpression) ||
-        name(expr.expression.expression) !== "i8x16" || expr.typeArguments?.length || expr.args.length !== 2)
+function runtimePredicate(expr, resolve, lane) {
+    if (!(expr instanceof CallExpression) || expr.args.length !== 2)
         return;
-    const operation = /^(gt|ge|lt|le)_([su])$/.exec(expr.expression.property.text);
+    const operation = /^(gt|ge|lt|le)<([iu])8>$/.exec(lane(expr) ?? "");
     if (!operation)
         return;
     const reversed = { gt: "lt", ge: "le", lt: "gt", le: "ge" };
     for (const side of [1, 0]) {
-        const splat = call(resolve(expr.args[side]), "i8x16", "splat");
-        if (splat?.args.length !== 1)
+        const splat = resolve(expr.args[side]);
+        if (!(splat instanceof CallExpression) || splat.args.length !== 1 ||
+            (lane(splat) !== "splat<i8>" && lane(splat) !== "splat<u8>"))
             continue;
         const arg = splat.args[0];
         const value = arg instanceof AssertionExpression &&
@@ -199,12 +199,12 @@ function runtimePredicate(expr, resolve) {
         if (!bound)
             continue;
         const relation = side ? operation[1] : reversed[operation[1]];
-        return { input: resolve(expr.args[1 - side]), bound, signed: operation[2] === "s",
+        return { input: resolve(expr.args[1 - side]), bound, signed: operation[2] === "i",
             previous: relation === "ge" || relation === "lt", invert: relation === "lt" || relation === "le" };
     }
     return undefined;
 }
-function runtimeWindow(expr, resolve) {
+function runtimeWindow(expr, resolve, lane) {
     const root = resolve(expr);
     let source;
     const offsets = [];
@@ -220,13 +220,12 @@ function runtimeWindow(expr, resolve) {
         offsets.push(offset);
         return true;
     }
-    function flatten(input, ns, operation, leaf, depth = 0) {
+    function flatten(input, matches, leaf, depth = 0) {
         if (depth > 8)
             return false;
         const expr = resolve(input);
-        const pair = call(expr, ns, operation);
-        return pair?.args.length === 2
-            ? flatten(pair.args[0], ns, operation, leaf, depth + 1) && flatten(pair.args[1], ns, operation, leaf, depth + 1)
+        return expr instanceof CallExpression && expr.args.length === 2 && matches(expr)
+            ? flatten(expr.args[0], matches, leaf, depth + 1) && flatten(expr.args[1], matches, leaf, depth + 1)
             : leaf(expr);
     }
     const result = (predicate, combine) => {
@@ -235,11 +234,11 @@ function runtimeWindow(expr, resolve) {
         const { bound, signed, previous, invert } = predicate;
         return { src: source, bound, combine, signed, previous, invert, taps: offsets.length };
     };
-    let predicate = runtimePredicate(root, resolve);
+    let predicate = runtimePredicate(root, resolve, lane);
     if (predicate) {
-        const suffix = predicate.signed ? "s" : "u";
+        const type = predicate.signed ? "i8" : "u8";
         for (const [op, combine] of [["max", "|"], ["min", "&"]]) {
-            if (flatten(predicate.input, "i8x16", op + "_" + suffix, read)) {
+            if (flatten(predicate.input, value => lane(value) === `${op}<${type}>`, read)) {
                 const candidate = result(predicate, combine);
                 if (candidate)
                     return candidate;
@@ -252,14 +251,14 @@ function runtimeWindow(expr, resolve) {
     for (const op of ["or", "and"]) {
         predicate = undefined;
         const readPredicate = (term) => {
-            const next = runtimePredicate(term, resolve);
+            const next = runtimePredicate(term, resolve, lane);
             if (!next || predicate && (next.bound !== predicate.bound || next.signed !== predicate.signed ||
                 next.previous !== predicate.previous || next.invert !== predicate.invert))
                 return false;
             predicate = next;
             return read(next.input);
         };
-        if (flatten(root, "v128", op, readPredicate) && predicate) {
+        if (flatten(root, value => !!call(value, "v128", op), readPredicate) && predicate) {
             const matched = predicate;
             const candidate = result(matched, (op === "or") !== matched.invert ? "|" : "&");
             if (candidate)
@@ -405,14 +404,14 @@ function runtimeOrderedBody(helper, fast, prefix, window) {
     }
   `;
 }
-export function streamRuntimeWordMorphology(fn, prefix, layout, definitions, parse) {
+export function streamRuntimeWordMorphology(fn, prefix, layout, lane, definitions, parse) {
     const result = [];
     const bounds = new Set(fn.signature.parameters.filter(param => ["i8", "u8", "i16", "u16", "i32", "u32"].some(type => simpleType(param.type, type))).map(param => param.name.text));
     for (const stream of wordStreamLoops(fn, 2, true)) {
         if (!call(stream.call, "v128", "store"))
             continue;
         const resolve = resolveWordLocals(stream.call.args[1], stream.aliases, true);
-        const window = resolve && runtimeWindow(stream.call.args[1], resolve);
+        const window = resolve && runtimeWindow(stream.call.args[1], resolve, lane);
         if (!window || !bounds.has(window.bound) || window.bound === stream.blocks ||
             stream.cursors.includes(window.bound) || window.src === stream.dst || !stream.cursors.includes(window.src))
             continue;

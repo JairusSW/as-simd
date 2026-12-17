@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build, runner, measure, report or qualify}
+action=${2:?build, runner, measure, report, qualify or qualify-swar}
 out=${AS_SIMD_RUNTIME_MORPHOLOGY_DIR:-build/runtime-morphology/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 input="$out/input.bin"
@@ -119,6 +119,32 @@ writeFileSync(process.argv[2], image);
 JS
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  qualify-swar)
+    test "$arch" = x64
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      (
+        unset AS_SIMD_WORD_RUNTIME_MORPHOLOGY
+        AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/byte-windows/runtime-morphology-swar.ts \
+          --config none --disable simd --exportRuntime --use HAND=0 -O3 --transform ./transform -o "$dir/default-swar.wasm"
+      )
+      chosen=pairs
+      if [ "$engine" = wago ]; then chosen=words; fi
+      cmp "$dir/$chosen.wasm" "$dir/default-swar.wasm"
+      node corpora/byte-windows/check-runtime-morphology.mjs "$dir/plain.wasm" "$dir/default-swar.wasm"
+    done
+    # Exercise the generic spelling under the same guard and code-shape checks.
+    dir="$out/generic"
+    mkdir -p "$dir"
+    sed -e 's/i8x16\.gt_u/v128.gt<u8>/g' -e 's/i8x16\.le_s/v128.le<i8>/g' \
+      -e 's/i8x16\.min_s/v128.min<i8>/g' -e 's/i8x16\.splat/v128.splat<i8>/g' \
+      corpora/byte-windows/runtime-morphology-swar.ts > "$dir/input.ts"
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=v8 AS_SIMD_WORD_RUNTIME_MORPHOLOGY=pairs \
+      node_modules/.bin/asc "$dir/input.ts" --config none --disable simd --exportRuntime \
+      -O3 --transform ./transform -o "$dir/pairs.wasm" -t "$dir/pairs.wat"
+    test "$(rg -o 'RuntimeMorphology[0-9]+' "$dir/pairs.wat" | sort -u | wc -l | tr -d ' ')" = 3
+    node corpora/byte-windows/check-runtime-morphology.mjs "$out/v8/plain.wasm" "$dir/pairs.wasm"
+    ;;
   qualify)
     test "$arch" = x64
     node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/x64}" <<'JS'

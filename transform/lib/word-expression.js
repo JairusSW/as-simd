@@ -817,8 +817,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const binaryWindow = Number(binaryWindowSetting ??
         (streamArm ? engine === "wago" ? "2" : "4" : x64ThresholdWindows ? "4" : "0"));
     let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
-    const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"];
-    const runtimeWordMorphology = allowStream && injected.includes("i8x16") && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+    const tunedRuntimeWord = x64Saturation && binaryWindowSetting !== "0"
+        ? engine === "wago" ? "packed" : "pairs" : undefined;
+    const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"] ?? tunedRuntimeWord;
+    const runtimeWordMorphology = allowStream && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
         (runtimeWordLayout === "packed" || runtimeWordLayout === "pairs") ? runtimeWordLayout : undefined;
     const tunedMorphology = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
         (target === "arm64" || target === "x64") && streamEngine !== undefined;
@@ -1817,7 +1819,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement, x64ThresholdWindows));
         if (runtimeWordMorphology && statement && !seen.has("i8x16") && !seen.has("v128") &&
             !globalAliases?.has("i8x16") && !globalAliases?.has("v128"))
-            streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, definitions, statement));
+            streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, call => laneOperation(call, injected)?.[0], definitions, statement));
         const streamLabels = packedLabelStreams &&
             ((name) => injected.includes(name) && !seen.has(name));
         if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||
