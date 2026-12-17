@@ -214,7 +214,7 @@ export function exposeProductInputs(module, allProducts = false) {
     for (const func of products.functions)
         module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
 }
-export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed = false) {
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -431,6 +431,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         period = averagePeriod;
     if (product)
         period = product === "gp" ? 1 : 2;
+    if (pipelineSeed === "words")
+        period = 1;
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
@@ -575,7 +577,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const highValue = lane(store.value, true);
     return {
         period,
-        interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod || pipelineSeed)) &&
+        interleaveInputs: (productSchedule || pipelineSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
             !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
         body: m.block(null, [
             ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),

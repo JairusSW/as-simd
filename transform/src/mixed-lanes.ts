@@ -235,7 +235,7 @@ export function mixedLaneStore(
   tuneRotateMixer = false,
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
-  pipelineSeed = false,
+  pipelineSeed?: "mixed" | "words",
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -447,6 +447,7 @@ export function mixedLaneStore(
   if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp") period = 1;
   if (averagePeriod) period = averagePeriod;
   if (product) period = product === "gp" ? 1 : 2;
+  if (pipelineSeed === "words") period = 1;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const composeSeed = (seedSetting === "1" || compoundSeed) &&
@@ -610,7 +611,7 @@ export function mixedLaneStore(
     period,
     // The first statement is the low word calculation. An independent
     // SIMD iteration may run after it when the loop proves both spans.
-    interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod || pipelineSeed)) &&
+    interleaveInputs: (productSchedule || pipelineSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
       !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
     body: m.block(null, [
       // Each half starts from the original scalar state. Publish the

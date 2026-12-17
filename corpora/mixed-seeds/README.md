@@ -92,24 +92,36 @@ block's GP stores. The `ahead` schedule moves only the next vector's
 seed and finishes the vector hash after both GP lanes. The `serial`
 schedule uses the same span guard, loop width, and SIMD/GP split in
 original block order. This isolates the effect of moving work.
+The `words` comparison keeps SIMD for the seeds and result stores
+and performs every hash multiply in GP registers.
 
 The guard starts at 128 vectors and checks the full buffers and their
 forward read order. Each store commits in original order. The scalar
 oracle covers the cutoff, unaligned pointers, identical and overlapping
 buffers, and writes before a trap. Enable a schedule with
-`AS_SIMD_SHARED_SEED_PIPELINE=serial`, `vector`, or `ahead`.
+`AS_SIMD_SHARED_SEED_PIPELINE=serial`, `vector`, `ahead`, or `words`.
 
 ```sh
 arch=x64
-atock -t build -- env PATH="$PATH" sh -ec '
+atock -t build -- env PATH="$PATH" GOPATH="$(go env GOPATH)" \
+  GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
   npm run build:transform
-  for schedule in vector ahead; do
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh build/seed-runner
+  for schedule in vector ahead words; do
     sh corpora/mixed-seeds/run.sh build-pipeline "$1" "$schedule"
+    module="build/mixed-seed-pipeline-$schedule/$1"
+    mkdir -p "$module/runner"
+    cp build/seed-runner/wago "$module/runner/wago"
+    git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > "$module/input.bin"
   done
 ' sh "$arch"
+atock -t bench -d 'as-simd: shared seed schedules' -e 3m -- env PATH="$PATH" sh -ec '
+  for schedule in vector ahead words; do
+    sh corpora/mixed-seeds/run.sh measure-pipeline "$1" "$schedule"
+  done
+' sh "$arch"
+for schedule in vector ahead words; do
+  module="build/mixed-seed-pipeline-$schedule/$arch"
+  node corpora/mixed-seeds/report.mjs "$module/results" "$module" pipeline
+done
 ```
-
-Put the pinned payload in each output directory as `input.bin` and
-the pinned stream-order Wago runner as `runner/wago`. Use
-`measure-pipeline "$arch" "$schedule"` in one `atock -t bench` task,
-then run `report.mjs RESULTS BUILD pipeline` for each schedule.

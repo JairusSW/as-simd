@@ -141,7 +141,7 @@ export function groupVectorStores(
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
     "i64-product-gp" | "i64-product-mixed" | "i64-product-auto" |
-    "seed-serial" | "seed-vector" | "seed-ahead",
+    "seed-serial" | "seed-vector" | "seed-ahead" | "seed-words",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -229,9 +229,10 @@ export function groupVectorStores(
   const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
   const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" :
     selection === "i64-product-auto" ? "auto" : undefined;
-  const seedPipeline = selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead";
+  const seedPipeline = selection === "seed-words" ? "words" :
+    selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead" ? "mixed" : undefined;
   const words = kind === "interleaved-words"
-    ? mixedLaneStore(m, func, body[0], true, seedPipeline, selection === "rotate-mixer", averagePeriod, product,
+    ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product,
       seedPipeline) : undefined;
   const interleaveInputs = words?.interleaveInputs;
   if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||

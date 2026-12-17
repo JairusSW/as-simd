@@ -926,7 +926,7 @@ export class VectorLoopUnroller {
         const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
         const seedPipeline = process.env["AS_SIMD_SHARED_SEED_PIPELINE"];
         if (this.speedBuild && header && grouped && !tail && enableMixed && body.length === 4 &&
-            (seedPipeline === "serial" || seedPipeline === "vector" || seedPipeline === "ahead")) {
+            (seedPipeline === "serial" || seedPipeline === "vector" || seedPipeline === "ahead" || seedPipeline === "words")) {
             const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-seed-" + seedPipeline, 4, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), `seed-${seedPipeline}`, undefined, 128);
             if (staged)
                 return this.module.block(null, [

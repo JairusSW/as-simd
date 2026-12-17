@@ -194,9 +194,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
     const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" :
         selection === "i64-product-auto" ? "auto" : undefined;
-    const seedPipeline = selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead";
+    const seedPipeline = selection === "seed-words" ? "words" :
+        selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead" ? "mixed" : undefined;
     const words = kind === "interleaved-words"
-        ? mixedLaneStore(m, func, body[0], true, seedPipeline, selection === "rotate-mixer", averagePeriod, product, seedPipeline) : undefined;
+        ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product, seedPipeline) : undefined;
     const interleaveInputs = words?.interleaveInputs;
     if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||
         factor === "auto" || factor % words.period !== 0))

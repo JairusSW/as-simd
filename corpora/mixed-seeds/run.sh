@@ -6,8 +6,8 @@ arch=${2:?arm64 or x64}
 out=build/mixed-seeds/$arch
 revision=${AS_SIMD_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 if [ "$action" = build-pipeline ] || [ "$action" = measure-pipeline ]; then
-  schedule=${3:?vector or ahead}
-  test "$schedule" = vector || test "$schedule" = ahead
+  schedule=${3:?vector, ahead or words}
+  case "$schedule" in vector|ahead|words) ;; *) exit 2 ;; esac
   out="build/mixed-seed-pipeline-$schedule/$arch"
   if [ "$action" = measure-pipeline ]; then
     export AS_SIMD_PAIRED_BASELINES="plain control hand serial"

@@ -41,10 +41,14 @@ for (const profile of pipeline ? ["plain", "control", "hand", "serial", "auto"] 
       const exported = text.match(new RegExp(`\\(export "${name}" \\(func ([^ )]+)\\)\\)`));
       const begin = exported ? text.indexOf(`\n (func ${exported[1]} `) : -1;
       const end = text.indexOf("\n (", begin + 1);
-      assert.ok(begin >= 0 && text.slice(begin, end < 0 ? undefined : end).includes("-as-simd-seed-" + schedule),
-        name + " must select " + schedule);
-      assert.match(body, /\bi64\.mul\b/);
-      assert.match(body, /\bi64x2\.mul\b/);
+      const functionText = begin < 0 ? "" : text.slice(begin, end < 0 ? undefined : end);
+      const loop = functionText.match(new RegExp(`\\bloop (\\S+-as-simd-seed-${schedule})\\s`));
+      assert.ok(loop, name + " must select " + schedule);
+      const backedge = functionText.indexOf(`br_if ${loop[1]}`, loop.index);
+      assert.ok(backedge > loop.index, name + " must retain its grouped loop");
+      const hot = functionText.slice(loop.index, backedge);
+      assert.match(hot, /\bi64\.mul\b/);
+      assert.equal(/\bi64x2\.mul\b/.test(hot), schedule !== "words", name + " SIMD multiply placement");
     } else if (!pipeline && (profile === "control" || profile === "auto")) {
       const extracts = body.match(/i64x2\.extract_lane\b/g)?.length ?? 0;
       assert.ok(extracts > 0 && /\bi64\.mul\b/.test(body) && /\bi64x2\.mul\b/.test(body), name + " must mix GP and SIMD");
