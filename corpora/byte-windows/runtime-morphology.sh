@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build, runner, measure, report, qualify or qualify-swar}
+action=${2:?build, runner, measure, report, qualify, qualify-swar or qualify-rectangular}
 out=${AS_SIMD_RUNTIME_MORPHOLOGY_DIR:-build/runtime-morphology/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 input="$out/input.bin"
@@ -34,6 +34,11 @@ if [ "$rect" = 1 ]; then
   baselines="plain hand tree2 packed-pairs"
   candidate=tree4
   suite=runtime-morphology-rectangular
+  if [ "${AS_SIMD_MORPHOLOGY_DEFAULT:-0}" = 1 ]; then
+    baselines="plain hand"
+    candidate=default
+    suite=runtime-morphology-rectangular-default
+  fi
 fi
 
 compile() (
@@ -69,8 +74,8 @@ compile() (
     words) layout=packed; set -- --transform ./transform "$@" ;;
     pairs) layout=pairs; set -- --transform ./transform "$@" ;;
     default)
-      unset AS_SIMD_NATIVE_BINARY_MORPHOLOGY AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/byte-windows/runtime-morphology.ts \
+      unset AS_SIMD_NATIVE_BINARY_MORPHOLOGY AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY AS_SIMD_NATIVE_RECTANGULAR_MASK
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/byte-windows/$source.ts" \
         --config none --enable simd --exportRuntime --use HAND=0 -O3 --transform ./transform "$@" \
         -o "$dir/default.wasm" -t "$dir/default.wat"
       exit
@@ -106,7 +111,9 @@ case "$action" in
         esac
       done
       if [ "$rect" = 1 ]; then
-        for profile in tree2 tree4 packed-pairs; do
+        schedules="tree2 tree4 packed-pairs"
+        if [ "$candidate" = default ]; then schedules=default; fi
+        for profile in $schedules; do
           test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
         done
         set -- --rectangles "$@"
@@ -178,25 +185,33 @@ JS
     test "$(rg -o 'RuntimeMorphology[0-9]+' "$dir/pairs.wat" | sort -u | wc -l | tr -d ' ')" = 3
     node corpora/byte-windows/check-runtime-morphology.mjs "$out/v8/plain.wasm" "$dir/pairs.wasm"
     ;;
-  qualify)
-    node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/$arch}" "$arch" <<'JS'
+  qualify|qualify-rectangular)
+    node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/$arch}" "$arch" "$action" <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [deployed, measured, arch] = process.argv.slice(2);
+const [deployed, measured, arch, action] = process.argv.slice(2);
+const rectangular = action === "qualify-rectangular";
+const source = rectangular ? "rectangular-mask" : "runtime-morphology";
 const read = file => readFileSync(file);
 function functions(file) {
-  return new Map(Array.from(read(file).toString().matchAll(
-    /^ \(func \$corpora\/byte-windows\/runtime-morphology\/(\S+)[^\n]*\n[\s\S]*?^ \)$/gm), m => [m[1], m[0]]));
+  const pattern = new RegExp(String.raw`^ \(func \$corpora/byte-windows/${source}/(\S+)[^\n]*\n[\s\S]*?^ \)$`, "gm");
+  return new Map(Array.from(read(file).toString().matchAll(pattern), m => [m[1], m[0]]));
 }
 for (const engine of ["v8", "wago", "jsc"]) {
-  if (arch !== "x64" || engine !== "jsc") {
-    assert.ok(read(`${deployed}/${engine}/default.wasm`).equals(read(`${measured}/${engine}/tree.wasm`)), engine);
+  const tree = rectangular ? "tree4" : "tree";
+  const mixed = arch === "x64" && (engine === "jsc" || rectangular && engine === "wago");
+  if (!mixed) {
+    assert.ok(read(`${deployed}/${engine}/default.wasm`).equals(read(`${measured}/${engine}/${tree}.wasm`)), engine);
     continue;
   }
-  const chosen = functions(`${deployed}/jsc/default.wat`);
-  for (const [name, profile] of [["dilateRuntime3", "tree"], ["erodeSignedRuntime5", "tree"], ["dilateRuntime9", "packed-pairs"]]) {
-    const expected = functions(`${measured}/jsc/${profile}.wat`);
+  const chosen = functions(`${deployed}/${engine}/default.wat`);
+  const kernels = rectangular
+    ? [["dilateMask5x3", tree], ["erodeMask5x5", engine === "wago" ? "packed-pairs" : tree],
+      ["dilateMask9x3", engine === "jsc" ? "packed-pairs" : tree]]
+    : [["dilateRuntime3", tree], ["erodeSignedRuntime5", tree], ["dilateRuntime9", "packed-pairs"]];
+  for (const [name, profile] of kernels) {
+    const expected = functions(`${measured}/${engine}/${profile}.wat`);
     assert.ok(expected.has(name), name);
     assert.equal(chosen.get(name), expected.get(name), name);
   }
@@ -227,6 +242,11 @@ const options = {
     ["dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"],
 };
 reportStreams(results, options);
+if (rectangular === "1" && candidate === "tree4") {
+  console.log("\nWago direct packed-mask comparisons\n");
+  reportStreams(results, { ...options, engines: ["wago"], candidates: ["packed-pairs"],
+    baselines: ["plain", "hand", "tree4"] });
+}
 if (candidate === "pairs") {
   console.log("\nWago selected SWAR schedule\n");
   reportStreams(results, { ...options, engines: ["wago"], candidates: ["words"],

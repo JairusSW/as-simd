@@ -26,6 +26,7 @@ export declare function nativeRuntimeMorphology(speedBuild: boolean): {
         rectangularGradientRows: number;
     };
     packedWide: boolean;
+    packedRows: string | undefined;
 } | undefined;
 export declare function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nativeWindowSchedule>;
 export declare function nativeWindowSchedule(speedBuild: boolean): {
@@ -54,4 +55,5 @@ export declare function nativeWindowSchedule(speedBuild: boolean): {
 } | undefined;
 export declare function reuseNativeWindows(m: b.Module, func: number, body: readonly number[], count: number, saved: number, loopName: string, schedule: NonNullable<ReturnType<typeof nativeWindowSchedule>>, runtimeOnly?: {
     packedWide: boolean;
+    packedRows?: string;
 }): number;

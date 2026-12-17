@@ -266,7 +266,7 @@ func main() {
 		suite := os.Args[5]
 		switch suite {
 		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar", "runtime-morphology-native-pairs",
-			"runtime-morphology-rectangular":
+			"runtime-morphology-rectangular", "runtime-morphology-rectangular-default":
 			profiles = []string{"plain", "control", "hand", "tree", "packed"}
 			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			if suite == "runtime-morphology-default" {
@@ -275,8 +275,11 @@ func main() {
 				profiles = []string{"plain", "hand", "polyfill", "control", "words", "pairs"}
 			} else if suite == "runtime-morphology-native-pairs" {
 				profiles = []string{"plain", "hand", "tree", "packed", "packed-pairs"}
-			} else if suite == "runtime-morphology-rectangular" {
+			} else if suite == "runtime-morphology-rectangular" || suite == "runtime-morphology-rectangular-default" {
 				profiles = []string{"plain", "hand", "tree2", "packed-pairs", "tree4"}
+				if suite == "runtime-morphology-rectangular-default" {
+					profiles = []string{"plain", "hand", "default"}
+				}
 				kernels = []string{"dilateMask5x3", "erodeMask5x5", "dilateMask9x3"}
 			}
 			var err error

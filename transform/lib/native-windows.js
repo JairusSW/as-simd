@@ -133,9 +133,11 @@ export function nativeRuntimeMorphology(speedBuild) {
         return;
     const schedule = nativeBinaryWindowSchedule(speedBuild, "tree4");
     const rectangular = process.env["AS_SIMD_NATIVE_RECTANGULAR_MASK"];
-    if (schedule && (rectangular === "tree2" || rectangular === "tree4" || rectangular === "packed-pairs4"))
-        schedule.rowLayouts.push("rows-binary-" + rectangular);
-    return schedule && { schedule, packedWide: target === "x64" && engine === "jsc" };
+    const rows = rectangular ?? "tree4";
+    if (schedule && (rows === "tree2" || rows === "tree4" || rows === "packed-pairs4"))
+        schedule.rowLayouts.push("rows-binary-" + rows);
+    return schedule && { schedule, packedWide: target === "x64" && engine === "jsc",
+        packedRows: rectangular === undefined && target === "x64" ? engine : undefined };
 }
 export function nativeBoxSumSchedule(speedBuild) {
     const width = speedBuild && boxSumWidth();
@@ -352,7 +354,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
-        body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4))
+        body.length < (rowMask ? 4 : 2) || body.length > (rectangular ? 7 : rows ? 6 : 4))
         return 0;
     const store = as(body[0], b.StoreId);
     if (!store || store.bytes !== 16 || store.offset || store.isAtomic)
@@ -448,7 +450,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     for (const row of offsets.values())
         row.sort((a, d) => a - d);
     const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
-    if (!rowMask && runtimeOnly?.packedWide && taps === 9) {
+    if (rowMask
+        ? (runtimeOnly?.packedRows === "jsc" && taps === 9) ||
+            (runtimeOnly?.packedRows === "wago" && sources.length === 5)
+        : runtimeOnly?.packedWide && taps === 9) {
         packedMask = true;
         layout = "packed-pairs4";
     }
