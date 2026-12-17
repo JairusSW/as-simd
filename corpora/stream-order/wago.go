@@ -102,7 +102,7 @@ func main() {
 	wordPredicateMaps := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "word-predicate-maps") || strings.HasPrefix(os.Args[5], "word-positive-deltas") || os.Args[5] == "channel-bias" || os.Args[5] == "channel-threshold" || os.Args[5] == "channel-label")
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
-	uniformMasks := len(os.Args) == 6 && (os.Args[5] == "uniform-mask-streams" || os.Args[5] == "uniform-mask-outline")
+	uniformMasks := len(os.Args) == 6 && (os.Args[5] == "uniform-mask-streams" || os.Args[5] == "uniform-mask-outline" || os.Args[5] == "uniform-mask-probes")
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
 	maskedMixer := maskedRuntime || len(os.Args) == 6 && (os.Args[5] == "masked-mixer" || os.Args[5] == "masked-mixer-constant")
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
@@ -1247,10 +1247,12 @@ func main() {
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode",
 				"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode", "fp16Decode"}
-		case "uniform-mask-streams", "uniform-mask-outline":
+		case "uniform-mask-streams", "uniform-mask-outline", "uniform-mask-probes":
 			profiles = []string{"plain", "control", "simd", "mixed"}
 			if suite == "uniform-mask-outline" {
 				profiles = []string{"plain", "control", "outline"}
+			} else if suite == "uniform-mask-probes" {
+				profiles = []string{"plain", "control", "outline", "gate", "either"}
 			}
 			kernels = []string{"bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"}
 		case "float-formats-round-grid", "float-formats-capped-grid":

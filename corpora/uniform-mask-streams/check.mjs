@@ -45,12 +45,12 @@ const samples = [
 
 for (const name of names) {
   for (const [locations, count] of samples) {
-    for (const fixture of ["alternating", "zero", "ones", "dense"]) {
+    for (const fixture of ["alternating", "zero", "ones", "dense", "left-zero", "left-ones"]) {
       bytes.set(dense);
-      const mask = locations[2];
+      const mask = locations[fixture.startsWith("left-") ? 1 : 2];
       for (let offset = 0; offset < Math.min(16 * count, size - mask); offset++) {
-        if (fixture === "zero") bytes[mask + offset] = 0;
-        if (fixture === "ones") bytes[mask + offset] = 255;
+        if (fixture === "zero" || fixture === "left-zero") bytes[mask + offset] = 0;
+        if (fixture === "ones" || fixture === "left-ones") bytes[mask + offset] = 255;
         if (fixture === "alternating" && Math.floor(offset / 4096) % 3 !== 2)
           bytes[mask + offset] = Math.floor(offset / 4096) & 1 ? 255 : 0;
       }

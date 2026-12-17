@@ -74,7 +74,9 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
             !pending.delete(set.index))
             return 0;
     }
-    if (mode !== "outline" && !tuned)
+    const gated = mode === "gate" || mode === "either";
+    const reversible = mode === "either" && !right && op !== b.AndNotVec128;
+    if (mode !== "outline" && !tuned && !gated)
         return emitRuns(m, func, label, count, cursors, dst, store.align, map, mode === "mixed");
     const i = m.i32;
     const get = (index) => m.local.get(index, b.i32);
@@ -83,7 +85,10 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
     for (let suffix = 2; m.getFunction(helperName); suffix++)
         helperName = name + "." + suffix;
     const cursorSlots = cursors.map((_, index) => index);
-    const remap = (source) => ({ ...source, cursor: cursors.indexOf(source.cursor) });
+    const remap = (source) => ({
+        cursor: cursors.indexOf(source.cursor),
+        align: reversible ? Math.min(left.align, mask.align) : source.align,
+    });
     const helperMap = {
         op,
         left: remap(left),
@@ -104,10 +109,40 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
     ], b.i32));
     const progress = raw._BinaryenFunctionAddVar(func, b.i32);
     const minimum = tuned ? 65536 : 1024;
-    return m.if(i.ge_u(get(count), i.const(minimum)), m.if(m.local.tee(progress, m.call(helperName, [...cursors.map(get), get(count)], b.i32), b.i32), m.block(null, [
+    const call = (inputs) => m.call(helperName, [...inputs.map(get), get(count)], b.i32);
+    const scan = gated
+        ? probeRuns(m, func, count, mask.cursor, runs.length === 2, call(cursors), reversible ? { cursor: left.cursor, scan: call([dst, mask.cursor, left.cursor]) } : undefined)
+        : call(cursors);
+    return m.if(i.ge_u(get(count), i.const(minimum)), m.if(m.local.tee(progress, scan, b.i32), m.block(null, [
         ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), i.shl(get(progress), i.const(4))))),
         m.local.set(count, i.sub(get(count), get(progress))),
     ])));
+}
+function probeRuns(m, func, count, mask, bothValues, scan, alternate) {
+    const i = m.i32, l = m.i64;
+    const get = (index) => m.local.get(index, b.i32);
+    const extent = raw._BinaryenFunctionAddVar(func, b.i64);
+    const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
+    const step = raw._BinaryenFunctionAddVar(func, b.i32);
+    const probes = (cursor) => {
+        const end = l.add(l.extend_u(get(cursor)), m.local.get(bytes, b.i64));
+        const safe = l.le_u(end, m.local.get(extent, b.i64));
+        const probe = (quarter) => {
+            const address = quarter === 0 ? get(cursor) :
+                i.add(get(cursor), quarter === 1 ? get(step) : i.mul(get(step), i.const(quarter)));
+            const word = l.load(0, 1, address);
+            return bothValues ? l.lt_u(l.add(word, l.const(1)), l.const(2)) : l.eqz(word);
+        };
+        const hot = [0, 1, 2, 3].map(probe).reduce((a, b) => m.if(a, i.const(1), b));
+        return m.if(safe, hot, i.const(0));
+    };
+    const fallback = alternate ? m.if(probes(alternate.cursor), alternate.scan, i.const(0)) : i.const(0);
+    return m.if(i.lt_u(get(count), i.const(0x10000000)), m.block(null, [
+        m.local.set(extent, l.shl(l.extend_u(m.memory.size()), l.const(16))),
+        m.local.set(bytes, l.shl(l.extend_u(get(count)), l.const(4))),
+        m.local.set(step, i.shl(i.and(i.shr_u(get(count), i.const(2)), i.const(-8)), i.const(4))),
+        m.if(probes(mask), scan, fallback),
+    ], b.i32), i.const(0));
 }
 function emitRuns(m, func, label, count, cursors, dst, align, map, mixed) {
     const { op, left, right, mask, runs } = map;

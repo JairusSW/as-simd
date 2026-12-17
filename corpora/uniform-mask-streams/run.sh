@@ -9,12 +9,20 @@ revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
 phases=${AS_SIMD_MASK_RUNS_PHASES:-0 1}
 candidates="simd mixed"
+baselines="plain control"
+fixtures="sparse alternating dense"
 suite=uniform-mask-streams
 if [ "${AS_SIMD_MASK_RUNS_OUTLINE:-0}" = 1 ]; then
   candidates=outline
   suite=uniform-mask-outline
 fi
-profiles="plain control $candidates"
+if [ "${AS_SIMD_MASK_RUNS_PROBES:-0}" = 1 ]; then
+  candidates="gate either"
+  baselines="plain control outline"
+  fixtures="$fixtures left-sparse"
+  suite=uniform-mask-probes
+fi
+profiles="$baselines $candidates"
 case "$action" in
   build)
     for engine in v8 jsc wago; do
@@ -25,24 +33,26 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          simd|mixed|outline) mode=$profile ;;
+          simd|mixed|outline|gate|either) mode=$profile ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASK_RUNS="$mode" \
           node_modules/.bin/asc corpora/uniform-mask-streams/index.ts --config none --enable simd \
           --enable bulk-memory -O3 --exportRuntime "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
-      set -- "$dir/plain.wasm" "$dir/control.wasm"
-      for candidate in $candidates; do
-        test "$(rg -c '^ +loop .*as-simd-mask-runs$' "$dir/$candidate.wat")" = 7
-        if [ "$candidate" = outline ]; then
-          test "$(rg -c '^ +call .*as-simd-mask-runs' "$dir/$candidate.wat")" = 7
-        fi
-        set -- "$@" "$dir/$candidate.wasm"
+      set --
+      for profile in $profiles; do
+        case "$profile" in
+          simd|mixed|outline|gate|either) test "$(rg -c '^ +loop .*as-simd-mask-runs$' "$dir/$profile.wat")" = 7 ;;
+        esac
+        case "$profile" in
+          outline|gate|either) test "$(rg -c '^ +call .*as-simd-mask-runs' "$dir/$profile.wat")" -ge 7 ;;
+        esac
+        set -- "$@" "$dir/$profile.wasm"
       done
       node corpora/uniform-mask-streams/check.mjs "$@"
     done
     for size in $sizes; do
-      for fixture in sparse alternating dense; do
+      for fixture in $fixtures; do
         node corpora/uniform-mask-streams/input.mjs "$out/$fixture-$size.bin" "$size" "$fixture"
       done
     done
@@ -67,21 +77,22 @@ case "$action" in
   measure|report)
     export AS_SIMD_INPUT_SPANS=3
     for size in $sizes; do
-      for fixture in sparse alternating dense; do
+      for fixture in $fixtures; do
         for phase in $phases; do
           input="$out/$fixture-$size.bin"
           results="$out/$fixture-$size/phase-$phase"
           if [ "$action" = measure ]; then
             AS_SIMD_PAIRED_INPUT="$input" AS_SIMD_PAIRED_RESULTS="$results" AS_SIMD_PAIRED_PHASE="$phase" \
-              AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="plain control" \
+              AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="$baselines" \
               sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
           else
-            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" $candidates <<'JS'
+            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" "$baselines" $candidates <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase, size, ...candidates] = process.argv.slice(2);
+const [build, results, input, phase, size, baselineList, ...candidates] = process.argv.slice(2);
+const baselines = baselineList.split(" ");
 reportStreams(results, {
   build, input, inputSpans: 3, bufferPhase: Number(phase), sizes: [Number(size)],
-  baselines: ["plain", "control"], candidates, profiles: ["plain", "control", ...candidates],
+  baselines, candidates, profiles: [...baselines, ...candidates],
   kernels: ["bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"],
 });
 JS
