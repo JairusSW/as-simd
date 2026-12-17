@@ -20,6 +20,10 @@ const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok([1, 2, 3, 4].includes(outputSpans));
 const fourInputs = process.env.AS_SIMD_INPUT_SPANS === "4";
 const threeInputLoop = process.env.AS_SIMD_INPUT_SPANS === "3";
+const thresholdText = process.env.AS_SIMD_BYTE_THRESHOLD;
+const byteThreshold = thresholdText === undefined ? undefined : Number(thresholdText);
+if (byteThreshold !== undefined)
+  assert.ok(Number.isInteger(byteThreshold) && byteThreshold >= 0 && byteThreshold <= 255);
 if (fourInputs || threeInputLoop) assert.equal(outputSpans, 1);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const inputAlias = process.env.AS_SIMD_INPUT_ALIAS;
@@ -105,6 +109,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (prefixTail !== undefined) assert.equal(fn.length, 5, name);
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
   if (overlap !== undefined) assert.equal(fn.length, 4, name);
+  if (byteThreshold !== undefined) assert.equal(fn.length, 4, name);
   const calls = variants.map(({ exports, base, outputOffset }) => {
     const blocks = length / 16;
     const dst = base + outputOffset;
@@ -112,7 +117,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
       case 3: return () => exports[name](dst, base, blocks);
-      case 4: return () => exports[name](aliasFirst ? base : dst, base, secondSource, blocks);
+      case 4: return () => exports[name](aliasFirst ? base : dst, base, byteThreshold ?? secondSource, blocks);
       case 5:
         if (prefixTail !== undefined) return () => exports[name](dst, base, secondSource, blocks, blocks - prefixTail);
         if (threeInputLoop) return () => exports[name](dst, base, secondSource, secondSource + length + 16, blocks);
@@ -163,6 +168,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       arch: process.arch,
       length,
       callsPerRound,
+      ...(byteThreshold === undefined ? {} : { byteThreshold }),
       ...(warmup === 2 ? {} : { warmup }),
       ...provenance,
       median: ratios[4],
