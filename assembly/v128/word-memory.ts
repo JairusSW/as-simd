@@ -480,14 +480,18 @@ export namespace FloatOps {
   );
 }
 
-@inline export function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
+@inline export function saturatingSubtractWord<T, Signed = void>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const difference = (a | top) - (b & ~top);
   // The guard bit in difference is set when the low bits need no borrow.
   // A set lhs top bit and clear rhs top bit also suffice to keep the
   // low bits. The result's top bit needs both conditions.
-  const highInput = a & ~b;
-  const keep = (highInput | ((a | ~b) & difference)) & top;
+  // Signed ordering reverses both top input bits. The guarded low
+  // difference and the width of the positive result stay the same.
+  const left = isBoolean<Signed>() ? ~a : a;
+  const notRight = isBoolean<Signed>() ? b : ~b;
+  const highInput = left & notRight;
+  const keep = (highInput | ((left | notRight) & difference)) & top;
   const high = highInput & difference & top;
   return (difference & (keep - (keep >> (sizeof<T>() * 8 - 1)))) | high;
 }

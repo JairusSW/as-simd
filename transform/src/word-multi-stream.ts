@@ -7,6 +7,7 @@ type PackedValue = {
   source?: number;
   order?: { left: number; right: number; type: string; less: boolean };
   average?: { left: number; right: number; type: string };
+  subtraction?: { left: number; right: number; bits: string };
   halfwordExtremum?: boolean;
 };
 
@@ -99,12 +100,25 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
       (identityArm === selection.left || identityArm === selection.right) &&
       ((averageArm.left === selection.left && averageArm.right === selection.right) ||
         (averageArm.left === selection.right && averageArm.right === selection.left));
+    const delta = left.subtraction ?? right.subtraction;
+    const threshold = left.subtraction ? right.order : left.order;
+    const positiveDelta = method === "and" && delta && threshold &&
+      process.env["AS_SIMD_POSITIVE_DELTA"] === "1" &&
+      threshold.type.slice(1) === delta.bits &&
+      delta.left === (threshold.less ? threshold.right : threshold.left) &&
+      delta.right === (threshold.less ? threshold.left : threshold.right);
     return {
       order,
+      subtraction: wrapping?.[1] === "sub" && left.source !== undefined && right.source !== undefined
+        ? { left: left.source, right: right.source, bits: wrapping[2].slice(1) } : undefined,
       halfwordExtremum: !!(selection?.type.endsWith("16") && (forward || reverse)),
       average: average && left.source !== undefined && right.source !== undefined
         ? { left: left.source, right: right.source, type: average[1] } : undefined,
       emit(words) {
+        if (positiveDelta) {
+          const signed = threshold.type[0] === "i" ? ", bool" : "";
+          return `${prefix}.saturatingSubtractWord<u${delta.bits}${signed}>(${words[delta.left]}, ${words[delta.right]})`;
+        }
         if (selection && (forward || reverse || blend)) {
           // An incoming borrow may change the comparison only for equal
           // lanes, which produce the same output whichever arm is selected.

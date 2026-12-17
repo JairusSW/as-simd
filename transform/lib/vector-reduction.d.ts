@@ -8,6 +8,7 @@ export declare class VectorReductionRewriter {
     private readonly module;
     private readonly fuseDots;
     constructor(module: b.Module);
+    fusePositiveDifference(expr: number): number;
     fuseAbsoluteDifference(expr: number): number;
     fuseExtremum(expr: number): number;
     rewrite(expr: number): number;

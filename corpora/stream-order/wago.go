@@ -99,7 +99,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
-	wordPredicateMaps := len(os.Args) == 6 && os.Args[5] == "word-predicate-maps"
+	wordPredicateMaps := len(os.Args) == 6 && (os.Args[5] == "word-predicate-maps" || os.Args[5] == "word-positive-deltas")
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
@@ -879,6 +879,9 @@ func main() {
 		case "word-predicate-maps":
 			profiles = []string{"plain", "polyfill", "control", "auto", "native-control", "native", "hand"}
 			kernels = []string{"shadowBlend", "lowerEnvelope", "floorDepth", "changedCounters"}
+		case "word-positive-deltas":
+			profiles = []string{"plain", "polyfill", "control", "auto", "native-control", "native", "hand"}
+			kernels = []string{"brightening", "increasedCounters", "positivePcm", "signedDelta"}
 		case "generic-unsigned":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"genericByteDelta", "genericPCMResidual", "genericTagMask", "genericFingerprint"}

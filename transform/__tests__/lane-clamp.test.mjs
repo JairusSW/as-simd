@@ -48,6 +48,44 @@ rewrite(a, c, `(f32x4.lt ${a} ${c})`, b.PMinVecF32x4);
 rewrite(a, c, `(i16x8.sub_sat_u ${a} ${c})`, null);
 rewrite(a, c, `(i8x16.gt_u ${a} ${a})`, null);
 
+function positiveDifference(left, right, expected, max) {
+  const m = b.parseText(`(module (func $delta (param v128 v128 v128) (result v128)
+    (v128.and ${left} ${right})))`);
+  const original = b.getFunctionInfo(m.getFunction("delta")).body;
+  const fused = new VectorReductionRewriter(m).fusePositiveDifference(original);
+  if (expected === undefined) {
+    assert.equal(fused, original);
+  } else {
+    let info = b.getExpressionInfo(fused);
+    if (info.id === b.BlockId) info = b.getExpressionInfo(info.children.at(-1));
+    assert.equal(info.op, expected);
+    if (max !== undefined) assert.equal(b.getExpressionInfo(info.left).op, max);
+  }
+  m.dispose();
+}
+for (const [wat, op] of [["i8x16", "I8x16"], ["i16x8", "I16x8"], ["i32x4", "I32x4"]]) {
+  const subtract = `(${wat}.sub ${a} ${c})`;
+  for (const sign of ["u", "s"]) {
+    const saturating = sign === "u" && wat !== "i32x4";
+    const result = b[(saturating ? "SubSatUVec" : "SubVec") + op];
+    const max = saturating ? undefined : b["Max" + sign.toUpperCase() + "Vec" + op];
+    for (const relation of ["lt", "le", "gt", "ge"]) {
+      const less = relation.startsWith("l");
+      const ordered = `(${wat}.${relation}_${sign} ${less ? c : a} ${less ? a : c})`;
+      positiveDifference(subtract, ordered, result, max);
+      positiveDifference(ordered, subtract, result, max);
+      positiveDifference(subtract, `(${wat}.${relation}_${sign} ${less ? a : c} ${less ? c : a})`);
+    }
+  }
+}
+positiveDifference(`(i8x16.sub ${a} ${c})`, `(i16x8.gt_u ${a} ${c})`);
+positiveDifference(`(i8x16.gt_u ${a} ${c})`, `(i8x16.sub (local.tee 0 (local.get 2)) ${c})`);
+positiveDifference(`(i8x16.sub ${a} (local.tee 1 (local.tee 0 (local.get 2))))`, `(i8x16.gt_u ${a} ${c})`);
+positiveDifference(`(i16x8.le_s (local.tee 1 (local.get 2)) ${a})`, `(i16x8.sub ${a} ${c})`,
+  b.SubVecI16x8, b.MaxSVecI16x8);
+positiveDifference(`(i8x16.lt_u (local.tee 1 (local.get 2)) ${a})`, `(i8x16.sub ${a} ${c})`,
+  b.SubSatUVecI8x16);
+
 const splat = (lanes, count, value) => `(v128.const ${lanes}${(" " + value).repeat(count)})`;
 for (const bits of [8, 16, 32]) {
   const lanes = `i${bits}x${128 / bits}`;

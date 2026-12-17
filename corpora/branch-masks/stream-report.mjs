@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [root, payload] = process.argv.slice(2);
+const [root, payload, corpus] = process.argv.slice(2);
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputSha256 = sha(payload);
-const names = ["changedCounters", "floorDepth", "lowerEnvelope", "shadowBlend"];
+const names = corpus === "delta" ? ["brightening", "increasedCounters", "positivePcm", "signedDelta"] :
+  ["changedCounters", "floorDepth", "lowerEnvelope", "shadowBlend"];
 const profiles = ["plain", "polyfill", "control", "auto", "native-control", "native", "hand"];
 const comparisons = [
   ["plain", "auto"], ["polyfill", "auto"], ["control", "auto"],

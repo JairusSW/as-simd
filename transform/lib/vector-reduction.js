@@ -1,6 +1,7 @@
 import { simdTarget } from "./target.js";
 import { fusePairwiseProduct } from "./dot-product.js";
 import { integerSplat } from "./integer-splat.js";
+import { sameInputs } from "./packed-arithmetic.js";
 import b from "assemblyscript/binaryen";
 const extremum = new Map();
 const reversedExtremum = new Map();
@@ -317,6 +318,38 @@ export class VectorReductionRewriter {
     fuseDots = simdTarget() === "x64";
     constructor(module) {
         this.module = module;
+    }
+    fusePositiveDifference(expr) {
+        const mask = b.getExpressionInfo(expr);
+        if (mask.op !== b.AndVec128)
+            return expr;
+        const first = b.getExpressionInfo(mask.left);
+        const second = b.getExpressionInfo(mask.right);
+        if (first.id !== b.BinaryId || second.id !== b.BinaryId)
+            return expr;
+        const compareFirst = integerComparisons.has(first.op);
+        const compare = compareFirst ? first : second;
+        const sub = compareFirst ? second : first;
+        const order = integerComparisons.get(compare.op);
+        if (!order || sub.op !== { 8: b.SubVecI8x16, 16: b.SubVecI16x8, 32: b.SubVecI32x4 }[order.bits])
+            return expr;
+        const [high, low] = order.greater ? [compare.left, compare.right] : [compare.right, compare.left];
+        const reversed = compareFirst && !order.greater;
+        const { left, right } = compareFirst ? compare : sub;
+        const laterLeft = compareFirst ? reversed ? sub.right : sub.left : high;
+        const laterRight = compareFirst ? reversed ? sub.left : sub.right : low;
+        if (!sameInputs(left, right, laterLeft, laterRight, false))
+            return expr;
+        const m = this.module;
+        if (!order.signed && order.bits !== 32) {
+            const lane = order.bits === 8 ? m.i8x16 : m.i16x8;
+            if (!reversed)
+                return lane.sub_saturate_u(left, right);
+            return m.block(null, [m.drop(left), m.drop(right), lane.sub_saturate_u(sub.left, sub.right)], b.v128);
+        }
+        const max = (order.greater ? extremum : reversedExtremum).get(compare.op);
+        const clamp = raw._BinaryenBinary(m.ptr, max, left, right);
+        return raw._BinaryenBinary(m.ptr, sub.op, clamp, compareFirst ? sub.right : low);
     }
     fuseAbsoluteDifference(expr) {
         const select = b.getExpressionInfo(expr);

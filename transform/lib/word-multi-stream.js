@@ -81,12 +81,25 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
             (identityArm === selection.left || identityArm === selection.right) &&
             ((averageArm.left === selection.left && averageArm.right === selection.right) ||
                 (averageArm.left === selection.right && averageArm.right === selection.left));
+        const delta = left.subtraction ?? right.subtraction;
+        const threshold = left.subtraction ? right.order : left.order;
+        const positiveDelta = method === "and" && delta && threshold &&
+            process.env["AS_SIMD_POSITIVE_DELTA"] === "1" &&
+            threshold.type.slice(1) === delta.bits &&
+            delta.left === (threshold.less ? threshold.right : threshold.left) &&
+            delta.right === (threshold.less ? threshold.left : threshold.right);
         return {
             order,
+            subtraction: wrapping?.[1] === "sub" && left.source !== undefined && right.source !== undefined
+                ? { left: left.source, right: right.source, bits: wrapping[2].slice(1) } : undefined,
             halfwordExtremum: !!(selection?.type.endsWith("16") && (forward || reverse)),
             average: average && left.source !== undefined && right.source !== undefined
                 ? { left: left.source, right: right.source, type: average[1] } : undefined,
             emit(words) {
+                if (positiveDelta) {
+                    const signed = threshold.type[0] === "i" ? ", bool" : "";
+                    return `${prefix}.saturatingSubtractWord<u${delta.bits}${signed}>(${words[delta.left]}, ${words[delta.right]})`;
+                }
                 if (selection && (forward || reverse || blend)) {
                     const maximum = blend ? ((identityArm === selection.left) === selection.less) === !!left.average :
                         forward ? !selection.less : selection.less;

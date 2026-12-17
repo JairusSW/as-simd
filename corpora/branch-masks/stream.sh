@@ -4,8 +4,14 @@ cd "$(dirname "$0")/../.."
 
 arch=${1:?target architecture}
 action=${2:?build or measure}
-root="build/word-predicate-maps/$arch"
-source=corpora/branch-masks/stream.ts
+suite=word-predicate-maps
+fixture=stream
+if [ "${AS_SIMD_DELTA_CORPUS:-0}" = 1 ]; then
+  suite=word-positive-deltas
+  fixture=delta
+fi
+root="build/$suite/$arch"
+source="corpora/branch-masks/$fixture.ts"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
@@ -26,11 +32,15 @@ case "$action" in
           auto) select=1 ;;
           native-control) feature=--enable ;;
           native) feature=--enable; average=1 ;;
-          hand) feature=--enable; entry=corpora/branch-masks/stream-hand.ts; set -- ;;
+          hand) feature=--enable; entry="corpora/branch-masks/$fixture-hand.ts"; set -- ;;
         esac
+        delta=0
+        if [ "$fixture" = delta ]; then
+          case "$profile" in control) select=1 ;; auto|native) delta=1 ;; esac
+        fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
-          AS_SIMD_MASKED_AVERAGE="$average" \
+          AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" \
           node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime \
           "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$feature" = --disable ]; then
@@ -46,12 +56,16 @@ case "$action" in
         exit 1
       fi
       if cmp -s "$dir/native-control.wasm" "$dir/native.wasm"; then
-        echo "No native masked-average fusion for $engine" >&2
+        echo "No native fusion for $engine/$fixture" >&2
         exit 1
+      fi
+      if [ "$fixture" = delta ]; then
+        node corpora/branch-masks/delta-check.mjs "$dir/plain.wasm" "$dir/auto.wasm" "$dir/native.wasm" "$dir/hand.wasm"
       fi
     done
     ;;
   verify-default)
+    test "$fixture" = stream
     for engine in v8 jsc wago; do
       dir="$root/$engine"
       for feature in disable enable; do
@@ -85,7 +99,7 @@ case "$action" in
                 > "$out/$engine-$baseline-$candidate-$order-$size.jsonl"
             done
           done
-          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" "$revision" word-predicate-maps \
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" \
             > "$out/wago-$order-$size.jsonl"
         done
       done

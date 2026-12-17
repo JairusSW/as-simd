@@ -845,6 +845,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.maskedExtrema) rewritten = maskedExtremum(this.module, expr);
         if (rewritten !== expr) break;
+        if (this.speedBuild && process.env["AS_SIMD_POSITIVE_DELTA"] === "1")
+          rewritten = this.reduction.fusePositiveDifference(expr);
+        if (rewritten !== expr) break;
         if (this.armSelect) rewritten = armBitselect(this.module, expr);
         if (rewritten !== expr) break;
         if (this.packedTags) rewritten = fusePackedTags(this.module, expr);
