@@ -35,7 +35,7 @@ function uniformBound(expr: Expression, bits: string, operation: (call: CallExpr
 const identity = (expr: Expression): Expression => expr;
 
 type ShuffleSchedule = { reverse?: string; permutation?: string; indexed?: boolean };
-export type CursorMapSchedule = "word" | "tile";
+export type CursorMapSchedule = "selected" | "word" | "tile";
 
 function selectedPermutation(lanes: readonly number[], profile: string): string | undefined {
   if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8)) return;
@@ -281,16 +281,28 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
     const halfwordDifference = cursorHalfwordDifference && !forLoop && lane(expr) === "sub<i16>" &&
       expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
-    const cursorMap = !forLoop && cursorMaps;
+    const mapOperation = cursorMaps && lane(expr);
+    const mapMethod = cursorMaps && vector(expr);
+    const directLoads = (call: CallExpression): boolean =>
+      call.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
+    const halfwordSub = mapOperation === "sub<i16>" || mapOperation === "sub<u16>";
+    // Restrict the automatic schedule to measured operation shapes.
+    const xorTree = cursorMaps === "selected" && mapMethod === "xor" &&
+      expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "load") &&
+      expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "xor" && directLoads(arg));
+    const cursorMap = !forLoop && (cursorMaps === "selected"
+      ? (xorTree || (mapMethod === "andnot" || halfwordSub) && directLoads(expr)) && "word"
+      : cursorMaps);
     const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap;
     const multiCandidate = !shuffle && (wordWidth || cursorMap) && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
       ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve,
         forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide) : undefined;
     const wideCandidate = multiCandidate?.sources.length === 4;
-    const mapOperation = cursorMap ? lane(expr) : undefined;
-    const scheduledMap = cursorMap && multiCandidate && (multiCandidate.bitwiseOnly ||
-      /^(?:sub<[iu]16>|avgr<u(?:8|16)>)$/.test(mapOperation ?? "") &&
-      expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load"));
+    const scheduledMap = cursorMap && multiCandidate && (cursorMaps === "selected"
+      ? xorTree ? multiCandidate.sources.length === 3 && multiCandidate.sources.includes(stream.dst)
+        : multiCandidate.sources.length === 2
+      : multiCandidate.bitwiseOnly ||
+        (halfwordSub || /^avgr<u(?:8|16)>$/.test(mapOperation ?? "")) && directLoads(expr));
     // The cursor tail must advance every original input cursor exactly once.
     const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
       (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate ||

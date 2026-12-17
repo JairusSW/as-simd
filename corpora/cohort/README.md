@@ -145,8 +145,11 @@ On Ryzen 5950X, the `word` schedule improved throughput over the previous
 SWAR build by 3.3% on V8, 3.3% on JavaScriptCore, and 5.7% on Wago
 (geometric mean across the cohort, both sizes, and both alignments).
 Bitmap difference, PCM residual, and RAID parity improved in every
-configuration. Luma blend delivered 65–90% of the prior SWAR throughput,
-so the general schedule remains opt-in. The
+configuration. The x64 V8, JavaScriptCore, and Wago profiles now select
+immediate stores for two-input AND-NOT, wrapping halfword subtraction,
+and in-place XOR across three inputs. Luma blend delivered 65–90% of
+the prior SWAR throughput and keeps its earlier schedule. Set
+`AS_SIMD_WORD_CURSOR_MAPS=0` to disable the new profile. The
 [archived results](results/word-cursor-maps/) include MiB/s for each
 kernel and the stock and handwritten SIMD comparisons.
 
@@ -168,6 +171,7 @@ atock -t bench -d 'as-simd: 24-program packed cursor maps' -e 3m -- sh -ec '
   done
 ' sh "$out" "$revision"
 sh corpora/div-compare/archive.sh "$arch" word-cursor-maps
+atock -t test -- node corpora/cohort/build-word-cursors.mjs "$arch" verify-profile maps
 ```
 
 ## Compact end-relative pipeline

@@ -791,8 +791,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
     const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
-    const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"];
-    let cursorMaps = allowStream && (cursorMapMode === "word" || cursorMapMode === "tile") &&
+    const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"] ??
+        (target === "x64" && streamEngine && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "selected" : undefined);
+    let cursorMaps = allowStream &&
+        (cursorMapMode === "selected" || cursorMapMode === "word" || cursorMapMode === "tile") &&
         ![...streamLaneNames].some(name => globalAliases?.has(name)) ? cursorMapMode : undefined;
     const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
     let reverseStream = !allowStream ? undefined :

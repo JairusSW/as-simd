@@ -11,6 +11,7 @@ assert.ok(suite === "layout" || suite === "maps");
 const maps = suite === "maps";
 const out = "build/word-cursor-" + suite + "/" + arch;
 const cursorMaps = ["bitmapDifference", "lumaBlend", "pcmResidual", "raidParity"];
+const selectedMaps = cursorMaps.filter(name => name !== "lumaBlend");
 const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
@@ -30,9 +31,11 @@ function bodies(bytes, profile) {
       if (kind !== b.ExternalFunction || name.startsWith("__")) continue;
       const emit = name => b.emitText(b.getFunctionInfo(module.getFunction(name)).body);
       const body = emit(value);
-      if (maps && cursorMaps.includes(name) && (profile === "word" || profile === "tile")) {
+      const checkCursor = profile === "word" || profile === "tile" ? cursorMaps.includes(name) :
+        profile === "selected" && arch === "x64" && selectedMaps.includes(name);
+      if (maps && checkCursor) {
         const called = [...body.matchAll(/\(call \$([^\s)]+)/g)].map(([, target]) => emit(target));
-        const stores = profile === "word" ? 8 : 4;
+        const stores = profile === "tile" ? 4 : 8;
         assert.ok([body, ...called].some(text => text.includes("(memory.size") &&
           (text.match(/\(i64.store\b/g) ?? []).length >= stores), `${profile}/${name} is missing the checked cursor loop`);
       }
@@ -43,6 +46,17 @@ function bodies(bytes, profile) {
   } finally {
     module.dispose();
   }
+}
+
+// Binaryen assigns fresh IDs when adding stream helpers or eliminating scratch globals.
+function normalizeIds(body) {
+  const ids = new Map();
+  return body.replace(/\((global\.get|global\.set|call) (\$[^\s)]+)/g, (_, op, id) => {
+    const kind = op === "call" ? "function" : "global";
+    const key = kind + id;
+    if (!ids.has(key)) ids.set(key, ids.size);
+    return "(" + op + " $" + kind + ids.get(key);
+  });
 }
 
 const manifest = { arch, engines: {} };
@@ -85,6 +99,13 @@ for (const engine of ["v8", "jsc", "wago"]) {
       const expected = bodies(control), end = bodies(readFileSync(wasm("end")));
       for (const name of ["pcmMix", "raidParity", "vectorGain", "vectorBias"]) expected[name] = end[name];
       assert.deepEqual(code.selected, expected);
+    } else if (maps && arch === "x64") {
+      const word = bodies(readFileSync(wasm("word")), "word");
+      const previous = bodies(control, "control");
+      for (const name of selectedMaps) {
+        assert.equal(normalizeIds(code.selected[name]), normalizeIds(word[name]), engine + "/" + name);
+      }
+      assert.equal(normalizeIds(code.selected.lumaBlend), normalizeIds(previous.lumaBlend), engine + "/lumaBlend");
     } else {
       assert.deepEqual(readFileSync(wasm("selected")), control, engine);
     }
