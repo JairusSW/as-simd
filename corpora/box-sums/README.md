@@ -90,6 +90,23 @@ JavaScript comparisons against handwritten SIMD ran in separate pairs.
 | Wago | Ridge | 12,892 | 1.94× | 1.19× |
 | Wago | Emboss | 13,248 | 2.88× | 1.30× |
 
+The Ryzen 5950X capture used the same compiler and runtimes and ran on
+logical CPU 2. At 1 MiB per row, V8 and Wago gained the most on
+emboss. JavaScriptCore's ridge result was **0.72× stock SIMD** with
+grouped scheduling. [Ryzen raw samples and modules](results/grouped-x64-samples.tar.gz).
+
+| Runtime | Filter | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Laplacian | 17,734 | 1.15× | 1.02× |
+| V8 | Ridge | 11,149 | 1.33× | 1.15× |
+| V8 | Emboss | 11,459 | 1.87× | 1.14× |
+| JavaScriptCore | Laplacian | 13,435 | 0.98× | 1.11× |
+| JavaScriptCore | Ridge | 6,322 | 0.72× | 0.88× |
+| JavaScriptCore | Emboss | 6,239 | 1.01× | 0.84× |
+| Wago | Laplacian | 13,938 | 1.46× | 1.45× |
+| Wago | Ridge | 8,451 | 1.42× | 1.17× |
+| Wago | Emboss | 8,395 | 2.04× | 1.30× |
+
 ```sh
 arch=x64
 out=build/grouped-box-sums/$arch
