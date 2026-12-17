@@ -182,6 +182,8 @@ export function nativeWindowSchedule(speedBuild) {
     const rowLayouts = [];
     if (setting === undefined && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago")) {
+        if (target === "arm64" && speedBuild)
+            rowLayouts.push("rows-gradient-tree4");
         rowLayouts.push(armWago ? "rows-roll2" : "rows-roll4");
         if (target === "arm64" || engine === "v8" || engine === "jsc")
             rowLayouts.push(armWago ? "rows-tree4-index" : "rows-tree4");
@@ -282,7 +284,8 @@ function separableGradient(m, slot, combine, extrema, subtract, rows, load, dest
 }
 export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
     for (const layout of schedule.rowLayouts) {
-        const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout, minimum: layout === "horizontal-gradient-tree4" ? 4096 : schedule.rowMinimum,
+        const wideGradient = layout === "horizontal-gradient-tree4" || layout === "rows-gradient-tree4";
+        const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout, minimum: wideGradient ? 4096 : schedule.rowMinimum,
             rowLayouts: [], adaptive: false, wide: undefined,
             laneWindows: undefined, stridedEngine: undefined });
         if (fast)

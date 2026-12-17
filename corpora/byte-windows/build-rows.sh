@@ -32,6 +32,7 @@ for target in "$@"; do
   mkdir -p "$dir"
   profiles="plain hand current $modes"
   default=
+  defaultMinimum=64
   case "$target" in
     arm64-v8|arm64-jsc|x64-v8|x64-jsc|x64-wago) default=rows-roll4 ;;
     arm64-wago) default=rows-roll2 ;;
@@ -59,6 +60,10 @@ for target in "$@"; do
     esac
   fi
   if [ "$suite" = rows-gradient-horizontal-wide ] || [ "$suite" = rows-gradient-rectangular ]; then default=; fi
+  if [ "$suite" = rows-gradient-rectangular ] && [ "$arch" = arm64 ]; then
+    default=rows-gradient-tree4
+    defaultMinimum=4096
+  fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
     set --
@@ -97,10 +102,13 @@ for target in "$@"; do
     set --
     case "$suite" in rows-gradient*) set -- --use LOW_EXTRA=0 ;; esac
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$default" \
-      AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64 "$asc" "$fixture/$source" --config none --enable simd -O3 \
+      AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS="$defaultMinimum" "$asc" "$fixture/$source" --config none --enable simd -O3 \
       --exportRuntime --use HAND=0 --transform ./transform "$@" -o "$dir/checked-default.wasm"
     cmp "$dir/default.wasm" "$dir/checked-default.wasm"
     node "$fixture/check-native.mjs" "$check" "$dir/plain.wasm" "$dir/default.wasm"
+    if [ "$suite" = rows-gradient-rectangular ]; then
+      node "$fixture/check-native.mjs" "$check" --large "$dir/plain.wasm" "$dir/default.wasm"
+    fi
   fi
   if { [ "$suite" = rows-gradient ] || [ "$suite" = rows-gradient-horizontal ]; } && [ "$target" = arm64-v8 ]; then
     case "$suite" in

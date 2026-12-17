@@ -408,6 +408,40 @@ For the one-byte-offset capture, export `AS_SIMD_BUFFER_PHASE=1`
 before the measurement and report commands, and use a separate
 results directory.
 
+### Rectangular gradients
+
+The [rectangular gradient fixtures](rectangular-gradient.ts) include
+5×5 grayscale and 7×3 signed filters alongside 5×3 depth and
+interleaved RGBA filters. The `rows-gradient-tree4` schedule first
+reduces each vertical column to a minimum and maximum from the same
+loads. It carries both streams across horizontal subwindows and
+subtracts the two extrema at each output. The transform requires both
+extrema to cover exactly the same rectangle. The original loop handles
+overlap that could affect later reads and spans that could trap.
+
+On M4 Max at 1 MiB, the four filters reached the geometric mean
+speedups below. The [archive](rectangular-gradient-results/arm64.tar.gz)
+includes paired samples against stock SIMD, the previous transform,
+and handwritten balanced extrema.
+
+| Runtime | Aligned vs. stock | One-byte offset vs. stock | Aligned vs. handwritten |
+|---|---:|---:|---:|
+| V8 | 2.88× | 3.03× | 2.85× |
+| JavaScriptCore | 2.83× | 2.89× | 2.82× |
+| Wago | 3.11× | 3.18× | 3.12× |
+
+The aligned signed 7×3 filter reached 13,680 MiB/s on V8, 13,729
+on JavaScriptCore, and 10,508 on Wago. All three ARM64 deployment
+profiles select the schedule from 64 KiB. Their default builds match
+the explicit schedule at that cutoff byte for byte.
+
+Use the wide horizontal gradient commands above with
+`AS_SIMD_ROWS_SUITE=rows-gradient-rectangular` and
+`root=build/rectangular-gradient`. The suite compares stock SIMD,
+a handwritten balanced reduction, and the previous transform. For
+both placements, run the measurement and report commands with
+`AS_SIMD_BUFFER_PHASE=0` or `1` and a separate results directory.
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
