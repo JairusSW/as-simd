@@ -39,6 +39,24 @@ Pinned to logical CPU 2, the stereo PCM kernel gained on all three runtimes. The
 
 At `324096cc`, all 24 programs in the [application cohort](../cohort) passed the output oracle on both architectures. Rebuilt modules and inputs matched the archived timings for all 18 runtime, SIMD mode, and placement groups.
 
+## SIMD-free lowering
+
+In SIMD-free speed builds the transform checks the selected bits directly in the two 64-bit words. A vector local can also stay in word locals when all its uses lower, removing allocations in the RGBA and PCM loops. The AMD64 JavaScriptCore and Wago profiles keep the earlier reduction for mixed patterns that read boxed inputs. Set `AS_SIMD_WORD_SELECTED_MASK_TESTS=0` to isolate the change or `1` to force the competing reduction.
+
+The table uses 1 MiB inputs. Each stock, polyfill, and control ratio uses its own paired run. Optimized throughput is from the pair with stock SIMD. On M4 Max the status test beat stock SIMD on all three runtimes while the RGBA and PCM kernels still benefited from hardware SIMD. Ryzen retained the largest gains against direct polyfill.
+
+| Host | Runtime | Kernel | Optimized MiB/s | vs. stock SIMD | vs. direct polyfill | vs. rule off |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | RGBA alpha | 14,174 | 0.52× | 72.56× | 75.27× |
+| M4 Max | V8 | Status pattern | 38,750 | 1.72× | 67.57× | 1.71× |
+| M4 Max | JavaScriptCore | Stereo PCM | 17,491 | 0.79× | 72.92× | 76.93× |
+| M4 Max | Wago | Metadata sign | 34,011 | 1.47× | 69.68× | 1.57× |
+| Ryzen 5950X | V8 | Metadata sign | 29,241 | 1.19× | 60.37× | 1.45× |
+| Ryzen 5950X | JavaScriptCore | Stereo PCM | 9,622 | 0.45× | 64.77× | 64.42× |
+| Ryzen 5950X | Wago | Stereo PCM | 5,085 | 0.42× | 53.85× | 53.05× |
+
+[SIMD-free samples and module hashes](swar-m4-ryzen.tar.gz) contain both input sizes, both process orders, and all four kernels on both hosts. The forced mixed-pattern comparison lost to the control in some AMD64 runs, so automatic builds keep the previous reduction for boxed locals on the affected engines.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
@@ -50,4 +68,16 @@ atock -t build -- sh corpora/selected-mask-tests/run.sh runner
 atock -t test -- sh corpora/selected-mask-tests/run.sh check "$arch"
 atock -t bench -d "as-simd: selected lane mask tests" -- \
   sh corpora/selected-mask-tests/run.sh measure
+```
+
+
+To reproduce the SIMD-free comparison, use a separate build directory. Pass `--features all,-simd,-relaxed-simd` to `wasm-tools validate` for the polyfill, control, optimized, and default modules.
+
+```sh
+export AS_SIMD_MASK_TESTS_DIR="build/selected-mask-tests-swar/$arch"
+atock -t build -- sh corpora/selected-mask-tests/run.sh build-swar "$arch"
+atock -t build -- sh corpora/selected-mask-tests/run.sh runner
+atock -t test -- sh corpora/selected-mask-tests/run.sh check "$arch" swar
+atock -t bench -d "as-simd: SIMD-free selected lane mask tests" -- \
+  sh corpora/selected-mask-tests/run.sh measure-swar
 ```

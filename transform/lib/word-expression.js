@@ -1,4 +1,4 @@
-import { AssertionExpression, BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { AssertionExpression, BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ParenthesizedExpression, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { crossSignSaturationEnabled, integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, portableSaturationDefaults, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
@@ -277,6 +277,63 @@ function fullIntegerComparison(test, injected, lane, includeSampled, includeWhol
     if (!lanes || !(lanes < width ? includeSampled : includeWhole))
         return;
     return { gather, operands: predicate.args, constantOnLeft, bits: equalityLaneBits(lanes, width) };
+}
+function selectedWordMasks(body, injected) {
+    const tests = new Map();
+    const unwrap = (value) => value instanceof ParenthesizedExpression ? unwrap(value.expression) : value;
+    const literal = (value) => value instanceof IntegerLiteralExpression ? i64_to_f64(value.value) : undefined;
+    walk(body, test => {
+        if (!(test instanceof BinaryExpression) ||
+            (test.operator !== 76 && test.operator !== 77))
+            return;
+        const left = unwrap(test.left), right = unwrap(test.right);
+        const constant = literal(right);
+        const pattern = constant ?? literal(left);
+        const selection = constant === undefined ? right : left;
+        if (pattern === undefined || !(selection instanceof BinaryExpression) || selection.operator !== 92)
+            return;
+        const a = unwrap(selection.left), b = unwrap(selection.right);
+        const rightBits = literal(b);
+        const bits = rightBits ?? literal(a);
+        const gather = rightBits === undefined ? b : a;
+        if (bits === undefined || bits < -2147483648 || bits > 4294967295 || !(gather instanceof CallExpression))
+            return;
+        const width = Number(/^bitmask<[iu](8|16|32|64)>$/.exec(reduction(gather, injected) ?? "")?.[1]);
+        if (!width)
+            return;
+        const selected = bits & ((1 << (128 / width)) - 1);
+        if (!selected || pattern < 0 || pattern > selected || (pattern & selected) !== pattern)
+            return;
+        const expand = (lanes) => {
+            const halves = [0n, 0n];
+            for (let lane = 0; lane < 128 / width; lane++) {
+                if (!(lanes & (1 << lane)))
+                    continue;
+                const sign = (lane + 1) * width - 1;
+                halves[sign >> 6] |= 1n << BigInt(sign & 63);
+            }
+            return halves;
+        };
+        tests.set(gather, { keep: expand(selected), expected: expand(pattern), pattern, changedBit: selected & -selected });
+    });
+    return tests;
+}
+function integerLaneLiteral(value, type) {
+    return value instanceof IntegerLiteralExpression ||
+        (value instanceof UnaryPrefixExpression && value.operator === 82 &&
+            value.operand instanceof IntegerLiteralExpression) ||
+        (value instanceof PropertyAccessExpression && value.expression instanceof IdentifierExpression &&
+            value.expression.text === type && (value.property.text === "MIN_VALUE" || value.property.text === "MAX_VALUE"));
+}
+function wordMaskResult(test, word) {
+    const literal = (bits) => `u64(0x${bits.toString(16)})`;
+    const [lo, hi] = [word + "lo", word + "hi"];
+    const difference = (half, pattern) => pattern ? `(${half} ^ ${literal(pattern)})` : half;
+    const masked = (half, i) => test.keep[i] ? `(${difference(half, test.expected[i])} & ${literal(test.keep[i])})` : "0";
+    const mismatch = test.keep[0] === test.keep[1] && test.expected[0] === test.expected[1]
+        ? `((${difference(lo, test.expected[0])} | ${difference(hi, test.expected[1])}) & ${literal(test.keep[0])})`
+        : `(${masked(lo, 0)} | ${masked(hi, 1)})`;
+    return `(${mismatch} == 0 ? ${test.pattern} : ${test.pattern ^ test.changedBit})`;
 }
 const shuffleScratch = (width) => width === 8 ? "remember_i8x16_high" : width === 16 ? "remember_i16x8_high" : "remember";
 function shuffleWords(expr, injected, vectors, reverse, routing, share = false, liveBytes = 0xffff) {
@@ -734,6 +791,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const defaultScratch = wordScratchMode(speedBuild) === undefined;
     const fullMaskMode = process.env["AS_SIMD_FULL_MASKS"];
     const fullMasks = !observableScratch && fullMaskMode === "1";
+    const selectedMaskMode = process.env["AS_SIMD_WORD_SELECTED_MASK_TESTS"];
+    const selectedMasks = speedBuild && !observableScratch && selectedMaskMode !== "0";
+    const avoidBoxedMaskPatterns = selectedMaskMode === undefined && target === "x64" &&
+        (engine === "jsc" || engine === "wago");
     const sampledMasks = !observableScratch && fullMaskMode !== "0" && sampledEqualityEnabled(speedBuild);
     const helperEqualityMode = process.env["AS_SIMD_WORD_EQUALITY_HELPERS"];
     const tuneEqualityHelpers = speedBuild && target === "arm64" &&
@@ -1369,6 +1430,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const foldSelectedLabelThreshold = !observableScratch && injected.includes("v128") &&
         process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0" && source.text.includes("bitselect");
     for (const fn of functions) {
+        const selectedTests = selectedMasks ? selectedWordMasks(fn.body, injected) : undefined;
+        const selectedMaskLocals = new Set();
+        if (statement && localsMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
+            for (const call of selectedTests?.keys() ?? []) {
+                const input = call.args[0];
+                if (input instanceof IdentifierExpression)
+                    selectedMaskLocals.add(input.text);
+            }
+        }
         let laneLocals = false;
         if (laneMemory && localsMode !== "0")
             walk(fn.body, node => {
@@ -1462,7 +1532,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             });
         const packedProducts = factorProducts && localsMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0";
         const packedProductConstants = packedProducts && process.env["AS_SIMD_PACKED_PRODUCT_CONSTANTS"] !== "0";
-        const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || packedProducts || popcountLocals.size || counterLocals.size
+        const declarations = laneLocals || splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals ||
+            packedProducts || popcountLocals.size || counterLocals.size || selectedMaskLocals.size
             ? new Map() : undefined;
         const productCaptures = pairedSquares || pairedProducts ? new Map() : undefined;
         const equalityCaptures = new Set();
@@ -1518,7 +1589,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
                     init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
                     counterLocals.add(name);
-                if (laneLocals || splitLocals || packedSumLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
+                const selectedCapture = selectedMaskLocals.has(name) && (n.flags & 8) !== 0;
+                if (laneLocals || splitLocals || packedSumLocals || conditional || selectedCapture ||
+                    popcountLocals.has(name) || counterLocals.has(name) ||
                     (n.flags & 8 && equalityCaptures.has(name)) ||
                     (n.flags & 8 && init instanceof CallExpression &&
                         (operation(init) === "load" || constructor)))
@@ -1552,7 +1625,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorAliases.set(name, n.initializer);
                 if (scope)
                     vectorScopes.set(name, scope);
-                if (vectorDeclaration(n, equalityCaptures.has(name), packedSumLocals || laneLocals) ||
+                if (vectorDeclaration(n, equalityCaptures.has(name), packedSumLocals || laneLocals || selectedCapture) ||
                     (!n.type && counterLocals.has(name) && init instanceof CallExpression && laneMethod(init)))
                     vectors.add(name);
                 if (shiftBroadcast && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
@@ -1959,6 +2032,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const maskResult = maskHelper?.result;
             const helperReduce = maskResult instanceof CallExpression ? reduction(maskResult, injected) : undefined;
             const reduce = reduction(reductionCall, injected) ?? helperReduce;
+            const maskTest = !countType && unshadowedSimd ? selectedTests?.get(node) : undefined;
+            const maskInput = reductionCall.args[0];
+            const selectedTest = maskTest && !(avoidBoxedMaskPatterns && maskTest.pattern &&
+                maskTest.expected.some((expected, i) => expected !== maskTest.keep[i]) &&
+                maskInput instanceof IdentifierExpression && !packed?.has(maskInput.text)) ? maskTest : undefined;
             if (countType && !reduce?.startsWith("bitmask"))
                 return;
             const bitwiseOnWords = reduceLoads && packed && operations.has(operation(node) ?? "") &&
@@ -2253,14 +2331,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             return;
                         const params = [];
                         for (const arg of expr.args) {
-                            const constant = arg instanceof IntegerLiteralExpression ||
-                                (arg instanceof UnaryPrefixExpression &&
-                                    arg.operator === 82 &&
-                                    arg.operand instanceof IntegerLiteralExpression) ||
-                                (arg instanceof PropertyAccessExpression &&
-                                    arg.expression instanceof IdentifierExpression &&
-                                    arg.expression.text === type &&
-                                    ["MIN_VALUE", "MAX_VALUE"].includes(arg.property.text));
+                            const constant = integerLaneLiteral(arg, type);
                             if (expr !== pairInput && !constant &&
                                 !(arg instanceof IdentifierExpression &&
                                     scalars.get(arg.text) === type))
@@ -2914,14 +2985,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             literal instanceof IdentifierExpression && halfwords.get(literal.text);
                         const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
                             literal.range.end <= halfword.scope.range.end;
+                        const integerSplat = /^splat<([iu](?:8|16|32|64))>$/.exec(method);
+                        const laneLiteral = integerSplat && integerLaneLiteral(literal, integerSplat[1]);
                         const negativeLiteral = literal instanceof UnaryPrefixExpression && literal.operator === 82 &&
                             ((floating && literal.operand instanceof FloatLiteralExpression) ||
-                                ((floating || bindings || (halfwordScalars && method === "splat<i16>") ||
-                                    (packedComparisons && /^splat<i(?:8|16|32)>$/.test(method))) &&
-                                    literal.operand instanceof IntegerLiteralExpression));
+                                ((floating || bindings) && literal.operand instanceof IntegerLiteralExpression));
                         if (expr !== pairInput && !scalarSeed.has(expr) && !(literal instanceof IntegerLiteralExpression ||
                             literal instanceof FloatLiteralExpression ||
                             globalWord ||
+                            laneLiteral ||
                             negativeLiteral ||
                             localHalfword ||
                             (!bindings && literal instanceof IdentifierExpression &&
@@ -3121,15 +3193,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }
             const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
             const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : reductionCall.args[0];
-            const range = wordRanges && reduce && rangeInput
+            const range = !selectedTest && wordRanges && reduce && rangeInput
                 ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalWordRanges || !!countType) : undefined;
-            const laneSet = laneSets && reduce && rangeInput
+            const laneSet = !selectedTest && laneSets && reduce && rangeInput
                 ? wordLaneEquality(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, laneSets === "halfwords")
                 : undefined;
-            const union = intervalUnion && wordRanges && !range && !laneSet && reduce?.startsWith("bitmask") && rangeInput
+            const union = !selectedTest && intervalUnion && wordRanges && !range && !laneSet && reduce?.startsWith("bitmask") && rangeInput
                 ? wordRangeOrLane(rangeInput, reduce, operation, laneMethod, intervalLiteral, helperReduce ? maskHelper : undefined)
                 : undefined;
-            const gatherWidth = sumThresholds && unshadowedSimd && !helperReduce
+            const gatherWidth = !selectedTest && sumThresholds && unshadowedSimd && !helperReduce
                 ? /^bitmask<[iu](8|16)>$/.exec(reduce ?? "")?.[1] : undefined;
             const sumCandidate = gatherWidth && rangeInput ? wordSumThreshold(rangeInput, laneMethod, (expr, width) => expr instanceof IdentifierExpression && seen.has(expr.text)
                 ? undefined : intervalLiteral(expr, width)) : undefined;
@@ -3139,7 +3211,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let result;
             let secondWord;
             let sumRight;
-            if (equality) {
+            if (selectedTest && rangeInput) {
+                const width = /^bitmask<[iu](8|16|32|64)>$/.exec(reduce ?? "")?.[1];
+                const predicate = width && counterPredicate(rangeInput, width, laneCall);
+                result = predicate && width ? emitPredicate(predicate, width) : match(rangeInput);
+            }
+            else if (equality) {
                 result = match(equality[0]);
                 secondWord = result && match(equality[1]);
                 if (!secondWord)
@@ -3259,6 +3336,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     ? `${scalarType}(${prefix}.${sumInput.bytes ? "sumUnsignedBytes" : "sumUnsignedHalfwords"}(${result}lo, ${result}hi))`
                     : `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
+            if (selectedTest && result)
+                scalarResult = wordMaskResult(selectedTest, result);
             if (secondWord) {
                 const differences = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi))`;
                 const bits = fullComparison?.bits ?? helperEquality?.bits ?? -1n;
@@ -3321,7 +3400,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 helper = prefix + helpers.size;
                 helpers.set(key, helper);
                 const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
-                const inline = helperEquality || bitwise || inlineHelpers === "masks" && reduce?.startsWith("bitmask") ||
+                const inline = selectedTest || helperEquality || bitwise || inlineHelpers === "masks" && reduce?.startsWith("bitmask") ||
                     inlineByteProducts && body.includes(prefix + ".pairedByteProducts(")
                     ? "@inline "
                     : "";

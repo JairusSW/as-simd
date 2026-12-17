@@ -104,7 +104,8 @@ func main() {
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	uniformMasks := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "uniform-mask-")
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
-	selectedMaskTests := len(os.Args) == 6 && os.Args[5] == "selected-mask-tests"
+	selectedMaskTests := len(os.Args) == 6 &&
+		(os.Args[5] == "selected-mask-tests" || os.Args[5] == "selected-mask-tests-swar")
 	vectorConcat := len(os.Args) == 6 && os.Args[5] == "vector-concat"
 	wordByteDots := len(os.Args) == 6 && os.Args[5] == "word-byte-dots"
 	baseByteDots := wordByteDots || len(os.Args) == 6 && os.Args[5] == "base-byte-dots"
@@ -314,8 +315,11 @@ func main() {
 			if suite == "masked-mixer-constant" {
 				profiles = append(profiles, "all-words", "split", "parallel", "split-parallel")
 			}
-		case "selected-mask-tests":
+		case "selected-mask-tests", "selected-mask-tests-swar":
 			profiles = []string{"plain", "control", "hand", "auto"}
+			if suite == "selected-mask-tests-swar" {
+				profiles = []string{"plain", "polyfill", "control", "auto"}
+			}
 			kernels = []string{"opaqueGroups", "activeLeft", "matchingStatus", "cleanMetadata"}
 		case "vector-concat":
 			profiles = []string{"plain", "control", "auto"}

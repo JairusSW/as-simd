@@ -747,6 +747,8 @@ For x64, first-match scans can reuse a comparison mask for both the branch and t
 
 The ARM64 speed profiles can test a fixed subset of a SIMD bitmask directly in SIMD. The AMD64 profiles also use this for 16-bit zero tests. A vector selection and boolean reduction replace the integer gather when the mask is only compared with a constant. This covers image alpha, PCM channels, and record flags in ordinary AssemblyScript. Set `AS_SIMD_SELECTED_MASK_TESTS=0` to isolate the pass. [Sources, throughput, and handwritten comparison](corpora/selected-mask-tests).
 
+SIMD-free speed builds check the same selected lane bits in the two packed words and use word locals for eligible captured vectors. Set `AS_SIMD_WORD_SELECTED_MASK_TESTS=0` to isolate the rule. [SIMD-free comparison and reproduction](corpora/selected-mask-tests#simd-free-lowering).
+
 The ARM64 speed profiles can pack a full comparison mask into one GP word and get the first matching lane or the lane count with one zero count. This removed the branch in two packet-based text filters and reached 1.68–2.81× plain SIMD throughput at 64 KiB. The ARM64 V8 profile uses a leading-zero count to keep the operation inline. Set `AS_SIMD_PACKED_LANE_SENTINEL=0` to isolate the rule. [Sources, handwritten comparison, and timings](corpora/branch-masks).
 
 The ARM64 V8 speed profile also lowers ordinary 64-bit `ctz` operations to inline GP arithmetic. Long-integer JSON validation gained 18.5%, and four complete Classic layouts gained 1.4–9.6% in validation. `AS_SIMD_INLINE_CTZ64=0` restores the previous lowering. [Full JSON and SIMD-free UTF comparisons](corpora/inline-ctz).
