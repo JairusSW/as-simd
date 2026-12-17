@@ -121,6 +121,13 @@ On Ryzen, Wago gained 37–38% over the previous native optimizer at
 64 KiB and 13–21% at 1 MiB. [Ryzen measurements](results/streams/x64.tar.gz).
 
 All three ARM64 engine profiles select the SIMD-free halfword extrema.
+On AMD64, V8 and Wago select both signed and unsigned halfword extrema.
+JavaScriptCore selects signed halfword extrema. Across both measured
+sizes and alignments on Ryzen, the signed PCM envelope reached
+1.52–1.84× the previous fallback on V8, 1.34–1.42× on JavaScriptCore,
+and 1.45–1.70× on Wago. The unsigned depth map reached 1.37–1.57×
+on V8 and 1.42–1.65× on Wago.
+
 ARM64 and AMD64 Wago select the native byte blend. Both placements and sizes favored
 those choices relative to the previous profiles. The other packed
 comparison maps remain opt-in through `AS_SIMD_WORD_PREDICATE_STREAM=1`.
@@ -183,9 +190,24 @@ The automated checks exhaust all byte pairs, cover signed endpoints
 and wider inputs, and verify output and trap behavior.
 
 The ARM64 Wago profile selects the measured native byte, signed halfword,
-and 32-bit forms. To enable the other native forms, set
-`AS_SIMD_POSITIVE_DELTA=1`. Set `AS_SIMD_WORD_PREDICATE_STREAM=1` too
-to try packed delta fusion in a SIMD-free build.
+and 32-bit forms. ARM64 V8, JavaScriptCore, and Wago select the same lane
+forms in SIMD-free builds. To try every supported native form, set
+`AS_SIMD_POSITIVE_DELTA=1`. Add `AS_SIMD_WORD_PREDICATE_STREAM=1`
+to try the additional packed forms.
+
+The table below compares the new packed delta with the shipping optimizer
+at `02c58a59`. Each ratio range covers 64 KiB, 1 MiB, and both address
+placements. Throughput measures one input stream.
+
+| M4 Max runtime | Brightening | Positive PCM | Unsigned counter | Signed counter |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.40–1.51× | 1.48–1.72× | 1.08–1.30× | 1.07–1.31× |
+| JavaScriptCore | 1.36–1.48× | 1.53–1.65× | 1.04–1.25× | 1.03–1.25× |
+| Wago | 1.27–1.35× | 1.37–1.44× | 1.34–1.42× | 1.36–1.42× |
+
+This packed build reached 25–48% of the corresponding stock SIMD
+throughput. The native build uses the independent native selection above.
+[Packed delta measurements](results/shipped/positive-deltas-arm64.tar.gz).
 
 The selected native functions match the measured Wasm bodies. The
 default build passed the 24-program oracle and kept all nine deployment
@@ -195,3 +217,9 @@ For these captures, export `AS_SIMD_DELTA_CORPUS=1` and use the build
 and measurement commands above with `out=build/word-positive-deltas`.
 Pass `delta` after the payload argument to `stream-report.mjs`.
 [M4 Max measurements](results/deltas/arm64.tar.gz).
+
+To reproduce the shipping-baseline comparisons, build at `02c58a59` with
+`AS_SIMD_SHIPPED_COMPARE=1`. The build directories are
+`build/word-predicate-maps-shipped` and `build/word-positive-deltas-shipped`.
+Pass `stream shipped` or `delta shipped` after the payload when reporting.
+[Companion compare-and-select measurements](results/shipped/predicate-maps-arm64.tar.gz).
