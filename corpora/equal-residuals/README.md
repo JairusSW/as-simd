@@ -47,10 +47,36 @@ same sweep. The mixed schedule reached 1.00× stock SIMD on V8
 and 1.08× on JavaScriptCore across those four maps.
 
 The AMD64 V8, JavaScriptCore, and Wago speed profiles enable the
-SIMD-free byte residual by default. Its equality scanner starts at
-64 KiB. `AS_SIMD_WORD_EQUAL_RUNS=1` selects the full SIMD-free
-experiment, and `AS_SIMD_WORD_EQUAL_RUNS=0` disables equality scanning.
-`AS_SIMD_MASK_RUNS=equal-residual` selects the mixed native experiment.
+SIMD-free byte residual by default. V8 and JavaScriptCore also enable
+scanning for signed saturating halfword residuals in advancing-pointer
+loops. The scanner starts at 64 KiB. `AS_SIMD_WORD_EQUAL_RUNS=1`
+selects the full SIMD-free experiment, and `AS_SIMD_WORD_EQUAL_RUNS=0`
+disables equality scanning. `AS_SIMD_MASK_RUNS=equal-residual`
+selects the mixed native experiment.
+
+## Saturating residuals
+
+The saturation pass now checks for equal runs after its span guard
+and before the original packed saturation loop. This lets it skip
+arithmetic for equal values even when another pass would have
+processed the entire span first. Indexed loops also use this ordering
+in the experimental profile. Tests cover signed and unsigned byte
+and halfword subtraction, aliases, tails, and trap prefixes.
+
+These aligned 1 MiB clipped halfword measurements compare the new
+SIMD-free layout with the previous experiment and with the
+transform that has equality scanning disabled.
+
+| Runtime | MiB/s | vs. previous experiment | vs. scanning disabled |
+| --- | ---: | ---: | ---: |
+| V8 | 13,372 | 3.97× | 4.01× |
+| JavaScriptCore | 16,154 | 0.98× | 4.19× |
+| Wago | 6,718 | 2.96× | 2.37× |
+
+On dense 1 MiB inputs, V8 matched the scanning-disabled path at both
+alignments. JavaScriptCore reached 1.00–1.13× and Wago reached
+0.90–0.94×. Wago's saturating residual remains opt-in. The aligned
+matched results were 0.61×, 0.73×, and 0.48× stock SIMD respectively.
 
 ## Reproduce
 
@@ -72,7 +98,14 @@ sh corpora/equal-residuals/run.sh x64 report
 For the second sweep, use a fresh output directory and set
 `AS_SIMD_EQUAL_RESIDUALS_MIXED=1 AS_SIMD_PAIRED_SIZES=1048576`.
 Run `sh corpora/equal-residuals/run.sh x64 qualify` with the first
-set of builds to check that the default emits the measured byte
-residual function and scanner.
+set of builds to check that the defaults emit the measured byte and
+clipped halfword functions and scanners.
 The [Ryzen capture](results/ryzen-equal-residuals.tar.gz) contains
 exact Wasm, raw timings, and fixture checksums for both sweeps.
+
+For the saturation follow-up, use a fresh output directory and set
+`AS_SIMD_EQUAL_RESIDUALS_SATURATION=1`. The runner loads the baseline
+from the original capture. Run `sh corpora/equal-residuals/run.sh x64 qualify-indexed`
+to validate the counted-loop forms. The
+[saturation capture](results/ryzen-saturated-residuals.tar.gz)
+includes the exact Wasm and paired data for both sizes and alignments.
