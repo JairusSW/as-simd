@@ -139,9 +139,10 @@ also changed, so their throughput requires fresh capture.
 To plan a refresh from multiple captures, pass their directories in
 newest-first order. The planner replays the raw samples for each exact
 Wasm match and prints one JSON record per runtime and placement.
-`reuse` records include the prior capture, throughput, and kernels
-below 1.5× stock SIMD. `measure` records identify the remaining work.
-The direct SIMD-free comparison uses its own paired stock SIMD timing.
+`reuse` records include the prior capture, throughput, per-kernel
+ratios against stock and handwritten SIMD, and the kernels below each
+target. `measure` records identify the remaining work. The direct
+SIMD-free comparison uses its own paired stock and handwritten timings.
 Set `AS_SIMD_COHORT_NATIVE_ENGINES` and `AS_SIMD_COHORT_SWAR_ENGINES`
 to the space-separated runtime lists needed by the refresh. A blank
 list skips that comparison. Use the same lists for measurement and

@@ -47,9 +47,16 @@ for (const [arch, { buildCommit, verified }] of architectures) {
       const { capture, rows } = reused;
       const results = sizes.map(size => {
         const { summary, kernels } = rows.get(size);
-        const ratio = track === "native" ? "vsPlain" : "swarVsPlain";
-        const belowTarget = kernels.filter(kernel => kernel[ratio] < 1.5).map(kernel => kernel.name);
-        return { size, summary, belowTarget };
+        const native = track === "native";
+        const ratios = kernels.map(kernel => ({
+          name: kernel.name,
+          vsStock: native ? kernel.vsPlain : kernel.swarVsPlain,
+          vsHand: native ? kernel.vsHand : kernel.swarVsHand,
+        }));
+        assert.ok(ratios.every(({ vsStock, vsHand }) => vsStock > 0 && vsHand > 0));
+        const belowTarget = ratios.filter(({ vsStock }) => vsStock < 1.5).map(({ name }) => name);
+        const belowHand = ratios.filter(({ vsHand }) => vsHand < 1).map(({ name }) => name);
+        return { size, summary, belowTarget, belowHand, ratios };
       });
       console.log(JSON.stringify({ arch, buildCommit, engine, track, phase, status: "reuse", capture, results }));
     }
