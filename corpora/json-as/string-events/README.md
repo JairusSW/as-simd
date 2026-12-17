@@ -339,7 +339,7 @@ atock -t test -d 'as-simd: prepare owned Classic string scans' -- env "PATH=$PAT
   sh corpora/json-as/digit-runs/build-wago.sh "$1/wago" corpora/json-as/window-scan/wago.go "$2"
 ' sh "$root" "$revision"
 out="$root/owned-events-$arch/results"
-atock -t bench -d 'as-simd: owned Classic string scans' -e 10m -- \
+atock -t bench -d 'as-simd: owned Classic string scans' -e 10m -- env "PATH=$PATH" \
   sh corpora/json-as/first-lane/run.sh measure "$out" "$root/wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```

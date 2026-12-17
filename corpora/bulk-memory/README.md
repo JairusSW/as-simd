@@ -123,6 +123,13 @@ and 15-byte-gap native paths stayed within about 3% of the preceding
 optimizer at both sizes. The handwritten cache tile led the automatic
 schedule at 1 MiB on both tested gaps that use repeat copies.
 
+The uncapped capture used AssemblyScript 0.28.20 at transform revision
+`c5690861bf57077925ca3dbec20d3843cafe1729`, Node 26.4.0, Bun 1.4.0,
+and Wago built with Go 1.27.4. It used logical CPU 2, 64-byte-aligned
+source buffers, and 4 MiB per timing round. All six Wago profiles and
+both orders of the JavaScript pairs checked output bytes before timing.
+[Rates, sample archive, and module hashes](results/repeat-copy-x64/).
+
 `AS_SIMD_REPEAT_COPY=tile` caps copies at the first doubled prefix
 that reaches 16 KiB. The repeated tile remains a multiple of the
 original gap, so unaligned periods retain their phase. For the
@@ -153,13 +160,6 @@ This capture uses transform revision
 `c5869408af638a15ce41d0a23a5e4ba684362ff7` and the same CPU, input, and
 runtime versions as above.
 [Paired rates, archive, and module hashes](results/repeat-copy-tile-x64/).
-
-The capture used AssemblyScript 0.28.20 at transform revision
-`c5690861bf57077925ca3dbec20d3843cafe1729`, Node 26.4.0, Bun 1.4.0,
-and Wago built with Go 1.27.4. It used logical CPU 2, 64-byte-aligned
-source buffers, and 4 MiB per timing round. All six Wago profiles and
-both orders of the JavaScript pairs checked output bytes before timing.
-[Rates, sample archive, and module hashes](results/repeat-copy-x64/).
 
 ```sh
 arch=x64
