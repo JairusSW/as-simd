@@ -27,7 +27,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { crossSignSaturationEnabled, integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { crossSignSaturationEnabled, integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, portableSaturationDefaults, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -1297,8 +1297,10 @@ export function lowerWordExpressions(
     (tunedWordNarrowing ? "1" : "0");
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
+  const portableSaturation = speedBuild && !observableScratch && portableSaturationDefaults();
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
-    ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : undefined);
+    (portableSaturation || (target === "x64" || target === "arm64") &&
+      wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : undefined);
   const tuneSignedSaturation = tunedByteRouting && target === "arm64" &&
     process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined;
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
@@ -1397,7 +1399,7 @@ export function lowerWordExpressions(
   const wrappingShift = !observableScratch && (process.env["AS_SIMD_WORD_WRAPPING_SHIFTS"] ??
     (tunedWordNarrowing ? "1" : "0")) === "1" && /\bnarrow/.test(source.text);
   const widenedSaturation = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_SATURATION"] ??
-    (tunedByteRouting ? "1" : "0")) === "1" && source.text.includes("narrow");
+    (tunedByteRouting || portableSaturation ? "1" : "0")) === "1" && source.text.includes("narrow");
   const crossSignSaturation = widenedSaturation && crossSignSaturationEnabled(false);
   const widenedQuarter = wordQuarter && source.text.includes("narrow");
   const widenedMasks = speedBuild && !observableScratch && process.env["AS_SIMD_NARROW_MASKS"] !== "0" &&

@@ -59,9 +59,12 @@ if (action === "report") {
 assert.ok(action === "check" || action === "check-portable");
 
 for (const profile of profiles) {
-  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${dir}/${profile}.wasm`), {
-    env: { abort() { throw new Error("AssemblyScript abort"); } },
-  });
+  const path = `${dir}/${profile}.wasm`;
+  const api = portable && profile === "swar"
+    ? await (await import("../allocation-counter.mjs")).allocationCounter(path)
+    : (await WebAssembly.instantiate(readFileSync(path), {
+      env: { abort() { throw new Error("AssemblyScript abort"); } },
+    })).instance.exports;
   const length = 65536;
   const left = api.memory.grow(4) * 65536 + 1;
   const right = left + length + 5, dest = right + length + 3;
@@ -89,7 +92,9 @@ for (const profile of profiles) {
       const result = readSigned(a, signedA) + direction * readSigned(b, signedB);
       expected[i] = Math.max(signedOut ? -top : 0, Math.min(signedOut ? top - 1 : full, result)) & full;
     }
+    const allocations = api.allocations?.value;
     api[name](dest, left, right, length / 16);
+    assert.equal(api.allocations?.value, allocations, `${profile}/${name} allocated a vector`);
     for (let i = 0; i < expected.length; ++i)
       assert.equal(read(dest + i * width, true), expected[i], `${profile}/${name} lane ${i}`);
   }

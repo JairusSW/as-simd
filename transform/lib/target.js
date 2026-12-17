@@ -2,10 +2,16 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
+export function portableSaturationDefaults() {
+    const target = simdTarget();
+    return (target === undefined || target === "portable") && process.env["AS_SIMD_ENGINE"] === undefined;
+}
 export function crossSignSaturationEnabled(native, unsignedClamp = false) {
     const setting = process.env[unsignedClamp ? "AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP" : "AS_SIMD_CROSS_SIGN_SATURATION"];
     if (setting !== undefined)
         return setting === "1";
+    if (!native && portableSaturationDefaults())
+        return true;
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     if (target !== "arm64" && target !== "x64")

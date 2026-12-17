@@ -56,8 +56,11 @@ case "$action" in
         AS_SIMD_CROSS_SIGN_SATURATION AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP AS_SIMD_WORD_SIGNED_SATURATION
       node_modules/.bin/asc "$source" --config none --disable simd -O3 --exportRuntime --transform ./transform \
         -o "$out/modules/default.wasm"
+      AS_SIMD_TARGET=portable node_modules/.bin/asc "$source" --config none --disable simd -O3 --exportRuntime \
+        --transform ./transform -o "$out/modules/explicit-portable.wasm"
     )
     cmp "$out/modules/swar.wasm" "$out/modules/default.wasm"
+    cmp "$out/modules/swar.wasm" "$out/modules/explicit-portable.wasm"
     ;;
   *) exit 2 ;;
 esac
