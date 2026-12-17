@@ -260,13 +260,13 @@ if (aliasLayout || aliasDense) {
 } else if (storePeel || storeShuffle) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   for (const engine of ["v8", "jsc", "wago"]) {
-    const [shared, ...candidates] = (storeShuffle ? ["pipe8", "store-shuffle1", "store-shuffle8"] :
+    const [shared, ...candidates] = (storeShuffle ? ["pipe8", "store-pipe8", "store-shuffle1", "store-shuffle8"] :
       ["pipe8", "store-pipe8"]).map(mode =>
       variant(engine, undefined, `binary-peel-${mode}-${engine}`, { AS_SIMD_BINARY_PEEL: mode }));
     verify(shared, candidates, paired);
     for (const candidate of candidates) {
       const functions = wat(candidate);
-      if (storeShuffle) {
+      if (candidate.includes("store-shuffle")) {
         for (const name of paired) assert.equal(shiftedLoop(functions, name).match(/i8x16\.shuffle/g)?.length, 4, name);
       } else {
         const sharedWat = wat(shared);
@@ -275,6 +275,10 @@ if (aliasLayout || aliasDense) {
     }
     run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
       `${out}/plain.wasm`, shared, ...candidates]);
+    if (storeShuffle) variant(engine, undefined, `binary-peel-shipping-${engine}`, {
+      AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+      AS_SIMD_BINARY_PEEL: undefined, AS_SIMD_TERNARY_PARITY_STREAM: undefined,
+    });
   }
 } else if (jsPeel) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
