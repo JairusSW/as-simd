@@ -39,3 +39,42 @@ source revision and SHA-256 hashes of the fixture inputs and modules.
 Use the row for the fixture kernel named in the result path.
 
 See the [corpus build and measurement steps](../../README.md#resuming-unary-maps-at-fixed-points).
+
+## Grouped predicate comparison
+
+The [grouped predicate capture](grouped-predicates.tar.gz) compares the
+new scan against the previous opt-in scan on the same 5950X core. It
+uses 32 warmup rounds and the same inputs as the initial captures. The
+previous-scan modules match the earlier capture byte for byte.
+
+| Engine | Depth clamp, 64 KiB | Threshold, 64 KiB | Depth clamp, 1 MiB | Threshold, 1 MiB |
+|---|---:|---:|---:|---:|
+| V8 | 1.11× | 1.19× | 1.09× | 1.05× |
+| JavaScriptCore | 1.27× | 1.06× | 1.05× | 1.03× |
+| Wago | 1.24× | 1.22× | 1.05× | 1.03× |
+
+Each entry is the geometric mean of the two alignment-specific paired
+medians on the two-burst fixture. Wago's 64 KiB depth clamp went from
+27,395 to 34,186 MiB/s and its threshold kernel went from 24,141 to
+29,496 MiB/s. Across all six 64 KiB two-burst fixtures, the new schedule
+averaged 1.06× on V8, 1.05× on JavaScriptCore, and 1.07× on Wago against
+the previous scan. The dense averages stayed within 2% at both sizes.
+
+Use the [regular build and measurement commands](../../README.md#resuming-unary-maps-at-fixed-points)
+at the candidate revision in the archive manifest. Before measuring,
+replace each `control.wasm` with the previous opt-in scan using the
+following commands from the repository root.
+
+```sh
+atock -t build -- sh -ec '
+  root=build/fixed-runs/x64
+  previous=build/fixed-run-reference
+  mkdir -p "$previous"
+  git archive 34ffaf04 transform/lib transform/package.json | tar -xf - -C "$previous"
+  for engine in v8 jsc wago; do
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" AS_SIMD_RESUME_FIXED_POINT=1 \
+      node_modules/.bin/asc corpora/bitmap/fixed-run.ts --config none --enable simd \
+      -O3 --exportRuntime --transform "$previous/transform" -o "$root/$engine/control.wasm"
+  done
+'
+```

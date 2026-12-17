@@ -750,6 +750,11 @@ resumes checking after active groups. The absolute-value check uses
 the sign bits, including the signs of zero and NaN. Integer minimum
 values may be recomputed and still wrap as in the original operation.
 
+For integer clamps the scan folds vectors into one lane-wise maximum or
+minimum, then checks the bound once per group. For byte comparisons that
+preserve both `0x00` and `0xff`, an adjacent-bit test detects intermediate
+values. The initial probe uses the same test in an integer register.
+
 Set `AS_SIMD_RESUME_FIXED_POINT=1` for the experimental schedule.
 The corpus resets the original buffer before each timed call. Its
 late-active fixture contains two bursts among runs of already-mapped
