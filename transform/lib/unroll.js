@@ -1026,11 +1026,11 @@ export class VectorLoopUnroller {
                     fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
                 ]);
         }
-        const orderedMap = (kind, width = 4, minimum = 4096) => {
+        const orderedMap = (kind, width = 4, minimum = 4096, selection) => {
             if (!this.speedBuild || !header || !grouped || tail || groupOption !== undefined ||
                 this.orderedMapFallbacks.has(expr))
                 return 0;
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-" + kind, width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, minimum);
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-" + kind, width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), selection, undefined, minimum);
             if (!fast)
                 return 0;
             this.orderedMapFallbacks.add(expr);
@@ -1042,10 +1042,19 @@ export class VectorLoopUnroller {
                 this.orderedMapFallbacks.delete(expr);
             }
         };
-        const cursorMap = target === "x64" && /^(forward|relative)(4|8)$/.exec(process.env["AS_SIMD_ORDERED_CURSOR_MAPS"] ?? "");
+        const cursorSetting = process.env["AS_SIMD_ORDERED_CURSOR_MAPS"];
+        const cursorMap = target === "x64" && /^(forward|relative)(4|8)$/.exec(cursorSetting ?? "");
         if (cursorMap) {
             const kind = cursorMap[1] === "relative" ? "ordered-cursor-relative" : "ordered-cursor";
             const fast = orderedMap(kind, Number(cursorMap[2]), 1024);
+            if (fast)
+                return fast;
+        }
+        const wagoParityCursor = target === "x64" && engine === "wago" && cursorSetting === undefined &&
+            process.env["AS_SIMD_ORDERED_BITWISE"] === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
+        if (wagoParityCursor) {
+            const fast = orderedMap("ordered-cursor", 4, 1024, "cursor-parity");
             if (fast)
                 return fast;
         }

@@ -362,6 +362,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             reads.set(input, 0);
     else if (!independent(fixed?.input ?? store.value))
         return 0;
+    if (selection === "cursor-parity" && (reads.size !== 3 || !reads.has(dst) || bitwiseLoads(store.value, true) !== 3 ||
+        [...reads.values()].some(offset => offset !== 0)))
+        return 0;
     if (singleInput ? loadCount !== 1 || operations !== 1 :
         !reads.size || ((groupLoads || endIndexed) && (loadCount < (stageLocals ? 1 : 2) || loadCount > 3 ||
             reads.size !== loadCount)))

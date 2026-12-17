@@ -139,7 +139,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "cursor-parity" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
     "i64-product-gp" | "i64-product-mixed" | "i64-product-auto" |
     "seed-serial" | "seed-vector" | "seed-ahead" | "seed-words" | "masked-mixer-vector" | "masked-mixer-words" | "masked-mixer-control" |
@@ -385,6 +385,8 @@ export function groupVectorStores(
   if (locals.some(expr => !independent(vectorSet(expr)!.value))) return 0;
   if (interleaveInputs !== undefined) for (const input of interleaveInputs) reads.set(input, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
+  if (selection === "cursor-parity" && (reads.size !== 3 || !reads.has(dst) || bitwiseLoads(store.value, true) !== 3 ||
+      [...reads.values()].some(offset => offset !== 0))) return 0;
   if (singleInput ? loadCount !== 1 || operations !== 1 :
       !reads.size || ((groupLoads || endIndexed) && (loadCount < (stageLocals ? 1 : 2) || loadCount > 3 ||
         reads.size !== loadCount))) return 0;
