@@ -5,6 +5,21 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
+  --sparse-fields)
+  target=${2:?pass target architecture}
+  engine=${3:?pass v8, jsc or wago}
+  out="$out/sparse-fields-$target-$engine"
+  mkdir -p "$out"
+  for profile in plain narrow8 words8 mixed8; do
+    set -- --transform ./transform
+    if [ "$profile" = plain ]; then set --; fi
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$profile" \
+      node_modules/.bin/asc corpora/vector-equality/sparse-fields.ts --config none --enable simd -O3 \
+        --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+  done
+  node corpora/vector-equality/check-sparse-fields.mjs "$out"
+  exit
+  ;;
   --sampled-auto-mixed|--sampled-adaptive)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}

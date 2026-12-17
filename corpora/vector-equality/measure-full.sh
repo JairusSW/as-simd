@@ -29,6 +29,11 @@ if [ "$profile_set" = sampled-adaptive ]; then
   candidate=field-adaptive
   suite=sampled-equality-adaptive
 fi
+if [ "$profile_set" = sparse-fields ]; then
+  controls="plain narrow8 mixed8"
+  candidate=words8
+  suite=sampled-equality-sparse
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runner=node

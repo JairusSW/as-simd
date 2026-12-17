@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4";
+export declare function exposeNativeRecordMasks(m: b.Module): void;
 export declare function recordCountUpdate(m: b.Module, expr: number): {
     update: b.LocalSetInfo;
     equal: boolean;

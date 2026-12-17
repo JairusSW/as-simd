@@ -1,9 +1,28 @@
 import b from "assemblyscript/binaryen";
 import { wholeVectorEquality } from "./vector-equality.js";
+import { ExpressionRewriter } from "./visitor.js";
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
 const local = (expr) => as(expr, b.LocalGetId)?.index;
+export function exposeNativeRecordMasks(m) {
+    const functions = new Set();
+    class Masks extends ExpressionRewriter {
+        rewrite(expr) {
+            const test = as(expr, b.UnaryId);
+            if (test?.op !== b.AnyTrueVec128)
+                return expr;
+            const mask = as(test.value, b.BinaryId);
+            if (mask?.op === b.AndVec128 && (local(mask.left) !== undefined && as(mask.right, b.BinaryId)?.op === b.XorVec128 ||
+                local(mask.right) !== undefined && as(mask.left, b.BinaryId)?.op === b.XorVec128))
+                functions.add(this.currentFunction);
+            return expr;
+        }
+    }
+    new Masks(m).run();
+    for (const func of functions)
+        m.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
+}
 export function recordCountUpdate(m, expr) {
     const update = as(expr, b.LocalSetId);
     const sum = update && as(update.value, b.BinaryId);
@@ -111,17 +130,20 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         if (!positions.length || positions.length > 8)
             return 0;
     }
-    let wordMask = -1n;
+    let lowMask = -1n, highMask = -1n;
     if ((mixed || wordsOnly) && sampled !== undefined) {
         if (maskBytes?.length !== 16)
             return 0;
-        let bits = 0n;
-        for (let byte = 0; byte < 8; ++byte) {
-            if (maskBytes[byte] !== maskBytes[byte + 8])
-                return 0;
-            bits |= BigInt(maskBytes[byte] & 255) << BigInt(byte * 8);
+        function maskWord(bytes, offset) {
+            let bits = 0n;
+            for (let byte = 0; byte < 8; ++byte)
+                bits |= BigInt(bytes[offset + byte] & 255) << BigInt(byte * 8);
+            return BigInt.asIntN(64, bits);
         }
-        wordMask = BigInt.asIntN(64, bits);
+        lowMask = maskWord(maskBytes, 0);
+        highMask = maskWord(maskBytes, 8);
+        if (range && lowMask !== highMask)
+            return 0;
     }
     const addVar = (type) => b
         ._BinaryenFunctionAddVar(func, type);
@@ -132,10 +154,12 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     for (let i = 0; i < width; ++i) {
         if (wordA && wordB && (wordsOnly || (i & 1))) {
             const load = (source, half) => m.i64.load(source.at + 16 * i + half, Math.min(source.align, 8), get(source.base));
-            const lo = m.i64.xor(load(wordA, 0), load(wordB, 0));
-            const hi = m.i64.xor(load(wordA, 8), load(wordB, 8));
-            const difference = m.i64.or(lo, hi);
-            const inspected = wordMask === -1n ? difference : m.i64.and(difference, m.i64.const(wordMask));
+            const difference = (half) => m.i64.xor(load(wordA, half), load(wordB, half));
+            const mask = (value, bits) => bits === -1n ? value : m.i64.and(value, m.i64.const(bits));
+            const inspected = lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
+                lowMask === 0n ? mask(difference(8), highMask) :
+                    highMask === 0n ? mask(difference(0), lowMask) :
+                        m.i64.or(mask(difference(0), lowMask), mask(difference(8), highMask));
             const test = equal ? m.i64.eqz(inspected) : m.i64.ne(inspected, m.i64.const(0));
             if (mixed) {
                 const slot = addVar(b.i32);

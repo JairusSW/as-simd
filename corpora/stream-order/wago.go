@@ -183,6 +183,7 @@ func main() {
 	scanExtrema := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "scan-extrema")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	sampledEquality := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "sampled-equality")
+	sparseFields := len(os.Args) == 6 && os.Args[5] == "sampled-equality-sparse"
 	fullEquality := sampledEquality || len(os.Args) == 6 && os.Args[5] == "full-equality"
 	deltaCount := len(os.Args) == 6 && (os.Args[5] == "delta-count" || os.Args[5] == "delta-count-mixed")
 	adlerGroups := len(os.Args) == 6 &&
@@ -466,6 +467,9 @@ func main() {
 		case "sampled-equality-adaptive":
 			profiles = []string{"plain", "native-auto", "swar-auto", "mixed8", "shuffle4", "narrow8", "field-adaptive"}
 			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
+		case "sampled-equality-sparse":
+			profiles = []string{"plain", "narrow8", "words8", "mixed8"}
+			kernels = []string{"recordId", "statusFlags", "idAndType"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}
@@ -1686,6 +1690,19 @@ func main() {
 			record := input[offset : offset+16]
 			if sampledEquality {
 				other := second[offset : offset+16]
+				if sparseFields {
+					idMatches := bytes.Equal(record[:4], other[:4])
+					if idMatches {
+						sampledRecords["recordId"]++
+					}
+					if (record[14]^other[14])&0x17 == 0 {
+						sampledRecords["statusFlags"]++
+					}
+					if idMatches && record[14] == other[14] {
+						sampledRecords["idAndType"]++
+					}
+					continue
+				}
 				mismatches := uint16(0)
 				for lane, value := range record {
 					if value != other[lane] {
