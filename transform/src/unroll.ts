@@ -792,15 +792,16 @@ export class VectorLoopUnroller {
   private peelBinaryLoop(func: number, body: number[], count: number, saved: number,
     loopName: string, setting: string, fallback: () => number,
     phaseMinimums?: readonly (readonly [phase: number, minBlocks: number])[]): number {
-    const peel = /^(pairs|pipe)(4|8)$/.exec(setting);
+    const peel = /^(store-)?(pairs|pipe)(4|8)$/.exec(setting);
     if (!peel) return 0;
     const label = loopName + "-as-simd-binary-peel";
-    const width = Number(peel[2]);
+    const [, storeAnchor, schedule, size] = peel;
+    const width = Number(size);
     return alignLaneMap(this.module, func, body, count, saved, label, {
       width, minBlocks: 4096, maxSources: 2, wideLanes: true, unaryOps: false,
-      side: "shared", aliasMode: "disjoint", phaseMinimums,
+      side: storeAnchor ? "store" : "shared", aliasMode: "disjoint", phaseMinimums,
     }, fallback, () => groupVectorStores(this.module, func, body, count, saved,
-      label + "-interior", width, peel[1] === "pairs" ? "end-pairs-desc" : "end-pipeline",
+      label + "-interior", width, schedule === "pairs" ? "end-pairs-desc" : "end-pipeline",
       (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
       "paired-binary", undefined, width * 2));
   }

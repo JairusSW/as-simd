@@ -131,8 +131,8 @@ func main() {
 	if text, ok := os.LookupEnv("AS_SIMD_OUTPUT_SKEW"); ok {
 		value, err := strconv.Atoi(text)
 		if err != nil || value < 0 || value > 15 || strconv.Itoa(value) != text ||
-			phase < 0 || !(pcmStreams || len(os.Args) == 6 && os.Args[5] == "alignment-anchor") {
-			panic("AS_SIMD_OUTPUT_SKEW requires a buffer phase and the alignment-anchor or pcm-x64 suite")
+			phase < 0 || !(pcmStreams || len(os.Args) == 6 && (os.Args[5] == "alignment-anchor" || os.Args[5] == "current-cohort")) {
+			panic("AS_SIMD_OUTPUT_SKEW requires a buffer phase and the alignment-anchor, pcm-x64, or current-cohort suite")
 		}
 		skew = value
 	}

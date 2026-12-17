@@ -2280,6 +2280,24 @@ The rates are from the explicit pipeline variant. The
 same interior loops and that only the four eligible corpus functions
 change. [Raw captures and replay summaries](results/arm64-wago-binary-shift-peel.tar.gz).
 
+#### Independently aligned output buffers
+
+Prefix an experimental schedule with `store-` to align the destination
+without requiring the two input phases to match it. The input cursors
+advance by the same byte count as the output cursor, preserving the
+original lane boundaries. The existing whole-span bounds and overlap
+checks still apply. An already aligned output or a shift that splits
+lanes uses the prior schedule.
+
+Build the shared-phase and destination-aligned eight-vector pipelines
+with `node corpora/cohort/build-unary-pipeline.mjs shifted-binary-peeled-store`.
+Use `AS_SIMD_COHORT_ALTERNATIVES=binary-peel-pipe8-$engine,binary-peel-store-pipe8-$engine`
+for both `measure.sh` and `report.mjs` in this directory. Set
+`AS_SIMD_BUFFER_PHASE` for the inputs and `AS_SIMD_OUTPUT_SKEW` for the
+additional destination displacement. Input phase 0 and output skew 8
+exercise the destination-aligned schedule on byte and halfword maps.
+Input phase 2 and skew 0 exercise both schedules.
+
 #### ARM64 V8 and JavaScriptCore
 
 The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and

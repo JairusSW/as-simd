@@ -15,6 +15,11 @@ assert.ok(Number.isSafeInteger(swarRoundBytes) && swarRoundBytes >= 16 && swarRo
 assert.ok(swarRoundText === undefined || engine !== "wago", "Wago measures all profiles in the same rounds");
 const phase = phaseText === undefined ? undefined : Number(phaseText);
 assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
+const skewText = process.env.AS_SIMD_OUTPUT_SKEW;
+const skew = skewText === undefined ? undefined : Number(skewText);
+assert.ok(skew === undefined || (phase !== undefined && Number.isInteger(skew) &&
+  skew >= 0 && skew < (engine === "wago" ? 16 : 4096) && String(skew) === skewText));
+const outputPhase = skew === undefined ? undefined : (phase + skew) & 63;
 const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
@@ -88,6 +93,7 @@ for (const sizeText of stocks) {
         assert.equal(row.size, size);
         assert.equal(row.calls, calls);
         assert.equal(row.bufferPhase, phase);
+        assert.equal(row.outputPhase, outputPhase);
         assert.ok(profiles.includes(row.name) && names.includes(row.kernel));
         assert.equal(row.sha256, manifest.sha256[row.name]);
         assert.equal(row.medianNS, median(row.samplesNS));
@@ -134,7 +140,8 @@ for (const sizeText of stocks) {
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, swarPair(profile) ? swarCalls : calls);
           assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
-          assert.equal(row.outputPhases, undefined);
+          assert.equal(row.outputSkew, skew);
+          assert.deepEqual(row.outputPhases, skew === undefined ? undefined : [outputPhase, outputPhase]);
           assert.deepEqual(row.moduleSha256, i ? hashes.toReversed() : hashes);
           assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
           return [row.name, [0, 1].map(j => median(row.samples.map(sample => sample[i ? 1 - j : j])))];
@@ -175,7 +182,7 @@ for (const sizeText of stocks) {
   const summary = Object.fromEntries(keys
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
-    arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
+    arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase, outputSkew: skew, outputPhase,
     deployment: portable ? "portable" : undefined,
     swarOnly: swarOnly || undefined,
     directSwar: directSwar || undefined,
