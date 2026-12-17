@@ -293,3 +293,31 @@ Use `AS_SIMD_CHANNEL_THRESHOLDS=1` to enable the native rule. Set
 detectors in `stream.sh`, and use `channel-threshold` as the corpus
 argument to the reporter. The transform test verifies both operand
 orders, strict and inclusive comparisons, and traps.
+
+Channel equality and inequality use the same analysis. When the clipped
+label is reached at only one input value, the transform adjusts the
+label and keeps a single equality test. Labels on a clipping rail
+become ordered comparisons. When channels need different interval
+shapes, a wrapping translation and an unsigned comparison test the
+whole vector. The rule applies when it reduces the instruction count.
+The transform test covers every byte value and exercises signed and
+unsigned halfword boundaries.
+
+Build the [RGBA label fixture](channel-label.ts) with a plain,
+handwritten, and two automatic variants. The check compares the
+compiled function bodies with loop unrolling disabled and checks
+unaligned and overlapping buffers with both automatic variants.
+
+```sh
+out=build/channel-label-check
+mkdir -p "$out"
+asc=./node_modules/.bin/asc
+entry=corpora/branch-masks/channel-label.ts
+"$asc" "$entry" --config none -O3 --enable simd -o "$out/plain.wasm"
+"$asc" "$entry" --config none -O3 --enable simd --use HAND_CHANNEL_LABEL=1 -o "$out/hand.wasm"
+AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 \
+  "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/auto.wasm"
+AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 AS_SIMD_UNROLL=0 \
+  "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/fold.wasm"
+node corpora/branch-masks/check-channel-label.mjs "$out"
+```

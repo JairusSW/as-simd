@@ -34,7 +34,7 @@ export function foldChannelThreshold(m: b.Module, expr: number): number {
   const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (cmp.id !== b.BinaryId) return expr;
   const match = comparisons.get(cmp.op);
-  if (!match) return expr;
+  if (!match) return foldChannelEquality(m, expr, cmp);
   const { family } = match;
   const right = channelValues(m, cmp.right, family);
   const bounds = right ?? channelValues(m, cmp.left, family);
@@ -64,6 +64,68 @@ export function foldChannelThreshold(m: b.Module, expr: number): number {
   if (!fix) return folded;
   const mask = vector(values.map(({ forced }) => (greater ? forced : !forced) ? -1 : 0));
   return greater ? m.v128.or(folded, mask) : m.v128.and(folded, mask);
+}
+
+/** The preimage of a clipped label is empty, a singleton, or an interval. */
+function foldChannelEquality(m: b.Module, expr: number, cmp: b.BinaryInfo): number {
+  const bytes = cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16;
+  if (!bytes && cmp.op !== b.EqVecI16x8 && cmp.op !== b.NeVecI16x8) return expr;
+  const equal = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
+  const bits: 8 | 16 = bytes ? 8 : 16;
+  for (const signed of [false, true]) {
+    const format = { bits, signed };
+    const right = channelValues(m, cmp.right, format);
+    const labels = right ?? channelValues(m, cmp.left, format);
+    if (!labels) return expr;
+    const chain = channelBiasChain(m, right ? cmp.left : cmp.right, format);
+    if (!chain || (!chain.perChannel && labels.every(label => label === labels[0]))) continue;
+    const { channels, base, min, max } = chain;
+    const intervals = channels.map(({ lower, upper, delta }, lane) => {
+      const label = labels[lane];
+      if (label < lower || label > upper) return { lower: 0, upper: 0, empty: true };
+      return {
+        lower: label === lower ? min : label - delta,
+        upper: label === upper ? max : label - delta,
+        empty: false,
+      };
+    });
+    const vector = (lanes: number[]) => channelConstant(m, bits, lanes);
+    if (intervals.every(({ lower, upper, empty }) => empty || upper - lower === max - min)) {
+      const mask = vector(intervals.map(({ empty }) => empty !== equal ? -1 : 0));
+      return m.block(null, [m.drop(base), mask], b.v128);
+    }
+    const v = bytes ? m.i8x16 : m.i16x8;
+    const singleton = intervals.every(({ lower, upper }) => lower === upper);
+    const lowerRail = intervals.every(({ lower, empty }) => empty || lower === min);
+    const upperRail = intervals.every(({ upper, empty }) => empty || upper === max);
+    const rotate = !singleton && !lowerRail && !upperRail && intervals.some(({ lower }) => lower !== 0);
+    const maskEmpty = intervals.some(({ empty }) => empty);
+    if (Number(rotate) + Number(maskEmpty) >= chain.length) return expr;
+    let result: number;
+    if (singleton) {
+      const label = vector(intervals.map(({ lower }) => lower));
+      result = equal ? v.eq(base, label) : v.ne(base, label);
+    } else if (lowerRail) {
+      const limit = vector(intervals.map(({ upper }) => upper));
+      const compare = signed ? equal ? v.le_s : v.gt_s : equal ? v.le_u : v.gt_u;
+      result = compare(base, limit);
+    } else if (upperRail) {
+      const limit = vector(intervals.map(({ lower }) => lower));
+      const compare = signed ? equal ? v.ge_s : v.lt_s : equal ? v.ge_u : v.lt_u;
+      result = compare(base, limit);
+    } else {
+      // Modular subtraction maps any contiguous interval, including one
+      // crossing the unsigned sign bit, to an unsigned prefix of equal size.
+      const offsets = intervals.map(({ lower }) => -lower);
+      const value = rotate ? v.add(base, vector(offsets)) : base;
+      const length = vector(intervals.map(({ lower, upper }) => upper - lower));
+      result = equal ? v.le_u(value, length) : v.gt_u(value, length);
+    }
+    if (!maskEmpty) return result;
+    const mask = vector(intervals.map(({ empty }) => empty !== equal ? -1 : 0));
+    return equal ? m.v128.and(result, mask) : m.v128.or(result, mask);
+  }
+  return expr;
 }
 
 export function saturatedRailRelation(bits: 8 | 16, signed: boolean,
