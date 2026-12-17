@@ -108,6 +108,52 @@ node corpora/stream-cursors/report-tiles.mjs corpora/applications/buffers.ts "bu
 Set `AS_SIMD_BUFFER_PHASE=1` for the measurement and report commands
 and read the unaligned samples from `results-phase1`.
 
+#### Keeping the GP words in GP registers through the store
+
+The `split` schedule alternates SIMD blocks with two GP words as before,
+then commits each GP result with two 64-bit stores. M4 V8 emitted two
+`str x` instructions for that block where the reassembled version
+emitted a `str q`. The subsequent vector block still uses a SIMD
+store. The bounds and overlap guard preserves the original store order
+on unsafe spans. The `parallel` schedule separately tests independent
+ANDs and an OR for the constant-mask selection.
+
+The 1 MiB RGB565 fingerprint results below use the selected schedule
+for each host and runtime. Throughput is MiB/s per input span in the
+stock SIMD pair. Ranges against handwritten code cover both placements.
+
+| Host | Runtime | Schedule | Aligned MiB/s | Unaligned MiB/s | vs. stock SIMD | vs. handwritten |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | Split | 20,251 | 19,727 | 1.97–2.01× | 1.37–1.38× |
+| M4 Max | JavaScriptCore | SIMD mask | 17,729 | 17,068 | 1.48–1.49× | 1.05–1.06× |
+| M4 Max | Wago | SIMD mask | 15,119 | 14,550 | 1.46–1.48× | 1.14× |
+| Ryzen 5950X | V8 | Split | 10,226 | 9,434 | 1.85–1.91× | 1.45× |
+| Ryzen 5950X | JavaScriptCore | SIMD mask | 5,993 | 5,846 | 1.39× | 1.06× |
+| Ryzen 5950X | Wago | Split | 6,676 | 6,529 | 1.17–1.19× | 1.07–1.10× |
+
+Against the otherwise identical GP-word schedule with a SIMD store,
+split stores gained about 2% on M4 V8 and 6–8% on Ryzen V8. On
+Ryzen JavaScriptCore, using GP arithmetic on every block reached
+1.54× stock on aligned inputs and 1.36× on unaligned inputs. The
+alternating SIMD-mask schedule had the higher minimum across those
+placements. Independent constant masks did not provide a consistent
+gain across both architectures. The samples also cover 64 KiB at
+aligned addresses.
+[M4 samples and Wasm](results/arm64-masked-schedules.tar.gz) ·
+[Ryzen samples and Wasm](results/x64-masked-schedules.tar.gz).
+
+```sh
+export AS_SIMD_MASKED_MIXER_CONSTANT_SWEEP=1
+arch=arm64
+atock -t test -- sh corpora/alu-mix/masked-fingerprint.sh "$arch" build
+atock -t test -- sh corpora/alu-mix/masked-fingerprint.sh "$arch" qualify
+capture=$(mktemp -d)
+tar -xzf "corpora/alu-mix/rotations/results/$arch-masked-schedules.tar.gz" -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+AS_SIMD_MASKED_INPUT="$capture/input.bin" node corpora/alu-mix/report-masked-schedules.mjs \
+  "$capture" "$capture/unaligned" 1 1048576
+```
+
 The explicit schedules also accept a third advancing input that supplies
 the mask. The grouped loop checks the mask span and its overlap with the
 destination along with the two color inputs. To reproduce, set
