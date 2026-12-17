@@ -46,7 +46,7 @@ const input = Uint8Array.from({ length: 65536 }, () => {
 });
 for (const [name, { step, tap, weights, rounded }] of Object.entries(filters)) {
   const footprint = (weights.length - 1) * tap + step;
-  for (const blocks of [0, 1, 3, 16, 63, 64, 65, 129]) {
+  for (const blocks of [0, 1, 3, 16, 31, 32, 33, 34, 63, 64, 65, 129]) {
     const src = 8193;
     const ending = input.length - Math.max(0, blocks - 1) * step - footprint;
     const cases = [[src, 16001], [src, src - 1], [src, src], [src, src + 1],

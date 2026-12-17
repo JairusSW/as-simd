@@ -5,27 +5,44 @@ action=${1:?build, measure or verify}
 arch=${2:?arm64 or x64}
 out=build/integer-fir/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+dot_capture=${AS_SIMD_FIR_DOT_CAPTURE:-0}
+profiles="plain hand control auto roll2 roll4"
+if [ "$dot_capture" = 1 ]; then
+  out=build/integer-fir-dot/$arch
+  profiles="plain hand control zip2 zip4 split2 split4"
+fi
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain hand control auto roll2 roll4; do
+      for profile in $profiles; do
         set -- --transform ./transform
-        hand=0 factor=0 roll=0
+        hand=0 factor=0 roll=0 dot=0
+        if [ "$dot_capture" = 1 ] && [ "$profile" != plain ] && [ "$profile" != hand ]; then
+          factor=1
+          case "$arch-$engine" in arm64-v8|arm64-wago) roll=4 ;; *) roll=2 ;; esac
+        fi
         case "$profile" in
           plain) set -- ;;
           hand) hand=1; set -- ;;
           auto) factor=1 ;;
           roll2|roll4) factor=1; roll=${profile#roll} ;;
+          zip2|zip4|split2|split4) dot=$profile ;;
         esac
-        AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_FIR_DOT="$dot" \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc corpora/integer-fir/index.ts --config none --enable simd --exportRuntime \
-          --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm"
+          --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate "$dir/$profile.wasm"
+        if [ "$dot" != 0 ]; then
+          test "$(rg -c 'loop .*as-simd-fir-dot$' "$dir/$profile.wat")" = 2
+          rg -q 'i32x4\.dot_i16x8_s' "$dir/$profile.wat"
+        fi
       done
-      node corpora/integer-fir/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" \
-        "$dir/auto.wasm" "$dir/roll2.wasm" "$dir/roll4.wasm"
+      set --
+      for profile in $profiles; do set -- "$@" "$dir/$profile.wasm"; done
+      node corpora/integer-fir/check.mjs "$@"
     done
     for profile in plain auto; do
       set --
@@ -43,10 +60,16 @@ const input = Uint8Array.from({ length: 65536 }, () => {
 });
 writeFileSync(process.argv[2], input);
 JS
-    sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    if [ "${AS_SIMD_FIR_MODULES_ONLY:-0}" != 1 ]; then
+      sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    fi
     ;;
   measure)
-    sh corpora/measure-paired-streams.sh "$out" integer-fir "$revision" auto roll2 roll4
+    if [ "$dot_capture" = 1 ]; then
+      sh corpora/measure-paired-streams.sh "$out" integer-fir-dot "$revision" zip2 zip4 split2 split4
+    else
+      sh corpora/measure-paired-streams.sh "$out" integer-fir "$revision" auto roll2 roll4
+    fi
     ;;
   verify)
     unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR

@@ -7,7 +7,7 @@ const wideningLoads = new Map([
     [b.Load16x4SVec128, "load16x4_s"], [b.Load16x4UVec128, "load16x4_u"],
     [b.Load32x2SVec128, "load32x2_s"], [b.Load32x2UVec128, "load32x2_u"],
 ]);
-function readLoad(expr) {
+export function readFirLoad(expr) {
     const node = b.getExpressionInfo(expr);
     if (node.id !== b.LoadId && node.id !== b.SIMDLoadId)
         return;
@@ -49,7 +49,7 @@ class FilterLoads extends ExpressionRewriter {
         }
         const id = b.getExpressionId(expr);
         if (id === b.LoadId || id === b.SIMDLoadId) {
-            const load = readLoad(expr);
+            const load = readFirLoad(expr);
             if (load) {
                 if (this.use)
                     return this.use(load);

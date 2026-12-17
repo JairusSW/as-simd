@@ -30,6 +30,7 @@ import { reuseBoxRows } from "./box-windows.js";
 import { wagoSpan } from "./wago-span.js";
 import { rollStencilMask } from "./stencil-mask.js";
 import { rollFirLoads } from "./fir-stream.js";
+import { dotFirLoads } from "./fir-dot.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -819,6 +820,13 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        const firDot = process.env["AS_SIMD_FIR_DOT"];
+        if (header && grouped && !tail && this.speedBuild &&
+            (firDot === "zip2" || firDot === "zip4" || firDot === "split2" || firDot === "split4")) {
+            const packed = dotFirLoads(this.module, func, body, counterIndex, savedIndex, loop.name, firDot);
+            if (packed)
+                return this.module.block(null, [packed, expr]);
+        }
         const firWidth = header && grouped && !tail && firRollingWidth(this.speedBuild);
         if (firWidth) {
             const rolled = rollFirLoads(this.module, func, body, counterIndex, savedIndex, loop.name, firWidth);
