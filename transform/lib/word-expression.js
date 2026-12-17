@@ -33,6 +33,7 @@ import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology, streamRuntimeWordMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
+import { streamWordRoundedMasks } from "./word-rounded-mask.js";
 import { streamWordUnary } from "./word-unary-stream.js";
 import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
@@ -1820,6 +1821,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (runtimeWordMorphology && statement && !seen.has("i8x16") && !seen.has("v128") &&
             !globalAliases?.has("i8x16") && !globalAliases?.has("v128"))
             streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, call => laneOperation(call, injected)?.[0], definitions, statement));
+        if (allowStream && statement && process.env["AS_SIMD_WORD_ROUNDED_MASKS"] === "1" &&
+            ["v128", "f32x4", "f64x2"].every(name => !seen.has(name) && !globalAliases?.has(name)))
+            streamLoops.push(...streamWordRoundedMasks(fn, prefix, call => operation(call) ?? laneOperation(call, injected)?.[0], definitions, statement));
         const streamLabels = packedLabelStreams &&
             ((name) => injected.includes(name) && !seen.has(name));
         if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||

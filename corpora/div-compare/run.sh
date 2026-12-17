@@ -20,6 +20,9 @@ out=build/$corpus/$arch
 if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ]; then
   out="$out/swar"
 fi
+if [ "$corpus" = dynamic-round-compare ] && [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ]; then
+  out="$out/swar"
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
   build|modules)
@@ -28,6 +31,7 @@ case "$action" in
       mkdir -p "$dir"
       for profile in plain control hand auto; do
         set -- --transform ./transform
+        source="corpora/$corpus/index.ts"
         hand=0
         divisions=0
         affine=0
@@ -37,6 +41,7 @@ case "$action" in
         intervals=0
         castPairs=0
         extendedMasks=0
+        roundedMasks=0
         case "$corpus" in affine-compare|round-compare|int-float-compare) divisions=1 ;; esac
         if [ "$corpus" = round-compare ] || [ "$corpus" = int-float-compare ]; then
           affine=1
@@ -64,6 +69,14 @@ case "$action" in
             ;;
         esac
         simd=enable
+        if [ "$corpus" = dynamic-round-compare ]; then
+          if [ "$profile" = hand ]; then source="corpora/$corpus/hand.ts"; fi
+          if [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ] && { [ "$profile" = auto ] || [ "$profile" = control ]; }; then
+            simd=disable
+            rounds=0
+            if [ "$profile" = auto ]; then roundedMasks=1; fi
+          fi
+        fi
         if [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" = 1 ] && [ "$corpus" = extended-narrow-masks ] && [ "$profile" != plain ]; then
           simd=disable
           set -- --transform ./transform
@@ -72,9 +85,9 @@ case "$action" in
         AS_SIMD_DIV_COMPARISONS="$divisions" AS_SIMD_AFFINE_COMPARISONS="$affine" AS_SIMD_FLOAT_RANGES="$ranges" \
           AS_SIMD_ROUND_COMPARISONS="$rounds" AS_SIMD_INT_FLOAT_COMPARISONS="$casts" \
           AS_SIMD_LANE_INTERVALS="$intervals" AS_SIMD_INT_FLOAT_PAIRS="$castPairs" \
-          AS_SIMD_EXTENDED_NARROW_MASKS="$extendedMasks" \
+          AS_SIMD_EXTENDED_NARROW_MASKS="$extendedMasks" AS_SIMD_WORD_ROUNDED_MASKS="$roundedMasks" \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          node_modules/.bin/asc "corpora/$corpus/index.ts" --config none "--$simd" simd --exportRuntime \
+          node_modules/.bin/asc "$source" --config none "--$simd" simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$simd" = disable ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
@@ -87,7 +100,13 @@ case "$action" in
         affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
         round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
-        dynamic-round-compare) expensive='\bf(32x4|64x2)\.(floor|trunc)|\bf64x2\.ceil\b' ;;
+        dynamic-round-compare)
+          expensive='\bf(32x4|64x2)\.(floor|trunc)|\bf64x2\.ceil\b'
+          if [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ]; then
+            expensive=''
+            test "$(rg -o 'RoundedMask[0-9]+' "$dir/auto.wat" | sort -u | wc -l | tr -d ' ')" = 4
+          fi
+          ;;
         int-float-compare|int-float-pairs) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
         extended-narrow-masks) expensive='^[[:space:]]+i(8x16|16x8)\.narrow_i(16x8|32x4)_s[[:space:]]*$' ;;
         lane-intervals) expensive='' ;;
@@ -109,7 +128,7 @@ case "$action" in
             exit 1
           fi
         fi
-      else
+      elif [ "$corpus" != dynamic-round-compare ]; then
         rg -q '\bi32x4\.add\b' "$dir/auto.wat"
         rg -q '\bi64x2\.add\b' "$dir/auto.wat"
         if [ "$arch/$engine" != arm64/jsc ] && rg -q '\bf64x2\.convert_low_i32x4_u\b' "$dir/auto.wat"; then
@@ -118,7 +137,7 @@ case "$action" in
         fi
       fi
       if [ "$corpus" = dynamic-round-compare ]; then
-        rg -q '\bf32x4\.ceil\b' "$dir/auto.wat"
+        if [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" != 1 ]; then rg -q '\bf32x4\.ceil\b' "$dir/auto.wat"; fi
         node corpora/dynamic-round-compare/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       fi
       if [ "$corpus" = float-range ] && rg -q '\bf32\.load\b' "$dir/auto.wat"; then
@@ -126,7 +145,7 @@ case "$action" in
         exit 1
       fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
-      if [ "$corpus" = extended-narrow-masks ]; then
+      if [ "$corpus" = extended-narrow-masks ] || { [ "$corpus" = dynamic-round-compare ] && [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ]; }; then
         node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       else
         node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"

@@ -27,6 +27,10 @@ if [ "$corpus" = extended-narrow-masks ] && [ "${AS_SIMD_MASK_SWAR_CAPTURE:-0}" 
   build="$build/swar"
   results="$results/swar"
 fi
+if [ "$corpus" = dynamic-round-compare ] && [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ]; then
+  build="$build/swar"
+  results="$results/swar"
+fi
 mkdir -p "$results"
 replay=$(mktemp -d)
 trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$replay"' EXIT
