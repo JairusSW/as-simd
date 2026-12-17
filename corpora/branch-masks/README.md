@@ -107,6 +107,19 @@ The right column compares the native blend with stock SIMD.
 | JavaScriptCore | 14,092–14,174 (1.65–1.84×) | 13,520–14,304 (1.34–1.37×) | 34,362–42,138 (1.00–1.07×) |
 | Wago | 11,100–11,377 (1.65–1.73×) | 10,298–11,102 (1.34–1.42×) | 24,304–26,477 (1.30–1.36×) |
 
+The Ryzen 9 5950X comparison used the same two address placements,
+pinning the benchmark to logical CPU 2. These rates are for the native
+luma blend relative to plain SIMD.
+
+| Runtime | 64 KiB, MiB/s | 1 MiB, MiB/s |
+| --- | ---: | ---: |
+| V8 | 26,216–33,872 (1.52×) | 22,872–23,061 (1.04–1.29×) |
+| JavaScriptCore | 29,029–33,797 (1.83–2.09×) | 22,140–24,112 (1.25–1.41×) |
+| Wago | 17,045–18,695 (1.88–2.20×) | 11,319–11,341 (1.40–1.67×) |
+
+On Ryzen, Wago gained 37–38% over the previous native optimizer at
+64 KiB and 13–21% at 1 MiB. [Ryzen measurements](results/streams/x64.tar.gz).
+
 All three ARM64 engine profiles select the SIMD-free halfword extrema.
 Wago selects the native byte blend. Both placements and sizes favored
 those choices relative to the previous profiles. The other packed
