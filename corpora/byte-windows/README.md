@@ -487,6 +487,13 @@ four-filter geometric means at the two address placements.
 Set `AS_SIMD_WORD_GRADIENT=0` to restore the previous polyfill.
 [Verified M4 Max measurements](gradient-words-results/arm64.tar.gz).
 
+On Ryzen 9 5950X, the same four filters at 1 MiB improved over the
+previous polyfill by 135–182× in V8, 48.6–48.7× in JavaScriptCore, and
+91.8–92.4× in Wago across the two address placements. Four words were
+1.07–1.10× as fast as two. They reached 19–21% of stock SIMD throughput
+in V8, 8.7–8.8% in JavaScriptCore, and 21.6–22.2% in Wago.
+[Verified Ryzen measurements](gradient-words-results/x64.tar.gz).
+
 The build emits the same AssemblyScript gradient loops for stock SIMD
 and both packed schedules. The extrema are expressed directly in the
 loop body.
