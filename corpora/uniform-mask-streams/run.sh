@@ -34,15 +34,21 @@ if [ "${AS_SIMD_MASK_RUNS_SPLIT:-0}" = 1 ]; then
   fixtures="sparse alternating dense left-sparse left-saturated"
   suite=uniform-mask-split
 fi
-if [ "${AS_SIMD_MASK_RUNS_FILLS:-0}" = 1 ]; then
+fills=${AS_SIMD_MASK_RUNS_FILLS:-0}
+if [ "$fills" = 1 ] || [ "$fills" = split ]; then
   candidates=fill-dispatch
   baselines="plain control split"
   fixtures="sparse alternating dense left-sparse left-saturated right-saturated"
   suite=uniform-mask-fills
   sizes=${AS_SIMD_PAIRED_SIZES:-128 4096 65536 1048576}
+  if [ "$fills" = split ]; then
+    candidates=fill-split
+    baselines="plain control split fill-dispatch"
+    suite=uniform-mask-fill-split
+  fi
 fi
 input_fixtures() {
-  if [ "$suite" = uniform-mask-fills ] && [ "$1" -lt 1048576 ]; then
+  if [ "$fills" != 0 ] && [ "$1" -lt 1048576 ]; then
     printf '%s\n' dense
   else
     printf '%s\n' "$fixtures"
@@ -59,7 +65,7 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          simd|mixed|outline|gate|either|absorbing|split|fill-dispatch) mode=$profile ;;
+          simd|mixed|outline|gate|either|absorbing|split|fill-dispatch|fill-split) mode=$profile ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASK_RUNS="$mode" \
           node_modules/.bin/asc corpora/uniform-mask-streams/index.ts --config none --enable simd \
@@ -75,14 +81,17 @@ case "$action" in
         esac
         case "$profile" in
           split) test "$(rg -c '^ +call .*as-simd-mask-dense$' "$dir/$profile.wat")" = 7 ;;
-          fill-dispatch)
+          fill-dispatch|fill-split)
             test "$(rg -c '^ +call .*as-simd-mask-runs-dispatch$' "$dir/$profile.wat")" = 6
             if rg -q 'memory\.copy' "$dir/$profile.wat"; then exit 1; fi
             ;;
         esac
+        if [ "$profile" = fill-split ]; then
+          test "$(rg -c '^ +call .*as-simd-mask-dense$' "$dir/$profile.wat")" = 6
+        fi
         set -- "$@" "$dir/$profile.wasm"
       done
-      if [ "$suite" = uniform-mask-fills ]; then set -- --large "$@"; fi
+      if [ "$fills" != 0 ]; then set -- --large "$@"; fi
       node corpora/uniform-mask-streams/check.mjs "$@"
     done
     for size in $sizes; do
@@ -120,6 +129,9 @@ case "$action" in
               AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="$baselines" \
               sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
           else
+            if [ "$fills" != 0 ]; then
+              printf '\n### %s, %s bytes, phase %s\n\n' "$fixture" "$size" "$phase"
+            fi
             node --input-type=module - "$out" "$results" "$input" "$phase" "$size" "$baselines" $candidates <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
 const [build, results, input, phase, size, baselineList, ...candidates] = process.argv.slice(2);

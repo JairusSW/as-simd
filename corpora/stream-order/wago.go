@@ -1247,7 +1247,7 @@ func main() {
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode",
 				"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode", "fp16Decode"}
-		case "uniform-mask-streams", "uniform-mask-outline", "uniform-mask-probes", "uniform-mask-absorbing", "uniform-mask-split", "uniform-mask-fills":
+		case "uniform-mask-streams", "uniform-mask-outline", "uniform-mask-probes", "uniform-mask-absorbing", "uniform-mask-split", "uniform-mask-fills", "uniform-mask-fill-split":
 			profiles = []string{"plain", "control", "simd", "mixed"}
 			if suite == "uniform-mask-outline" {
 				profiles = []string{"plain", "control", "outline"}
@@ -1259,6 +1259,8 @@ func main() {
 				profiles = []string{"plain", "control", "absorbing", "split"}
 			} else if suite == "uniform-mask-fills" {
 				profiles = []string{"plain", "control", "split", "fill-dispatch"}
+			} else if suite == "uniform-mask-fill-split" {
+				profiles = []string{"plain", "control", "split", "fill-dispatch", "fill-split"}
 			}
 			kernels = []string{"bitmapIntersection", "bitmapUnion", "bitmapDifference", "selectBytes", "minBytes", "maxWords", "multiplyWords"}
 		case "float-formats-round-grid", "float-formats-capped-grid":

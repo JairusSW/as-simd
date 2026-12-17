@@ -548,7 +548,7 @@ export class VectorLoopUnroller {
         const isolateAliasFallback = this.equalInputSchedule === "isolate";
         const returnAfterAlias = this.equalInputSchedule === "terminal" || isolateAliasFallback;
         const configuredMasks = process.env["AS_SIMD_MASK_RUNS"];
-        const splitMasks = configuredMasks === "split";
+        const splitMasks = configuredMasks === "split" || configuredMasks === "fill-split";
         const terminalMasks = splitMasks || configuredMasks === "fill-dispatch";
         const original = this.outlineTail || returnAfterAlias || terminalMasks ? b.getFunctionInfo(func) : undefined;
         const entryLoop = original?.results === b.none &&
@@ -622,7 +622,7 @@ export class VectorLoopUnroller {
         const maskRuns = configuredMasks ?? (tunedMasks ? "tuned" : undefined);
         const uniformMasks = maskRuns === "simd" || maskRuns === "mixed" || maskRuns === "outline" ||
             maskRuns === "gate" || maskRuns === "either" || maskRuns === "absorbing" || maskRuns === "tuned" ||
-            (maskRuns === "split" || maskRuns === "fill-dispatch") && entryLoop;
+            (maskRuns === "split" || maskRuns === "fill-dispatch" || maskRuns === "fill-split") && entryLoop;
         if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || uniformMasks) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);

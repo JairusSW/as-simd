@@ -6,7 +6,8 @@ type UniformByte = 0 | 255;
 type RunAction = { fill: UniformByte } | { source: number };
 type Run = { byte: UniformByte; action: RunAction };
 type Input = { cursor: number; align: number };
-type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned" | "fill-dispatch";
+type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned" |
+  "fill-dispatch" | "fill-split";
 type Probe = { cursor: number; byte: UniformByte | "both"; scan: number };
 
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
@@ -66,7 +67,7 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   if (!map) return 0;
   const { op, left, right, mask } = map;
   const tuned = mode === "tuned";
-  const dispatch = mode === "fill-dispatch";
+  const dispatch = mode === "fill-dispatch" || mode === "fill-split";
   const fills = map.runs.filter(run => "fill" in run.action);
   const runs = dispatch ? fills : map.runs;
   if (!runs.length) return 0;

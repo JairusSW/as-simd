@@ -60,7 +60,7 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
         return 0;
     const { op, left, right, mask } = map;
     const tuned = mode === "tuned";
-    const dispatch = mode === "fill-dispatch";
+    const dispatch = mode === "fill-dispatch" || mode === "fill-split";
     const fills = map.runs.filter(run => "fill" in run.action);
     const runs = dispatch ? fills : map.runs;
     if (!runs.length)

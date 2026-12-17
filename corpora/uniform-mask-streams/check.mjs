@@ -94,10 +94,12 @@ if (large) {
     [[1, spacing + 1, window - 65543 * 16 + 1, spacing * 3 + 1], 65543],
     [[spacing + 1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
     [[spacing + 2, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
+    [[1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543, 1],
+    [[1, spacing + 1, window - 65543 * 16 + 1, spacing * 3 + 1], 65543, 1],
   ];
-  for (const [locations, count] of cases) {
+  for (const [locations, count, uniform = 2] of cases) {
     for (let offset = 0; offset < window; offset += size) initial.set(dense, offset);
-    const [,, mask] = locations;
+    const mask = locations[uniform];
     const end = Math.min(window, mask + count * 16);
     for (let offset = mask; offset < end; offset += 4096) {
       const page = (offset - mask) / 4096;
