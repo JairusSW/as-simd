@@ -395,3 +395,44 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: interle
   sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
 ```
+## Translated punctuation sets
+
+`AS_SIMD_WORD_ROTATED_BYTE_COUNTS=1` lowers some byte classifiers to
+one wrapping translation and a masked equality per packed word. It
+keeps up to two other members as equality checks. For JSON structural
+bytes, subtracting 91 maps `[`, `]`, `{`, and `}` to 0, 2, 32,
+and 34. Clearing the two changing bits tests all four brackets at
+once. Comma and colon keep their own checks. The packed addition uses
+seven bits per lane and restores the sign bit without carrying into
+the adjacent byte.
+
+The build compares ordinary SIMD, handwritten SIMD, and matched SWAR
+profiles, checks every possible input byte in each lane, and checks
+short-load traps and the full 24-program application corpus.
+For `jsonStructural`, the AMD64 build emits 41 packed-word load,
+arithmetic, and popcount instructions in the function body, down
+from 55 in the matched SWAR build. The count includes both halves
+of each vector.
+
+```sh
+arch=x64
+out=build/rotated-byte-counts/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- env "PATH=$PATH" GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+  npm run build:transform
+  sh corpora/sparse-classes/build.sh words "$1"
+  cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner" corpora/stream-order/wago.go "$3"
+' sh "$arch" "$out" "$revision"
+atock -t bench -d 'as-simd: rotated word byte classes' -e 3m -- \
+  sh corpora/measure-paired-streams.sh "$out" rotated-byte-counts "$revision" auto
+node --input-type=module - "$out" <<'JS'
+import { reportStreams } from "./corpora/report-paired-streams.mjs";
+const build = process.argv[2];
+reportStreams(build + "/results", {
+  build, profiles: ["plain", "control", "hand", "auto"],
+  baselines: ["plain", "control", "hand"], candidates: ["auto"],
+  kernels: ["jsonStructural", "sourceBrackets", "operatorBytes"],
+});
+JS
+```

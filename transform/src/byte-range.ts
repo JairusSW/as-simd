@@ -61,22 +61,25 @@ export function classifyFoldedRanges(
   return 0;
 }
 
-/** After a wrapping translation, a set containing every combination of
- * its changing bits is one masked equality. Allow one additional byte
- * outside that set, such as the quote in a JSON event predicate. */
-export function classifyRotatedByteSet(
-  m: b.Module,
-  members: readonly number[],
-  get: () => number,
-): number {
+/** A translated masked equality with up to maxExtra explicit exceptions. */
+export function rotatedByteSet(members: readonly number[], maxExtra = 1):
+  { base: number; fixed: number; extras: number[] } | undefined {
   const count = members.length;
-  const extra = (count & (count - 1)) !== 0;
-  const size = count - Number(extra);
-  if (size < 4 || size > 16 || (size & (size - 1)) !== 0) return 0;
-  const bits = Math.log2(size);
-  const constant = (n: number) => m.v128.const(Array(16).fill(n & 255));
-  for (let skip = extra ? 0 : -1; skip < (extra ? count : 0); skip++) {
-    const core = extra ? members.filter((_, i) => i !== skip) : members;
+  const bits = Math.floor(Math.log2(count));
+  const size = 2 ** bits;
+  if (size < 4 || size > 16 || count - size > maxExtra) return;
+  const omitted: number[] = [];
+  function search(start: number, left: number): { base: number; fixed: number; extras: number[] } | undefined {
+    if (left) {
+      for (let i = start; i <= count - left; ++i) {
+        omitted.push(i);
+        const match = search(i + 1, left - 1);
+        if (match) return match;
+        omitted.pop();
+      }
+      return;
+    }
+    const core = omitted.length ? members.filter((_, i) => !omitted.includes(i)) : members;
     for (const base of core) {
       let varying = core.reduce((mask, byte) => mask | ((byte - base) & 255), 0);
       const fixed = 255 ^ varying;
@@ -84,10 +87,25 @@ export function classifyRotatedByteSet(
       // Distinct bytes occupy exactly 2^bits positions. Fewer varying
       // bits cannot hold all of them; any additional bit leaves holes.
       if (varying !== 0) continue;
-      const input = base ? m.i8x16.sub(get(), constant(base)) : get();
-      const test = m.i8x16.eq(m.v128.and(input, constant(fixed)), constant(0));
-      return extra ? m.v128.or(test, m.i8x16.eq(get(), constant(members[skip]))) : test;
+      return { base, fixed, extras: omitted.map(i => members[i]) };
     }
+    return undefined;
   }
-  return 0;
+  return search(0, count - size);
+}
+
+/** After a wrapping translation, every combination of the changing bits
+ * is accepted by one masked equality. */
+export function classifyRotatedByteSet(
+  m: b.Module,
+  members: readonly number[],
+  get: () => number,
+): number {
+  const pattern = rotatedByteSet(members);
+  if (!pattern) return 0;
+  const { base, fixed, extras: [extra] } = pattern;
+  const constant = (n: number) => m.v128.const(Array(16).fill(n & 255));
+  const input = base ? m.i8x16.sub(get(), constant(base)) : get();
+  const test = m.i8x16.eq(m.v128.and(input, constant(fixed)), constant(0));
+  return extra === undefined ? test : m.v128.or(test, m.i8x16.eq(get(), constant(extra)));
 }

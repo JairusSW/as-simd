@@ -1,5 +1,6 @@
 import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+import { rotatedByteSet } from "./byte-range.js";
 const boolean = new Map([
     [92, (a, b) => a & b], [93, (a, b) => a | b], [94, (a, b) => a ^ b],
 ]);
@@ -40,6 +41,7 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
     if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128"))
         return [];
     const direct = mode !== "1";
+    const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
     const wrappers = new Map();
     const global = new Set();
     for (const stmt of source.statements) {
@@ -261,7 +263,7 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
             if (!mask || !input ||
                 (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size)))
                 return;
-            const body = countBody(mask, mode);
+            const body = countBody(mask, mode, rotate);
             if (!body)
                 return;
             let ptr;
@@ -317,22 +319,51 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
     }
     return definitions;
 }
-function countBody(mask, mode) {
+function countBody(mask, mode, rotate) {
     const direct = ranges(mask.yes);
     const inverse = ranges(mask.yes.map(on => !on));
     const invert = inverse.length < direct.length;
     const terms = invert ? inverse : direct;
-    if (!terms.length || terms.length > 6)
+    const members = rotate && terms.length >= 2 ? allBytes.filter(byte => mask.yes[byte] !== invert) : undefined;
+    const pattern = members && rotatedByteSet(members, 2);
+    const rotated = pattern && terms.length > 1 + pattern.extras.length ? pattern : undefined;
+    if (!terms.length || terms.length > 6 && !rotated)
         return;
+    const sign = rotated && members.every(byte => (byte & 128) === (members[0] & 128)) ? members[0] & 128 : undefined;
     const factored = mode === "factored" || mode === "factored-xor" || mode === "factored-wrap";
-    const emit = (word) => factored ? factoredWord(terms, word, mode) :
-        terms.map(term => testWord(term, word)).join(" | ");
+    const emit = (word) => {
+        if (rotated) {
+            if (sign !== undefined) {
+                const match = (input, care, value) => `~(((${input} ^ ${splat(value)}) & ${splat(care)}) + ${splat(127)})`;
+                const tests = [
+                    match(word + "Rotated", rotated.fixed & 127, 0),
+                    ...rotated.extras.map(extra => match(word, 127, extra & 127)),
+                ];
+                return `((${tests.join(" | ")}) & ${sign ? word : "~" + word} & ${splat(128)})`;
+            }
+            const core = testWord({ lo: 0, hi: 0, care: rotated.fixed }, word + "Rotated");
+            return [core, ...rotated.extras.map(extra => testWord({ lo: extra, hi: extra, care: 255 }, word))].join(" | ");
+        }
+        return factored ? factoredWord(terms, word, mode) : terms.map(term => testWord(term, word)).join(" | ");
+    };
+    const locals = rotated ? ["lo", "hi"].map(word => `const ${word}Rotated = ${rotateBytes(word, rotated.base, sign !== undefined)};`).join("\n") : "";
     const upper = mask.upper.toString(2).replace(/0/g, "").length;
     const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
     const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
         `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
-    return `const counts = i32(${count});
+    return `${locals}
+    const counts = i32(${count});
     return ${signedCount};`;
+}
+function rotateBytes(word, base, lowOnly) {
+    const bias = (-base) & 255;
+    if (!(bias & 127))
+        return bias && !lowOnly ? `${word} ^ ${splat(128)}` : word;
+    const sum = `((${word} & ${splat(127)}) + ${splat(bias & 127)})`;
+    if (lowOnly)
+        return sum;
+    const sign = bias & 128 ? `(~${word} & ${splat(128)})` : `(${word} & ${splat(128)})`;
+    return `${sum} ^ ${sign}`;
 }
 function splat(byte) {
     return "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);

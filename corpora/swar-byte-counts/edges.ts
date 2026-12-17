@@ -41,3 +41,25 @@ export function maskedInterval(p: usize): u32 {
     i8x16.bitmask(i8x16.le_u(value, i8x16.splat(22)));
   return popcnt(lower | upper);
 }
+
+export function rotatedInverted(p: usize): u32 {
+  const value = v128.load(p);
+  const selected =
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-3))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-1))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(29))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(31))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(34)));
+  return popcnt(~selected);
+}
+
+export function rotatedHigh(p: usize): u32 {
+  const value = v128.load(p);
+  return popcnt(
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-37))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-35))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-5))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-3))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-94))),
+  );
+}

@@ -5,6 +5,7 @@ import {
   PropertyAccessExpression, ReturnStatement, Source, Token, UnaryPrefixExpression, VariableDeclaration, VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+import { rotatedByteSet } from "./byte-range.js";
 
 const boolean = new Map<number, (a: number, b: number) => number>([
   [Token.Ampersand, (a, b) => a & b], [Token.Bar, (a, b) => a | b], [Token.Caret, (a, b) => a ^ b],
@@ -49,6 +50,7 @@ export function lowerWordByteCounts(
 ): string[] {
   if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128")) return [];
   const direct = mode !== "1";
+  const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
   const wrappers = new Map<string, Wrapper>();
   const global = new Set<string>();
   for (const stmt of source.statements) {
@@ -237,7 +239,7 @@ export function lowerWordByteCounts(
       const mask = parse(node.args[0]);
       if (!mask || !input ||
           (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size))) return;
-      const body = countBody(mask, mode);
+      const body = countBody(mask, mode, rotate);
       if (!body) return;
       let ptr: IdentifierExpression | undefined;
       let loadStmt: VariableStatement | undefined;
@@ -289,23 +291,57 @@ export function lowerWordByteCounts(
   return definitions;
 }
 
-function countBody(mask: Mask, mode: string): string | undefined {
+function countBody(mask: Mask, mode: string, rotate: boolean): string | undefined {
   const direct = ranges(mask.yes);
   const inverse = ranges(mask.yes.map(on => !on));
   const invert = inverse.length < direct.length;
   const terms = invert ? inverse : direct;
-  if (!terms.length || terms.length > 6) return;
+  const members = rotate && terms.length >= 2 ? allBytes.filter(byte => mask.yes[byte] !== invert) : undefined;
+  const pattern = members && rotatedByteSet(members, 2);
+  const rotated = pattern && terms.length > 1 + pattern.extras.length ? pattern : undefined;
+  if (!terms.length || terms.length > 6 && !rotated) return;
+  const sign = rotated && members!.every(byte => (byte & 128) === (members![0] & 128)) ? members![0] & 128 : undefined;
   const factored = mode === "factored" || mode === "factored-xor" || mode === "factored-wrap";
-  const emit = (word: string) => factored ? factoredWord(terms, word, mode) :
-    terms.map(term => testWord(term, word)).join(" | ");
+  const emit = (word: string) => {
+    if (rotated) {
+      if (sign !== undefined) {
+        // Within one sign half, the seven-bit translation is bijective.
+        // Check the shared sign once after combining the equality flags.
+        const match = (input: string, care: number, value: number) =>
+          `~(((${input} ^ ${splat(value)}) & ${splat(care)}) + ${splat(127)})`;
+        const tests = [
+          match(word + "Rotated", rotated.fixed & 127, 0),
+          ...rotated.extras.map(extra => match(word, 127, extra & 127)),
+        ];
+        return `((${tests.join(" | ")}) & ${sign ? word : "~" + word} & ${splat(128)})`;
+      }
+      const core = testWord({ lo: 0, hi: 0, care: rotated.fixed }, word + "Rotated");
+      return [core, ...rotated.extras.map(extra => testWord({ lo: extra, hi: extra, care: 255 }, word))].join(" | ");
+    }
+    return factored ? factoredWord(terms, word, mode) : terms.map(term => testWord(term, word)).join(" | ");
+  };
+  const locals = rotated ? ["lo", "hi"].map(word =>
+    `const ${word}Rotated = ${rotateBytes(word, rotated.base, sign !== undefined)};`).join("\n") : "";
   const upper = mask.upper.toString(2).replace(/0/g, "").length;
   const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
   // Only bit seven of each byte is set. Shift the high word's hits into
   // the adjacent bit positions so one popcount can count all sixteen.
   const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
     `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
-  return `const counts = i32(${count});
+  return `${locals}
+    const counts = i32(${count});
     return ${signedCount};`;
+}
+
+function rotateBytes(word: string, base: number, lowOnly: boolean): string {
+  const bias = (-base) & 255;
+  if (!(bias & 127)) return bias && !lowOnly ? `${word} ^ ${splat(128)}` : word;
+  // Adding two 7-bit values cannot carry out of a byte. Restore the
+  // original sign and the bias sign after the packed addition.
+  const sum = `((${word} & ${splat(127)}) + ${splat(bias & 127)})`;
+  if (lowOnly) return sum;
+  const sign = bias & 128 ? `(~${word} & ${splat(128)})` : `(${word} & ${splat(128)})`;
+  return `${sum} ^ ${sign}`;
 }
 
 function splat(byte: number): string {

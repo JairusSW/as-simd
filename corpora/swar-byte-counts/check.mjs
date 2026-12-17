@@ -5,11 +5,16 @@ const files = process.argv.slice(2);
 const edges = files[0] === "--edges";
 const batches = files[0] === "--batches";
 const cursorState = files[0] === "--cursor-state";
-if (edges || batches || cursorState) files.shift();
+const structural = files[0] === "--structural";
+if (edges || batches || cursorState || structural) files.shift();
 
 const letters = value => (value | 32) >= 97 && (value | 32) <= 122 && value < 128;
 const digit = value => value >= 48 && value <= 57;
-const classifiers = {
+const classifiers = structural ? {
+  jsonStructural: value => [123, 125, 91, 93, 44, 58].includes(value),
+  sourceBrackets: value => [91, 93, 40, 41, 123, 125, 60, 62].includes(value),
+  operatorBytes: value => [43, 42, 47, 37, 61, 60, 62].includes(value),
+} : {
   countEscapes: value => value < 32 || value === 34 || value === 92,
   csvSpecials: value => [34, 44, 10, 13].includes(value),
   htmlTextEscapes: value => [38, 60, 62].includes(value),
@@ -57,6 +62,10 @@ for (const file of files) {
         const masked = bytes.subarray(0, 16).filter(value => (value >= 2 && value <= 6) ||
           (value >= 18 && value <= 22)).length;
         assert.equal(api.maskedInterval(base), masked, `${file} masked interval, byte ${byte}, lane ${lane}`);
+        const selected = bytes.subarray(0, 16).filter(value => [253, 255, 29, 31, 34].includes(value)).length;
+        assert.equal(api.rotatedInverted(base), 32 - selected, `${file} rotated complement, byte ${byte}, lane ${lane}`);
+        const high = bytes.subarray(0, 16).filter(value => [219, 221, 251, 253, 162].includes(value)).length;
+        assert.equal(api.rotatedHigh(base), high, `${file} high-bit set, byte ${byte}, lane ${lane}`);
       }
     }
     continue;
