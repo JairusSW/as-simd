@@ -187,3 +187,18 @@ Use `AS_SIMD_TERNARY_VARIANT=literal sh corpora/ternary-logic/run.sh build arm64
 to build and check it. The same variant supports the `measure` action.
 Run `node corpora/ternary-logic/report.mjs RESULTS BUILD literal`
 to reconstruct paired rates from the receipts.
+
+On M4 at 1 MiB, the transform produced these input rates and speedups
+against paired stock SIMD.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Channel overlay | 35,372 MiB/s (1.51×) | 37,471 MiB/s (1.00×) | 29,082 MiB/s (1.37×) |
+| Parity overlay | 23,527 MiB/s (1.13×) | 27,618 MiB/s (1.00×) | 23,869 MiB/s (1.29×) |
+| Protected overlay | 23,640 MiB/s (1.13×) | 28,115 MiB/s (1.00×) | 23,521 MiB/s (1.22×) |
+
+At 1 MiB, V8 and JavaScriptCore matched the handwritten bit-select
+loops. Wago beat them by 21–23%. Qualification covered aliased
+buffers, trapping loads, and both target builds. The 24 tuned ARM64
+application binaries matched their previous build byte for byte.
+[Wasm and paired timing samples](results/literal-masks-arm64.tar.gz).
