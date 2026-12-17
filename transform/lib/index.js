@@ -742,6 +742,26 @@ export default class AsSimdTransform extends Transform {
         let widenedShuffles = 0;
         let nanMasks = 0;
         let modularLanes = 0;
+        let nativeByteMaps = 0;
+        const nativeMapMode = speedBuild && nativeSimd && process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" &&
+            module.hasMemory() && !module.getMemoryInfo().shared
+            ? process.env["AS_SIMD_NATIVE_BYTE_MAP_STORES"] ?? (simdTarget() === "arm64" ? "late" : "1")
+            : undefined;
+        const lowerNativeMaps = (beforeUnrolling) => {
+            const maps = new PackedByteStores(module, true, true);
+            maps.run();
+            nativeByteMaps = maps.rewrites;
+            if (nativeByteMaps) {
+                if (beforeUnrolling) {
+                    for (const fn of maps.rewrittenFunctions)
+                        module.runPassesOnFunction(fn, ["simplify-locals", "dce", "vacuum"]);
+                }
+                else
+                    module.runPasses(["simplify-locals", "vacuum"]);
+                if (debug)
+                    console.error(`[as-simd] combined ${nativeByteMaps} vector byte maps`);
+            }
+        };
         let packedCursorFunctions;
         if (nativeSimd) {
             if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
@@ -766,6 +786,9 @@ export default class AsSimdTransform extends Transform {
                 mapsFused += maps.rewrites + maps.scanRewrites;
                 if (debug && maps.scanRewrites)
                     console.error(`[as-simd] fused ${maps.scanRewrites} groups of text scans`);
+            }
+            if (nativeMapMode === "1") {
+                lowerNativeMaps(true);
             }
             if (process.env["AS_SIMD_SHUFFLE_WIDEN"] !== "0") {
                 const widener = new ShuffleWidener(module);
@@ -960,6 +983,8 @@ export default class AsSimdTransform extends Transform {
                 signRewrites += masks.rewrites;
             }
         }
+        if (nativeMapMode === "late")
+            lowerNativeMaps(false);
         let constants = 0;
         if (process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
             module.getFeatures() & binaryen.Features.SIMD128) {
@@ -1115,7 +1140,7 @@ export default class AsSimdTransform extends Transform {
             laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES, intervalMode !== "no-i32-scalar");
         }
         return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + modularLanes + stats.rewrites + loops + constants +
-            byteReductions + recordBatches +
+            byteReductions + recordBatches + nativeByteMaps +
             wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
 }

@@ -222,7 +222,7 @@ func main() {
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasureMix := len(os.Args) == 6 && os.Args[5] == "erasure-cursor-mix"
 	erasurePortable := len(os.Args) == 6 && os.Args[5] == "erasure-portable"
-	parityUpdate := len(os.Args) == 6 && os.Args[5] == "erasure-parity-update"
+	parityUpdate := len(os.Args) == 6 && (os.Args[5] == "erasure-parity-update" || os.Args[5] == "erasure-parity-native")
 	erasure := erasureMix || erasurePortable || parityUpdate || len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
@@ -746,6 +746,9 @@ func main() {
 			kernels = []string{"recoverTwo"}
 		case "erasure-parity-update":
 			profiles = []string{"plain", "control", "polyfill", "words", "hand", "hand-simd", "mixed-p", "mixed-q", "auto"}
+			kernels = []string{"updateParity"}
+		case "erasure-parity-native":
+			profiles = []string{"plain", "control", "hand-simd", "native"}
 			kernels = []string{"updateParity"}
 		case "map-fingerprint-rotations":
 			profiles = []string{"plain", "control", "hand", "auto"}

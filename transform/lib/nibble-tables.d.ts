@@ -19,3 +19,7 @@ export declare function packedWordExpressionPlan(expr: number): {
     input: number;
     emit: (m: b.Module, func: number, input: () => number) => number;
 } | undefined;
+export declare function nibbleTableExpressionPlan(expr: number): {
+    input: number;
+    emit: (m: b.Module, _func: number, input: () => number) => number;
+} | undefined;

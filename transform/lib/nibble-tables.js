@@ -254,6 +254,15 @@ export function packedWordExpressionPlan(expr) {
         emit: (m, func, input) => packedByteExpression(m, func, input, plan),
     };
 }
+export function nibbleTableExpressionPlan(expr) {
+    const map = registerMaps(expr, false, "register-table", true);
+    if (!map || map.saved.length || map.operations < 6 || b.getExpressionId(map.anchor) !== b.LocalGetId)
+        return;
+    return {
+        input: b.getExpressionInfo(map.anchor).index,
+        emit: (m, _func, input) => nibbleLookup(m, input, map.output, map.nonlinear),
+    };
+}
 function registerMaps(root, scalar, mode, pureGraph = false) {
     const block = mode === "block";
     const xor = scalar ? b.XorInt64 : b.XorVec128;
@@ -478,17 +487,8 @@ function synthesize(m, func, root, scalar, mode) {
     }
     const input = raw._BinaryenFunctionAddVar(func, b.v128);
     const get = () => m.local.get(input, b.v128);
-    const mask = () => m.v128.const(Array(16).fill(15));
-    const byteShift = nonlinear &&
-        (process.env["AS_SIMD_NIBBLE_SHIFT"] === "byte" ||
-            (simdTarget() === "arm64" &&
-                process.env["AS_SIMD_NIBBLE_SHIFT"] !== "word"));
-    const lookup = ([low, high]) => {
-        const usedBits = (table) => table.reduce((a, x) => a | x, 0);
-        const combine = usedBits(low) & usedBits(high) ? m.v128.xor : m.v128.or;
-        const result = combine(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), byteShift
-            ? m.i8x16.shr_u(get(), m.i32.const(4))
-            : m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
+    const lookup = (table) => {
+        const result = nibbleLookup(m, get, table, nonlinear);
         return scalar ? m.i64x2.extract_lane(result, 0) : result;
     };
     const value = m.block(null, [
@@ -499,4 +499,16 @@ function synthesize(m, func, root, scalar, mode) {
         lookup(output),
     ], scalar ? b.i64 : b.v128);
     return value;
+}
+function nibbleLookup(m, get, [low, high], nonlinear) {
+    const mask = () => m.v128.const(Array(16).fill(15));
+    const byteShift = nonlinear &&
+        (process.env["AS_SIMD_NIBBLE_SHIFT"] === "byte" ||
+            (simdTarget() === "arm64" &&
+                process.env["AS_SIMD_NIBBLE_SHIFT"] !== "word"));
+    const usedBits = (table) => table.reduce((a, x) => a | x, 0);
+    const combine = usedBits(low) & usedBits(high) ? m.v128.xor : m.v128.or;
+    return combine(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), byteShift
+        ? m.i8x16.shr_u(get(), m.i32.const(4))
+        : m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
 }

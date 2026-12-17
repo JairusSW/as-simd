@@ -179,6 +179,7 @@ case "$action" in
         if [ "$profile" != hand ]; then wordAffine=0; fi
         if [ "$stores" != 0 ] && [ "$profile" != hand ]; then wordAffine=1; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+          AS_SIMD_NATIVE_BYTE_MAP_STORES=0 \
           AS_SIMD_PACKED_BYTE_STORES="$stores" AS_SIMD_PAIRED_WORD_CURSOR="$paired" \
           AS_SIMD_WORD_CURSOR_MAP="$wordCursor" AS_SIMD_WORD_AFFINE="$wordAffine" \
           node_modules/.bin/asc "$input" --config none -O3 --exportRuntime "$@" \
@@ -251,6 +252,7 @@ case "$action" in
             ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+          AS_SIMD_NATIVE_BYTE_MAP_STORES=0 \
           AS_SIMD_WORD_BYTE_MAP_LOCALS=1 AS_SIMD_PACKED_UPDATE_STORES="$accumulate" \
           node_modules/.bin/asc "$source" --config none -O3 --exportRuntime "$@" \
           -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -291,6 +293,46 @@ case "$action" in
             > "$results/$engine-$length-hand-simd-$candidate-reverse.jsonl"
         done
       done
+    done
+    ;;
+  build-parity-native)
+    out=${AS_SIMD_PARITY_NATIVE_BUILD:-"build/erasure-parity-native/$arch"}
+    reference="build/erasure-parity-update/$arch"
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      mkdir -p "$dir"
+      for profile in plain control hand-simd; do
+        cp "$reference/$engine/$profile.wasm" "$dir/$profile.wasm"
+      done
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        AS_SIMD_NATIVE_BYTE_MAP_STORES="${AS_SIMD_PARITY_NATIVE_SCHEDULE:-1}" \
+        node_modules/.bin/asc corpora/erasure/parity-update.ts --config none -O3 --exportRuntime \
+        --enable simd --transform ./transform -o "$dir/native.wasm" -t "$dir/native.wat"
+      wasm-tools validate "$dir/native.wasm"
+      rg -q 'i8x16.swizzle' "$dir/native.wat"
+      node corpora/erasure/check-parity-update.mjs "$dir"/*.wasm
+    done
+    prepareRunner
+    ;;
+  measure-parity-native)
+    AS_SIMD_PAIRED_OUTPUT_SPANS=2 AS_SIMD_PAIRED_JS_ROUND_BYTES=1048576 AS_SIMD_PAIRED_BASELINES="plain control hand-simd" \
+      sh corpora/measure-paired-streams.sh "${AS_SIMD_PARITY_NATIVE_BUILD:-build/erasure-parity-native/$arch}" erasure-parity-native "$revision" native
+    ;;
+  verify-parity-native)
+    out=${AS_SIMD_PARITY_NATIVE_BUILD:-"build/erasure-parity-native/$arch"}
+    tmp=$(mktemp)
+    trap 'unlink "$tmp"' EXIT
+    capture=parity-native
+    if [ "$arch" = x64 ]; then capture=parity-early; fi
+    for engine in v8 jsc wago; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/erasure/parity-update.ts --config none -O3 --exportRuntime \
+        --enable simd --transform ./transform -o "$tmp"
+      if [ -f "$out/$engine/native.wasm" ] || [ -n "${AS_SIMD_PARITY_NATIVE_BUILD:-}" ]; then
+        cmp "$tmp" "$out/$engine/native.wasm"
+      else
+        tar -xOzf corpora/erasure/parity-update-capture.tar.gz "$capture/$arch/$engine/native.wasm" | cmp "$tmp" -
+      fi
     done
     ;;
   measure-portable)

@@ -75,6 +75,32 @@ The mixed schedules both compute the XOR difference in SIMD, then extract
 the two words for the GP update. This measures the cost of crossing register
 files alongside any gain from sharing the work.
 
+The native optimizer follows the byte map through the inlined helper's
+locals and replaces it with two nibble lookups. On x64 the pass runs before
+loop cloning so the bulk path and tail both inherit the rewrite. ARM64 uses
+the measured late pass. Set `AS_SIMD_NATIVE_BYTE_MAP_STORES=0` to disable
+the rewrite.
+
+At 1 MiB, across aligned and one-byte-offset buffers:
+
+| Host and runtime | Optimized native MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| M4 Max V8 | 11,785–12,769 | 2.25–2.40× | 1.71–1.81× | 1.00–1.01× |
+| M4 Max JavaScriptCore | 14,180–18,913 | 2.59–3.25× | 2.20–2.68× | 1.00× |
+| M4 Max Wago | 12,445–12,991 | 2.47–2.53× | 1.93–1.97× | 1.00× |
+| Ryzen 5950X V8 | 5,744–6,101 | 1.76–1.80× | 1.25–1.26× | 1.00× |
+| Ryzen 5950X JavaScriptCore | 7,656–10,669 | 2.70–3.94× | 2.70–4.41× | 1.00–1.11× |
+| Ryzen 5950X Wago | 6,258–7,694 | 1.67–2.05× | 1.48–1.80× | 1.01–1.06× |
+
+The rates use the stock SIMD pairs. Each ratio comes from its own paired
+run. The selected native builds produce the same exported kernel body and
+local types as the handwritten SIMD table implementation. With SIMD
+disabled, the experimental packed maps reached 1.34–1.69× the earlier
+word lowering and 1.00–1.06× handwritten SWAR. At 1 MiB, the mixed P
+schedule reached 0.84–1.00× handwritten SIMD across the two hosts, while
+moving Q to GP registers reached 0.31–0.86×.
+[Exact modules, raw samples, and reports](parity-update-capture.tar.gz).
+
 ```sh
 arch=arm64
 out=build/erasure-parity-update/$arch
@@ -87,6 +113,14 @@ atock -t bench -d 'as-simd: RAID-6 parity update' -e 4m -- sh -ec '
 ' sh "$arch" "$out"
 node corpora/erasure/cursor-report.mjs "$out/phase-0" "$out" 0 parity-update
 ```
+
+For the native comparison, build the parity-update profiles above first.
+Use `build-parity-native` and `measure-parity-native` in the same commands,
+set `out=build/erasure-parity-native/$arch`, and pass `parity-native` to the
+report. Export `AS_SIMD_PARITY_NATIVE_SCHEDULE=late` while building on
+ARM64 to reproduce the selected schedule. The archive also includes the
+late x64 experiment. `verify-parity-native` checks that the normal optimizer
+build emits the measured binary.
 
 ## Forwarding across output passes
 
