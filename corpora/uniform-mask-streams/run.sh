@@ -34,6 +34,20 @@ if [ "${AS_SIMD_MASK_RUNS_SPLIT:-0}" = 1 ]; then
   fixtures="sparse alternating dense left-sparse left-saturated"
   suite=uniform-mask-split
 fi
+if [ "${AS_SIMD_MASK_RUNS_FILLS:-0}" = 1 ]; then
+  candidates=fill-dispatch
+  baselines="plain control split"
+  fixtures="sparse alternating dense left-sparse left-saturated right-saturated"
+  suite=uniform-mask-fills
+  sizes=${AS_SIMD_PAIRED_SIZES:-128 4096 65536 1048576}
+fi
+input_fixtures() {
+  if [ "$suite" = uniform-mask-fills ] && [ "$1" -lt 1048576 ]; then
+    printf '%s\n' dense
+  else
+    printf '%s\n' "$fixtures"
+  fi
+}
 profiles="$baselines $candidates"
 case "$action" in
   build)
@@ -45,7 +59,7 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          simd|mixed|outline|gate|either|absorbing|split) mode=$profile ;;
+          simd|mixed|outline|gate|either|absorbing|split|fill-dispatch) mode=$profile ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASK_RUNS="$mode" \
           node_modules/.bin/asc corpora/uniform-mask-streams/index.ts --config none --enable simd \
@@ -61,13 +75,18 @@ case "$action" in
         esac
         case "$profile" in
           split) test "$(rg -c '^ +call .*as-simd-mask-dense$' "$dir/$profile.wat")" = 7 ;;
+          fill-dispatch)
+            test "$(rg -c '^ +call .*as-simd-mask-runs-dispatch$' "$dir/$profile.wat")" = 6
+            if rg -q 'memory\.copy' "$dir/$profile.wat"; then exit 1; fi
+            ;;
         esac
         set -- "$@" "$dir/$profile.wasm"
       done
+      if [ "$suite" = uniform-mask-fills ]; then set -- --large "$@"; fi
       node corpora/uniform-mask-streams/check.mjs "$@"
     done
     for size in $sizes; do
-      for fixture in $fixtures; do
+      for fixture in $(input_fixtures "$size"); do
         node corpora/uniform-mask-streams/input.mjs "$out/$fixture-$size.bin" "$size" "$fixture"
       done
     done
@@ -92,7 +111,7 @@ case "$action" in
   measure|report)
     export AS_SIMD_INPUT_SPANS=3
     for size in $sizes; do
-      for fixture in $fixtures; do
+      for fixture in $(input_fixtures "$size"); do
         for phase in $phases; do
           input="$out/$fixture-$size.bin"
           results="$out/$fixture-$size/phase-$phase"

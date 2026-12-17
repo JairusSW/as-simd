@@ -1,11 +1,12 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { preserveFunctions } from "./no-inline.js";
 
 type UniformByte = 0 | 255;
 type RunAction = { fill: UniformByte } | { source: number };
 type Run = { byte: UniformByte; action: RunAction };
 type Input = { cursor: number; align: number };
-type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned";
+type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned" | "fill-dispatch";
 type Probe = { cursor: number; byte: UniformByte | "both"; scan: number };
 
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
@@ -63,8 +64,12 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
     return 0;
   const map = maskMap(store.value);
   if (!map) return 0;
-  const { op, left, right, mask, runs } = map;
+  const { op, left, right, mask } = map;
   const tuned = mode === "tuned";
+  const dispatch = mode === "fill-dispatch";
+  const fills = map.runs.filter(run => "fill" in run.action);
+  const runs = dispatch ? fills : map.runs;
+  if (!runs.length) return 0;
   if (tuned && !right && op !== b.AndVec128 && op !== b.MinUVecI8x16 && op !== b.MulVecI16x8)
     return 0;
   const cursors = [dst, left.cursor, mask.cursor, ...(right ? [right.cursor] : [])];
@@ -85,7 +90,7 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
         !pending.delete(set.index)) return 0;
   }
 
-  const absorbing = mode === "absorbing" || mode === "split" || tuned && !right;
+  const absorbing = dispatch || mode === "absorbing" || mode === "split" || tuned && !right;
   const gated = mode === "gate" || mode === "either" || absorbing;
   const reversible = mode === "either" && !right && op !== b.AndNotVec128;
   if (mode !== "outline" && !tuned && !gated)
@@ -121,12 +126,30 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
     const remaining = raw._BinaryenFunctionAddVar(helper, b.i32);
     raw._BinaryenFunctionSetBody(helper, m.block(null, [
       m.local.set(remaining, get(argument)),
-      emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse),
+      emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse, dispatch),
       i.sub(get(argument), get(remaining)),
     ], b.i32));
-    return (inputs: number[]) => m.call(helperName, [...inputs.map(get), get(count)], b.i32);
+    return (inputs: number[], blocks = count) => m.call(helperName, [...inputs.map(get), get(blocks)], b.i32);
   };
   const call = makeScanner(label, runs);
+  const reverse = op === b.AndNotVec128;
+  const alternateRuns: Run[] = reverse ? [{ byte: 0, action: { fill: 0 } }] : fills;
+  const other = absorbing && !right && alternateRuns.length
+    ? makeScanner(label + "-absorb", alternateRuns, reverse) : undefined;
+
+  if (dispatch && other) {
+    // Complete the entire map in the cold path, including its final
+    // vectors. The original function has no cursor updates on the
+    // failed-dispatch path and can retain its dense register layout.
+    const name = functionName + "." + label + "-dispatch";
+    const attempt = m.addFunction(name, b.createType([b.i32, b.i32, b.i32, b.i32]), b.i32, [], i.const(0));
+    raw._BinaryenFunctionSetBody(attempt, probeRuns(m, attempt, 3,
+      { cursor: 2, byte: runs[0].byte, scan: call([0, 1, 2], 3) },
+      { cursor: 1, byte: alternateRuns[0].byte, scan: other([0, 2, 1], 3) }));
+    preserveFunctions(m, [name]);
+    return m.if(i.ge_u(get(count), i.const(65536)), m.if(
+      m.call(name, [...cursors.map(get), get(count)], b.i32), m.return()));
+  }
 
   const progress = raw._BinaryenFunctionAddVar(func, b.i32);
   // The tuned schedule was qualified on 1 MiB buffers. Retain the
@@ -137,16 +160,9 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   const swapped = [dst, mask.cursor, left.cursor];
   let alternate: Probe | undefined;
   if (reversible) alternate = { cursor: left.cursor, byte, scan: call(swapped) };
-  if (absorbing && !right) {
-    // In AND-NOT the left zero case absorbs the inverted right input.
-    // The helper reverses only the dense computation after the swap.
-    const reverse = op === b.AndNotVec128;
-    const altRuns: Run[] = reverse ? [{ byte: 0, action: { fill: 0 } }] :
-      runs.filter(run => "fill" in run.action);
-    if (altRuns.length)
-      alternate = { cursor: left.cursor, byte: altRuns[0].byte,
-        scan: makeScanner(label + "-absorb", altRuns, reverse)(swapped) };
-  }
+  // AND-NOT's left zero absorbs the inverted right input; its helper
+  // reverses the dense computation after the operands swap.
+  if (other) alternate = { cursor: left.cursor, byte: alternateRuns[0].byte, scan: other(swapped) };
   const scan = gated ? probeRuns(m, func, count, main, alternate) : main.scan;
   return m.if(i.ge_u(get(count), i.const(minimum)), m.if(
     m.local.tee(progress, scan, b.i32),
@@ -190,7 +206,8 @@ function probeRuns(m: b.Module, func: number, count: number, main: Probe, altern
 }
 
 function emitRuns(m: b.Module, func: number, label: string, count: number, cursors: number[],
-  dst: number, align: number, map: NonNullable<ReturnType<typeof maskMap>>, mixed: boolean, reverse = false): number {
+  dst: number, align: number, map: NonNullable<ReturnType<typeof maskMap>>, mixed: boolean, reverse = false,
+  complete = false): number {
   const { op, left, right, mask, runs } = map;
   const i = m.i32, l = m.i64;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -251,13 +268,13 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
     ]));
   };
   const readAt = (source: Input, offset: number) => m.v128.load(offset, source.align, get(source.cursor));
-  const update = Array.from({ length: width }, (_, j) => {
-    const offset = j * 16;
+  const storeVector = (offset: number) => {
     const a = readAt(left, offset), gate = readAt(mask, offset);
     const value = right ? m.v128.bitselect(a, readAt(right, offset), gate) :
       raw._BinaryenBinary(m.ptr, op, reverse ? gate : a, reverse ? a : gate);
     return m.v128.store(offset, align, get(dst), value);
-  });
+  };
+  const update = Array.from({ length: width }, (_, j) => storeVector(j * 16));
   const dense = label + "-dense";
 
   // A few probes admit the alternate schedule. Only scans of the whole
@@ -286,9 +303,16 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
     ])),
   ]);
   const eligible = i.and(i.ge_u(get(count), i.const(1024)), i.lt_u(get(count), i.const(0x10000000)));
+  const tail = label + "-tail";
   return m.if(eligible, m.block(null, [
     m.local.set(span, l.shl(wide(count), l.const(4))),
     m.local.set(limit, l.shl(l.extend_u(m.memory.size()), l.const(16))),
-    m.if(valid, run),
+    m.if(valid, complete ? m.block(null, [
+      run,
+      // The scanner enters with at least 1024 blocks. A smaller count
+      // here means it was admitted and only a partial tile remains.
+      m.if(i.lt_u(i.sub(get(count), i.const(1)), i.const(width - 1)),
+        m.loop(tail, m.block(null, [storeVector(0), ...advance(() => i.const(1)), m.br(tail, get(count))]))),
+    ]) : run),
   ]));
 }

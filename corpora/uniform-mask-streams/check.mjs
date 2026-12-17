@@ -92,6 +92,8 @@ if (large) {
     [[1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65536],
     [[1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
     [[1, spacing + 1, window - 65543 * 16 + 1, spacing * 3 + 1], 65543],
+    [[spacing + 1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
+    [[spacing + 2, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
   ];
   for (const [locations, count] of cases) {
     for (let offset = 0; offset < window; offset += size) initial.set(dense, offset);
@@ -121,5 +123,5 @@ if (large) {
       }
     }
   }
-  console.log("Default mask profiles match stock SIMD before, at, and after the 1 MiB cutoff.");
+  console.log("Large mask profiles match stock SIMD around the 1 MiB cutoff, including overlapping spans.");
 }

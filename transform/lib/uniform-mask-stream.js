@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { preserveFunctions } from "./no-inline.js";
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
 const union = new Set([b.OrVec128, b.MaxUVecI8x16, b.MaxUVecI16x8, b.MaxUVecI32x4]);
 const product = new Set([b.MulVecI16x8, b.MulVecI32x4, b.MulVecI64x2]);
@@ -57,8 +58,13 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
     const map = maskMap(store.value);
     if (!map)
         return 0;
-    const { op, left, right, mask, runs } = map;
+    const { op, left, right, mask } = map;
     const tuned = mode === "tuned";
+    const dispatch = mode === "fill-dispatch";
+    const fills = map.runs.filter(run => "fill" in run.action);
+    const runs = dispatch ? fills : map.runs;
+    if (!runs.length)
+        return 0;
     if (tuned && !right && op !== b.AndVec128 && op !== b.MinUVecI8x16 && op !== b.MulVecI16x8)
         return 0;
     const cursors = [dst, left.cursor, mask.cursor, ...(right ? [right.cursor] : [])];
@@ -79,7 +85,7 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
             !pending.delete(set.index))
             return 0;
     }
-    const absorbing = mode === "absorbing" || mode === "split" || tuned && !right;
+    const absorbing = dispatch || mode === "absorbing" || mode === "split" || tuned && !right;
     const gated = mode === "gate" || mode === "either" || absorbing;
     const reversible = mode === "either" && !right && op !== b.AndNotVec128;
     if (mode !== "outline" && !tuned && !gated)
@@ -112,12 +118,23 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
         const remaining = raw._BinaryenFunctionAddVar(helper, b.i32);
         raw._BinaryenFunctionSetBody(helper, m.block(null, [
             m.local.set(remaining, get(argument)),
-            emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse),
+            emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse, dispatch),
             i.sub(get(argument), get(remaining)),
         ], b.i32));
-        return (inputs) => m.call(helperName, [...inputs.map(get), get(count)], b.i32);
+        return (inputs, blocks = count) => m.call(helperName, [...inputs.map(get), get(blocks)], b.i32);
     };
     const call = makeScanner(label, runs);
+    const reverse = op === b.AndNotVec128;
+    const alternateRuns = reverse ? [{ byte: 0, action: { fill: 0 } }] : fills;
+    const other = absorbing && !right && alternateRuns.length
+        ? makeScanner(label + "-absorb", alternateRuns, reverse) : undefined;
+    if (dispatch && other) {
+        const name = functionName + "." + label + "-dispatch";
+        const attempt = m.addFunction(name, b.createType([b.i32, b.i32, b.i32, b.i32]), b.i32, [], i.const(0));
+        raw._BinaryenFunctionSetBody(attempt, probeRuns(m, attempt, 3, { cursor: 2, byte: runs[0].byte, scan: call([0, 1, 2], 3) }, { cursor: 1, byte: alternateRuns[0].byte, scan: other([0, 2, 1], 3) }));
+        preserveFunctions(m, [name]);
+        return m.if(i.ge_u(get(count), i.const(65536)), m.if(m.call(name, [...cursors.map(get), get(count)], b.i32), m.return()));
+    }
     const progress = raw._BinaryenFunctionAddVar(func, b.i32);
     const minimum = tuned ? 65536 : 1024;
     const byte = runs.length === 2 ? "both" : runs[0].byte;
@@ -126,14 +143,8 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
     let alternate;
     if (reversible)
         alternate = { cursor: left.cursor, byte, scan: call(swapped) };
-    if (absorbing && !right) {
-        const reverse = op === b.AndNotVec128;
-        const altRuns = reverse ? [{ byte: 0, action: { fill: 0 } }] :
-            runs.filter(run => "fill" in run.action);
-        if (altRuns.length)
-            alternate = { cursor: left.cursor, byte: altRuns[0].byte,
-                scan: makeScanner(label + "-absorb", altRuns, reverse)(swapped) };
-    }
+    if (other)
+        alternate = { cursor: left.cursor, byte: alternateRuns[0].byte, scan: other(swapped) };
     const scan = gated ? probeRuns(m, func, count, main, alternate) : main.scan;
     return m.if(i.ge_u(get(count), i.const(minimum)), m.if(m.local.tee(progress, scan, b.i32), m.block(null, [
         ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), i.shl(get(progress), i.const(4))))),
@@ -168,7 +179,7 @@ function probeRuns(m, func, count, main, alternate) {
         m.if(probes(main), main.scan, fallback),
     ], b.i32), i.const(0));
 }
-function emitRuns(m, func, label, count, cursors, dst, align, map, mixed, reverse = false) {
+function emitRuns(m, func, label, count, cursors, dst, align, map, mixed, reverse = false, complete = false) {
     const { op, left, right, mask, runs } = map;
     const i = m.i32, l = m.i64;
     const get = (index) => m.local.get(index, b.i32);
@@ -227,13 +238,13 @@ function emitRuns(m, func, label, count, cursors, dst, align, map, mixed, revers
         ]));
     };
     const readAt = (source, offset) => m.v128.load(offset, source.align, get(source.cursor));
-    const update = Array.from({ length: width }, (_, j) => {
-        const offset = j * 16;
+    const storeVector = (offset) => {
         const a = readAt(left, offset), gate = readAt(mask, offset);
         const value = right ? m.v128.bitselect(a, readAt(right, offset), gate) :
             raw._BinaryenBinary(m.ptr, op, reverse ? gate : a, reverse ? a : gate);
         return m.v128.store(offset, align, get(dst), value);
-    });
+    };
+    const update = Array.from({ length: width }, (_, j) => storeVector(j * 16));
     const dense = label + "-dense";
     const sampleAt = () => i.add(get(mask.cursor), bytes(get(index)));
     const step = raw._BinaryenFunctionAddVar(func, b.i32);
@@ -259,9 +270,13 @@ function emitRuns(m, func, label, count, cursors, dst, align, map, mixed, revers
         ])),
     ]);
     const eligible = i.and(i.ge_u(get(count), i.const(1024)), i.lt_u(get(count), i.const(0x10000000)));
+    const tail = label + "-tail";
     return m.if(eligible, m.block(null, [
         m.local.set(span, l.shl(wide(count), l.const(4))),
         m.local.set(limit, l.shl(l.extend_u(m.memory.size()), l.const(16))),
-        m.if(valid, run),
+        m.if(valid, complete ? m.block(null, [
+            run,
+            m.if(i.lt_u(i.sub(get(count), i.const(1)), i.const(width - 1)), m.loop(tail, m.block(null, [storeVector(0), ...advance(() => i.const(1)), m.br(tail, get(count))]))),
+        ]) : run),
     ]));
 }
