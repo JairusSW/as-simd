@@ -39,6 +39,11 @@ if [ "$profile_set" = sparse-fields-selected ]; then
   candidate=selected
   suite=sampled-equality-sparse-selected
 fi
+if [ "$profile_set" = sparse-fields-trimmed ]; then
+  controls="plain words8 hand"
+  candidate=trim8
+  suite=sampled-equality-sparse-trimmed
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runner=node

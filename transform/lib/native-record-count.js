@@ -17,6 +17,21 @@ function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
 const local = (expr) => as(expr, b.LocalGetId)?.index;
+function narrowField(bits) {
+    const mask = BigInt.asUintN(64, bits);
+    if (mask === 0n)
+        return;
+    let first = 0, last = 7;
+    while (((mask >> BigInt(first * 8)) & 255n) === 0n)
+        first++;
+    while (((mask >> BigInt(last * 8)) & 255n) === 0n)
+        last--;
+    const span = last - first + 1;
+    const bytes = span <= 1 ? 1 : span <= 2 ? 2 : span <= 4 ? 4 : 8;
+    const offset = Math.min(first, 8 - bytes);
+    const fieldMask = mask >> BigInt(offset * 8);
+    return { bytes, offset, mask: fieldMask === (1n << BigInt(bytes * 8)) - 1n ? -1n : fieldMask };
+}
 export function exposeNativeRecordMasks(m) {
     const functions = new Set();
     class Masks extends ExpressionRewriter {
@@ -125,8 +140,9 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     }
     const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
     const mixed = schedule === "mixed8" || schedule === "field-mixed8";
-    const wordsOnly = schedule === "words8" || schedule === "field-words8";
-    if (singleHalf && sampled === undefined)
+    const trimmed = schedule === "trim8";
+    const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed;
+    if ((singleHalf || trimmed) && sampled === undefined)
         return 0;
     const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
     const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
@@ -168,15 +184,28 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     const stages = [];
     const masks = [];
     const wordTests = [];
+    const fields = trimmed ? [narrowField(lowMask), narrowField(highMask)] : [];
     for (let i = 0; i < width; ++i) {
         if (wordA && wordB && (wordsOnly || (i & 1))) {
             const load = (source, half) => m.i64.load(source.at + 16 * i + half, Math.min(source.align, 8), get(source.base));
             const difference = (half) => m.i64.xor(load(wordA, half), load(wordB, half));
             const mask = (value, bits) => bits === -1n ? value : m.i64.and(value, m.i64.const(bits));
-            const inspected = lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
-                lowMask === 0n ? mask(difference(8), highMask) :
-                    highMask === 0n ? mask(difference(0), lowMask) :
-                        m.i64.or(mask(difference(0), lowMask), mask(difference(8), highMask));
+            const readField = (source, half, field) => {
+                const offset = source.at + 16 * i + half * 8 + field.offset;
+                const align = Math.min(source.align, field.bytes);
+                const addr = get(source.base);
+                if (field.bytes === 8)
+                    return m.i64.load(offset, align, addr);
+                const load = field.bytes === 1 ? m.i32.load8_u : field.bytes === 2 ? m.i32.load16_u : m.i32.load;
+                return m.i64.extend_u(load(offset, align, addr));
+            };
+            const inspected = trimmed ? fields.flatMap((field, half) => field ? [
+                mask(m.i64.xor(readField(wordA, half, field), readField(wordB, half, field)), field.mask),
+            ] : []).reduce((a, c) => m.i64.or(a, c), m.i64.const(0n)) :
+                lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
+                    lowMask === 0n ? mask(difference(8), highMask) :
+                        highMask === 0n ? mask(difference(0), lowMask) :
+                            m.i64.or(mask(difference(0), lowMask), mask(difference(8), highMask));
             const test = equal ? m.i64.eqz(inspected) : m.i64.ne(inspected, m.i64.const(0));
             if (mixed) {
                 const slot = addVar(b.i32);

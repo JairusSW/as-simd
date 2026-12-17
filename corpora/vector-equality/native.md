@@ -392,3 +392,16 @@ For ID and type, the mixed schedule beat `words8` by 33–61% at
 1 MiB across the three engines. The two layouts use different schedules
 on ARM64, and the AMD64 comparisons remain experimental.
 [Ryzen Wasm, fixtures, and raw samples](sparse-fields-ryzen.tar.gz).
+
+### Loading only the compared bytes
+
+`AS_SIMD_NATIVE_RECORD_COUNT=trim8` restricts each GP load to the
+smallest 1-, 2-, 4-, or 8-byte window that covers the selected bits in
+that half of the record. As with `words8`, the optimizer first checks
+the full 16-byte footprints of both original vector reads.
+
+Build with `sh corpora/vector-equality/build.sh --sparse-fields-trimmed TARGET ENGINE`.
+This compiles stock SIMD, the full-word GP schedule, the narrow-load
+schedule, and handwritten AssemblyScript with the same guard and
+eight-record reduction. Pass `sparse-fields-trimmed` to the existing
+timing and reporting scripts to compare those four profiles.

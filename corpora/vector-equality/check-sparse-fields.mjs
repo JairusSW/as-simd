@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [root, engine] = process.argv.slice(2);
+const [root, mode] = process.argv.slice(2);
+const trimmed = mode === "sparse-fields-trimmed";
+const engine = trimmed || mode === "sparse-fields" ? undefined : mode;
 const fields = [
   ["recordId", [0xffffffffn, 0n]],
   ["statusFlags", [0n, 0x0017000000000000n]],
   ["idAndType", [0xffffffffn, 0x00ff000000000000n]],
 ];
 const shippingBodies = new Map();
-for (const profile of engine ? ["plain", "shipping", "selected"] : ["plain", "narrow8", "words8", "mixed8"]) {
+const profiles = engine ? ["plain", "shipping", "selected"] :
+  trimmed ? ["plain", "words8", "hand", "trim8"] : ["plain", "narrow8", "words8", "mixed8"];
+for (const profile of profiles) {
   const imports = { env: { abort() { throw new Error("AssemblyScript abort"); } } };
   const { instance: { exports: api } } = await WebAssembly.instantiate(
     readFileSync(join(root, profile + ".wasm")), imports);
@@ -19,7 +23,7 @@ for (const profile of engine ? ["plain", "shipping", "selected"] : ["plain", "na
   const functions = readFileSync(join(root, profile + ".wat"), "utf8").split(/^ \(func /m);
   for (const [name, masks] of fields) {
     const run = api[name];
-    if (engine || profile !== "plain") {
+    if (engine || profile !== "plain" && profile !== "hand") {
       const body = functions.find(text => text.split(" ", 1)[0].endsWith("/" + name));
       const loop = /^( +)loop [^\n]*-as-simd-native-record-count(-sparse)?\n([\s\S]*?)^\1end$/m;
       const useSparse = name === "statusFlags" || name === "recordId" && engine === "wago";
@@ -28,7 +32,15 @@ for (const profile of engine ? ["plain", "shipping", "selected"] : ["plain", "na
       if (engine) assert.equal(found?.[2] === "-sparse", Boolean(sparseLoop), `${profile}/${name}`);
       if (profile === "shipping") shippingBodies.set(name, body);
       if (profile === "selected" && !useSparse) assert.equal(body, shippingBodies.get(name), name);
-      if (!engine || sparseLoop) {
+      if (profile === "trim8") {
+        assert.ok(found, name);
+        const loopBody = found[3];
+        assert.doesNotMatch(loopBody, /\b(?:v128|i64)\.load\b/);
+        assert.equal(loopBody.match(/\b(?:i32\.load|i64\.load32_[su])\b/g)?.length ?? 0,
+          name === "statusFlags" ? 0 : 16);
+        assert.equal(loopBody.match(/\bi(?:32|64)\.load8_[su]\b/g)?.length ?? 0,
+          name === "recordId" ? 0 : 16);
+      } else if (!engine || sparseLoop) {
         assert.ok(found, `${profile}/${name}`);
         const gpRecords = profile === "words8" || sparseLoop && engine === "wago" ? 8 :
           profile === "mixed8" || sparseLoop ? 4 : 0;

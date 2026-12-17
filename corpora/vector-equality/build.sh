@@ -21,19 +21,26 @@ case "${1:-}" in
   node corpora/vector-equality/check-sparse-fields.mjs "$out" "$engine"
   exit
   ;;
-  --sparse-fields)
+  --sparse-fields|--sparse-fields-trimmed)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
-  out="$out/sparse-fields-$target-$engine"
+  suite=${1#--}
+  out="$out/$suite-$target-$engine"
   mkdir -p "$out"
-  for profile in plain narrow8 words8 mixed8; do
+  profiles="plain narrow8 words8 mixed8"
+  if [ "$suite" = sparse-fields-trimmed ]; then profiles="plain words8 hand trim8"; fi
+  for profile in $profiles; do
     set -- --transform ./transform
-    if [ "$profile" = plain ]; then set --; fi
+    source=corpora/vector-equality/sparse-fields.ts
+    case "$profile" in
+      plain) set -- ;;
+      hand) set --; source=corpora/vector-equality/sparse-fields-hand.ts ;;
+    esac
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$profile" \
-      node_modules/.bin/asc corpora/vector-equality/sparse-fields.ts --config none --enable simd -O3 \
+      node_modules/.bin/asc "$source" --config none --enable simd -O3 \
         --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done
-  node corpora/vector-equality/check-sparse-fields.mjs "$out"
+  node corpora/vector-equality/check-sparse-fields.mjs "$out" "$suite"
   exit
   ;;
   --sampled-auto-mixed|--sampled-adaptive)

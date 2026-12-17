@@ -4,7 +4,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 type SparseRecordSchedule = "field-words8" | "field-mixed8";
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4" | SparseRecordSchedule;
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "trim8" | "shuffle4" | SparseRecordSchedule;
 
 export function sparseRecordSchedule(speedBuild: boolean): SparseRecordSchedule | undefined {
   if (!speedBuild || simdTarget() !== "arm64" || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
@@ -20,6 +20,19 @@ function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined
 }
 
 const local = (expr: number) => as<b.LocalGetInfo>(expr, b.LocalGetId)?.index;
+
+function narrowField(bits: bigint) {
+  const mask = BigInt.asUintN(64, bits);
+  if (mask === 0n) return;
+  let first = 0, last = 7;
+  while (((mask >> BigInt(first * 8)) & 255n) === 0n) first++;
+  while (((mask >> BigInt(last * 8)) & 255n) === 0n) last--;
+  const span = last - first + 1;
+  const bytes = span <= 1 ? 1 : span <= 2 ? 2 : span <= 4 ? 4 : 8;
+  const offset = Math.min(first, 8 - bytes);
+  const fieldMask = mask >> BigInt(offset * 8);
+  return { bytes, offset, mask: fieldMask === (1n << BigInt(bytes * 8)) - 1n ? -1n : fieldMask };
+}
 
 export function exposeNativeRecordMasks(m: b.Module): void {
   const functions = new Set<number>();
@@ -124,8 +137,9 @@ export function batchNativeRecordCount(
 
   const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
   const mixed = schedule === "mixed8" || schedule === "field-mixed8";
-  const wordsOnly = schedule === "words8" || schedule === "field-words8";
-  if (singleHalf && sampled === undefined) return 0;
+  const trimmed = schedule === "trim8";
+  const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed;
+  if ((singleHalf || trimmed) && sampled === undefined) return 0;
   const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
   const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
   if ((mixed || wordsOnly) && (!wordA || !wordB)) return 0;
@@ -158,15 +172,27 @@ export function batchNativeRecordCount(
   const stages: number[] = [];
   const masks: number[] = [];
   const wordTests: number[] = [];
+  const fields = trimmed ? [narrowField(lowMask), narrowField(highMask)] : [];
   for (let i = 0; i < width; ++i) {
     if (wordA && wordB && (wordsOnly || (i & 1))) {
       const load = (source: NonNullable<typeof wordA>, half: number) =>
         m.i64.load(source.at + 16 * i + half, Math.min(source.align, 8), get(source.base));
       const difference = (half: number) => m.i64.xor(load(wordA, half), load(wordB, half));
       const mask = (value: number, bits: bigint) => bits === -1n ? value : m.i64.and(value, m.i64.const(bits));
+      const readField = (source: NonNullable<typeof wordA>, half: number, field: NonNullable<ReturnType<typeof narrowField>>) => {
+        const offset = source.at + 16 * i + half * 8 + field.offset;
+        const align = Math.min(source.align, field.bytes);
+        const addr = get(source.base);
+        if (field.bytes === 8) return m.i64.load(offset, align, addr);
+        const load = field.bytes === 1 ? m.i32.load8_u : field.bytes === 2 ? m.i32.load16_u : m.i32.load;
+        return m.i64.extend_u(load(offset, align, addr));
+      };
       // Both original 16-byte reads are covered by the span guard, even when
       // the mask lets the GP path skip both loads of an unobserved half.
-      const inspected = lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
+      const inspected = trimmed ? fields.flatMap((field, half) => field ? [
+        mask(m.i64.xor(readField(wordA, half, field), readField(wordB, half, field)), field.mask),
+      ] : []).reduce((a, c) => m.i64.or(a, c), m.i64.const(0n)) :
+        lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
         lowMask === 0n ? mask(difference(8), highMask) :
         highMask === 0n ? mask(difference(0), lowMask) :
         m.i64.or(mask(difference(0), lowMask), mask(difference(8), highMask));

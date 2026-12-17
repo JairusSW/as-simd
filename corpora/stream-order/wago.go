@@ -473,6 +473,9 @@ func main() {
 		case "sampled-equality-sparse-selected":
 			profiles = []string{"plain", "shipping", "selected"}
 			kernels = []string{"recordId", "statusFlags", "idAndType"}
+		case "sampled-equality-sparse-trimmed":
+			profiles = []string{"plain", "words8", "hand", "trim8"}
+			kernels = []string{"recordId", "statusFlags", "idAndType"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}
