@@ -2,8 +2,12 @@
   let sample = image
     ? f32x4.sub(f32x4.mul(values, f32x4.splat(255.0)), f32x4.splat(128.0))
     : f32x4.mul(values, f32x4.splat(128.0));
-  if (!isDefined(AS_SIMD_QUANTIZE_HAND) || AS_SIMD_QUANTIZE_HAND == 0)
-    sample = f32x4.min(f32x4.max(sample, f32x4.splat(-128.0)), f32x4.splat(127.0));
+  if (!isDefined(AS_SIMD_QUANTIZE_HAND) || AS_SIMD_QUANTIZE_HAND == 0) {
+    if (isDefined(AS_SIMD_QUANTIZE_PSEUDO) && AS_SIMD_QUANTIZE_PSEUDO)
+      sample = f32x4.pmin(f32x4.pmax(f32x4.splat(-128.0), sample), f32x4.splat(127.0));
+    else
+      sample = f32x4.min(f32x4.max(sample, f32x4.splat(-128.0)), f32x4.splat(127.0));
+  }
   return i32x4.trunc_sat_f32x4_s(f32x4.nearest(sample));
 }
 
@@ -28,8 +32,12 @@ export function audioPCM8(dst: usize, src: usize, unused: usize, blocks: u32): v
 
 @inline function sample16(values: v128): v128 {
   let sample = f32x4.mul(values, f32x4.splat(32768.0));
-  if (!isDefined(AS_SIMD_QUANTIZE_HAND) || AS_SIMD_QUANTIZE_HAND == 0)
-    sample = f32x4.max(f32x4.splat(-32768.0), f32x4.min(f32x4.splat(32767.0), sample));
+  if (!isDefined(AS_SIMD_QUANTIZE_HAND) || AS_SIMD_QUANTIZE_HAND == 0) {
+    if (isDefined(AS_SIMD_QUANTIZE_PSEUDO) && AS_SIMD_QUANTIZE_PSEUDO)
+      sample = f32x4.pmax(f32x4.pmin(f32x4.splat(32767.0), sample), f32x4.splat(-32768.0));
+    else
+      sample = f32x4.max(f32x4.splat(-32768.0), f32x4.min(f32x4.splat(32767.0), sample));
+  }
   return i32x4.trunc_sat_f32x4_s(f32x4.nearest(sample));
 }
 

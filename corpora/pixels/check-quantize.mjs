@@ -6,7 +6,10 @@ const ties = args[0] === "--ties";
 if (ties) args.shift();
 const words = args[0] === "--words";
 const signed = args[0] === "--signed" || words;
-const paths = signed ? args.slice(1) : args;
+if (signed) args.shift();
+const pseudo = args[0] === "--pseudo";
+if (pseudo) args.shift();
+const paths = args;
 const edge = [
   0x80000000, 0, 0x80000001, 1, 0x7f800000, 0xff800000, 0x7f800001, 0xffc81234,
   0x42feffff, 0x437e8000, 0x437effff, 0x437f0000, 0x437f0001,
@@ -89,7 +92,8 @@ for (const path of paths) {
         if (kernel === "audioPCM8") input = Math.fround(value * 128);
         if (kernel === "audioPCM16") input = Math.fround(value * 32768);
         if (kernel === "lumaBytes") input = Math.fround(value * 255);
-        const bounded = Number.isNaN(input) ? 0 : Math.min(Math.max(input, lower), upper);
+        const nan = pseudo && signedOutput ? width === 1 ? lower : upper : 0;
+        const bounded = Number.isNaN(input) ? nan : Math.min(Math.max(input, lower), upper);
         const expected = round(bounded);
         const actual = data[read](dst + width * i, true);
         assert.equal(actual, expected, `${path} ${kernel} input 0x${sweep[i].toString(16)}`);

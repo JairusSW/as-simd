@@ -174,12 +174,15 @@ function signedNearest(m, expr, range) {
     return rounding.id === b.UnaryId && rounding.op === b.NearestVecF32x4 ? rounding.value : undefined;
 }
 export function fuseSignedFloatPack(m, func, expr, schedule) {
-    if (!func || schedule === "relaxed" && !(m.getFeatures() & b.Features.RelaxedSIMD))
+    const { kind, bytesOnly } = schedule;
+    if (!func || kind === "relaxed" && !(m.getFeatures() & b.Features.RelaxedSIMD))
         return expr;
     const narrow = b.getExpressionInfo(expr);
     if (narrow.op !== b.NarrowSVecI16x8ToVecI8x16 && narrow.op !== b.NarrowSVecI32x4ToVecI16x8)
         return expr;
     const bytes = narrow.op === b.NarrowSVecI16x8ToVecI8x16;
+    if (bytesOnly && !bytes)
+        return expr;
     const range = bytes ? signed8 : signed16;
     const halves = [narrow.left, narrow.right].map(ref => b.getExpressionInfo(ref));
     if (bytes && halves.some(half => half.id !== b.BinaryId || half.op !== b.NarrowSVecI32x4ToVecI16x8))
@@ -194,7 +197,7 @@ export function fuseSignedFloatPack(m, func, expr, schedule) {
     const emit = (value) => {
         const slot = raw._BinaryenFunctionAddVar(func, b.v128);
         const get = () => m.local.get(slot, b.v128);
-        if (schedule === "int-clamp") {
+        if (kind === "int-clamp") {
             const code = m.local.tee(slot, m.f32x4.add(f(bias), value), b.v128);
             const bound = (rail) => m.i32x4.splat(m.i32.const(0x4b400000 + rail));
             const clipped = m.i32x4.min_s(m.i32x4.max_s(code, bound(lower)), bound(upper));
@@ -202,18 +205,18 @@ export function fuseSignedFloatPack(m, func, expr, schedule) {
         }
         const clipped = m.f32x4.pmin(m.f32x4.pmax(value, f(lower)), f(upper));
         const clean = m.v128.and(m.local.tee(slot, clipped, b.v128), m.f32x4.eq(get(), get()));
-        if (schedule === "relaxed")
+        if (kind === "relaxed")
             return raw._BinaryenUnary(m.ptr, b.RelaxedTruncSVecF32x4ToVecI32x4, m.f32x4.nearest(clean));
         return m.f32x4.add(f(bias), clean);
     };
     const [a, c, d, e] = inputs.map(value => emit(value));
-    const half = (x, y) => schedule === "relaxed" ? m.i16x8.narrow_i32x4_s(x, y) :
+    const half = (x, y) => kind === "relaxed" ? m.i16x8.narrow_i32x4_s(x, y) :
         bytes ? m.i8x16.shuffle(x, y, [0, 4, 8, 12, 16, 20, 24, 28, 0, 4, 8, 12, 16, 20, 24, 28]) :
             m.i8x16.shuffle(x, y, [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25, 28, 29]);
     if (!bytes)
         return half(a, c);
     const low = half(a, c), high = half(d, e);
-    return schedule === "relaxed" ? m.i8x16.narrow_i16x8_s(low, high) :
+    return kind === "relaxed" ? m.i8x16.narrow_i16x8_s(low, high) :
         m.i8x16.shuffle(low, high, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
 }
 export function fuseFloatNarrow(m, expr, schedule) {

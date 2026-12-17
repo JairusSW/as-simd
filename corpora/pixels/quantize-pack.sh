@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, measure, verify-profile or check-pseudo}
+action=${1:?build, measure, verify-profile, check-pseudo or check-signed-pseudo}
 arch=${2:?arm64 or x64}
 out=build/quantize-pack/$arch
 source=quantize
@@ -26,7 +26,10 @@ case "$action" in
       dir="$out/$engine"
       mkdir -p "$dir"
       profiles="plain control hand $candidates core"
-      if [ "$action" = verify-profile ]; then profiles="$profiles selected core-selected core-control"; fi
+      if [ "$action" = verify-profile ]; then
+        profiles="$profiles selected core-selected core-control"
+        if [ -n "$oracle" ]; then profiles="$profiles core-int-clamp"; fi
+      fi
       for profile in $profiles; do
         mode=0
         set -- --config none --enable simd --exportRuntime -O3
@@ -43,6 +46,7 @@ case "$action" in
           hand) set -- "$@" --use AS_SIMD_QUANTIZE_HAND=1 ;;
           bits|relaxed|int-clamp) set -- "$@" --transform ./transform; mode=$profile ;;
           core) set -- "$@" --transform ./transform; mode=bits ;;
+          core-int-clamp) set -- "$@" --transform ./transform; mode=int-clamp ;;
         esac
         (
           export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$option=$mode"
@@ -63,12 +67,7 @@ case "$action" in
       fi
       if [ "$action" = verify-profile ]; then
         wasm-tools validate --features all,-relaxed-simd "$dir/core-selected.wasm"
-        if [ -n "$oracle" ]; then
-          cmp "$dir/control.wasm" "$dir/selected.wasm"
-          cmp "$dir/core-control.wasm" "$dir/core-selected.wasm"
-        else
-          node corpora/pixels/verify-quantize-profile.mjs "$dir" "$arch" "$engine"
-        fi
+        node corpora/pixels/verify-quantize-profile.mjs "$dir" "$arch" "$engine"
         set -- "$@" "$dir/selected.wasm" "$dir/core-selected.wasm"
       fi
       node corpora/pixels/check-quantize.mjs "$out" --ties $oracle "$@"
@@ -106,6 +105,17 @@ case "$action" in
       node corpora/pixels/check-quantize.mjs "$out" --ties "$dir/0.wasm" "$dir/1.wasm"
       node corpora/stream-order/traps.mjs "$dir/0.wasm" "$dir/1.wasm"
     done
+    ;;
+  check-signed-pseudo)
+    out="build/quantize-signed-pseudo/$arch"
+    mkdir -p "$out"
+    for mode in 0 bits int-clamp relaxed; do
+      AS_SIMD_SIGNED_FLOAT_PACK="$mode" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=wago \
+        node_modules/.bin/asc corpora/pixels/quantize-signed.ts --config none --enable simd --enable relaxed-simd \
+        --exportRuntime -O3 --use AS_SIMD_QUANTIZE_PSEUDO=1 --transform ./transform -o "$out/$mode.wasm"
+    done
+    node corpora/pixels/check-quantize.mjs "$out" --ties --signed --pseudo \
+      "$out/0.wasm" "$out/bits.wasm" "$out/int-clamp.wasm" "$out/relaxed.wasm"
     ;;
   *) exit 2 ;;
 esac

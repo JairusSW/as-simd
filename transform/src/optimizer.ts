@@ -183,7 +183,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     }
     const signedFloatPack = process.env["AS_SIMD_SIGNED_FLOAT_PACK"];
     if (signedFloatPack === "bits" || signedFloatPack === "relaxed" || signedFloatPack === "int-clamp")
-      this.signedFloatPack = signedFloatPack;
+      this.signedFloatPack = { kind: signedFloatPack };
+    else if (signedFloatPack === undefined && target === "x64" && engine === "wago")
+      this.signedFloatPack = { kind: "int-clamp", bytesOnly: true };
     const q15 = process.env["AS_SIMD_Q15_NATIVE"];
     const measuredQ15 = target !== "x64" ? undefined :
       engine === "wago" ? "repair" : engine === "v8" || engine === "jsc" ? "prove" : undefined;
