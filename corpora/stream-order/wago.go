@@ -1624,6 +1624,9 @@ func main() {
 	calls := 33554432 / length
 	prefixTail := 0
 	if mapPrefixes {
+		if os.Getenv("AS_SIMD_MAP_PREFIX_LAYOUTS") == "1" {
+			profiles = []string{"plain", "hand", "control", "grouped", "indexed", "staged", "staged-carry"}
+		}
 		var err error
 		prefixTail, err = strconv.Atoi(os.Getenv("AS_SIMD_MAP_PREFIX_TAIL"))
 		if err != nil || prefixTail <= 0 || prefixTail >= length/16 {

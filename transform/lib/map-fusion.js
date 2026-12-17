@@ -1008,8 +1008,10 @@ export class VectorMapFusion extends ExpressionRewriter {
             tunedPrefix = "grouped";
         }
         const commonPrefix = commonPrefixSetting ?? tunedPrefix;
-        if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped"))
+        if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped" ||
+            commonPrefix === "indexed" || commonPrefix === "staged" || commonPrefix === "staged-carry")) {
             this.commonPrefix = commonPrefix;
+        }
         const defaultByteMap = target === "x64" && knownEngine ? engine === "wago" ? "shuffle" : "swizzle" :
             target === "arm64" && (engine === "jsc" || engine === "wago") ? "swizzle" : undefined;
         this.composeByteMaps = process.env["AS_SIMD_MAP_BYTE_PERMUTATIONS"] ?? (speedBuild ? defaultByteMap : undefined);
@@ -2203,10 +2205,13 @@ export class VectorMapFusion extends ExpressionRewriter {
         const canSchedule = groupedReductions.length !== 0 && !packedInput && sources.length <= 3;
         const tunedLoads = this.reductionLoads === undefined && this.tuneReductionLoads && stages.length === 1 &&
             sources.length === 2 && stagedStatistics(first.value, reductions);
-        const carryOffset = canSchedule && (this.reductionLoads === "carry" || this.reductionLoads === "staged-carry");
-        const endIndexed = canSchedule && (carryOffset || tunedLoads || this.reductionLoads === "end" || this.reductionLoads === "staged-end");
-        const staged = canSchedule && (tunedLoads || this.reductionLoads === "staged" ||
-            this.reductionLoads === "staged-end" || this.reductionLoads === "staged-carry");
+        const carryOffset = prefix === "staged-carry" ||
+            canSchedule && (this.reductionLoads === "carry" || this.reductionLoads === "staged-carry");
+        const endIndexed = carryOffset || prefix === "indexed" ||
+            canSchedule && (tunedLoads || this.reductionLoads === "end" || this.reductionLoads === "staged-end");
+        const staged = prefix === "staged" || prefix === "staged-carry" ||
+            canSchedule && (tunedLoads || this.reductionLoads === "staged" ||
+                this.reductionLoads === "staged-end" || this.reductionLoads === "staged-carry");
         const position = endIndexed ? slot(b.i32) : undefined;
         const displacement = (count) => m.i32.shl(m.i32.sub(c(0), count), c(4));
         const emit = (offset, lane, hoist) => {
@@ -2314,7 +2319,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const enough = () => m.i32.ge_u(get(remaining), c(4));
         const grouped = groupedReductions.length
             ? [runBatchedReductions(m, batch, label, remaining, slot, makeGroup)]
-            : prefix === "grouped" ? [m.if(enough(), makeGroup(enough, () => get(remaining)))] : [];
+            : prefix && prefix !== "ordered"
+                ? [m.if(enough(), makeGroup(enough, () => m.i32.and(get(remaining), c(3))))] : [];
         const loop = m.loop(label, m.block(null, [
             m.local.set(remaining, m.i32.sub(m.local.tee(saved, get(remaining), b.i32), c(1))),
             m.if(get(saved), m.block(null, [

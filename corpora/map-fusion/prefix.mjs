@@ -5,7 +5,10 @@ import { reportStreams } from "../report-paired-streams.mjs";
 const [action, dir] = process.argv.slice(2);
 const chains = process.env.AS_SIMD_MAP_PREFIX_CHAIN === "1";
 const kernels = chains ? ["prefixLumaChain", "prefixPcmChain"] : ["prefixLuma", "prefixPcm", "prefixGainBias"];
-const profiles = ["plain", "hand", "control", "ordered", "grouped"];
+const layouts = process.env.AS_SIMD_MAP_PREFIX_LAYOUTS === "1";
+const baselines = layouts ? ["plain", "hand", "control", "grouped"] : ["plain", "hand", "control"];
+const candidates = layouts ? ["indexed", "staged", "staged-carry"] : ["ordered", "grouped"];
+const profiles = [...baselines, ...candidates];
 if (action === "report") {
   const [results = dir + "/results", tail = "17", phase = "0", ...lengths] = process.argv.slice(4);
   const sizes = lengths.length ? lengths.map(Number) : [65536, 1048576];
@@ -13,7 +16,7 @@ if (action === "report") {
   assert.ok(Number.isInteger(bufferPhase) && bufferPhase >= 0 && bufferPhase < 64);
   reportStreams(results, {
     build: dir, kernels, profiles, bufferPhase, sizes, mapPrefixTail: Number(tail),
-    baselines: ["plain", "hand", "control"], candidates: ["ordered", "grouped"],
+    baselines, candidates,
   });
   process.exit();
 }
@@ -32,12 +35,13 @@ for (const profile of profiles) {
   for (const kernel of kernels) {
     const body = text.find(part => part.split(" ", 1)[0].endsWith("/" + kernel));
     assert.ok(body, `${profile}/${kernel}`);
-    if (profile === "grouped") assert.match(body, /loop [^\n]*-as-simd-fused-prefix-group4/);
+    const grouped = profile === "grouped" || (layouts && candidates.includes(profile));
+    if (grouped) assert.match(body, /loop [^\n]*-as-simd-fused-prefix-group4/);
     else if (profile === "ordered") {
       assert.match(body, /loop [^\n]*-as-simd-fused-prefix\n/);
       assert.doesNotMatch(body, /-as-simd-fused-prefix-group4/);
     } else assert.doesNotMatch(body, /-as-simd-fused-prefix/);
-    if (chains && (profile === "ordered" || profile === "grouped")) {
+    if (chains && (profile === "ordered" || grouped)) {
       const tails = [...body.matchAll(/loop [^\n]*-as-simd-prefix-tail$/gm)];
       assert.equal(tails.length, kernel === "prefixLumaChain" ? 3 : 4, `${profile}/${kernel}`);
     }

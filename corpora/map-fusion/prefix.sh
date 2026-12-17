@@ -10,6 +10,12 @@ if [ "${AS_SIMD_MAP_PREFIX_CHAIN:-0}" = 1 ]; then
   fixture=prefix-chain
 fi
 out=${AS_SIMD_MAP_PREFIX_DIR:-build/$suite/$arch}
+baselines="plain hand control"
+candidates="ordered grouped"
+if [ "${AS_SIMD_MAP_PREFIX_LAYOUTS:-0}" = 1 ]; then
+  baselines="$baselines grouped"
+  candidates="indexed staged staged-carry"
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 compile() (
   if [ "$arch" = portable ]; then
@@ -29,14 +35,15 @@ case "$action" in
     for engine in $engines; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain hand control ordered grouped; do
+      for profile in $baselines $candidates; do
         mode=0
         source=corpora/map-fusion/$fixture.ts
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
           hand) source=corpora/map-fusion/$fixture-hand.ts; set -- ;;
-          ordered|grouped) mode=$profile ;;
+          control) ;;
+          *) mode=$profile ;;
         esac
         AS_SIMD_MAP_COMMON_PREFIX="$mode" compile "$source" --config none --enable simd -O3 --exportRuntime "$@" \
             -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -83,8 +90,8 @@ case "$action" in
     export AS_SIMD_MAP_PREFIX_TAIL="${3:-17}"
     results=${AS_SIMD_PAIRED_RESULTS:-"$out/results"}
     sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
-    AS_SIMD_PAIRED_BASELINES="plain hand control" AS_SIMD_STREAM_SWEEP_BYTES="${sizes%% *}" \
-      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" ordered grouped
+    AS_SIMD_PAIRED_BASELINES="$baselines" AS_SIMD_STREAM_SWEEP_BYTES="${sizes%% *}" \
+      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
     # The size list is space separated so each size reaches the reporter as its own argument.
     node corpora/map-fusion/prefix.mjs report "$out" "$results" "$AS_SIMD_MAP_PREFIX_TAIL" \
       "${AS_SIMD_PAIRED_PHASE:-0}" $sizes > "$results/summary.md"
