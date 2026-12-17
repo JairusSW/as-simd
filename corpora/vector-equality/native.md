@@ -405,3 +405,10 @@ This compiles stock SIMD, the full-word GP schedule, the narrow-load
 schedule, and handwritten AssemblyScript with the same guard and
 eight-record reduction. Pass `sparse-fields-trimmed` to the existing
 timing and reporting scripts to compare those four profiles.
+
+At 1 MiB on M4 Wago, the narrower loads took ID and type from 31,083
+to 35,721 MiB/s, or **1.75× stock SIMD** and **1.39× the handwritten
+loop**. Narrow loads for status flags matched the full-word schedule
+on V8 and JavaScriptCore. V8 lost 29–36% to full words for the other
+two programs, so this schedule remains opt-in.
+[Wasm and raw comparisons](sparse-fields-trimmed-arm64.tar.gz).
