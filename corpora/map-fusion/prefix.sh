@@ -67,11 +67,12 @@ case "$action" in
   measure)
     export AS_SIMD_MAP_PREFIX_TAIL="${3:-17}"
     results=${AS_SIMD_PAIRED_RESULTS:-"$out/results"}
-    AS_SIMD_PAIRED_BASELINES="plain hand control" \
+    sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
+    AS_SIMD_PAIRED_BASELINES="plain hand control" AS_SIMD_STREAM_SWEEP_BYTES="${sizes%% *}" \
       sh corpora/measure-paired-streams.sh "$out" map-prefix "$revision" ordered grouped
     # The size list is space separated so each size reaches the reporter as its own argument.
     node corpora/map-fusion/prefix.mjs report "$out" "$results" "$AS_SIMD_MAP_PREFIX_TAIL" \
-      "${AS_SIMD_PAIRED_PHASE:-0}" ${AS_SIMD_PAIRED_SIZES:-65536 1048576} > "$results/summary.md"
+      "${AS_SIMD_PAIRED_PHASE:-0}" $sizes > "$results/summary.md"
     ;;
   *) exit 2 ;;
 esac
