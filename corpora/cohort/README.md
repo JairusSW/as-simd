@@ -2643,3 +2643,12 @@ For native V8 inspection, use Node's `--no-liftoff --print-wasm-code
 --print-wasm-code-function-index=N` flags and call the selected
 export once. In the captured modules, PCM mix is function 33 and
 RAID parity is function 31.
+
+### Uniform bitmap masks and selection streams
+
+The [uniform-mask corpus](../uniform-mask-streams/README.md) isolates
+bitmap intersection, selection, and lane arithmetic on zero, one,
+and dense mask runs. The AMD64 V8 and JavaScriptCore speed profiles
+use its outlined SIMD helper for four supported maps at 1 MiB and
+above. The corpus records the inline and outlined comparisons
+against stock SIMD and the prior optimizer.
