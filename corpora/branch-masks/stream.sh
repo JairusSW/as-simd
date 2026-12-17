@@ -12,6 +12,12 @@ if [ "${AS_SIMD_DELTA_CORPUS:-0}" = 1 ]; then
 fi
 profiles="plain polyfill control auto native-control native hand"
 pairs="plain:auto polyfill:auto control:auto plain:native native-control:native hand:native"
+if [ "${AS_SIMD_CHANNEL_BIAS_CORPUS:-0}" = 1 ]; then
+  fixture=channel-bias
+  suite=channel-bias
+  profiles="plain native-control native hand"
+  pairs="plain:native native-control:native hand:native"
+fi
 if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
   suite="$suite-shipped"
   profiles="plain shipped auto"
@@ -42,8 +48,15 @@ case "$action" in
           hand) feature=--enable; entry="corpora/branch-masks/$fixture-hand.ts"; set -- ;;
         esac
         delta=0
+        bias=0
         if [ "$fixture" = delta ]; then
           case "$profile" in control) select=1 ;; auto|native) delta=1 ;; esac
+        elif [ "$fixture" = channel-bias ]; then
+          case "$profile" in
+            native-control) bias=control ;;
+            native) bias=1 ;;
+            hand) entry="$source"; set -- --use HAND_CHANNEL_BIAS=1 "$@" ;;
+          esac
         fi
         if [ "$profile" = shipped ]; then
           set -- env -u AS_SIMD_OPTIMIZE -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE \
@@ -52,7 +65,7 @@ case "$action" in
         else
           set -- env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
             AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
-            AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" \
+            AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" AS_SIMD_CHANNEL_BIAS="$bias" \
             node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime "$@"
         fi
         "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -60,6 +73,11 @@ case "$action" in
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
+      if [ "$fixture" = channel-bias ]; then
+        node corpora/branch-masks/channel-bias-check.mjs "$dir"
+        node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" "$dir/hand.wasm"
+        continue
+      fi
       if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
         node corpora/check.mjs "$dir/plain.wasm" "$dir/shipped.wasm" "$dir/auto.wasm"
         node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/shipped.wasm" "$dir/auto.wasm"

@@ -23,4 +23,6 @@ type Plan = {
 };
 export declare function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[], maximumOperations?: number): Plan | undefined;
 export declare function foldSaturatedBias(m: b.Module, expr: number): number;
+export declare function exposeChannelBiasInputs(m: b.Module): void;
+export declare function foldChannelClippedBias(m: b.Module, expr: number): number;
 export {};

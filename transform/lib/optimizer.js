@@ -31,7 +31,7 @@ import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { foldSaturatedThreshold } from "./saturated-threshold.js";
 import { foldExtremaThreshold, foldSelectedLabelThreshold } from "./extrema-threshold.js";
-import { foldSaturatedBias } from "./saturated-bias.js";
+import { foldChannelClippedBias, foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -505,7 +505,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         if (this.saturatedBias && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
             const threshold = this.saturatedThreshold ? foldSaturatedThreshold(this.module, expr) : expr;
-            const folded = threshold === expr ? foldSaturatedBias(this.module, expr) : threshold;
+            let folded = threshold === expr ? foldSaturatedBias(this.module, expr) : threshold;
+            if (folded === expr && this.speedBuild && process.env["AS_SIMD_CHANNEL_BIAS"] === "1")
+                folded = foldChannelClippedBias(this.module, expr);
             if (folded !== expr) {
                 this.rewrites++;
                 return super.visit(folded);

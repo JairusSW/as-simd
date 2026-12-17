@@ -99,7 +99,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
-	wordPredicateMaps := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "word-predicate-maps") || strings.HasPrefix(os.Args[5], "word-positive-deltas"))
+	wordPredicateMaps := len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "word-predicate-maps") || strings.HasPrefix(os.Args[5], "word-positive-deltas") || os.Args[5] == "channel-bias")
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
@@ -888,6 +888,9 @@ func main() {
 		case "word-positive-deltas-shipped":
 			profiles = []string{"plain", "shipped", "auto"}
 			kernels = []string{"brightening", "increasedCounters", "positivePcm", "signedDelta"}
+		case "channel-bias":
+			profiles = []string{"plain", "native-control", "native", "hand"}
+			kernels = []string{"tint", "colorKnee", "stereoOffset", "stereoLimiter"}
 		case "generic-unsigned":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"genericByteDelta", "genericPCMResidual", "genericTagMask", "genericFingerprint"}

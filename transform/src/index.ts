@@ -40,6 +40,7 @@ import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
+import { exposeChannelBiasInputs } from "./saturated-bias.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { byteFloatBlendEnabled, floatBlendSchedule } from "./float-blend.js";
@@ -695,6 +696,8 @@ export default class AsSimdTransform extends Transform {
       if (debug && copiesFused) console.error(`[as-simd] fused ${copiesFused} copies with checksums`);
     }
     if (speedBuild && (module.getFeatures() & binaryen.Features.SIMD128)) {
+      const channelBias = process.env["AS_SIMD_CHANNEL_BIAS"];
+      if (channelBias === "1" || channelBias === "control") exposeChannelBiasInputs(module);
       const divisors = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
       const byteBlends = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "expose" ||
         (byteFloatBlendEnabled() && floatBlendSchedule() !== undefined);

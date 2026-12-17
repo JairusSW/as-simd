@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
-import { integerSplat } from "./integer-splat.js";
+import { immutableConstantInput, integerSplat } from "./integer-splat.js";
+import { ExpressionRewriter } from "./visitor.js";
 const lanes = [
     { bits: 8, signed: true, add: b.AddSatSVecI8x16, sub: b.SubSatSVecI8x16 },
     { bits: 8, signed: false, add: b.AddSatUVecI8x16, sub: b.SubSatUVecI8x16 },
@@ -88,4 +89,125 @@ export function foldSaturatedBias(m, expr) {
         add_sat: v.add_saturate_u, sub_sat: v.sub_saturate_u, min: v.min_u, max: v.max_u, add: v.add,
     };
     return plan.steps.reduce((value, step) => ops[step.op](value, splat(step.value)), base);
+}
+const channelLanes = lanes.map(lane => ({
+    ...lane,
+    min: lane.bits === 8 ? lane.signed ? b.MinSVecI8x16 : b.MinUVecI8x16 :
+        lane.signed ? b.MinSVecI16x8 : b.MinUVecI16x8,
+    max: lane.bits === 8 ? lane.signed ? b.MaxSVecI8x16 : b.MaxUVecI8x16 :
+        lane.signed ? b.MaxSVecI16x8 : b.MaxUVecI16x8,
+}));
+export function exposeChannelBiasInputs(m) {
+    class ChannelInputs extends ExpressionRewriter {
+        translations = 0;
+        clamps = 0;
+        runFunction(func) {
+            this.translations = 0;
+            this.clamps = 0;
+            super.runFunction(func);
+            if (this.translations && this.translations + this.clamps > 1)
+                this.module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
+        }
+        rewrite(expr) {
+            if (b.getExpressionId(expr) !== b.BinaryId)
+                return expr;
+            const { op } = b.getExpressionInfo(expr);
+            if (saturating.has(op))
+                this.translations++;
+            else if (channelLanes.some(lane => op === lane.min || op === lane.max))
+                this.clamps++;
+            return expr;
+        }
+    }
+    new ChannelInputs(m).run();
+}
+function channelValues(m, expr, lane) {
+    const immediate = integerSplat(m, expr, lane.bits);
+    if (immediate !== undefined)
+        return Array(128 / lane.bits).fill(laneValue(lane.bits, lane.signed, immediate));
+    const value = b.getExpressionInfo(immutableConstantInput(m, expr));
+    if (value.id !== b.ConstId || !Array.isArray(value.value) || value.value.length !== 16)
+        return;
+    const bytes = value.value;
+    return Array.from({ length: 128 / lane.bits }, (_, i) => laneValue(lane.bits, lane.signed, lane.bits === 8 ? bytes[i] : bytes[2 * i] | (bytes[2 * i + 1] << 8)));
+}
+export function foldChannelClippedBias(m, expr) {
+    const op = b.getExpressionInfo(expr).op;
+    const lane = channelLanes.find(lane => op === lane.add || op === lane.sub || op === lane.min || op === lane.max);
+    if (!lane)
+        return expr;
+    const stages = [];
+    let base = expr;
+    let perChannel = false;
+    for (;;) {
+        const step = b.getExpressionInfo(base);
+        if (step.id !== b.BinaryId ||
+            (step.op !== lane.add && step.op !== lane.sub && step.op !== lane.min && step.op !== lane.max))
+            break;
+        const right = channelValues(m, step.right, lane);
+        const values = right ?? (step.op === lane.sub ? undefined : channelValues(m, step.left, lane));
+        if (!values)
+            break;
+        stages.push({ op: step.op, values });
+        perChannel ||= values.some(value => value !== values[0]);
+        base = right ? step.left : step.right;
+    }
+    if (!perChannel || stages.length < 2)
+        return expr;
+    const min = lane.signed ? -(2 ** (lane.bits - 1)) : 0;
+    const max = 2 ** lane.bits + min - 1;
+    const clip = (value) => Math.min(max, Math.max(min, value));
+    const channels = stages[0].values.map((_, i) => {
+        let lower = min, upper = max, delta = 0;
+        for (let j = stages.length - 1; j >= 0; --j) {
+            const { op, values } = stages[j];
+            const bound = values[i];
+            if (op === lane.min) {
+                lower = Math.min(lower, bound);
+                upper = Math.min(upper, bound);
+            }
+            else if (op === lane.max) {
+                lower = Math.max(lower, bound);
+                upper = Math.max(upper, bound);
+            }
+            else {
+                const shift = op === lane.sub ? -bound : bound;
+                lower = clip(lower + shift);
+                upper = clip(upper + shift);
+                delta += shift;
+            }
+        }
+        return { lower, upper, delta };
+    });
+    const vector = (values) => m.v128.const(lane.bits === 8
+        ? values.map(value => value & 255)
+        : values.flatMap(value => [value & 255, (value >>> 8) & 255]));
+    if (channels.every(({ lower, upper }) => lower === upper))
+        return m.block(null, [m.drop(base), vector(channels.map(ch => ch.lower))], b.v128);
+    const v = lane.bits === 8 ? m.i8x16 : m.i16x8;
+    const amounts = channels.map(({ delta }) => delta);
+    if (channels.every(({ lower, upper, delta }) => lower === clip(min + delta) && upper === clip(max + delta))) {
+        if (amounts.every(delta => delta === 0))
+            return base;
+        const fits = (delta) => delta >= min && delta <= max;
+        if (amounts.every(fits))
+            return lane.signed ? v.add_saturate_s(base, vector(amounts)) : v.add_saturate_u(base, vector(amounts));
+        if (amounts.every(delta => fits(-delta))) {
+            const subtract = vector(amounts.map(value => -value));
+            return lane.signed ? v.sub_saturate_s(base, subtract) : v.sub_saturate_u(base, subtract);
+        }
+    }
+    const lower = channels.map(ch => ch.lower === ch.upper ? min : Math.max(min, ch.lower - ch.delta));
+    const upper = channels.map(ch => ch.lower === ch.upper ? min : Math.min(max, ch.upper - ch.delta));
+    const biases = channels.map(ch => ch.lower === ch.upper ? ch.lower - min : ch.delta);
+    const useLower = lower.some(value => value !== min);
+    const useUpper = upper.some(value => value !== max);
+    const useAdd = biases.some(value => value !== 0);
+    if (Number(useLower) + Number(useUpper) + Number(useAdd) >= stages.length)
+        return expr;
+    if (useLower)
+        base = lane.signed ? v.max_s(base, vector(lower)) : v.max_u(base, vector(lower));
+    if (useUpper)
+        base = lane.signed ? v.min_s(base, vector(upper)) : v.min_u(base, vector(upper));
+    return useAdd ? v.add(base, vector(biases)) : base;
 }

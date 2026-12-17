@@ -6,11 +6,14 @@ import { join } from "node:path";
 const [root, payload, corpus, baselineMode] = process.argv.slice(2);
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputSha256 = sha(payload);
-const names = corpus === "delta" ? ["brightening", "increasedCounters", "positivePcm", "signedDelta"] :
+const names = corpus === "channel-bias" ? ["colorKnee", "stereoLimiter", "stereoOffset", "tint"] :
+  corpus === "delta" ? ["brightening", "increasedCounters", "positivePcm", "signedDelta"] :
   ["changedCounters", "floorDepth", "lowerEnvelope", "shadowBlend"];
-const profiles = baselineMode === "shipped" ? ["plain", "shipped", "auto"] :
+const profiles = corpus === "channel-bias" ? ["plain", "native-control", "native", "hand"] :
+  baselineMode === "shipped" ? ["plain", "shipped", "auto"] :
   ["plain", "polyfill", "control", "auto", "native-control", "native", "hand"];
-const comparisons = baselineMode === "shipped" ? [["shipped", "auto"], ["plain", "auto"]] : [
+const comparisons = corpus === "channel-bias" ? [["plain", "native"], ["native-control", "native"], ["hand", "native"]] :
+  baselineMode === "shipped" ? [["shipped", "auto"], ["plain", "auto"]] : [
   ["plain", "auto"], ["polyfill", "auto"], ["control", "auto"],
   ["plain", "native"], ["native-control", "native"], ["hand", "native"],
 ];
