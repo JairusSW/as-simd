@@ -103,12 +103,14 @@ export function nativeBinaryWindowSchedule(speedBuild, override) {
 }
 export function nativeRuntimeMorphology(speedBuild) {
     const engine = process.env["AS_SIMD_ENGINE"];
-    if (!speedBuild || simdTarget() !== "x64" || (engine !== "v8" && engine !== "jsc" && engine !== "wago") ||
+    const target = simdTarget();
+    if (!speedBuild || (target !== "x64" && target !== "arm64") ||
+        (engine !== "v8" && engine !== "jsc" && engine !== "wago") ||
         process.env["AS_SIMD_NATIVE_WINDOWS"] === "0" || process.env["AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY"] === "0" ||
         process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] !== undefined)
         return;
     const schedule = nativeBinaryWindowSchedule(speedBuild, "tree4");
-    return schedule && { schedule, packedWide: engine === "jsc" };
+    return schedule && { schedule, packedWide: target === "x64" && engine === "jsc" };
 }
 export function nativeBoxSumSchedule(speedBuild) {
     const width = speedBuild && boxSumWidth();
@@ -422,7 +424,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
     if (runtimeOnly?.packedWide && taps === 9) {
         packedMask = true;
-        layout = "packed4";
+        layout = "packed-pairs4";
     }
     const tapStride = firstRow[1] - firstRow[0];
     const tapBytes = tapStride * (taps - 1);

@@ -99,8 +99,8 @@ case "$action" in
         for profile in $schedules; do
           test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
         done
-        if [ "$candidate" = packed ] || [ "$engine" = jsc ]; then
-          test "$(rg -c 'i8x16.bitmask' "$dir/$candidate.wat")" -gt 0
+        if [ "$candidate" = packed ] || [ "$arch/$engine/$candidate" = x64/jsc/default ]; then
+          rg -q 'i8x16.bitmask' "$dir/$candidate.wat"
         fi
         if [ "$candidate" = packed-pairs ]; then
           rg -q 'i64.shr_u' "$dir/$candidate.wat"
@@ -157,26 +157,29 @@ JS
     node corpora/byte-windows/check-runtime-morphology.mjs "$out/v8/plain.wasm" "$dir/pairs.wasm"
     ;;
   qualify)
-    test "$arch" = x64
-    node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/x64}" <<'JS'
+    node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/$arch}" "$arch" <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [deployed, measured] = process.argv.slice(2);
+const [deployed, measured, arch] = process.argv.slice(2);
 const read = file => readFileSync(file);
 function functions(file) {
   return new Map(Array.from(read(file).toString().matchAll(
     /^ \(func \$corpora\/byte-windows\/runtime-morphology\/(\S+)[^\n]*\n[\s\S]*?^ \)$/gm), m => [m[1], m[0]]));
 }
-for (const engine of ["v8", "wago"])
-  assert.ok(read(`${deployed}/${engine}/default.wasm`).equals(read(`${measured}/${engine}/tree.wasm`)), engine);
-const chosen = functions(`${deployed}/jsc/default.wat`);
-for (const [name, profile] of [["dilateRuntime3", "tree"], ["erodeSignedRuntime5", "tree"], ["dilateRuntime9", "packed"]]) {
-  const expected = functions(`${measured}/jsc/${profile}.wat`);
-  assert.ok(expected.has(name), name);
-  assert.equal(chosen.get(name), expected.get(name), name);
+for (const engine of ["v8", "wago", "jsc"]) {
+  if (arch !== "x64" || engine !== "jsc") {
+    assert.ok(read(`${deployed}/${engine}/default.wasm`).equals(read(`${measured}/${engine}/tree.wasm`)), engine);
+    continue;
+  }
+  const chosen = functions(`${deployed}/jsc/default.wat`);
+  for (const [name, profile] of [["dilateRuntime3", "tree"], ["erodeSignedRuntime5", "tree"], ["dilateRuntime9", "packed-pairs"]]) {
+    const expected = functions(`${measured}/jsc/${profile}.wat`);
+    assert.ok(expected.has(name), name);
+    assert.equal(chosen.get(name), expected.get(name), name);
+  }
 }
-console.log("AMD64 morphology defaults match the measured SIMD trees and packed masks.");
+console.log(`${arch} morphology defaults match the measured schedules.`);
 JS
     ;;
   measure|report)
