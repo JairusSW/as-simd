@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const [dir] = process.argv.slice(2);
+const [dir, pipeline] = process.argv.slice(2);
 const seeds = {
   seededIndex: (a, b) => (a + b) ^ 0x9e3779b97f4a7c15n,
   combineFingerprints: (a, b) => (a ^ 0xd6e8feb86659fd93n) + (b | 1n),
@@ -24,8 +24,9 @@ const pattern = Uint8Array.from({ length: size }, () => {
   return state;
 });
 const transfers = new Map();
-for (const profile of ["plain", "control", "hand", "auto"]) {
+for (const profile of pipeline ? ["plain", "control", "hand", "serial", "auto"] : ["plain", "control", "hand", "auto"]) {
   const bytes = readFileSync(dir + "/" + profile + ".wasm");
+  const text = pipeline ? readFileSync(dir + "/" + profile + ".wat", "utf8") : "";
   const module = b.readBinary(bytes);
   const { instance: { exports } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -35,7 +36,16 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
   for (const [name, seed] of Object.entries(seeds)) {
     const { value } = b.getExportInfo(module.getExport(name));
     const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
-    if (profile === "control" || profile === "auto") {
+    if (pipeline && (profile === "serial" || profile === "auto")) {
+      const schedule = profile === "serial" ? "serial" : pipeline;
+      const exported = text.match(new RegExp(`\\(export "${name}" \\(func ([^ )]+)\\)\\)`));
+      const begin = exported ? text.indexOf(`\n (func ${exported[1]} `) : -1;
+      const end = text.indexOf("\n (", begin + 1);
+      assert.ok(begin >= 0 && text.slice(begin, end < 0 ? undefined : end).includes("-as-simd-seed-" + schedule),
+        name + " must select " + schedule);
+      assert.match(body, /\bi64\.mul\b/);
+      assert.match(body, /\bi64x2\.mul\b/);
+    } else if (!pipeline && (profile === "control" || profile === "auto")) {
       const extracts = body.match(/i64x2\.extract_lane\b/g)?.length ?? 0;
       assert.ok(extracts > 0 && /\bi64\.mul\b/.test(body) && /\bi64x2\.mul\b/.test(body), name + " must mix GP and SIMD");
       if (profile === "control") transfers.set(name, extracts);
@@ -48,6 +58,12 @@ for (const profile of ["plain", "control", "hand", "auto"]) {
       [3001, 11, 1309, 0], [3001, 11, 1309, 1], [3001, 11, 1309, 65],
       [26, 11, 1309, 65], [11, 26, 1309, 65], [11, 11, 1309, 65],
       [3001, 11, 11, 65], [8015, 11, 1309, 12], [3001, 8015, 1309, 12], [3001, 11, 8015, 12],
+      ...(pipeline ? [
+        [5201, 11, 2625, 127], [5201, 11, 2625, 128], [5201, 11, 2625, 129],
+        [26, 11, 2625, 129], [11, 26, 2625, 129], [11, 11, 2625, 129], [5201, 11, 11, 129],
+        [2640, 11, 2625, 129], [2608, 11, 2625, 129], [2625, 11, 2625, 129],
+        [6161, 11, 2625, 129], [5201, 6161, 2625, 129], [5201, 11, 6161, 129],
+      ] : []),
     ]) {
       const expected = pattern.slice();
       const view = new DataView(expected.buffer);

@@ -83,3 +83,33 @@ prior V8 default and 0.95–1.00× the prior Wago default. Those two AMD64
 profiles select their earlier schedules.
 [Ryzen per-kernel results](results/x64-selected.md) ·
 [Raw samples](results/x64-selected-samples.tar.gz).
+
+## Interleaving two-input seeds
+
+The guarded pipeline alternates a GP block with a SIMD block. The
+`vector` schedule computes the next vector result before the current
+block's GP stores. The `ahead` schedule moves only the next vector's
+seed and finishes the vector hash after both GP lanes. The `serial`
+schedule uses the same span guard, loop width, and SIMD/GP split in
+original block order. This isolates the effect of moving work.
+
+The guard starts at 128 vectors and checks the full buffers and their
+forward read order. Each store commits in original order. The scalar
+oracle covers the cutoff, unaligned pointers, identical and overlapping
+buffers, and writes before a trap. Enable a schedule with
+`AS_SIMD_SHARED_SEED_PIPELINE=serial`, `vector`, or `ahead`.
+
+```sh
+arch=x64
+atock -t build -- env PATH="$PATH" sh -ec '
+  npm run build:transform
+  for schedule in vector ahead; do
+    sh corpora/mixed-seeds/run.sh build-pipeline "$1" "$schedule"
+  done
+' sh "$arch"
+```
+
+Put the pinned payload in each output directory as `input.bin` and
+the pinned stream-order Wago runner as `runner/wago`. Use
+`measure-pipeline "$arch" "$schedule"` in one `atock -t bench` task,
+then run `report.mjs RESULTS BUILD pipeline` for each schedule.

@@ -51,6 +51,30 @@ function seedLoads(expr, depth = 4) {
     const left = seedLoads(pair.left, depth - 1), right = seedLoads(pair.right, depth - 1);
     return left < 0 || right < 0 ? -1 : left + right;
 }
+export function splitSharedSeed(module, func, value) {
+    class Seed extends ExpressionRewriter {
+        setup = 0;
+        split(expr) {
+            return this.visit(expr);
+        }
+        visit(expr) {
+            if (this.setup)
+                return expr;
+            if (expr && seedLoads(expr) === 2) {
+                const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+                this.setup = module.local.set(slot, expr);
+                return module.local.get(slot, b.v128);
+            }
+            return super.visit(expr);
+        }
+        rewrite(expr) {
+            return expr;
+        }
+    }
+    const seed = new Seed(module);
+    const result = seed.split(value);
+    return seed.setup ? { setup: seed.setup, result } : undefined;
+}
 function rotateShifts(value) {
     const first = b.getExpressionInfo(value.left);
     const second = b.getExpressionInfo(value.right);
@@ -190,7 +214,7 @@ export function exposeProductInputs(module, allProducts = false) {
     for (const func of products.functions)
         module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
 }
-export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule) {
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed = false) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -364,6 +388,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         if (!qualified || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3)
             return;
     }
+    if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2))
+        return;
     if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
         byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
         return;
@@ -549,7 +575,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const highValue = lane(store.value, true);
     return {
         period,
-        interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
+        interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod || pipelineSeed)) &&
             !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
         body: m.block(null, [
             ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),

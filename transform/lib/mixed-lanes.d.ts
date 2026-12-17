@@ -4,6 +4,10 @@ import { ExpressionRewriter } from "./visitor.js";
 export declare const i64LaneShiftOps: ReadonlyMap<number, number>;
 export declare function shiftI64Lane(m: b.Module, op: number, word: number, count: number): number;
 export declare function shiftRuntimeI64Lane(m: b.Module, op: number, word: number, count: number): number;
+export declare function splitSharedSeed(module: b.Module, func: number, value: number): {
+    setup: number;
+    result: number;
+} | undefined;
 export declare function matchI64LaneRotate(value: b.BinaryInfo, temporary?: (index: number) => boolean): {
     input: number;
     distance: number;
@@ -23,7 +27,7 @@ export declare class LocalReadCounts extends ExpressionRewriter {
     protected rewrite(expr: number): number;
 }
 export declare function exposeProductInputs(module: b.Module, allProducts?: boolean): void;
-export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: I64ProductSchedule): {
+export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: I64ProductSchedule, pipelineSeed?: boolean): {
     body: number;
     period: number;
     interleaveInputs?: readonly number[];

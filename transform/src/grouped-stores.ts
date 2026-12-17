@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { binary, constant, local } from "./byte-loop.js";
-import { mixedLaneStore } from "./mixed-lanes.js";
+import { mixedLaneStore, splitSharedSeed } from "./mixed-lanes.js";
 import { shiftLaneStream, type ShiftedLaneStream } from "./shifted-lane-stream.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { wideStreamStore } from "./wide-intrinsics.js";
@@ -140,7 +140,8 @@ export function groupVectorStores(
   ) => number,
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
-    "i64-product-gp" | "i64-product-mixed" | "i64-product-auto",
+    "i64-product-gp" | "i64-product-mixed" | "i64-product-auto" |
+    "seed-serial" | "seed-vector" | "seed-ahead",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -228,8 +229,10 @@ export function groupVectorStores(
   const averagePeriod = selection === "average4" ? 4 : selection === "average2" || selection === "average-control" ? 2 : undefined;
   const product = selection === "i64-product-gp" ? "gp" : selection === "i64-product-mixed" ? "mixed" :
     selection === "i64-product-auto" ? "auto" : undefined;
+  const seedPipeline = selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead";
   const words = kind === "interleaved-words"
-    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer", averagePeriod, product) : undefined;
+    ? mixedLaneStore(m, func, body[0], true, seedPipeline, selection === "rotate-mixer", averagePeriod, product,
+      seedPipeline) : undefined;
   const interleaveInputs = words?.interleaveInputs;
   if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||
       factor === "auto" || factor % words.period !== 0)) return 0;
@@ -586,7 +589,7 @@ export function groupVectorStores(
   const nestedLeft = foldBitwise &&
     b.getExpressionId((b.getExpressionInfo(store.value) as b.BinaryInfo).left) === b.BinaryId;
   const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
-  const serialWords = process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === "serial";
+  const serialWords = selection === "seed-serial" || process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === "serial";
   const wideInitializers: number[] = [];
   const widePointers = new Map<string, number>();
   if (wideStore && wideBytes) {
@@ -626,6 +629,14 @@ export function groupVectorStores(
       const word = b.getExpressionInfo(wordIteration) as b.BlockInfo;
       const next = copyAt(body[0], strides, i + 1);
       const vector = b.getExpressionInfo(next) as b.StoreInfo;
+      if (selection === "seed-ahead") {
+        const seed = splitSharedSeed(m, func, vector.value);
+        if (!seed) return 0;
+        raw._BinaryenStoreSetValue(next, seed.result);
+        bodySchedule.push(word.children[0], seed.setup, ...word.children.slice(1), next);
+        ++i;
+        continue;
+      }
       const saved = raw._BinaryenFunctionAddVar(func, b.v128);
       raw._BinaryenStoreSetValue(next, m.local.get(saved, b.v128));
       // The complete-span guard permits the next iteration's load to move

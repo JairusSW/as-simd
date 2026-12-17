@@ -65,6 +65,34 @@ function seedLoads(expr: number, depth = 4): number {
   return left < 0 || right < 0 ? -1 : left + right;
 }
 
+/** Take the first complete two-input seed out of a copied SIMD result. */
+export function splitSharedSeed(module: b.Module, func: number, value: number): { setup: number; result: number } | undefined {
+  class Seed extends ExpressionRewriter {
+    setup = 0;
+
+    split(expr: number): number {
+      return this.visit(expr);
+    }
+
+    protected visit(expr: number): number {
+      if (this.setup) return expr;
+      if (expr && seedLoads(expr) === 2) {
+        const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+        this.setup = module.local.set(slot, expr);
+        return module.local.get(slot, b.v128);
+      }
+      return super.visit(expr);
+    }
+
+    protected rewrite(expr: number): number {
+      return expr;
+    }
+  }
+  const seed = new Seed(module);
+  const result = seed.split(value);
+  return seed.setup ? { setup: seed.setup, result } : undefined;
+}
+
 function rotateShifts(value: b.BinaryInfo): [b.SIMDShiftInfo, b.SIMDShiftInfo] | undefined {
   const first = b.getExpressionInfo(value.left) as b.SIMDShiftInfo;
   const second = b.getExpressionInfo(value.right) as b.SIMDShiftInfo;
@@ -207,6 +235,7 @@ export function mixedLaneStore(
   tuneRotateMixer = false,
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
+  pipelineSeed = false,
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -381,6 +410,7 @@ export function mixedLaneStore(
     const qualified = compoundSeed || target === "arm64" && inputXor;
     if (!qualified || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3) return;
   }
+  if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2)) return;
   if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
       byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
   if (!averagePeriod && !productSchedule && multiplies < 2 && shifts < 8 && rotations < 2)
@@ -580,7 +610,7 @@ export function mixedLaneStore(
     period,
     // The first statement is the low word calculation. An independent
     // SIMD iteration may run after it when the loop proves both spans.
-    interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
+    interleaveInputs: (productSchedule || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod || pipelineSeed)) &&
       !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
     body: m.block(null, [
       // Each half starts from the original scalar state. Publish the
