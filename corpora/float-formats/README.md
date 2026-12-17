@@ -227,6 +227,68 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd BF16 enc
   sh corpora/float-formats/measure-bf16-encode.sh "$out/wago"
 ```
 
+### NaN classification in compact encoders
+
+The encoder compares three ways to detect NaNs before rounding FP32
+into FP4, FP6, FP8, binary16, or bfloat16. The original unsigned
+comparison uses the sign-cleared bits. The signed comparison uses
+the same ordering once the sign bit is clear. The floating comparison
+compares each lane with itself. It leaves the original bits available
+to the integer rounding and packing code, including the retained
+bfloat16 payload. A fourth profile uses the floating comparison and
+masks the bfloat16 rounding bias before adding it.
+
+The conformance run exercises the public conversion API with both
+NaN signs, signaling and quiet payloads, infinities, signed zeros,
+finite rounding boundaries, and bit-packed tails. The timing fixture
+contains seven standalone encoders and runs finite and non-finite-heavy
+input at aligned and one-byte-offset placements.
+
+On the Ryzen 5950X, the selected AMD64 profiles improved the geometric
+mean across all seven encoders by 8.8–9.9% on V8, 9.6–10.5% on
+JavaScriptCore, and 10.2–11.5% on Wago across both sizes and placements.
+Rates below are input MiB/s against the previous transform at 1 MiB.
+
+| Runtime and fixture | Conversion | Previous → selected | Speedup |
+| --- | --- | ---: | ---: |
+| V8, aligned non-finite input | E2M3 | 5,057 → 6,288 | 1.24× |
+| JavaScriptCore, aligned non-finite input | E4M3FN | 4,828 → 5,941 | 1.23× |
+| Wago, offset finite input | BF16 | 11,964 → 15,661 | 1.31× |
+
+The AMD64 speed profiles use the floating comparison. Wago also masks
+the bfloat16 rounding bias. V8 E3M2 lost up to 4% in the comparison.
+Set `AS_SIMD_FLOAT_NAN_MASK=0` and `AS_SIMD_BF16_ROUND_MASK=0` to
+restore the previous encoders. The generic IR rewrite accepts raw
+binary32 and binary64 NaN tests over sign-cleared vectors in user code.
+Set `AS_SIMD_FLOAT_NAN_TESTS=2` for the floating comparison or `1` for
+the equivalent signed integer comparison where available.
+
+On M4 Max at 1 MiB, the floating comparison averaged 0.98× the prior
+V8 profile and 0.95–0.96× the prior JavaScriptCore profile. Wago
+averaged 1.04–1.05× with vector pinning disabled for every build,
+because the pinned runner exhausted vector registers while compiling
+the control module. ARM64 keeps its prior schedules.
+
+The [capture](results/nan-masks.tar.gz) contains both architectures,
+raw timing samples, exact Wasm, and checksums. It compares each schedule
+with both the previous optimizer and stock SIMD.
+
+```sh
+arch=x64
+atock -t test -- sh -ec 'npm run build:transform; sh corpora/float-formats/nan-masks.sh "$1" build' sh "$arch"
+atock -t build -- sh corpora/float-formats/nan-masks.sh "$arch" runner
+atock -t bench -d 'as-simd: NaN mask schedules' -- taskset -c 2 \
+  sh corpora/float-formats/nan-masks.sh "$arch" measure
+sh corpora/float-formats/nan-masks.sh "$arch" report
+```
+
+On ARM64 use `arch=arm64` and replace `taskset -c 2` with
+`env WAGO_ARM64_NO_V128_PINS=1`. To replay, unpack the archive, set
+`AS_SIMD_NAN_MASK_DIR` to the extracted architecture directory, and
+regenerate `finite.bin` and `nonfinite.bin` there with
+`corpora/float-formats/input.mjs` using `nan-masks-finite` and
+`nan-masks-nonfinite` respectively. Run the same report command.
+
 ### Strict FP32 and FP64 dot products without SIMD
 
 The optimizer recognizes the [ordinary SIMD dot loops](strict-dot.ts) in
