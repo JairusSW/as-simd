@@ -36,7 +36,8 @@ writeFileSync(path, JSON.stringify(manifest, null, 2) + "\n");
 JS
     ;;
   qualify)
-    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago node_modules/.bin/asc corpora/applications/index.ts \
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago AS_SIMD_ORDERED_CURSOR_MAPS=parity \
+      node_modules/.bin/asc corpora/applications/index.ts \
       --config none --enable simd -O3 --exportRuntime --transform ./transform -o "$root/selected-wago.wasm"
     node corpora/check.mjs "$root/plain.wasm" "$root/selected-wago.wasm"
     node corpora/stream-order/traps.mjs --large-groups "$root/plain.wasm" "$root/selected-wago.wasm"

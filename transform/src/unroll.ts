@@ -1140,9 +1140,7 @@ export class VectorLoopUnroller {
       const fast = orderedMap(kind, Number(cursorMap[2]), 1024);
       if (fast) return fast;
     }
-    const wagoParityCursor = target === "x64" && engine === "wago" && cursorSetting === undefined &&
-      process.env["AS_SIMD_ORDERED_BITWISE"] === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
-      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
+    const wagoParityCursor = target === "x64" && engine === "wago" && cursorSetting === "parity";
     if (wagoParityCursor) {
       const fast = orderedMap("ordered-cursor", 4, 1024, "cursor-parity");
       if (fast) return fast;
