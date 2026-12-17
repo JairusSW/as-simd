@@ -104,7 +104,8 @@ func main() {
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	uniformMasks := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "uniform-mask-")
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
-	baseByteDots := len(os.Args) == 6 && os.Args[5] == "base-byte-dots"
+	wordByteDots := len(os.Args) == 6 && os.Args[5] == "word-byte-dots"
+	baseByteDots := wordByteDots || len(os.Args) == 6 && os.Args[5] == "base-byte-dots"
 	threeInputMaps := maskedRuntime || uniformMasks || baseByteDots
 	maskedMixer := maskedRuntime || len(os.Args) == 6 && (os.Args[5] == "masked-mixer" || os.Args[5] == "masked-mixer-constant")
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
@@ -311,8 +312,11 @@ func main() {
 			if suite == "masked-mixer-constant" {
 				profiles = append(profiles, "all-words", "split", "parallel", "split-parallel")
 			}
-		case "base-byte-dots":
+		case "base-byte-dots", "word-byte-dots":
 			profiles = []string{"plain", "control", "auto"}
+			if wordByteDots {
+				profiles = []string{"plain", "control", "packed", "center", "scalar"}
+			}
 			kernels = []string{"scanSigned", "scanUnsigned", "scanMixed", "scanHalfDots"}
 		case "ordered-streams":
 			profiles = []string{"plain", "control", "ordered4", "ordered8", "ordered16"}
@@ -1752,7 +1756,7 @@ func main() {
 		}
 		calls = 4194304 / length
 	}
-	if maskedMixer {
+	if maskedMixer || wordByteDots {
 		calls = 4194304 / length
 	}
 	if erasureMix {

@@ -31,7 +31,7 @@ import { wordLanes } from "./word-lanes.js";
 type Resolver = (expr: Expression) => Expression;
 type ByteHalf = { a: string; b: string; signedA: boolean; signedB: boolean };
 type Dot = ByteHalf & { acc: Expression };
-type StorePlan = { helper: string; types: number };
+type StorePlan = { helper: string; types: number; definition: string };
 
 function method(expr: Expression): string | undefined {
   if (
@@ -152,6 +152,7 @@ function vectorFunction(fn: FunctionDeclaration): boolean {
     fn.body instanceof BlockStatement &&
     simpleType(fn.signature.returnType, "v128") &&
     fn.signature.parameters.length === 3 &&
+    new Set(fn.signature.parameters.map((p) => p.name.text)).size === 3 &&
     fn.signature.parameters.every(
       (p) =>
         p.parameterKind === ParameterKind.Default &&
@@ -209,10 +210,11 @@ function selector(expr: Expression, types: readonly string[]): boolean {
 export function lowerWordDotStreams(
   source: Source,
   prefix: string,
-  schedule: "packed" | "center" | "scalar",
+  schedule: "packed" | "center" | "scalar" | "jsc-x64",
   parse: (text: string) => Statement,
 ): boolean {
-  const scalar = schedule === "scalar";
+  const useScalars = (signedA: boolean, signedB: boolean) =>
+    schedule === "scalar" || (schedule === "jsc-x64" && (signedA || signedB));
   const center = schedule === "center";
   const functions = source.statements.filter(
     (stmt): stmt is FunctionDeclaration =>
@@ -232,7 +234,7 @@ export function lowerWordDotStreams(
     "i32",
   ]);
   const combiner = new Set<string>();
-  const generated: Statement[] = [];
+  const generated = new Map<string, Statement>();
   const blocked = new Set<string>();
   for (const stmt of source.statements) {
     if (stmt instanceof DeclarationStatement) blocked.add(stmt.name.text);
@@ -356,6 +358,7 @@ export function lowerWordDotStreams(
         identifier(plan.acc) !== params[2]
       )
         return;
+      const scalar = useScalars(plan.signedA, plan.signedB);
       return `return ${prefix}.storeByteDotWords(d, a, b, c, ${plan.signedA}, ${plan.signedB}, ${scalar}, ${center});`;
     };
     const statements = (fn.body as BlockStatement).statements;
@@ -377,15 +380,11 @@ export function lowerWordDotStreams(
       })
     )
       continue;
-    const helper = prefix + "Apply" + generated.length;
+    const helper = prefix + "Apply" + plans.size;
     const parameters = "d: usize, a: usize, b: usize, c: usize";
     const generics = types.length ? "<" + types.join(", ") + ">" : "";
-    generated.push(
-      parse(
-        `@inline function ${helper}${generics}(${parameters}): void { ${arms.join(" ")} ${fallback} }`,
-      ),
-    );
-    plans.set(fn.name.text, { helper, types: types.length });
+    const definition = `@inline function ${helper}${generics}(${parameters}): void { ${arms.join(" ")} ${fallback} }`;
+    plans.set(fn.name.text, { helper, types: types.length, definition });
   }
 
   let changed = false;
@@ -455,6 +454,8 @@ export function lowerWordDotStreams(
               [operands[0], ...inputs],
               call.range,
             );
+            if (!generated.has(plan.helper))
+              generated.set(plan.helper, parse(plan.definition));
             changed = true;
             continue;
           }
@@ -518,7 +519,7 @@ export function lowerWordDotStreams(
               c,
               signed(result.signedA),
               signed(result.signedB),
-              signed(scalar),
+              signed(useScalars(result.signedA, result.signedB)),
               signed(center),
             ],
             range,
@@ -530,6 +531,6 @@ export function lowerWordDotStreams(
         }
       }
   }
-  if (changed) source.statements.push(...generated);
+  if (changed) source.statements.push(...generated.values());
   return changed;
 }

@@ -180,11 +180,14 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             }
         }
         const dotMode = process.env["AS_SIMD_WORD_DOT_STREAMS"];
-        const dotSchedule = dotMode === "1" ? "packed" : dotMode;
+        const dotSchedule = dotMode === undefined || dotMode === "1"
+            ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" ? "jsc-x64" : "scalar"
+            : dotMode;
         if (scalarMemory && !observableScratch && !parser.options?.globalAliases?.size &&
             (parser.options?.optimizeLevelHint ?? 0) >= 3 && parser.options?.shrinkLevelHint === 0 &&
-            (dotSchedule === "packed" || dotSchedule === "center" || dotSchedule === "scalar") &&
-            needed.includes("v128") && needed.includes("i16x8") && needed.includes("i32x4")) {
+            (dotSchedule === "packed" || dotSchedule === "center" || dotSchedule === "scalar" || dotSchedule === "jsc-x64") &&
+            needed.includes("v128") && /\bshuffle\b/.test(source.text) &&
+            /\b(?:dot|dot_i16x8_s|extadd_pairwise(?:_i16x8_[su])?)\b/.test(source.text)) {
             let alias = "__as_simd_byte_dot";
             while (source.text.includes(alias))
                 alias += "_";

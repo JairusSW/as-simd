@@ -704,6 +704,11 @@ The same profiles recognize ordinary widened SIMD products and pairwise
 sums in signed and unsigned four-byte accumulators. On Wago, the unsigned
 stream reached 1.90× stock SIMD at 1 MiB. [Ordinary SIMD corpus and timings](corpora/dot/README.md#recognizing-ordinary-simd-dots).
 
+With SIMD disabled, `-O3` builds can lower the same widening and reduction
+pattern without allocating intermediate vectors. The transform follows
+private helpers and selects integer arithmetic by signedness and runtime.
+[M4 and Ryzen SIMD-free timings](corpora/dot/README.md#allocation-free-dots-with-simd-disabled).
+
 Run `node transform/__tests__/relaxed-simd.test.mjs` after building the
 transform to produce all three variants. Run the base-SIMD self-check
 in Wago with `wago run build/transform-tests/relaxed/strict.wasm --bare -e check`.

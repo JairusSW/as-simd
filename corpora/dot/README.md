@@ -668,3 +668,59 @@ atock -t bench -d 'as-simd: ordinary byte-dot streams' -e 3m -- taskset -c 2 \
 Omit `AS_SIMD_BASE_DOT_EXPERIMENT=1` to build the shipping profiles. Set
 `AS_SIMD_BASE_BYTE_DOTS=0` when building an application to isolate the
 pass.
+
+## Allocation-free dots with SIMD disabled
+
+The same four [ordinary AssemblyScript streams](base-streams.ts) now
+lower to integer loads, dot arithmetic, and stores when built without
+SIMD. The transform follows the widening, pairwise reduction, and
+shuffle across private helpers, including compile-time signedness
+branches. It can remove temporary vectors when their intermediate
+values stay inside the accumulator. It keeps the original code for
+live intermediate values and addresses with observable effects.
+
+The experiment compared four independent scalar multiplies with two
+packed schedules. Both packed schedules use two 64-bit multiplies
+per group of four products. One collects the diagonal products. The
+other reverses byte pairs to accumulate the dot in the middle field.
+Scalar multiplication won for signed and mixed-sign input across both
+hosts and three runtimes. The default also uses scalar multiplication
+for unsigned input, with the packed diagonal schedule selected for
+x64 JavaScriptCore.
+
+Unsigned stream throughput at 64 KiB, in MiB/s of one input stream.
+
+| Host | Runtime | Stock SIMD | Direct polyfill | Optimized SIMD-free |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 26,594 | 48 | 4,805 |
+| M4 Max | JavaScriptCore | 25,066 | 58 | 5,205 |
+| M4 Max | Wago | 7,133 | 39 | 3,652 |
+| Ryzen 5950X | V8 | 11,410 | 17 | 1,786 |
+| Ryzen 5950X | JavaScriptCore | 9,488 | 19 | 1,746 |
+| Ryzen 5950X | Wago | 4,874 | 13 | 1,432 |
+
+Each result combines medians from opposite process orders. JavaScript
+controls ran in separate comparison pairs with a shared packed
+variant. Wago measured all variants in each process. The
+[capture](word-streams-m4-ryzen.tar.gz) includes raw 64 KiB and 1 MiB
+samples, code and input hashes, and the selected profiles. The default
+Wasm bodies for all four kernels match the measured bodies across
+all six host/runtime combinations.
+
+Build on the host where you will run the benchmark, using `arm64`
+for M4 and `x64` for Ryzen.
+
+```sh
+arch=arm64
+atock -t build -d 'as-simd: SIMD-free byte-dot profiles' -- sh -ec '
+  npm run build:transform
+  sh corpora/dot/word-streams.sh build "$1"
+  sh corpora/json-as/digit-runs/build-wago.sh build/word-dot-streams/runner corpora/stream-order/wago.go
+' sh "$arch"
+atock -t bench -d 'as-simd: SIMD-free byte-dot profiles' -e 3m -- \
+  sh corpora/dot/word-streams.sh measure build/word-dot-streams/results build/word-dot-streams/runner/wago
+```
+
+The Ryzen capture pinned the benchmark to logical CPU 2. Set
+`AS_SIMD_WORD_DOT_STREAMS=0` to disable the fold in an application.
+`scalar`, `packed`, and `center` select the individual schedules.

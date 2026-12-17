@@ -98,6 +98,7 @@ function vectorFunction(fn) {
         fn.body instanceof BlockStatement &&
         simpleType(fn.signature.returnType, "v128") &&
         fn.signature.parameters.length === 3 &&
+        new Set(fn.signature.parameters.map((p) => p.name.text)).size === 3 &&
         fn.signature.parameters.every((p) => p.parameterKind === 0 &&
             !p.initializer &&
             simpleType(p.type, "v128")));
@@ -135,7 +136,7 @@ function selector(expr, types) {
         types.some((type) => simpleType(expr.typeArguments[0], type)));
 }
 export function lowerWordDotStreams(source, prefix, schedule, parse) {
-    const scalar = schedule === "scalar";
+    const useScalars = (signedA, signedB) => schedule === "scalar" || (schedule === "jsc-x64" && (signedA || signedB));
     const center = schedule === "center";
     const functions = source.statements.filter((stmt) => stmt instanceof FunctionDeclaration &&
         stmt.body instanceof BlockStatement);
@@ -152,7 +153,7 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
         "i32",
     ]);
     const combiner = new Set();
-    const generated = [];
+    const generated = new Map();
     const blocked = new Set();
     for (const stmt of source.statements) {
         if (stmt instanceof DeclarationStatement)
@@ -250,6 +251,7 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
                 plan.b !== params[1] ||
                 identifier(plan.acc) !== params[2])
                 return;
+            const scalar = useScalars(plan.signedA, plan.signedB);
             return `return ${prefix}.storeByteDotWords(d, a, b, c, ${plan.signedA}, ${plan.signedB}, ${scalar}, ${center});`;
         };
         const statements = fn.body.statements;
@@ -269,11 +271,11 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
             return true;
         }))
             continue;
-        const helper = prefix + "Apply" + generated.length;
+        const helper = prefix + "Apply" + plans.size;
         const parameters = "d: usize, a: usize, b: usize, c: usize";
         const generics = types.length ? "<" + types.join(", ") + ">" : "";
-        generated.push(parse(`@inline function ${helper}${generics}(${parameters}): void { ${arms.join(" ")} ${fallback} }`));
-        plans.set(fn.name.text, { helper, types: types.length });
+        const definition = `@inline function ${helper}${generics}(${parameters}): void { ${arms.join(" ")} ${fallback} }`;
+        plans.set(fn.name.text, { helper, types: types.length, definition });
     }
     let changed = false;
     for (const fn of functions) {
@@ -328,6 +330,8 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
                     const inputs = call.args.map(load);
                     if (inputs.every((input) => !!input && addresses(input))) {
                         stmt.expression = Node.createCallExpression(Node.createIdentifierExpression(plan.helper, call.range), call.typeArguments, [operands[0], ...inputs], call.range);
+                        if (!generated.has(plan.helper))
+                            generated.set(plan.helper, parse(plan.definition));
                         changed = true;
                         continue;
                     }
@@ -380,7 +384,7 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
                         c,
                         signed(result.signedA),
                         signed(result.signedB),
-                        signed(scalar),
+                        signed(useScalars(result.signedA, result.signedB)),
                         signed(center),
                     ], range);
                     block.statements.splice(i - count, count);
@@ -391,6 +395,6 @@ export function lowerWordDotStreams(source, prefix, schedule, parse) {
             }
     }
     if (changed)
-        source.statements.push(...generated);
+        source.statements.push(...generated.values());
     return changed;
 }

@@ -1,17 +1,60 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = "build/base-byte-dot-tests";
 mkdirSync(out, { recursive: true });
 const fixture = "corpora/dot/base-streams.ts";
 const names = ["scanSigned", "scanUnsigned", "scanMixed", "scanHalfDots"];
+const guardFixture = out + "/guards.ts";
+writeFileSync(
+  guardFixture,
+  readFileSync(fixture, "utf8") +
+    `
+  export function keepPairs(dst: usize, a: usize, b: usize, c: usize): i32 {
+    const x = v128.load(a), y = v128.load(b);
+    const lo = i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_s(x), i16x8.extend_low_i8x16_s(y));
+    const hi = i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_s(x), i16x8.extend_high_i8x16_s(y));
+    v128.store(dst, combine(lo, hi, v128.load(c)));
+    return i32x4.extract_lane(lo, 0);
+  }
+  let count = 0;
+  function address(p: usize): usize { count++; return p; }
+  export function calls(): i32 { return count; }
+  export function effectful(dst: usize, a: usize, b: usize, c: usize): void {
+    count = 0;
+    v128.store(dst, dot<i8,i8>(v128.load(address(a)), v128.load(address(b)), v128.load(address(c))));
+  }
+`,
+);
+const genericFixture = out + "/generic.ts";
+writeFileSync(
+  genericFixture,
+  readFileSync(fixture, "utf8")
+    .replace(
+      /i16x8\.(extmul|extend)_(low|high)_i8x16_([su])/g,
+      (_, op, half, sign) =>
+        `v128.${op}_${half}<${sign === "s" ? "i8" : "u8"}>`,
+    )
+    .replace(
+      /i32x4\.extadd_pairwise_i16x8_([su])/g,
+      (_, sign) => `v128.extadd_pairwise<${sign === "s" ? "i16" : "u16"}>`,
+    )
+    .replaceAll("i32x4.shuffle", "v128.shuffle<i32>")
+    .replaceAll("i16x8.mul", "v128.mul<i16>")
+    .replaceAll("i32x4.add", "v128.add<i32>")
+    .replaceAll("i32x4.dot_i16x8_s", "v128.dot<i16>"),
+);
 
 async function compile(engine) {
   const path = out + "/" + engine;
   const words = engine.startsWith("word-");
   const args = [
-    fixture,
+    engine.endsWith("-guard")
+      ? guardFixture
+      : engine === "word-generic"
+        ? genericFixture
+        : fixture,
     "--config",
     "none",
     "--runtime",
@@ -25,7 +68,7 @@ async function compile(engine) {
     path + ".wat",
   ];
   if (!words) args.push("--enable", "simd");
-  if (engine !== "plain") args.push("--transform", "./transform");
+  if (!engine.startsWith("plain")) args.push("--transform", "./transform");
   execFileSync("node_modules/.bin/asc", args, {
     stdio: "inherit",
     env: {
@@ -34,7 +77,14 @@ async function compile(engine) {
       AS_SIMD_ENGINE: engine,
       AS_SIMD_OPTIMIZE: "1",
       AS_SIMD_BASE_BYTE_DOTS: "1",
-      AS_SIMD_WORD_DOT_STREAMS: words ? engine.slice(5) : "0",
+      AS_SIMD_WORD_DOT_STREAMS:
+        engine === "word-generic"
+          ? "packed"
+          : engine === "word-guard"
+            ? "scalar"
+            : words
+              ? engine.slice(5)
+              : "0",
     },
   });
   const wat = readFileSync(path + ".wat", "utf8");
@@ -68,6 +118,7 @@ for (const engine of [
   "word-packed",
   "word-center",
   "word-scalar",
+  "word-generic",
 ]) {
   const { wat, api } = await compile(engine);
   assert.doesNotMatch(wat, /\brelaxed_/);
@@ -133,6 +184,21 @@ for (const engine of [
   }
 }
 
+const nativeGuard = await compile("plain-guard");
+const wordGuard = await compile("word-guard");
+for (const { api } of [nativeGuard, wordGuard])
+  new Uint8Array(api.memory.buffer).set(initial.subarray(0, 2048), 32768);
+assert.equal(
+  wordGuard.api.keepPairs(32768, 32800, 32900, 33000),
+  nativeGuard.api.keepPairs(32768, 32800, 32900, 33000),
+);
+for (const { api } of [nativeGuard, wordGuard]) {
+  assert.throws(
+    () => api.effectful(32768, 32800, 0xfffffff8, 33000),
+    WebAssembly.RuntimeError,
+  );
+  assert.equal(api.calls(), 2);
+}
 console.log(
-  "Ordinary byte-dot schedules preserved edge products, aliases and partial stores before traps.",
+  "Ordinary byte dots preserved edge products, aliases, live intermediates, and effects before traps.",
 );
