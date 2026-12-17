@@ -60,7 +60,7 @@ for target in "$@"; do
     esac
   fi
   if [ "$suite" = rows-gradient-horizontal-wide ] || [ "$suite" = rows-gradient-rectangular ]; then default=; fi
-  if [ "$suite" = rows-gradient-rectangular ] && [ "$arch" = arm64 ]; then
+  if [ "$suite" = rows-gradient-rectangular ]; then
     default=rows-gradient-tree4
     defaultMinimum=4096
   fi
@@ -101,10 +101,23 @@ for target in "$@"; do
   if [ -n "$default" ]; then
     set --
     case "$suite" in rows-gradient*) set -- --use LOW_EXTRA=0 ;; esac
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$default" \
-      AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS="$defaultMinimum" "$asc" "$fixture/$source" --config none --enable simd -O3 \
-      --exportRuntime --use HAND=0 --transform ./transform "$@" -o "$dir/checked-default.wasm"
-    cmp "$dir/default.wasm" "$dir/checked-default.wasm"
+    if [ "$suite" = rows-gradient-rectangular ] && [ "$target" = x64-wago ]; then
+      # The AMD64 Wago profile only selects this schedule for up to three rows.
+      awk '
+        /^ \(func / { kernel = $2 }
+        /loop .*as-simd-native-windows/ {
+          if (kernel ~ /\/gradient(Signed7x3|Depth5x3|RGBA5x3)$/) scheduled[kernel]++;
+          else wrong++;
+        }
+        END { for (name in scheduled) if (scheduled[name] == 1) exact++;
+          exit !(exact == 3 && wrong == 0) }
+      ' "$dir/default.wat"
+    else
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$default" \
+        AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS="$defaultMinimum" "$asc" "$fixture/$source" --config none --enable simd -O3 \
+        --exportRuntime --use HAND=0 --transform ./transform "$@" -o "$dir/checked-default.wasm"
+      cmp "$dir/default.wasm" "$dir/checked-default.wasm"
+    fi
     node "$fixture/check-native.mjs" "$check" "$dir/plain.wasm" "$dir/default.wasm"
     if [ "$suite" = rows-gradient-rectangular ]; then
       node "$fixture/check-native.mjs" "$check" --large "$dir/plain.wasm" "$dir/default.wasm"

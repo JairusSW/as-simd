@@ -445,8 +445,12 @@ filters and the two address placements were:
 | Wago | 1.91–1.97× | 1.91–1.99× |
 
 In the aligned case, the signed 7×3 filter reached 12,984 MiB/s on
-V8, 5,265 on JavaScriptCore, and 6,861 on Wago. Wago's 5×5 grayscale
-filter ran at 0.97–1.01× stock SIMD across both sizes and placements.
+V8, 5,265 on JavaScriptCore, and 6,861 on Wago. The AMD64 profiles
+select the schedule from 64 KiB. Wago selects it for up to three rows.
+Its 5×5 grayscale filter ran at 0.97–1.01× stock SIMD across both
+sizes and placements and keeps its previous schedule. The three
+AMD64 builds of the 24-program cohort matched their previous versions
+byte for byte.
 [Verified Ryzen measurements](rectangular-gradient-results/x64.tar.gz).
 
 Use the wide horizontal gradient commands above with

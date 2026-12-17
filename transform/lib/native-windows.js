@@ -84,7 +84,7 @@ export function nativeBinaryWindowSchedule(speedBuild) {
         ? { layout: "tree4", taps: 4, minimum: 8 } : undefined;
     return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide,
         laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 8,
-        binaryExtremaOnly: option === undefined && x64Extrema };
+        binaryExtremaOnly: option === undefined && x64Extrema, rectangularGradientRows: 5 };
 }
 export function nativeBoxSumSchedule(speedBuild) {
     const width = speedBuild && boxSumWidth();
@@ -93,6 +93,7 @@ export function nativeBoxSumSchedule(speedBuild) {
     return {
         layout: "rows-sum" + width, minimum: 64, adaptive: false, wide: undefined,
         laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 64, binaryExtremaOnly: false,
+        rectangularGradientRows: 5,
     };
 }
 function windowReader(rows, shared, reserved) {
@@ -182,7 +183,7 @@ export function nativeWindowSchedule(speedBuild) {
     const rowLayouts = [];
     if (setting === undefined && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago")) {
-        if (target === "arm64" && speedBuild)
+        if (speedBuild)
             rowLayouts.push("rows-gradient-tree4");
         rowLayouts.push(armWago ? "rows-roll2" : "rows-roll4");
         if (target === "arm64" || engine === "v8" || engine === "jsc")
@@ -201,6 +202,7 @@ export function nativeWindowSchedule(speedBuild) {
         layout, minimum: minimumOverride ?? cutoff,
         adaptive, wide, laneWindows, stridedEngine,
         rowLayouts, rowMinimum: minimumOverride ?? 64, binaryExtremaOnly: false,
+        rectangularGradientRows: setting === undefined && target === "x64" && engine === "wago" ? 3 : 5,
     };
 }
 function separableShifts(taps, tapStride, seedTaps) {
@@ -388,6 +390,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         offsets.get(source).push(offset);
     }
     const sources = [...offsets.keys()];
+    if (rectangularGradient && sources.length > schedule.rectangularGradientRows)
+        return 0;
     const firstRow = offsets.get(sources[0]);
     for (const row of offsets.values())
         row.sort((a, d) => a - d);

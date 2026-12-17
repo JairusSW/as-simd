@@ -23,5 +23,6 @@ export declare function nativeWindowSchedule(speedBuild: boolean): {
     rowLayouts: string[];
     rowMinimum: number;
     binaryExtremaOnly: boolean;
+    rectangularGradientRows: number;
 } | undefined;
 export declare function reuseNativeWindows(m: b.Module, func: number, body: readonly number[], count: number, saved: number, loopName: string, schedule: NonNullable<ReturnType<typeof nativeWindowSchedule>>): number;

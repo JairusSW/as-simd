@@ -87,7 +87,7 @@ export function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<type
     ? { layout: "tree4", taps: 4, minimum: 8 } : undefined;
   return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide,
     laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 8,
-    binaryExtremaOnly: option === undefined && x64Extrema };
+    binaryExtremaOnly: option === undefined && x64Extrema, rectangularGradientRows: 5 };
 }
 
 export function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nativeWindowSchedule> {
@@ -96,6 +96,7 @@ export function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nat
   return {
     layout: "rows-sum" + width, minimum: 64, adaptive: false, wide: undefined,
     laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 64, binaryExtremaOnly: false,
+    rectangularGradientRows: 5,
   };
 }
 
@@ -181,7 +182,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   const rowLayouts: string[] = [];
   if (setting === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago")) {
-    if (target === "arm64" && speedBuild) rowLayouts.push("rows-gradient-tree4");
+    if (speedBuild) rowLayouts.push("rows-gradient-tree4");
     rowLayouts.push(armWago ? "rows-roll2" : "rows-roll4");
     if (target === "arm64" || engine === "v8" || engine === "jsc")
       rowLayouts.push(armWago ? "rows-tree4-index" : "rows-tree4");
@@ -196,6 +197,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     layout, minimum: minimumOverride ?? cutoff,
     adaptive, wide, laneWindows, stridedEngine,
     rowLayouts, rowMinimum: minimumOverride ?? 64, binaryExtremaOnly: false,
+    rectangularGradientRows: setting === undefined && target === "x64" && engine === "wago" ? 3 : 5,
   };
 }
 
@@ -388,6 +390,8 @@ export function reuseNativeWindows(
     offsets.get(source)!.push(offset);
   }
   const sources = [...offsets.keys()];
+  // The measured five-row gradient was throughput-neutral on AMD64 Wago.
+  if (rectangularGradient && sources.length > schedule.rectangularGradientRows) return 0;
   const firstRow = offsets.get(sources[0])!;
   for (const row of offsets.values()) row.sort((a, d) => a - d);
   const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
