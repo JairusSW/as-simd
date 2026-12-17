@@ -1060,6 +1060,28 @@ live cursors, the postdecrement count, and partial writes before a trap.
 The `shift` comparison expands SWAR comparison flags with shifts and
 a subtraction.
 
+On Ryzen, the automatic ordered schedule reached the following rates
+for the one-mebibyte maximum filter. The prior and handwritten columns
+come from separate paired comparisons in V8 and JavaScriptCore. Wago
+rotated all schedules together.
+
+| Runtime | MiB/s in the prior-SWAR comparison | vs. prior SWAR | vs. handwritten SWAR | vs. stock SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 2,545 | 1.29× | 1.12× | 0.10× |
+| JavaScriptCore | 1,909 | 1.11× | 1.02× | 0.13× |
+| Wago | 1,830 | 1.27× | 0.89× | 0.18× |
+
+The shift variant reached 2,780 MiB/s for V8 maximum (1.41× the
+previous optimizer) and 2,872 MiB/s for minimum (1.45×). The 24-program
+cohort used the ordered schedule. Its maximum filter gained 20–23% in
+V8 and 9–10% in JavaScriptCore across aligned and one-byte-offset
+buffers, compared with prior SWAR. Those whole-cohort comparisons
+were 1.007–1.009× and 1.003–1.004× respectively.
+
+The paired capture used transform revision `b4e87dce5671e64f672f3084456cd50afb8ee68d`,
+Node 26.4.0, Bun 1.4.0, and the pinned Wago runner on CPU 2.
+[Window and cohort receipts, rates, and module hashes](stream-swar-results/ordered-pairs-x64/).
+
 ```sh
 arch=x64
 out=build/word-window-ordered
