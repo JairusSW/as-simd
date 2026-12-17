@@ -13,6 +13,7 @@ type EqualWordInputs = {
         byte: number;
     };
 };
+export declare function predicateWord(prefix: string, op: string, type: string, a: string, b: string): string;
 export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean, predicates?: WordPredicateMode): {
     sources: string[];
     emit: (words: readonly string[]) => string;

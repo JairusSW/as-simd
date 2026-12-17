@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
-import { channelBiasChain, channelConstant, channelValues, laneValue, saturatedOffset } from "./saturated-bias.js";
+import { channelBiasChain, channelConstant, channelValues, laneValue, saturatedOffset,
+  type summarizeChannels } from "./saturated-bias.js";
 
 const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
@@ -67,6 +68,47 @@ export function foldChannelThreshold(m: b.Module, expr: number): number {
 }
 
 /** The preimage of a clipped label is empty, a singleton, or an interval. */
+export function channelLabelPlan(chain: ReturnType<typeof summarizeChannels>, labels: number[], equal: boolean):
+  { constant: number[]; relation?: undefined } | {
+    constant?: undefined;
+    relation: SaturatedRelation;
+    bound: number[];
+    correction?: number[];
+    unsigned?: true;
+    offsets?: number[];
+  } | undefined {
+  if (!chain.perChannel && labels.every(label => label === labels[0])) return;
+  const { channels, min, max } = chain;
+  const intervals = channels.map(({ lower, upper, delta }, lane) => {
+    const label = labels[lane];
+    if (label < lower || label > upper) return { lower: 0, upper: 0, empty: true };
+    return {
+      lower: label === lower ? min : label - delta,
+      upper: label === upper ? max : label - delta,
+      empty: false,
+    };
+  });
+  const mask = intervals.map(({ empty }) => empty !== equal ? -1 : 0);
+  if (intervals.every(({ lower, upper, empty }) => empty || upper - lower === max - min))
+    return { constant: mask };
+  const singleton = intervals.every(({ lower, upper }) => lower === upper);
+  const lowerRail = intervals.every(({ lower, empty }) => empty || lower === min);
+  const upperRail = intervals.every(({ upper, empty }) => empty || upper === max);
+  const rotate = !singleton && !lowerRail && !upperRail && intervals.some(({ lower }) => lower !== 0);
+  const maskEmpty = intervals.some(({ empty }) => empty);
+  if (Number(rotate) + Number(maskEmpty) >= chain.length) return;
+  const correction = maskEmpty ? mask : undefined;
+  if (singleton)
+    return { relation: equal ? "eq" : "ne", bound: intervals.map(({ lower }) => lower), correction };
+  if (lowerRail)
+    return { relation: equal ? "le" : "gt", bound: intervals.map(({ upper }) => upper), correction };
+  if (upperRail)
+    return { relation: equal ? "ge" : "lt", bound: intervals.map(({ lower }) => lower), correction };
+  // Modular subtraction maps a contiguous interval to an unsigned prefix of equal size.
+  return { relation: equal ? "le" : "gt", bound: intervals.map(({ lower, upper }) => upper - lower),
+    correction, unsigned: true, offsets: rotate ? intervals.map(({ lower }) => -lower) : undefined };
+}
+
 function foldChannelEquality(m: b.Module, expr: number, cmp: b.BinaryInfo): number {
   const bytes = cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16;
   if (!bytes && cmp.op !== b.EqVecI16x8 && cmp.op !== b.NeVecI16x8) return expr;
@@ -78,51 +120,20 @@ function foldChannelEquality(m: b.Module, expr: number, cmp: b.BinaryInfo): numb
     const labels = right ?? channelValues(m, cmp.left, format);
     if (!labels) return expr;
     const chain = channelBiasChain(m, right ? cmp.left : cmp.right, format);
-    if (!chain || (!chain.perChannel && labels.every(label => label === labels[0]))) continue;
-    const { channels, base, min, max } = chain;
-    const intervals = channels.map(({ lower, upper, delta }, lane) => {
-      const label = labels[lane];
-      if (label < lower || label > upper) return { lower: 0, upper: 0, empty: true };
-      return {
-        lower: label === lower ? min : label - delta,
-        upper: label === upper ? max : label - delta,
-        empty: false,
-      };
-    });
+    if (!chain) continue;
+    const plan = channelLabelPlan(chain, labels, equal);
+    if (!plan) return expr;
     const vector = (lanes: number[]) => channelConstant(m, bits, lanes);
-    if (intervals.every(({ lower, upper, empty }) => empty || upper - lower === max - min)) {
-      const mask = vector(intervals.map(({ empty }) => empty !== equal ? -1 : 0));
-      return m.block(null, [m.drop(base), mask], b.v128);
-    }
+    if (plan.constant)
+      return m.block(null, [m.drop(chain.base), vector(plan.constant)], b.v128);
     const v = bytes ? m.i8x16 : m.i16x8;
-    const singleton = intervals.every(({ lower, upper }) => lower === upper);
-    const lowerRail = intervals.every(({ lower, empty }) => empty || lower === min);
-    const upperRail = intervals.every(({ upper, empty }) => empty || upper === max);
-    const rotate = !singleton && !lowerRail && !upperRail && intervals.some(({ lower }) => lower !== 0);
-    const maskEmpty = intervals.some(({ empty }) => empty);
-    if (Number(rotate) + Number(maskEmpty) >= chain.length) return expr;
-    let result: number;
-    if (singleton) {
-      const label = vector(intervals.map(({ lower }) => lower));
-      result = equal ? v.eq(base, label) : v.ne(base, label);
-    } else if (lowerRail) {
-      const limit = vector(intervals.map(({ upper }) => upper));
-      const compare = signed ? equal ? v.le_s : v.gt_s : equal ? v.le_u : v.gt_u;
-      result = compare(base, limit);
-    } else if (upperRail) {
-      const limit = vector(intervals.map(({ lower }) => lower));
-      const compare = signed ? equal ? v.ge_s : v.lt_s : equal ? v.ge_u : v.lt_u;
-      result = compare(base, limit);
-    } else {
-      // Modular subtraction maps any contiguous interval, including one
-      // crossing the unsigned sign bit, to an unsigned prefix of equal size.
-      const offsets = intervals.map(({ lower }) => -lower);
-      const value = rotate ? v.add(base, vector(offsets)) : base;
-      const length = vector(intervals.map(({ lower, upper }) => upper - lower));
-      result = equal ? v.le_u(value, length) : v.gt_u(value, length);
-    }
-    if (!maskEmpty) return result;
-    const mask = vector(intervals.map(({ empty }) => empty !== equal ? -1 : 0));
+    const comparisons = signed && !plan.unsigned ? { le: v.le_s, gt: v.gt_s, ge: v.ge_s, lt: v.lt_s } :
+      { le: v.le_u, gt: v.gt_u, ge: v.ge_u, lt: v.lt_u };
+    const compare = { ...comparisons, eq: v.eq, ne: v.ne }[plan.relation];
+    const value = plan.offsets ? v.add(chain.base, vector(plan.offsets)) : chain.base;
+    const result = compare(value, vector(plan.bound));
+    if (!plan.correction) return result;
+    const mask = vector(plan.correction);
     return equal ? m.v128.and(result, mask) : m.v128.or(result, mask);
   }
   return expr;

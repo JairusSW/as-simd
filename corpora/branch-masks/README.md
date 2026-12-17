@@ -303,8 +303,10 @@ whole vector. The rule applies when it reduces the instruction count.
 The transform test covers every byte value and exercises signed and
 unsigned halfword boundaries.
 
-Build the [RGBA label fixture](channel-label.ts) with a plain,
-handwritten, and two automatic variants. The check compares the
+Build the [RGBA label fixture](channel-label.ts) with plain,
+handwritten, automatic native, and SIMD-free variants. The packed rule
+recognizes nested comparisons against literal byte or halfword vectors
+and uses the same input intervals as the native rule. The check compares the
 compiled function bodies with loop unrolling disabled and checks
 unaligned and overlapping buffers with both automatic variants.
 
@@ -319,5 +321,10 @@ AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 \
   "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/auto.wasm"
 AS_SIMD_CHANNEL_THRESHOLDS=1 AS_SIMD_CHANNEL_BIAS=0 AS_SIMD_UNROLL=0 \
   "$asc" "$entry" --config none -O3 --enable simd --transform ./transform -o "$out/fold.wasm"
+for mode in 0 1; do
+  AS_SIMD_CHANNEL_THRESHOLDS=$mode \
+    "$asc" "$entry" --config none -O3 --disable simd --transform ./transform -o "$out/swar-$mode.wasm"
+  wasm-tools validate --features all,-simd,-relaxed-simd "$out/swar-$mode.wasm"
+done
 node corpora/branch-masks/check-channel-label.mjs "$out"
 ```

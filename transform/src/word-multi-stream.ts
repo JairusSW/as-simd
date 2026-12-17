@@ -27,7 +27,7 @@ type EqualWordInputs = {
 
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
 
-function predicateWord(prefix: string, op: string, type: string, a: string, b: string): string {
+export function predicateWord(prefix: string, op: string, type: string, a: string, b: string): string {
   if (type === "i64") return `${prefix}.packedWord.${op}<${type}>(${a}, ${b})`;
   if (op === "eq" || op === "ne")
     return `${prefix}.equalLaneMaskWord<${type}, ${op === "ne" ? "bool" : "i32"}>(${a}, ${b})`;

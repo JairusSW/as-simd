@@ -28,7 +28,21 @@ export declare function channelBiasMode(): ChannelBiasMode | undefined;
 export declare function exposeChannelBiasInputs(m: b.Module, mode: ChannelBiasMode): void;
 export declare function channelValues(m: b.Module, expr: number, lane: Pick<Lane, "bits" | "signed">): number[] | undefined;
 export declare function channelConstant(m: b.Module, bits: 8 | 16, values: number[]): number;
+export type ChannelStage = {
+    op: "add_sat" | "sub_sat" | "min" | "max";
+    values: number[];
+};
 export declare function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, "bits" | "signed">): {
+    channels: {
+        lower: number;
+        upper: number;
+        delta: number;
+    }[];
+    min: number;
+    max: number;
+    perChannel: boolean;
+    hasClamp: boolean;
+    length: number;
     lane: {
         min: b.Operations;
         max: b.Operations;
@@ -59,6 +73,8 @@ export declare function channelBiasChain(m: b.Module, expr: number, format?: Pic
         sub: b.Operations;
     };
     base: number;
+} | undefined;
+export declare function summarizeChannels(bits: 8 | 16, signed: boolean, stages: ChannelStage[]): {
     channels: {
         lower: number;
         upper: number;
@@ -69,6 +85,6 @@ export declare function channelBiasChain(m: b.Module, expr: number, format?: Pic
     perChannel: boolean;
     hasClamp: boolean;
     length: number;
-} | undefined;
+};
 export declare function foldChannelClippedBias(m: b.Module, expr: number, mode?: ChannelBiasMode): number;
 export {};

@@ -1,7 +1,7 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { forwardCopySource, repeatCopyMode } from "./pattern-fill.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
-function predicateWord(prefix, op, type, a, b) {
+export function predicateWord(prefix, op, type, a, b) {
     if (type === "i64")
         return `${prefix}.packedWord.${op}<${type}>(${a}, ${b})`;
     if (op === "eq" || op === "ne")

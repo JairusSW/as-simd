@@ -161,6 +161,11 @@ export function channelConstant(m: b.Module, bits: 8 | 16, values: number[]): nu
     values.flatMap(value => [value & 255, (value >>> 8) & 255]));
 }
 
+export type ChannelStage = {
+  op: "add_sat" | "sub_sat" | "min" | "max";
+  values: number[];
+};
+
 /** Return each lane's translation and the images of its two endpoints. */
 export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, "bits" | "signed">) {
   const info = b.getExpressionInfo(expr) as b.BinaryInfo;
@@ -169,9 +174,8 @@ export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, 
   const lane = channelLanes.find(lane => (!format || lane.bits === format.bits && lane.signed === format.signed) &&
     (op === lane.add || op === lane.sub || op === lane.min || op === lane.max));
   if (!lane) return;
-  const stages: { op: number; values: number[] }[] = [];
+  const stages: ChannelStage[] = [];
   let base = expr;
-  let perChannel = false;
   for (;;) {
     const step = b.getExpressionInfo(base) as b.BinaryInfo;
     if (step.id !== b.BinaryId ||
@@ -179,28 +183,33 @@ export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, 
     const right = channelValues(m, step.right, lane);
     const values = right ?? (step.op === lane.sub ? undefined : channelValues(m, step.left, lane));
     if (!values) break;
-    stages.push({ op: step.op, values });
-    perChannel ||= values.some(value => value !== values[0]);
+    const operation = step.op === lane.add ? "add_sat" : step.op === lane.sub ? "sub_sat" :
+      step.op === lane.min ? "min" : "max";
+    stages.push({ op: operation, values });
     base = right ? step.left : step.right;
   }
   if (!stages.length) return;
 
-  const min = lane.signed ? -(2 ** (lane.bits - 1)) : 0;
-  const max = 2 ** lane.bits + min - 1;
+  return { lane, base, ...summarizeChannels(lane.bits, lane.signed, stages) };
+}
+
+export function summarizeChannels(bits: 8 | 16, signed: boolean, stages: ChannelStage[]) {
+  const min = signed ? -(2 ** (bits - 1)) : 0;
+  const max = 2 ** bits + min - 1;
   const clip = (value: number) => Math.min(max, Math.max(min, value));
   const channels = stages[0].values.map((_, i) => {
     let lower = min, upper = max, delta = 0;
     for (let j = stages.length - 1; j >= 0; --j) {
       const { op, values } = stages[j];
       const bound = values[i];
-      if (op === lane.min) {
+      if (op === "min") {
         lower = Math.min(lower, bound);
         upper = Math.min(upper, bound);
-      } else if (op === lane.max) {
+      } else if (op === "max") {
         lower = Math.max(lower, bound);
         upper = Math.max(upper, bound);
       } else {
-        const shift = op === lane.sub ? -bound : bound;
+        const shift = op === "sub_sat" ? -bound : bound;
         lower = clip(lower + shift);
         upper = clip(upper + shift);
         delta += shift;
@@ -208,8 +217,9 @@ export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, 
     }
     return { lower, upper, delta };
   });
-  const hasClamp = stages.some(stage => stage.op === lane.min || stage.op === lane.max);
-  return { lane, base, channels, min, max, perChannel, hasClamp, length: stages.length };
+  const hasClamp = stages.some(stage => stage.op === "min" || stage.op === "max");
+  const perChannel = stages.some(({ values }) => values.some(value => value !== values[0]));
+  return { channels, min, max, perChannel, hasClamp, length: stages.length };
 }
 
 /** Compose per-channel saturation and clipping without splitting the vector. */

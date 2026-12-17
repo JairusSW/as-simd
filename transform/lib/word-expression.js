@@ -34,6 +34,7 @@ import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordUnary } from "./word-unary-stream.js";
+import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 import { globalWordSplats } from "./word-global-splats.js";
@@ -1329,6 +1330,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
     const foldSaturatedBias = !observableScratch && source.text.includes("_sat") &&
         process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
+    const foldChannelLabels = speedBuild && !observableScratch && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1";
     const splitConditionalStores = !observableScratch && source.text.includes("?") &&
         process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
     const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
@@ -2469,6 +2471,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    const channelLabel = foldChannelLabels && !bindings && wordChannelLabel(expr, method, laneMethod, name => injected.includes(name) && !seen.has(name));
+                    if (channelLabel) {
+                        const value = match(channelLabel.input);
+                        if (!value)
+                            return;
+                        floats?.publish();
+                        const name = "w" + steps.length;
+                        steps.push(`const ${name}lo = ${channelLabelWord(channelLabel, prefix, value + "lo", 0)}; ` +
+                            `const ${name}hi = ${channelLabelWord(channelLabel, prefix, value + "hi", 64 / channelLabel.bits)}; ` +
+                            `${prefix}.publishLanePair<u${channelLabel.bits}>(${name}lo, ${name}hi);`);
+                        vectorOps++;
+                        return name;
+                    }
                     const productInputs = !bindings && byteProducts.get(expr);
                     if (productInputs) {
                         const [a, b] = productInputs;
