@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { AssertionExpression, BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { crossSignSaturationEnabled, integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, portableSaturationDefaults, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
@@ -1053,8 +1053,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const privateScratchHelpers = new Set();
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordStateProfile("AS_SIMD_WORD_REUSE_RESULTS");
+    const byteMapHelpers = !observableScratch && injected.includes("v128") &&
+        /\bi64x2\s*\.\s*(?:shl|shr_u)\s*\(/.test(source.text) &&
+        /\bi8x16\s*\.\s*splat\s*\(/.test(source.text);
+    const byteMapLocals = byteMapHelpers && speedBuild && process.env["AS_SIMD_WORD_BYTE_MAP_LOCALS"] === "1";
     const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES") ||
-        unsignedLocals && process.env["AS_SIMD_WORD_VALUES"] === undefined;
+        (unsignedLocals || byteMapLocals) && process.env["AS_SIMD_WORD_VALUES"] === undefined;
     const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
     const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
     const maxFloatOffset = 0xffffffff - 12;
@@ -1063,13 +1067,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const floatStreamHelpers = streamFloatBinary ? wordHelpers(source, ["v128"]) : undefined;
     const inferMapOffsets = speedBuild && (target === "arm64" || fuseStores || countWordMaps);
     const tuneFloat = floatMode === undefined && speedBuild && floatingArithmetic;
-    const automaticHelpers = helperMode === undefined && speedBuild && floatingArithmetic &&
+    const automaticHelpers = helperMode === undefined && speedBuild && (floatingArithmetic || byteMapHelpers) &&
         process.env["AS_SIMD_WORD_VALUES"] !== "0";
     const helperAliases = process.env["AS_SIMD_WORD_HELPER_BRANCHES"] === "0" ? undefined : globalAliases;
     let vectorHelpers = (standaloneValues && (helperMode === "1" ||
         (packedStateDefaults && helperMode === undefined))) || automaticHelpers
         ? wordHelpers(source, ["v128"], helperAliases) : undefined;
     let automaticWordStores = false;
+    let byteMapWordStores = false;
     let fusedWordMapCount = false;
     const wordConstants = new Map();
     if (vectorHelpers) {
@@ -1098,7 +1103,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneSets = laneEqualityMode(speedBuild);
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues &&
-        (wordStateProfile("AS_SIMD_WORD_LOCALS") || unsignedLocals && localsMode === undefined);
+        (wordStateProfile("AS_SIMD_WORD_LOCALS") || (unsignedLocals || byteMapLocals) && localsMode === undefined);
     const insertLanes = splitLocals && profileScalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
@@ -1412,6 +1417,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             .filter((p) => addressType(p.type))
             .map((p) => [p.name.text, [fn.body]]));
         const inferredPointers = new Map();
+        const pointerAliases = [];
+        const usizeAliases = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
         const otherBindings = new Set(fn.signature.parameters.map(param => param.name.text));
         const vectors = new Set();
         const conditionalLocals = [];
@@ -1520,6 +1527,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 seen.add(name);
                 if (scope && indexed && addressType(n.type ?? undefined))
                     pointers.set(name, [scope]);
+                if (scope && indexed && byteMapHelpers && !globalAliases?.has("usize")) {
+                    if (simpleType(n.type ?? undefined, "usize"))
+                        usizeAliases.add(name);
+                    if (!n.type && n.initializer)
+                        pointerAliases.push({ decl: n, scope });
+                }
                 if (scope && indexed && !n.type && (n.flags & 8) &&
                     ((vectorHelpers && pointerInitializer(n.initializer)) || (inferMapOffsets &&
                         (wordMapOffset(n.initializer) || packedMeter &&
@@ -1584,6 +1597,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         }
         for (const name of ambiguous) {
             pointers.delete(name);
+            usizeAliases.delete(name);
             vectors.delete(name);
             scalars.delete(name);
             halfwords.delete(name);
@@ -1591,6 +1605,24 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             byteDotLocals.delete(name);
             halfwordSplats.delete(name);
             productScales.delete(name);
+        }
+        function isUsize(expr) {
+            if (expr instanceof IdentifierExpression)
+                return usizeAliases.has(expr.text) && pureAddress(expr, pointers);
+            if (expr instanceof AssertionExpression)
+                return simpleType(expr.toType ?? undefined, "usize");
+            if (!(expr instanceof BinaryExpression) || !isUsize(expr.left))
+                return false;
+            if (expr.operator === 89)
+                return expr.right instanceof IntegerLiteralExpression;
+            return (expr.operator === 81 || expr.operator === 82) &&
+                (expr.right instanceof IntegerLiteralExpression || isUsize(expr.right));
+        }
+        for (const { decl, scope } of pointerAliases) {
+            if (ambiguous.has(decl.name.text) || !decl.initializer || !isUsize(decl.initializer))
+                continue;
+            usizeAliases.add(decl.name.text);
+            pointers.set(decl.name.text, [scope]);
         }
         const resolveProductScale = (value) => {
             if (!(value instanceof IdentifierExpression))
@@ -3316,6 +3348,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     result, signedSaturation: false });
             if (store && automaticHelpers && expandedVectorHelper)
                 automaticWordStores = true;
+            if (store && byteMapHelpers && expandedVectorHelper)
+                byteMapWordStores = true;
             if (tunePackedStores && store && vectorOps)
                 packedStoreScratch = true;
         };
@@ -3425,7 +3459,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             def.includes(`${prefix}.lane.replace_lane<u64>`));
     const privateAverageScratch = tunedWordNarrowing && foldedWordAverages &&
         defaultScratch;
-    const privateWordScratch = privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
+    const privateWordScratch = byteMapWordStores && !observableScratch && defaultScratch ||
+        privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
         privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
         [...privateScratchHelpers].some(key => helpers.has(key));
     packedStoreScratch &&= !automaticWordStores && !mapDefinitions.length;

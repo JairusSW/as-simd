@@ -15,3 +15,7 @@ export declare function packedNibbleRegisterMap(expr: number): {
 } | undefined;
 export declare function packedWordRegisterMap(m: b.Module, func: number, expr: number): number;
 export declare function hasPackedWordRegisterMap(expr: number): boolean;
+export declare function packedWordExpressionPlan(expr: number): {
+    input: number;
+    emit: (m: b.Module, func: number, input: () => number) => number;
+} | undefined;

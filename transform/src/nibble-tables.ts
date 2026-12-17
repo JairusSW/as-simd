@@ -270,12 +270,24 @@ export function hasPackedWordRegisterMap(expr: number): boolean {
   return Boolean(map && plan && plan.cost < map.operations && map.saved.every(({ t }) => packedBytePlan(t)));
 }
 
+export function packedWordExpressionPlan(expr: number) {
+  const map = registerMaps(expr, true, "word", true);
+  const plan = map && packedBytePlan(map.output);
+  if (!map || !plan || map.saved.length || b.getExpressionId(map.anchor) !== b.LocalGetId || plan.cost >= map.operations)
+    return;
+  return {
+    input: (b.getExpressionInfo(map.anchor) as b.LocalGetInfo).index,
+    emit: (m: b.Module, func: number, input: () => number) => packedByteExpression(m, func, input, plan),
+  };
+}
+
 type MapMode = "table" | "block" | "word" | "register-table";
 
 function registerMaps(
   root: number,
   scalar: boolean,
   mode: MapMode,
+  pureGraph = false,
 ) {
   const block = mode === "block";
   const xor = scalar ? b.XorInt64 : b.XorVec128;
@@ -288,7 +300,15 @@ function registerMaps(
   let inputLocal = -1;
   let remaining = 256;
   let operations = 0;
+  const memo = pureGraph ? new Map<number, bigint[]>() : undefined;
   function evaluate(expr: number): bigint[] | undefined {
+    const existing = memo?.get(expr);
+    if (existing) return existing;
+    const value = evaluateNode(expr);
+    if (value) memo?.set(expr, value);
+    return value;
+  }
+  function evaluateNode(expr: number): bigint[] | undefined {
     if (!expr || --remaining < 0 || b.getExpressionType(expr) === b.unreachable) return;
     const n = b.getExpressionInfo(expr);
     if (mode === "word" && !anchor && !locals.size && n.id === b.BinaryId) {

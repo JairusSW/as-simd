@@ -15,6 +15,9 @@ function multiplyByte(a, b) {
 const files = process.argv.slice(2);
 const byteSymbols = files[0] === "--bytes";
 if (byteSymbols) files.shift();
+const boxed = files[0] === "--boxed";
+if (boxed) files.shift();
+assert.ok(files.length, "pass at least one decoder module");
 const variants = [];
 for (const file of files) {
   const {
@@ -24,12 +27,13 @@ for (const file of files) {
       abort() { throw new Error("AssemblyScript abort"); },
     },
   });
-  api.memory.grow(byteSymbols ? 5 : 1);
+  const base = boxed ? api.__pin(api.__new(4 * 65536 + 49, 1)) : 0;
+  if (!boxed) api.memory.grow(byteSymbols ? 5 : 1);
   variants.push(api);
-  const buf = new Uint8Array(api.memory.buffer);
   for (const blocks of [0, 1, 3, 4, 5, 7, 8, 9, 17, 31, 32, 33, byteSymbols ? 4096 : 128]) {
     const size = 16 * blocks;
-    const p = 33,
+    const buf = new Uint8Array(api.memory.buffer);
+    const p = base + 33,
       q = p + size + 7,
       dst = q + size + 3;
     const a = new Uint8Array(size),
@@ -46,12 +50,16 @@ for (const file of files) {
     }
     buf.fill(0xa5, dst - 1, dst + 2 * size + 1);
     api.recoverTwo(dst, p, q, blocks);
-    assert.deepEqual(buf.slice(dst, dst + size), a);
-    assert.deepEqual(buf.slice(dst + size, dst + 2 * size), b);
-    assert.equal(buf[dst - 1], 0xa5);
-    assert.equal(buf[dst + 2 * size], 0xa5);
+    const result = new Uint8Array(api.memory.buffer);
+    assert.deepEqual(result.slice(dst, dst + size), a);
+    assert.deepEqual(result.slice(dst + size, dst + 2 * size), b);
+    assert.equal(result[dst - 1], 0xa5);
+    assert.equal(result[dst + 2 * size], 0xa5);
   }
+  if (boxed) api.__unpin(base);
 }
+
+if (boxed) process.exit(0);
 
 const end = variants[0].memory.buffer.byteLength;
 for (const n of [1, 4, 9]) {

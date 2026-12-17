@@ -54,6 +54,7 @@ import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { foldScalarRotations, optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
+import { PackedByteStores } from "./packed-byte-stores.js";
 import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, matchedValidators, mergeUtfValidatorChunks, shareUtfValidatorNibbles,
@@ -1007,6 +1008,41 @@ export default class AsSimdTransform extends Transform {
     }
     let packedCounts = 0;
     let wordRotations = 0;
+    const packedStores = process.env["AS_SIMD_PACKED_BYTE_STORES"];
+    if (speedBuild && scratch && packedStores !== "0" && process.env["AS_SIMD_WORD_AFFINE"] !== "0" &&
+        (packedStores === "1" || localScratch && (simdTarget() === "arm64" || simdTarget() === "x64"))) {
+      const maps = new PackedByteStores(module, process.env["AS_SIMD_PACKED_UPDATE_STORES"] === "1");
+      maps.run();
+      if (maps.rewrites) module.runPasses(["simplify-locals", "vacuum"]);
+      if (debug && maps.rewrites) console.error(`[as-simd] combined ${maps.rewrites} packed byte stores`);
+      const target = simdTarget();
+      const paired = process.env["AS_SIMD_PAIRED_WORD_CURSOR"] ??
+        (target === "arm64" && (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago") ? "4" :
+          target === "x64" && roundEngine === "v8" ? "4" :
+            target === "x64" && roundEngine === "jsc" ? "1" :
+              target === "x64" && roundEngine === "wago" ? "staged4" : "0");
+      if (maps.rewrites && process.env["AS_SIMD_MAP_FUSION"] !== "0" && /^(?:[124]|staged4)$/.test(paired) &&
+          module.hasMemory() && !module.getMemoryInfo().shared &&
+          !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory |
+            binaryen.Features.SharedEverything | binaryen.Features.CustomPageSizes))) {
+        // Discard the dead affine expansion kept for its original loads and
+        // local writes before looking for a straight-line pair of stores.
+        const level = binaryen.getOptimizeLevel();
+        const shrink = binaryen.getShrinkLevel();
+        try {
+          binaryen.setOptimizeLevel(3);
+          binaryen.setShrinkLevel(0);
+          module.optimize();
+        } finally {
+          binaryen.setOptimizeLevel(level);
+          binaryen.setShrinkLevel(shrink);
+        }
+        const staged = paired === "staged4";
+        const pairs = new CursorMapFusion(module, staged ? 4 : Number(paired), staged, roundEngine === "wago", true, 0, 8, true);
+        for (const func of maps.rewrittenFunctions) pairs.runFunction(func);
+        if (debug && pairs.rewrites) console.error(`[as-simd] fused ${pairs.rewrites} paired-word cursor maps`);
+      }
+    }
     const rotateMode = process.env["AS_SIMD_SCALAR_ROTATES"];
     if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
         (rotateMode === "1" || (rotateMode === undefined && speedBuild && scratch))) {

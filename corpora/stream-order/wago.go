@@ -221,7 +221,9 @@ func main() {
 			os.Args[5] == "word-pattern-fill")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasureMix := len(os.Args) == 6 && os.Args[5] == "erasure-cursor-mix"
-	erasure := erasureMix || len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
+	erasurePortable := len(os.Args) == 6 && os.Args[5] == "erasure-portable"
+	parityUpdate := len(os.Args) == 6 && os.Args[5] == "erasure-parity-update"
+	erasure := erasureMix || erasurePortable || parityUpdate || len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
 	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
@@ -739,6 +741,12 @@ func main() {
 		case "erasure-cursor-mix":
 			profiles = []string{"plain", "control", "word-control", "gp1", "gp2", "gp3", "word2", "word4", "word8", "word-staged8"}
 			kernels = []string{"recoverTwo"}
+		case "erasure-portable":
+			profiles = []string{"plain", "control", "polyfill", "words", "hand", "auto", "pair1", "pair2", "pair4", "staged4"}
+			kernels = []string{"recoverTwo"}
+		case "erasure-parity-update":
+			profiles = []string{"plain", "control", "polyfill", "words", "hand", "hand-simd", "mixed-p", "mixed-q", "auto"}
+			kernels = []string{"updateParity"}
 		case "map-fingerprint-rotations":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
@@ -1733,6 +1741,9 @@ func main() {
 	if erasureMix {
 		calls = 4194304 / length
 	}
+	if erasurePortable || parityUpdate {
+		calls = max(1, 1048576/length)
+	}
 	if uniformMasks || byteThreshold >= 0 || packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-capped-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "float-formats-nan-locals" || os.Args[5] == "clamp-stream") {
 		calls = max(1, 4194304/length)
 	}
@@ -1986,7 +1997,7 @@ func main() {
 				third := v.args[2] + uint64(length) + 16
 				return []uint64{v.args[0], v.args[1], v.args[2], third, v.args[3]}
 			}
-			if mapOutputs {
+			if mapOutputs || parityUpdate {
 				if outputAlias != "" {
 					return []uint64{v.args[1], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
 				}

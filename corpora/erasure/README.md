@@ -1,5 +1,93 @@
 # Packed-byte maps in erasure recovery
 
+## One SIMD source for both targets
+
+The [portable GF(256) decoder](portable.ts) uses the same AssemblyScript
+SIMD intrinsics in both builds. With SIMD disabled, as-simd expands the
+straight-line helpers into two 64-bit words, infers the primitive cursor
+types from their initializers, and localizes the temporary SIMD state.
+A second pass recognizes the byte maps after that lowering and folds
+their dependent shifts into packed masks and integer multiplies.
+
+The paired-word cursor schedules can then fuse the two passes, writing
+both recovered shards while retaining their shared parity input and the
+first shard in locals. The guard covers the complete input and output
+spans. Calls with overlapping buffers or possible traps use the
+original store order. The direct polyfill and the automatic builds use
+the same source. The handwritten word baseline comes from `swar.ts`.
+
+At 1 MiB, across aligned and one-byte-offset buffers, the SIMD-free build
+produced the following results. Throughput comes from the handwritten
+comparison. Each speedup uses its own paired measurements.
+
+| Host and runtime | Optimized input MiB/s | vs. stock SIMD | vs. direct polyfill | vs. handwritten SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| M4 Max V8 | 9,261–9,270 | 1.88–1.91× | 740–750× | 1.04–1.05× |
+| M4 Max JavaScriptCore | 9,096–9,475 | 1.75–1.77× | 614–621× | 0.99× |
+| M4 Max Wago | 5,992–6,020 | 1.29–1.31× | 596–601× | 1.12–1.13× |
+| Ryzen 5950X V8 | 3,865–4,540 | 1.20–1.47× | 406–441× | 0.99–1.02× |
+| Ryzen 5950X JavaScriptCore | 2,554–3,200 | 1.03–1.24× | 320–383× | 1.21–1.29× |
+| Ryzen 5950X Wago | 2,556–2,991 | 1.06–1.10× | 454–536× | 1.00–1.22× |
+
+The direct polyfill boxes intermediate vectors. Against the allocation-free
+word lowering, the selected schedules improved throughput by 1.62–2.37×.
+The tuned native as-simd build was faster on all six host and runtime pairs.
+The [capture](portable-erasure-capture.tar.gz) includes the exact Wasm modules,
+inputs, raw samples, and verified reports.
+
+Build and run the exact comparisons on ARM64 or AMD64:
+
+```sh
+arch=arm64
+out=build/erasure-portable/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/erasure/cursor.sh build-portable "$arch"
+atock -t bench -d 'as-simd: same-source portable erasure' -e 8m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE=$phase AS_SIMD_PAIRED_RESULTS="$2/phase-$phase" \
+      sh corpora/erasure/cursor.sh measure-portable "$1"
+  done
+' sh "$arch" "$out"
+node corpora/erasure/cursor-report.mjs "$out/phase-0" "$out" 0 portable
+node corpora/erasure/cursor-report.mjs "$out/phase-1" "$out" 1 portable
+atock -t test -- sh corpora/erasure/cursor.sh verify-portable "$arch"
+```
+
+With the matching arch and runtime selected, normal SIMD-free builds use
+four-block fusion on ARM64 and Ryzen V8, one-block fusion on Ryzen
+JavaScriptCore, and four staged blocks on Ryzen Wago.
+`AS_SIMD_PAIRED_WORD_CURSOR=0` keeps the packed byte maps without cursor fusion.
+
+## Updating existing parity
+
+The [RAID-6 parity update](parity-update.ts) reuses the XOR difference
+between two versions of a shard. It XORs that difference into P and
+XORs a GF(256) multiple into Q. The experimental build sets
+`AS_SIMD_WORD_BYTE_MAP_LOCALS=1` to keep the shared difference in two word
+locals. `AS_SIMD_PACKED_UPDATE_STORES=1` looks for a profitable packed
+byte map inside an XOR store. It captures the incoming word and the
+map's input at their original evaluations so overlapping spans retain
+their original behavior.
+
+The [handwritten schedules](parity-hand.ts) keep both updates in
+general-purpose registers or assign P and Q to different execution units.
+The mixed schedules both compute the XOR difference in SIMD, then extract
+the two words for the GP update. This measures the cost of crossing register
+files alongside any gain from sharing the work.
+
+```sh
+arch=arm64
+out=build/erasure-parity-update/$arch
+atock -t build -- sh corpora/erasure/cursor.sh build-parity-update "$arch"
+atock -t bench -d 'as-simd: RAID-6 parity update' -e 4m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE=$phase AS_SIMD_PAIRED_RESULTS="$2/phase-$phase" \
+      sh corpora/erasure/cursor.sh measure-parity-update "$1"
+  done
+' sh "$arch" "$out"
+node corpora/erasure/cursor-report.mjs "$out/phase-0" "$out" 0 parity-update
+```
+
 ## Forwarding across output passes
 
 The native optimizer fuses eligible consecutive cursor loops. In the
