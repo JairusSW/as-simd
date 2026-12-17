@@ -6,6 +6,15 @@ export function simdTarget(): string | undefined {
   return target === "native" ? process.arch : target;
 }
 
+export function crossSignSaturationEnabled(native: boolean): boolean {
+  const setting = process.env["AS_SIMD_CROSS_SIGN_SATURATION"];
+  if (setting !== undefined) return setting === "1";
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (target !== "arm64" && target !== "x64") return false;
+  return engine === "jsc" || engine === "wago" || (engine === "v8" && (!native || target === "x64"));
+}
+
 export function nativeCopyWidth(speedBuild: boolean): 4 | 8 | undefined {
   if (!speedBuild) return;
   const setting = process.env["AS_SIMD_NATIVE_COPY"];

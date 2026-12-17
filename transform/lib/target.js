@@ -2,6 +2,16 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
+export function crossSignSaturationEnabled(native) {
+    const setting = process.env["AS_SIMD_CROSS_SIGN_SATURATION"];
+    if (setting !== undefined)
+        return setting === "1";
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (target !== "arm64" && target !== "x64")
+        return false;
+    return engine === "jsc" || engine === "wago" || (engine === "v8" && (!native || target === "x64"));
+}
 export function nativeCopyWidth(speedBuild) {
     if (!speedBuild)
         return;

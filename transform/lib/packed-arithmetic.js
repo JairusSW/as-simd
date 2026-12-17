@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { crossSignSaturation } from "./packed-saturation.js";
-import { simdTarget } from "./target.js";
+import { crossSignSaturationEnabled, simdTarget } from "./target.js";
 export function fusePackedTags(m, expr) {
     const union = b.getExpressionInfo(expr);
     if (union.op !== b.OrVec128)
@@ -123,7 +123,7 @@ export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false, boxI
             const low = extendedInputs(lowPair, bytesOut, signed, false);
             const high = extendedInputs(hi, bytesOut, signed, true);
             if (!low || !high || !sameInputs(...low, ...high, add)) {
-                if (!speedBuild || process.env["AS_SIMD_CROSS_SIGN_SATURATION"] !== "1")
+                if (!speedBuild || !crossSignSaturationEnabled(true))
                     return expr;
                 const a = signedExtension(lowPair.left, bytesOut, false), c = signedExtension(lowPair.right, bytesOut, false);
                 const x = signedExtension(hi.left, bytesOut, true), y = signedExtension(hi.right, bytesOut, true);

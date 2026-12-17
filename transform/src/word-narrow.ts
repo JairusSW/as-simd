@@ -88,6 +88,7 @@ type NarrowOptions = {
   gains?: boolean;
   wrapping?: boolean;
   saturation?: boolean;
+  crossSignSaturation?: boolean;
   weighted?: boolean;
   masks?: boolean;
   mixedMasks?: boolean | "ordered";
@@ -199,7 +200,7 @@ function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
-  { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false,
+  { averages, differences, gains, wrapping, saturation, crossSignSaturation: crossSign = false, weighted, masks, mixedMasks = false,
     packedLimits = false, packedFloatLimits = false, packedFloatPairs = false }: NarrowOptions,
   injected: readonly string[],
 ) {
@@ -361,7 +362,6 @@ function matchNarrowing(
     const method = lane(left);
     const add = method === `add<i${wide}>`;
     if ((!add && method !== `sub<i${wide}>`) || lane(right) !== method) return;
-    const crossSign = process.env["AS_SIMD_CROSS_SIGN_SATURATION"] === "1";
     const low = operands(left.args, "low", crossSign), high = operands(right.args, "high", crossSign);
     if (!low || !high) return;
     // Even unsigned widened results fit the signed wide lane read by narrow.

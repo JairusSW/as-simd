@@ -19,6 +19,7 @@ type NarrowOptions = {
     gains?: boolean;
     wrapping?: boolean;
     saturation?: boolean;
+    crossSignSaturation?: boolean;
     weighted?: boolean;
     masks?: boolean;
     mixedMasks?: boolean | "ordered";

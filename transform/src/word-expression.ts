@@ -27,7 +27,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { crossSignSaturationEnabled, integerProductFactoring, laneEqualityMode, maskedRecordSchedule, packedArithmeticSchedule, sampledEqualityEnabled, simdTarget, targetScheduleEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { equalityLaneBits } from "./vector-equality.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -1398,6 +1398,7 @@ export function lowerWordExpressions(
     (tunedWordNarrowing ? "1" : "0")) === "1" && /\bnarrow/.test(source.text);
   const widenedSaturation = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_SATURATION"] ??
     (tunedByteRouting ? "1" : "0")) === "1" && source.text.includes("narrow");
+  const crossSignSaturation = widenedSaturation && crossSignSaturationEnabled(false);
   const widenedQuarter = wordQuarter && source.text.includes("narrow");
   const widenedMasks = speedBuild && !observableScratch && process.env["AS_SIMD_NARROW_MASKS"] !== "0" &&
     source.text.includes("narrow") && /\bextend_(?:low|high)/.test(source.text);
@@ -1409,7 +1410,8 @@ export function lowerWordExpressions(
       const gain = widenedGain && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { gains: true }).gain;
       const wrapping = wrappingShift && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { wrapping: true }).wrapping;
       const saturation = widenedSaturation &&
-        foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
+        foldWordNarrowing(fn, injected, operation, laneMethod, shift,
+          { saturation: true, crossSignSaturation }).saturation;
       const quarter = widenedQuarter &&
         foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
       const masks = widenedMasks && foldWordNarrowing(fn, injected, operation, laneMethod, shift,

@@ -176,7 +176,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
     });
     return { average, gain, wrapping: wrapped, saturation, weighted, masks };
 }
-function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, weighted, masks, mixedMasks = false, packedLimits = false, packedFloatLimits = false, packedFloatPairs = false }, injected) {
+function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation, crossSignSaturation: crossSign = false, weighted, masks, mixedMasks = false, packedLimits = false, packedFloatLimits = false, packedFloatPairs = false }, injected) {
     const reads = new Map();
     const used = new Set();
     function call(value, record = true) {
@@ -360,7 +360,6 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
         const add = method === `add<i${wide}>`;
         if ((!add && method !== `sub<i${wide}>`) || lane(right) !== method)
             return;
-        const crossSign = process.env["AS_SIMD_CROSS_SIGN_SATURATION"] === "1";
         const low = operands(left.args, "low", crossSign), high = operands(right.args, "high", crossSign);
         if (!low || !high)
             return;

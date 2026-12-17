@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build or measure}
+action=${2:?build, qualify, runner or measure}
 out=${AS_SIMD_CROSS_SIGN_DIR:-build/cross-sign/$arch}
 driver=corpora/stream-order/wago.go
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -42,6 +42,31 @@ case "$action" in
     done
     git rev-parse HEAD > "$out/source-revision"
     node_modules/.bin/asc --version > "$out/compiler-version"
+    ;;
+  qualify)
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      native=control
+      word=swar-control
+      if [ "$arch" = arm64 ]; then
+        word=swar
+        if [ "$engine" != v8 ]; then native=auto; fi
+      elif [ "$arch" = x64 ]; then
+        native=auto
+        word=swar
+      fi
+      for simd in enable disable; do
+        profile=$native
+        if [ "$simd" = disable ]; then profile=$word; fi
+        (
+          unset AS_SIMD_CROSS_SIGN_SATURATION AS_SIMD_WORD_WIDENED_SATURATION
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE=1 node_modules/.bin/asc \
+            corpora/saturating-mix/cross-sign.ts --config none "--$simd" simd -O3 --exportRuntime \
+            --transform ./transform -o "$dir/default-$simd.wasm"
+        )
+        cmp "$dir/$profile.wasm" "$dir/default-$simd.wasm"
+      done
+    done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" "$driver" "$revision" ;;
   measure)
