@@ -87,6 +87,9 @@ for (const kernel of kernels) {
     const widths = [0, Math.max(0, blocks - 1), blocks, blocks + 2];
     if (chains) widths.push(blocks >>> 1, blocks + (blocks >>> 4));
     if (chains && blocks <= 257) widths.push(blocks * 2);
+    if (suffix && kernel === "prefixPcmChain" && blocks >= 16) {
+      widths.push(blocks - 3, blocks - 4, blocks - 5, blocks - 7);
+    }
     for (const shorter of new Set(widths)) {
       compare(kernel, [1, 70003, 140007], blocks, shorter, true);
       for (const layout of [[1, 16, 140007], [16, 1, 140007], [1, 1, 140007],

@@ -185,6 +185,45 @@ To replay, extract either archive into an empty directory and run
 `AS_SIMD_MAP_PREFIX_CHAIN=1 AS_SIMD_MAP_PREFIX_LAYOUTS=1 node corpora/map-fusion/prefix.mjs report "$capture" "$capture/unaligned" 16384 1 1048576`,
 where `capture` is the extraction directory.
 
+#### Fusing the right edge of a multi-pass pipeline
+
+Portable builds also fuse a second region when at least two passes
+share the last pass's bound. That region starts after all the other
+passes have ended. The rewrite runs the intervening ranges in their
+original order and then forwards vectors between the remaining passes.
+If another pass reaches the last bound or beyond it, the additional
+region is empty. The original memory checks cover both regions.
+Set `AS_SIMD_MAP_PREFIX_SUFFIX=0` to use prefix fusion alone.
+
+In the 1 MiB unaligned PCM fixture, the mix ends at 75% of the track.
+The track gain and floor are fused over the remaining quarter. Rates
+are input MiB/s from the corresponding paired comparison. The
+handwritten suffix variant implements the same two fused regions.
+
+| Host | Runtime | MiB/s in stock pair | vs. stock | vs. prefix only | vs. handwritten suffix |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 27,350 | 2.32× | 1.13× | 0.91× |
+| M4 Max | JavaScriptCore | 32,378 | 2.61× | 1.17× | 1.01× |
+| M4 Max | Wago | 29,991 | 3.01× | 1.16× | 1.43× |
+| Ryzen 5950X | V8 | 22,124 | 2.71× | 1.42× | 1.40× |
+| Ryzen 5950X | JavaScriptCore | 20,572 | 2.63× | 1.20× | 1.19× |
+| Ryzen 5950X | Wago | 15,291 | 3.05× | 2.53× | 3.47× |
+
+Ryzen Wago reached 1.59× the faster of the two handwritten versions.
+The aligned 1 MiB runs, where the mix ends 17 vectors early, ranged
+from 0.98× to 1.62× the prefix-only version. These results use the
+same portable Wasm on both hosts.
+[M4 suffix samples](prefix-suffix-arm64.tar.gz) ·
+[Ryzen suffix samples](prefix-suffix-ryzen.tar.gz).
+
+```sh
+export AS_SIMD_MAP_PREFIX_CHAIN=1 AS_SIMD_MAP_PREFIX_LAYOUTS=suffix
+capture=$(mktemp -d)
+tar -xzf corpora/map-fusion/prefix-suffix-arm64.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+node corpora/map-fusion/prefix.mjs report "$capture" "$capture/unaligned" 16384 1 1048576
+```
+
 ## Three- and four-pass pipelines
 
 The chain suite fuses PCM mixing, attenuation and clipping, luma
