@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const [dir] = process.argv.slice(2);
-const text = readFileSync(`${dir}/auto.wat`, "utf8");
+const wat = Object.fromEntries(["auto", "default"].map(name => [name, readFileSync(`${dir}/${name}.wat`, "utf8")]));
+function functionBody(text, kernel) {
+  return text.split(new RegExp(`\\n \\(func \\$[^\\s]*/${kernel} `))[1]?.split("\n (func ")[0];
+}
 const cases = {
   clipLuma: [1, false, [16], [235]],
   clipSignedPixels: [1, true, [-56], [91]],
@@ -19,8 +22,10 @@ const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSyn
 const base = api.memory.grow(2) * 65536;
 const memory = new Uint8Array(api.memory.buffer, base, 131072);
 for (const [kernel, [width, signed, low, high]] of Object.entries(cases)) {
-  const body = text.split(new RegExp(`\\n \\(func \\$[^\\s]*/${kernel} `))[1]?.split("\n (func ")[0];
-  assert.match(body ?? "", /ClampStream/, kernel);
+  assert.match(functionBody(wat.auto, kernel) ?? "", /ClampStream/, kernel);
+  const defaultBody = functionBody(wat.default, kernel);
+  assert.ok(defaultBody, kernel);
+  assert.equal(/ClampStream/.test(defaultBody), low.length > 1, kernel);
   const kind = `${signed ? "Int" : "Uint"}${width * 8}`;
   // Both directions of overlap and disjoint spans must preserve ordered vector stores.
   for (const [dst, src] of [[19, 70003], [70003, 70003], [70005, 70003], [70001, 70003]]) {

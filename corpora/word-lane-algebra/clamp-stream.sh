@@ -19,8 +19,12 @@ if [ "$action" = build ]; then
         -o "$out/$profile.wasm" -t "$out/$profile.wat"
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
     done
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" env -u AS_SIMD_WORD_CLAMP_STREAM \
+      "$asc" "$source" --config none --disable simd --exportRuntime -O3 --transform ./transform \
+      -o "$out/default.wasm" -t "$out/default.wat"
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/default.wasm"
     node corpora/word-lane-algebra/check-clamp-stream.mjs "$out"
-    node corpora/stream-order/traps.mjs --prime-heap "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm"
+    node corpora/stream-order/traps.mjs --prime-heap "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/default.wasm"
   done
   exit
 fi

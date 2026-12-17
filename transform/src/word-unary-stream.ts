@@ -129,7 +129,7 @@ function unaryMap(expr: CallExpression, prefix: string, vector: (call: CallExpre
 
 function clampMap(expr: CallExpression, prefix: string, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
-  resolve: (expr: Expression) => Expression, injected: readonly string[]) {
+  resolve: (expr: Expression) => Expression, injected: readonly string[], perChannelOnly: boolean) {
   const outer = /^(min|max)<([iu])(8|16|32)>$/.exec(lane(expr) ?? "");
   if (!outer) return;
   const [, op, sign, bits] = outer;
@@ -165,6 +165,7 @@ function clampMap(expr: CallExpression, prefix: string, vector: (call: CallExpre
   if (!src) return;
   const [lower, upper] = op === "min" ? [first.bound, second.bound] : [second.bound, first.bound];
   if (lower.some((value, i) => value > upper[i])) return;
+  if (perChannelOnly && lower.every(value => value === lower[0]) && upper.every(value => value === upper[0])) return;
   const perWord = 64 / width;
   function pack(values: number[]) {
     const packed = values.reduce((word, value, i) => word | BigInt.asUintN(width, BigInt(value)) << BigInt(i * width), 0n);
@@ -291,8 +292,9 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   definitions: string[], statement: (text: string) => Statement,
   shuffleStreams: ShuffleSchedule, injected: readonly string[],
   saturationSchedule?: (sat: Saturation) => SaturationSchedule | undefined,
-  cursorMaps?: CursorMapSchedule, clampWidth = 0): WordStreamSetup[] {
+  cursorMaps?: CursorMapSchedule, clampSchedule?: { width: number; perChannelOnly: boolean }): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
+  const clampWidth = clampSchedule?.width ?? 0;
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
   const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
   const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
@@ -333,7 +335,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     if (!resolve) continue;
     const expr = resolve(stream.call.args[1]);
     if (!(expr instanceof CallExpression)) continue;
-    const clamp = clampWidth && !shuffle ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected) : undefined;
+    const clamp = clampSchedule && !shuffle
+      ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected, clampSchedule.perChannelOnly) : undefined;
     if (!shuffle && !clamp && (aliases?.size || forLoop && !indexed || "cursors" in stream && stream.cursors.length === 1)) continue;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
     const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");

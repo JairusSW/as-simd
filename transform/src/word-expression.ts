@@ -888,7 +888,8 @@ export function lowerWordExpressions(
     !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
-  const clampWidth = Number(process.env["AS_SIMD_WORD_CLAMP_STREAM"] ?? "0");
+  const clampOption = process.env["AS_SIMD_WORD_CLAMP_STREAM"];
+  const clampWidth = Number(clampOption ?? (process.env["AS_SIMD_WORD_ARITHMETIC"] === "0" ? "0" : "4"));
   let streamClamp = allowStream && [1, 2, 4, 8].includes(clampWidth) &&
     ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
   const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"] ??
@@ -1818,7 +1819,8 @@ export function lowerWordExpressions(
           indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected,
         streamSaturation && (streamArm || saturationSchedule !== undefined) &&
           (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
-          ? chooseSaturation : undefined, cursorMaps, streamClamp ? clampWidth : 0));
+          ? chooseSaturation : undefined, cursorMaps,
+        streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
       if (count.lanes && !seen.has("popcnt")) mapCounts.set(loop, count);

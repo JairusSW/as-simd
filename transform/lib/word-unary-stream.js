@@ -124,7 +124,7 @@ function unaryMap(expr, prefix, vector, lane, pointer = wordStreamName, resolve 
     const invert = op === "ge" || op === "le";
     return { src, apply: (word) => `${prefix}.greaterThanUniformWord<${type}, ${yes(reverse)}, ${yes(invert)}>(${word}, ${bound})` };
 }
-function clampMap(expr, prefix, vector, lane, pointer, resolve, injected) {
+function clampMap(expr, prefix, vector, lane, pointer, resolve, injected, perChannelOnly) {
     const outer = /^(min|max)<([iu])(8|16|32)>$/.exec(lane(expr) ?? "");
     if (!outer)
         return;
@@ -168,6 +168,8 @@ function clampMap(expr, prefix, vector, lane, pointer, resolve, injected) {
         return;
     const [lower, upper] = op === "min" ? [first.bound, second.bound] : [second.bound, first.bound];
     if (lower.some((value, i) => value > upper[i]))
+        return;
+    if (perChannelOnly && lower.every(value => value === lower[0]) && upper.every(value => value === upper[0]))
         return;
     const perWord = 64 / width;
     function pack(values) {
@@ -280,8 +282,9 @@ function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampWidth = 0) {
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampSchedule) {
     const result = [];
+    const clampWidth = clampSchedule?.width ?? 0;
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
     const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
@@ -328,7 +331,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const expr = resolve(stream.call.args[1]);
         if (!(expr instanceof CallExpression))
             continue;
-        const clamp = clampWidth && !shuffle ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected) : undefined;
+        const clamp = clampSchedule && !shuffle
+            ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected, clampSchedule.perChannelOnly) : undefined;
         if (!shuffle && !clamp && (aliases?.size || forLoop && !indexed || "cursors" in stream && stream.cursors.length === 1))
             continue;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);

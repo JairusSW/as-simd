@@ -361,6 +361,63 @@ The benchmark compares the fused schedule with two individually
 optimized packed extrema and conventional SIMD on video luma, signed
 pixels, PCM, and unsigned sensor levels.
 
+### Packed streams with per-channel limits
+
+SIMD-free speed builds group four vectors at a time when a literal
+clamp has different limits across its lanes. Set
+`AS_SIMD_WORD_CLAMP_STREAM=0` to disable the pass.
+`AS_SIMD_WORD_CLAMP_STREAM=4` also enables the experimental schedule for
+shared bounds. The matcher accepts integer `min` and `max` over literal
+splats or constructors.
+It checks that each lower limit is at most its corresponding upper
+limit. It handles advancing pointers and indexed loops with local
+temporaries. Spans that can trap and overlaps where a write could affect
+a later load use the original vector order with one packed load pair
+before each store.
+
+The [AssemblyScript fixtures](clamp-stream.ts) include four shared-bound
+clamps, camera channels with separate black and white levels, and
+independent PCM limiters. The checks include lane boundaries, exact
+aliases, shifted overlaps and preservation of earlier writes on traps.
+
+At 1 MiB per call, the explicit four-vector build produced these paired
+speedups over the preceding SWAR build. Each result combines two
+alignments and both module orders. The module with explicit scheduling
+also includes the four shared-bound fixtures. The default build is
+checked separately for output parity and schedule selection.
+
+| Host and engine | Camera channels | PCM channels |
+|---|---:|---:|
+| M4 Max V8 | 67.9× | 65.6× |
+| M4 Max JavaScriptCore | 45.5× | 49.2× |
+| M4 Max Wago | 48.3× | 42.7× |
+| Ryzen 5950X V8 | 88.8× | 83.5× |
+| Ryzen 5950X JavaScriptCore | 54.7× | 53.1× |
+| Ryzen 5950X Wago | 83.4× | 79.4× |
+
+The camera kernel reached 7,698 MiB/s on M4 V8 and 3,386 MiB/s on
+Ryzen V8. Across these two kernels and all three engines the
+explicit SWAR build ran at 9–40% of stock SIMD at 1 MiB.
+[M4 raw samples](results/clamp-stream/arm64.tar.gz).
+[Ryzen raw samples](results/clamp-stream/x64.tar.gz).
+
+```sh
+arch=arm64 # or x64
+root="build/clamp-stream/$arch"
+atock -t build -- env PATH="$PATH" GOTOOLCHAIN=go1.27.4 sh -ec '
+  npm run build:transform
+  sh corpora/word-lane-algebra/clamp-stream.sh "$1" build
+  sh corpora/json-as/digit-runs/build-wago.sh "$2/runner-build"
+  mkdir -p "$2/runner"
+  cp "$2/runner-build/wago" "$2/runner/wago"
+' sh "$arch" "$root"
+atock -t bench -d 'as-simd: packed clip streams' -e 2m -- \
+  env PATH="$PATH" sh corpora/word-lane-algebra/clamp-stream.sh "$arch" measure
+for phase in 0 1; do
+  node corpora/word-lane-algebra/report-clamp-stream.mjs "$root" "$phase"
+done
+```
+
 ## Throughput
 
 MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free
