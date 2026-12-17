@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { readIntegerConversion } from "./int-float-compare.js";
 
 type FloatOps = {
   width: 32 | 64;
@@ -50,20 +51,36 @@ function constantLanes(m: b.Module, node: b.ExpressionInfo, ops: FloatOps): numb
   return typeof value.value === "number" ? [value.value] : [];
 }
 
-function integral(m: b.Module, expr: number, ops: FloatOps, depth: number): boolean {
+function integral(m: b.Module, expr: number, ops: FloatOps, depth: number, comparison = false): boolean {
   if (depth === 0) return false;
   const node = b.getExpressionInfo(expr);
+  if (comparison && node.id === b.LocalSetId && (node as b.LocalSetInfo).isTee)
+    return integral(m, (node as b.LocalSetInfo).value, ops, depth - 1, comparison);
   if (node.id === b.UnaryId) {
     const { op, value } = node as b.UnaryInfo;
     if (ops.rounding.includes(op)) return true;
-    if (op === ops.neg || op === ops.abs) return integral(m, value, ops, depth - 1);
+    if (comparison) {
+      if (readIntegerConversion(expr, ops.width)?.vector === ops.vector) return true;
+      if (op === ops.splat) {
+        const scalar = families.find(family => family.width === ops.width && !family.vector)!;
+        return integral(m, value, scalar, depth - 1, comparison);
+      }
+    }
+    if (op === ops.neg || op === ops.abs) return integral(m, value, ops, depth - 1, comparison);
   }
   if (node.id === b.BinaryId) {
     const { op, left, right } = node as b.BinaryInfo;
-    return ops.integralBinary.includes(op) && integral(m, left, ops, depth - 1) && integral(m, right, ops, depth - 1);
+    return ops.integralBinary.includes(op) && integral(m, left, ops, depth - 1, comparison) &&
+      integral(m, right, ops, depth - 1, comparison);
   }
   const values = constantLanes(m, node, ops);
   return values.length !== 0 && values.every(value => Number.isInteger(value) || Math.abs(value) === Infinity);
+}
+
+/** Integer conversions can round an integer to a different integer. The
+ * comparison only needs the converted float itself to be integral. */
+export function integralFloatBound(m: b.Module, expr: number, width: 32 | 64, vector: boolean): boolean {
+  return integral(m, expr, families.find(ops => ops.width === width && ops.vector === vector)!, 7, true);
 }
 
 /** A rounded operand and sums, differences, or products of such operands

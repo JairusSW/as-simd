@@ -3,6 +3,7 @@ import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit } from "./float-bits.js";
 import { emitIntegerFloatComparison, emitIntegerFloatIntersection, emitIntegerOperandComparison, readIntegerConversion } from "./int-float-compare.js";
+import { integralFloatBound } from "./float-rounding.js";
 const families = [
     { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
         rounds: [b.FloorFloat32, b.CeilFloat32, b.TruncFloat32, b.NearestFloat32],
@@ -492,8 +493,27 @@ export class FloatComparisons extends ExpressionRewriter {
         if (!rounding)
             return;
         const constants = constantBits(this.module, left ? pair.right : pair.left, family);
-        if (!constants)
+        if (!constants) {
+            if (comparison >= 4)
+                return;
+            const direct = (ref, bound, predicate) => {
+                const round = readRound(ref);
+                if (!round)
+                    return;
+                const { operation, input } = round;
+                const floor = operation === 0 || operation === 2 && nonnegative(input, family);
+                const valid = floor ? predicate === 0 || predicate === 3 : operation === 1 && (predicate === 1 || predicate === 2);
+                return valid && integralFloatBound(this.module, bound, family.width, family.vector) ? input : undefined;
+            };
+            const m = this.module;
+            const lhs = direct(pair.left, pair.right, comparison);
+            if (lhs !== undefined)
+                return raw._BinaryenBinary(m.ptr, pair.op, lhs, pair.right);
+            const rhs = direct(pair.right, pair.left, reversed[comparison]);
+            if (rhs !== undefined)
+                return raw._BinaryenBinary(m.ptr, pair.op, pair.left, rhs);
             return;
+        }
         const sign = signBit(family), inf = infinity(family);
         const nan = inf | (1n << BigInt(family.fraction - 1));
         const { operation, input } = rounding;

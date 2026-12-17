@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 corpus=${2:-div-compare}
-case "$corpus" in div-compare|affine-compare|float-range|round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|captured-shifts|repaired-compare|packed-limits|float-limits|float-pairs|native-float-pairs|lane-intervals|packed-saturation-unsigned|word-cursor-maps) ;; *) exit 2 ;; esac
+case "$corpus" in div-compare|affine-compare|float-range|round-compare|dynamic-round-compare|int-float-compare|int-float-pairs|extended-narrow-masks|captured-shifts|repaired-compare|packed-limits|float-limits|float-pairs|native-float-pairs|lane-intervals|packed-saturation-unsigned|word-cursor-maps) ;; *) exit 2 ;; esac
 build="build/$corpus/$arch"
 results="corpora/$corpus/results"
 profiles="plain control hand auto"

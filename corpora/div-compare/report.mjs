@@ -9,6 +9,7 @@ const kernels = cursorMaps ? WebAssembly.Module.exports(new WebAssembly.Module(r
   "affine-compare": ["calibratedMagnitude", "calibratedSensor", "calibratedDistance64"],
   "float-range": ["validatedGain", "symmetricLimit", "depthWindow", "blockGain"],
   "round-compare": ["quantizedGain", "floorDistance", "ceilDeadline", "truncatedMix"],
+  "dynamic-round-compare": ["sensorBinGate", "timestampGate", "magnitudeGate", "intervalOverlap"],
   "int-float-compare": ["counterDisplayGate", "signedGridGate", "positionBins", "timestampGain"],
   "int-float-pairs": ["pcmOrder", "pixelLimit", "fixedDepth", "positionOrder", "timestampBlend"],
   "extended-narrow-masks": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags", "pcmMixedGate", "lumaMixedGate"],

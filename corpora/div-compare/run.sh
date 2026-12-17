@@ -9,6 +9,7 @@ case "$corpus" in
   affine-compare) suite=affine-gates ;;
   float-range) suite=float-ranges ;;
   round-compare) suite=round-gates ;;
+  dynamic-round-compare) suite=dynamic-round-gates ;;
   int-float-compare) suite=int-float-gates ;;
   int-float-pairs) suite=int-float-pairs ;;
   extended-narrow-masks) suite=extended-narrow-masks ;;
@@ -52,6 +53,7 @@ case "$action" in
             if [ "$corpus" = affine-compare ]; then affine=1; fi
             if [ "$corpus" = float-range ]; then ranges=1; fi
             if [ "$corpus" = round-compare ]; then rounds=1; fi
+            if [ "$corpus" = dynamic-round-compare ]; then rounds=1; fi
             if [ "$corpus" = int-float-compare ]; then casts=1; fi
             if [ "$corpus" = lane-intervals ]; then intervals=1; fi
             if [ "$corpus" = int-float-pairs ]; then castPairs=1; fi
@@ -85,6 +87,7 @@ case "$action" in
         affine-compare) expensive='\bf(32x4|64x2)\.(div|sqrt)\b' ;;
         float-range) expensive='\bf(32(x4)?|64(x2)?)\.(le|lt|ge|gt)\b' ;;
         round-compare) expensive='\bf(32x4|64x2)\.(floor|ceil|trunc|nearest|div)\b' ;;
+        dynamic-round-compare) expensive='\bf(32x4|64x2)\.(floor|trunc)|\bf64x2\.ceil\b' ;;
         int-float-compare|int-float-pairs) expensive='\bf(32(x4)?|64(x2)?)\.convert[_a-z0-9]+\b' ;;
         extended-narrow-masks) expensive='^[[:space:]]+i(8x16|16x8)\.narrow_i(16x8|32x4)_s[[:space:]]*$' ;;
         lane-intervals) expensive='' ;;
@@ -113,6 +116,10 @@ case "$action" in
           echo "$dir/auto.wasm retained the cached position conversion" >&2
           exit 1
         fi
+      fi
+      if [ "$corpus" = dynamic-round-compare ]; then
+        rg -q '\bf32x4\.ceil\b' "$dir/auto.wat"
+        node corpora/dynamic-round-compare/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
       fi
       if [ "$corpus" = float-range ] && rg -q '\bf32\.load\b' "$dir/auto.wat"; then
         echo "$dir/auto.wasm retained a separate floating-point indicator load" >&2
@@ -157,6 +164,22 @@ case "$action" in
         exit 1
       fi
       node corpora/check.mjs "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
+    fi
+    if [ "$corpus" = dynamic-round-compare ]; then
+      for profile in plain auto; do
+        set --
+        if [ "$profile" = auto ]; then set -- --transform ./transform; fi
+        AS_SIMD_ROUND_COMPARISONS=1 node_modules/.bin/asc "corpora/$corpus/scalar.ts" --config none --disable simd \
+          -O3 "$@" -o "$out/scalar-$profile.wasm" -t "$out/scalar-$profile.wat"
+      done
+      wasm-tools validate --features all,-simd,-relaxed-simd "$out/scalar-auto.wasm"
+      if rg -q '\bf64\.ceil\b' "$out/scalar-auto.wat"; then
+        echo 'The scalar-only build retained the arrival rounding' >&2
+        exit 1
+      fi
+      rg -q '\bf32\.floor\b' "$out/scalar-auto.wat"
+      rg -q '\bf64\.floor\b' "$out/scalar-auto.wat"
+      node corpora/dynamic-round-compare/check.mjs --scalar "$out/scalar-plain.wasm" "$out/scalar-auto.wasm"
     fi
     if [ "$corpus" = float-range ] || [ "$corpus" = int-float-compare ]; then
       for option in 0 1; do

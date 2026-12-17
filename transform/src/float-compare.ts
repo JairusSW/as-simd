@@ -3,6 +3,7 @@ import { immutableConstantInput } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { bitsFromRank, dyadic, infinity, signedDyadic, signedRank, signBit, type Format } from "./float-bits.js";
 import { emitIntegerFloatComparison, emitIntegerFloatIntersection, emitIntegerOperandComparison, readIntegerConversion, type IntegerFloatComparisonMode } from "./int-float-compare.js";
+import { integralFloatBound } from "./float-rounding.js";
 
 const families = [
   { width: 32, fraction: 23, bias: 127, vector: false, sqrt: b.SqrtFloat32, abs: b.AbsFloat32,
@@ -47,6 +48,7 @@ const wholeFloatRounds = [Math.floor, Math.ceil, Math.trunc, (value: number) => 
 }];
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenBinary(module: number, op: number, left: number, right: number): number;
   _BinaryenUnary(module: number, op: number, value: number): number;
   _BinaryenBlockSetChildAt(block: number, index: number, child: number): void;
   _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
@@ -503,7 +505,26 @@ export class FloatComparisons extends ExpressionRewriter {
     const rounding = left ?? readRound(pair.right);
     if (!rounding) return;
     const constants = constantBits(this.module, left ? pair.right : pair.left, family);
-    if (!constants) return;
+    if (!constants) {
+      if (comparison >= 4) return;
+      const direct = (ref: number, bound: number, predicate: number): number | undefined => {
+        const round = readRound(ref);
+        if (!round) return;
+        const { operation, input } = round;
+        const floor = operation === 0 || operation === 2 && nonnegative(input, family);
+        const valid = floor ? predicate === 0 || predicate === 3 : operation === 1 && (predicate === 1 || predicate === 2);
+        return valid && integralFloatBound(this.module, bound, family.width, family.vector) ? input : undefined;
+      };
+      // For an integral bound, floor(x) < bound iff x < bound. The
+      // complementary ordered comparison and the dual ceil cases
+      // follow the same rule, including infinities and unordered NaNs.
+      const m = this.module;
+      const lhs = direct(pair.left, pair.right, comparison);
+      if (lhs !== undefined) return raw._BinaryenBinary(m.ptr, pair.op, lhs, pair.right);
+      const rhs = direct(pair.right, pair.left, reversed[comparison]);
+      if (rhs !== undefined) return raw._BinaryenBinary(m.ptr, pair.op, pair.left, rhs);
+      return;
+    }
     const sign = signBit(family), inf = infinity(family);
     const nan = inf | (1n << BigInt(family.fraction - 1));
     const { operation, input } = rounding;
