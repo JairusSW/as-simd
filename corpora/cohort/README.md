@@ -107,6 +107,13 @@ on arm64 and native V8, JavaScriptCore, and Wago on x64, at both
 alignments and payload sizes. Native arm64 Wago and all six mixed
 native/SWAR host and runtime pairs require fresh timing.
 
+The [arm64 and x64 manifests for 8144991b](results/code-identity-8144991b/)
+passed the 24-program oracle for all nine profiles on each target. The
+replay matched 16 native timing rows, covering arm64 V8 and JavaScriptCore
+and x64 JavaScriptCore and Wago at both placements and sizes. The arm64
+Wago and x64 V8 native modules changed. All six SIMD-free profiles
+also changed, so their throughput requires fresh capture.
+
 ## Packed subtraction in streaming maps
 
 On ARM64, the SIMD-free V8 and JavaScriptCore profiles now group
