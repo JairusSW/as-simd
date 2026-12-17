@@ -1,4 +1,5 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
+export type WordPredicateMode = false | "all" | "halfword-extrema" | "signed-halfword-extrema" | "halfword-extrema-and-delta";
 type EqualWordInputs = {
     left: number;
     right: number;
@@ -8,7 +9,7 @@ type EqualWordInputs = {
         byte: number;
     };
 };
-export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean, predicates?: false | "all" | "halfword-extrema"): {
+export declare function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined, resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean, predicates?: WordPredicateMode): {
     sources: string[];
     emit: (words: readonly string[]) => string;
     alternatives: EqualWordInputs[];

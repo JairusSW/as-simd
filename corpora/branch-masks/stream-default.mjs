@@ -8,7 +8,14 @@ function body(profile, name) {
   const module = b.readBinary(readFileSync(join(root, `${profile}.wasm`)));
   try {
     const internal = b.getExportInfo(module.getExport(name)).value;
-    return b.emitText(b.getFunctionInfo(module.getFunction(internal)).body);
+    const globals = new Map();
+    return b.emitText(b.getFunctionInfo(module.getFunction(internal)).body).replace(/\$(global\$\d+)/g, (_, global) => {
+      if (!globals.has(global)) {
+        const info = b.getGlobalInfo(module.getGlobal(global));
+        globals.set(global, `$global:${globals.size}:${info.type}:${info.mutable}:${b.emitText(info.init)}`);
+      }
+      return globals.get(global);
+    });
   } finally {
     module.dispose();
   }
@@ -17,10 +24,16 @@ function body(profile, name) {
 if (fixture === "stream") {
   for (const name of ["floorDepth", "lowerEnvelope"]) {
     const selected = body("default-disable", name);
-    assert.equal(selected, body(arch === "arm64" ? "auto" : "control", name), `${engine}/${name}`);
+    const measured = arch === "arm64" || engine !== "jsc" || name === "lowerEnvelope";
+    assert.equal(selected, body(measured ? "auto" : "control", name), `${engine}/${name}`);
   }
-  for (const name of ["shadowBlend", "changedCounters"]) {
-    assert.equal(body("default-disable", name), body("control", name), `${engine}/${name}`);
+  assert.equal(body("default-disable", "shadowBlend"), body("control", "shadowBlend"), `${engine}/shadowBlend`);
+  if (arch === "x64") {
+    assert.equal(body("default-disable", "changedCounters"), body("control", "changedCounters"), `${engine}/changedCounters`);
+  }
+} else if (arch === "arm64") {
+  for (const name of ["brightening", "increasedCounters", "positivePcm", "signedDelta"]) {
+    assert.equal(body("default-disable", name), body("auto", name), `${engine}/${name}`);
   }
 }
 const useNative = engine === "wago" && (fixture === "stream" || arch === "arm64");

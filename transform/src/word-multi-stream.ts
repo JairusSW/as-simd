@@ -1,6 +1,8 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
 import { forwardCopySource, repeatCopyMode } from "./pattern-fill.js";
 
+export type WordPredicateMode = false | "all" | "halfword-extrema" | "signed-halfword-extrema" | "halfword-extrema-and-delta";
+
 type PackedValue = {
   emit(words: readonly string[]): string;
   bits(columns: readonly number[], all: number): number | undefined;
@@ -8,7 +10,8 @@ type PackedValue = {
   order?: { left: number; right: number; type: string; less: boolean };
   average?: { left: number; right: number; type: string };
   subtraction?: { left: number; right: number; bits: string };
-  halfwordExtremum?: boolean;
+  halfwordExtremum?: "i16" | "u16";
+  positiveDelta?: boolean;
 };
 
 type EqualWordInputs = {
@@ -54,12 +57,13 @@ function equalWordInputs(value: PackedValue, count: number): EqualWordInputs[] {
 export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
   resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean,
-  predicates: false | "all" | "halfword-extrema" = false) {
+  predicates: WordPredicateMode = false) {
   const sources: string[] = [];
   let budget = 16;
   let packedArithmetic = false;
   let bitwiseOnly = true;
   let hasPredicate = false;
+  const deltaOption = process.env["AS_SIMD_POSITIVE_DELTA"];
   function match(value: Expression): PackedValue | undefined {
     value = resolve(value);
     if (--budget < 0 || !(value instanceof CallExpression)) return;
@@ -103,15 +107,18 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
     const delta = left.subtraction ?? right.subtraction;
     const threshold = left.subtraction ? right.order : left.order;
     const positiveDelta = method === "and" && delta && threshold &&
-      process.env["AS_SIMD_POSITIVE_DELTA"] === "1" &&
+      (deltaOption === "1" || deltaOption === undefined && predicates === "halfword-extrema-and-delta" &&
+        (threshold.type === "u8" || threshold.type === "i16" || delta.bits === "32")) &&
       threshold.type.slice(1) === delta.bits &&
       delta.left === (threshold.less ? threshold.right : threshold.left) &&
       delta.right === (threshold.less ? threshold.left : threshold.right);
     return {
       order,
+      positiveDelta: !!positiveDelta,
       subtraction: wrapping?.[1] === "sub" && left.source !== undefined && right.source !== undefined
         ? { left: left.source, right: right.source, bits: wrapping[2].slice(1) } : undefined,
-      halfwordExtremum: !!(selection?.type.endsWith("16") && (forward || reverse)),
+      halfwordExtremum: (forward || reverse) && (selection?.type === "i16" || selection?.type === "u16")
+        ? selection.type : undefined,
       average: average && left.source !== undefined && right.source !== undefined
         ? { left: left.source, right: right.source, type: average[1] } : undefined,
       emit(words) {
@@ -162,7 +169,9 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
   }
   const value = match(expr);
   if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3)) return;
-  if (hasPredicate && predicates === "halfword-extrema" && !value.halfwordExtremum) return;
+  if (hasPredicate && (predicates === "halfword-extrema" && !value.halfwordExtremum ||
+      predicates === "signed-halfword-extrema" && value.halfwordExtremum !== "i16" ||
+      predicates === "halfword-extrema-and-delta" && !value.halfwordExtremum && !value.positiveDelta)) return;
   const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
   if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length && !hasPredicate) return;
   return { sources, emit: value.emit, alternatives, bitwiseOnly, hasPredicate };
