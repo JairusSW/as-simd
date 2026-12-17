@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [root, mode] = process.argv.slice(2);
-const trimmed = mode === "sparse-fields-trimmed";
+const compare32 = mode === "sparse-fields-trim32";
+const trimmed = mode === "sparse-fields-trimmed" || compare32;
 const engine = trimmed || mode === "sparse-fields" ? undefined : mode;
 const fields = [
   ["recordId", [0xffffffffn, 0n]],
@@ -12,7 +13,8 @@ const fields = [
 ];
 const shippingBodies = new Map();
 const profiles = engine ? ["plain", "shipping", "selected"] :
-  trimmed ? ["plain", "words8", "hand", "trim8"] : ["plain", "narrow8", "words8", "mixed8"];
+  trimmed ? ["plain", "words8", "hand", "trim8", ...(compare32 ? ["trim32"] : [])] :
+    ["plain", "narrow8", "words8", "mixed8"];
 for (const profile of profiles) {
   const imports = { env: { abort() { throw new Error("AssemblyScript abort"); } } };
   const { instance: { exports: api } } = await WebAssembly.instantiate(
@@ -32,10 +34,11 @@ for (const profile of profiles) {
       if (engine) assert.equal(found?.[2] === "-sparse", Boolean(sparseLoop), `${profile}/${name}`);
       if (profile === "shipping") shippingBodies.set(name, body);
       if (profile === "selected" && !useSparse) assert.equal(body, shippingBodies.get(name), name);
-      if (profile === "trim8") {
+      if (profile === "trim8" || profile === "trim32") {
         assert.ok(found, name);
         const loopBody = found[3];
         assert.doesNotMatch(loopBody, /\b(?:v128|i64)\.load\b/);
+        if (profile === "trim32") assert.doesNotMatch(loopBody, /\bi64\./, name);
         assert.equal(loopBody.match(/\b(?:i32\.load|i64\.load32_[su])\b/g)?.length ?? 0,
           name === "statusFlags" ? 0 : 16);
         assert.equal(loopBody.match(/\bi(?:32|64)\.load8_[su]\b/g)?.length ?? 0,

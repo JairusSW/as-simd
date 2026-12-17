@@ -21,7 +21,7 @@ case "${1:-}" in
   node corpora/vector-equality/check-sparse-fields.mjs "$out" "$engine"
   exit
   ;;
-  --sparse-fields|--sparse-fields-trimmed)
+  --sparse-fields|--sparse-fields-trimmed|--sparse-fields-trim32)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
   suite=${1#--}
@@ -29,6 +29,7 @@ case "${1:-}" in
   mkdir -p "$out"
   profiles="plain narrow8 words8 mixed8"
   if [ "$suite" = sparse-fields-trimmed ]; then profiles="plain words8 hand trim8"; fi
+  if [ "$suite" = sparse-fields-trim32 ]; then profiles="plain words8 hand trim8 trim32"; fi
   for profile in $profiles; do
     set -- --transform ./transform
     source=corpora/vector-equality/sparse-fields.ts

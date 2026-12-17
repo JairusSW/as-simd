@@ -4,7 +4,8 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 type SparseRecordSchedule = "field-words8" | "field-mixed8";
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "trim8" | "shuffle4" | SparseRecordSchedule;
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" |
+  "trim8" | "trim32" | "shuffle4" | SparseRecordSchedule;
 
 export function sparseRecordSchedule(speedBuild: boolean): SparseRecordSchedule | undefined {
   if (!speedBuild || simdTarget() !== "arm64" || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
@@ -103,7 +104,7 @@ export function batchNativeRecordCount(
   if (changing.size !== 3 + cursors.length || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
 
-  const width = schedule.endsWith("8") ? 8 : 4;
+  const width = schedule.endsWith("8") || schedule === "trim32" ? 8 : 4;
   const get = (i: number) => m.local.get(i, b.i32);
   const maxOffsets = new Map<number, number>();
   function streamLoad(expr: number) {
@@ -137,7 +138,7 @@ export function batchNativeRecordCount(
 
   const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
   const mixed = schedule === "mixed8" || schedule === "field-mixed8";
-  const trimmed = schedule === "trim8";
+  const trimmed = schedule === "trim8" || schedule === "trim32";
   const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed;
   if ((singleHalf || trimmed) && sampled === undefined) return 0;
   const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
@@ -173,6 +174,9 @@ export function batchNativeRecordCount(
   const masks: number[] = [];
   const wordTests: number[] = [];
   const fields = trimmed ? [narrowField(lowMask), narrowField(highMask)] : [];
+  const narrowCompare = schedule === "trim32" && fields.every(field => field?.bytes !== 8);
+  const fieldOps = narrowCompare ? m.i32 : m.i64;
+  const fieldConst = (value: bigint) => narrowCompare ? m.i32.const(Number(value) | 0) : m.i64.const(value);
   for (let i = 0; i < width; ++i) {
     if (wordA && wordB && (wordsOnly || (i & 1))) {
       const load = (source: NonNullable<typeof wordA>, half: number) =>
@@ -185,18 +189,21 @@ export function batchNativeRecordCount(
         const addr = get(source.base);
         if (field.bytes === 8) return m.i64.load(offset, align, addr);
         const load = field.bytes === 1 ? m.i32.load8_u : field.bytes === 2 ? m.i32.load16_u : m.i32.load;
-        return m.i64.extend_u(load(offset, align, addr));
+        const loaded = load(offset, align, addr);
+        return narrowCompare ? loaded : m.i64.extend_u(loaded);
       };
       // Both original 16-byte reads are covered by the span guard, even when
       // the mask lets the GP path skip both loads of an unobserved half.
-      const inspected = trimmed ? fields.flatMap((field, half) => field ? [
-        mask(m.i64.xor(readField(wordA, half, field), readField(wordB, half, field)), field.mask),
-      ] : []).reduce((a, c) => m.i64.or(a, c), m.i64.const(0n)) :
+      const inspected = trimmed ? fields.flatMap((field, half) => {
+        if (!field) return [];
+        const compared = fieldOps.xor(readField(wordA, half, field), readField(wordB, half, field));
+        return [field.mask === -1n ? compared : fieldOps.and(compared, fieldConst(field.mask))];
+      }).reduce((a, c) => fieldOps.or(a, c), fieldConst(0n)) :
         lowMask === highMask ? mask(m.i64.or(difference(0), difference(8)), lowMask) :
         lowMask === 0n ? mask(difference(8), highMask) :
         highMask === 0n ? mask(difference(0), lowMask) :
         m.i64.or(mask(difference(0), lowMask), mask(difference(8), highMask));
-      const test = equal ? m.i64.eqz(inspected) : m.i64.ne(inspected, m.i64.const(0));
+      const test = equal ? fieldOps.eqz(inspected) : fieldOps.ne(inspected, fieldConst(0n));
       if (mixed) {
         const slot = addVar(b.i32);
         stages.push(m.local.set(slot, test));
