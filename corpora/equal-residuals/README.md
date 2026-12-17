@@ -46,10 +46,11 @@ stock SIMD and 1.57× the optimized SIMD-free schedule in the
 same sweep. The mixed schedule reached 1.00× stock SIMD on V8
 and 1.08× on JavaScriptCore across those four maps.
 
-`AS_SIMD_MASK_RUNS=equal-residual` selects the native experiment.
-`AS_SIMD_WORD_EQUAL_RUNS=1` selects the full SIMD-free experiment.
-`AS_SIMD_WORD_EQUAL_RUNS=0` disables equality scanning in the
-SIMD-free transform.
+The AMD64 V8, JavaScriptCore, and Wago speed profiles enable the
+SIMD-free byte residual by default. Its equality scanner starts at
+64 KiB. `AS_SIMD_WORD_EQUAL_RUNS=1` selects the full SIMD-free
+experiment, and `AS_SIMD_WORD_EQUAL_RUNS=0` disables equality scanning.
+`AS_SIMD_MASK_RUNS=equal-residual` selects the mixed native experiment.
 
 ## Reproduce
 
@@ -70,5 +71,8 @@ sh corpora/equal-residuals/run.sh x64 report
 
 For the second sweep, use a fresh output directory and set
 `AS_SIMD_EQUAL_RESIDUALS_MIXED=1 AS_SIMD_PAIRED_SIZES=1048576`.
+Run `sh corpora/equal-residuals/run.sh x64 qualify` with the first
+set of builds to check that the default emits the measured byte
+residual function and scanner.
 The [Ryzen capture](results/ryzen-equal-residuals.tar.gz) contains
 exact Wasm, raw timings, and fixture checksums for both sweeps.

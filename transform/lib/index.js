@@ -601,7 +601,8 @@ export default class AsSimdTransform extends Transform {
     optimizeModule(module) {
         preserveUtfLeadingHelper(module);
         preserveFunctions(module, this.outlinedHelpers);
-        if (process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1") {
+        const equalRuns = process.env["AS_SIMD_WORD_EQUAL_RUNS"];
+        if (this.fallbackSources && (equalRuns === "1" || equalRuns === undefined && simdTarget() === "x64")) {
             const scanners = [];
             for (let i = 0; i < module.getNumFunctions(); ++i) {
                 const { name } = binaryen.getFunctionInfo(module.getFunctionByIndex(i));

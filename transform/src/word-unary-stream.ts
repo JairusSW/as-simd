@@ -303,7 +303,9 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
   const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
   const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"];
-  const equalRuns = process.env["AS_SIMD_WORD_EQUAL_RUNS"] === "1" && process.env["AS_SIMD_BULK_MEMORY"] !== "0";
+  const equalSetting = process.env["AS_SIMD_WORD_EQUAL_RUNS"];
+  const equalRuns = equalSetting === "1" && process.env["AS_SIMD_BULK_MEMORY"] !== "0";
+  const tunedEqualRuns = equalSetting === undefined && cursorMaps === "selected" && process.env["AS_SIMD_BULK_MEMORY"] !== "0";
   const cursorAll = cursorSetting === "all";
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
@@ -364,8 +366,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const mapMethod = cursorMaps && vector(expr);
     const directLoads = (call: CallExpression): boolean =>
       call.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
-    const equalRun = equalRuns && !forLoop && expr.args.length === 2 && directLoads(expr) &&
-      (vector(expr) === "xor" || /^(sub<[iu](8|16|32|64)>|sub_sat<i(8|16)>)$/.test(lane(expr) ?? ""));
+    const operation = lane(expr) ?? "";
+    const equalRun = !forLoop && expr.args.length === 2 && directLoads(expr) &&
+      (tunedEqualRuns && /^sub<[iu]8>$/.test(operation) ||
+       equalRuns && (vector(expr) === "xor" || /^(sub<[iu](8|16|32|64)>|sub_sat<i(8|16)>)$/.test(operation)));
     const halfwordSub = mapOperation === "sub<i16>" || mapOperation === "sub<u16>";
     // Restrict the automatic schedule to measured operation shapes.
     const xorTree = cursorMaps === "selected" && mapMethod === "xor" &&

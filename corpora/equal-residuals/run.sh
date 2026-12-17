@@ -60,6 +60,22 @@ case "$action" in
     done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  qualify)
+    test "$arch" = x64
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      (
+        unset AS_SIMD_WORD_EQUAL_RUNS
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/equal-residuals/index.ts \
+          --config none --enable bulk-memory --disable simd --transform ./transform \
+          -O3 --exportRuntime -o "$dir/default.wasm" -t "$dir/default.wat"
+      )
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/default.wasm"
+      test "$(rg -c '^ +call .*MultiWordStream[0-9]+Scan$' "$dir/default.wat")" = 1
+      node corpora/uniform-mask-streams/check.mjs --equal "$dir/plain.wasm" "$dir/default.wasm"
+    done
+    node corpora/equal-residuals/qualify.mjs "$out"
+    ;;
   measure|report)
     export AS_SIMD_INPUT_SPANS=3
     for size in $sizes; do
