@@ -219,6 +219,22 @@ fixture has no prefix count and exercises the existing SIMD schedule.
 The build checks all four two-bit prefixes, all byte values,
 fully matching batches, and boundary and overlap behavior.
 
+On M4 Max, the summary of the Twitter JSON bytes reached these rates
+against the previous as-simd schedule. The quoted ranges cover
+64 KiB and 1 MiB inputs.
+
+| Runtime | Mixed input MiB/s | Versus previous as-simd |
+| --- | ---: | ---: |
+| V8 | 19,996–20,124 | 1.16× |
+| JavaScriptCore | 19,979–20,151 | 1.08× |
+| Wago | 15,921–16,957 | 0.93–0.94× |
+
+The same summary over extracted tweet CSV bytes reached 1.16× on V8,
+1.07× on JavaScriptCore, and 0.93× on Wago. The CSV-specific summary
+was within 1% in both runs. These are byte-statistics kernels. The
+complete json-as parser was outside this capture.
+[Raw samples and module hashes](results/gp-arm64.tar.gz).
+
 ```sh
 export AS_SIMD_TEXT_MODULES=build/text-statistics-gp
 export AS_SIMD_TEXT_GP_BATCH=1 AS_SIMD_TEXT_BYTES='65536 1048576'
