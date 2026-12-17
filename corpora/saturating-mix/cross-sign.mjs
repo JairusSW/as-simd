@@ -16,13 +16,30 @@ const kernels = {
   mixOffsetPcm:           [16, false, true, false, 1],
   removePcmBias:          [16, false, true, false, -1],
   combinePcmResiduals:    [16, true, true, false, 1],
+  pcmMix:                 [16, true, true, true, 1],
+  pcmSubtractClipped:     [16, true, true, true, -1],
+  overlayLuma:            [8, false, false, false, 1],
+  subtractLuma:           [8, false, false, false, -1],
+  mix16:                  [16, true, true, true, 1],
+  difference16:           [16, true, true, true, -1],
+  mix8:                   [8, true, true, true, 1],
+  difference8:            [8, true, true, true, -1],
 };
-const profiles = ["plain", "control", "hand", "auto", "polyfill", "swar-control", "swar"];
 const [action, dir] = process.argv.slice(2);
-const plain = new WebAssembly.Module(readFileSync(`${dir}/${action === "report" ? "v8/" : ""}plain.wasm`));
+const portable = action === "check-portable" || action === "report-portable";
+const profiles = portable ? ["plain", "polyfill", "control", "narrow", "swar"] :
+  ["plain", "control", "hand", "auto", "polyfill", "swar-control", "swar"];
+const prefix = action === "report-portable" ? "modules/" : action === "report" ? "v8/" : "";
+const plain = new WebAssembly.Module(readFileSync(`${dir}/${prefix}plain.wasm`));
 const names = WebAssembly.Module.exports(plain).filter(entry => entry.kind === "function" &&
   !entry.name.startsWith("__")).map(entry => entry.name);
 assert.ok(names.length && names.every(name => Object.hasOwn(kernels, name)));
+if (action === "report-portable") {
+  reportStreams(dir + "/results", {
+    build: dir, kernels: names, profiles, baselines: ["plain", "control", "narrow"], candidates: ["swar"],
+  });
+  process.exit();
+}
 if (action === "report") {
   const [results = `${dir}/results`] = process.argv.slice(4);
   const options = { build: dir, kernels: names, profiles };
@@ -39,7 +56,7 @@ if (action === "report") {
   });
   process.exit();
 }
-assert.equal(action, "check");
+assert.ok(action === "check" || action === "check-portable");
 
 for (const profile of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${dir}/${profile}.wasm`), {
@@ -85,10 +102,12 @@ const wasmBody = (profile, name) => {
   return body;
 };
 for (const name of names) {
-  assert.match(wasmBody("control", name), /\.extend_(?:high|low)_/);
-  assert.doesNotMatch(wasmBody("auto", name), /\.extend_(?:high|low)_|\.narrow_/);
-  assert.match(wasmBody("auto", name), /\.(?:add|sub)_sat_[su]/);
+  if (!portable) {
+    assert.match(wasmBody("control", name), /\.extend_(?:high|low)_/);
+    assert.doesNotMatch(wasmBody("auto", name), /\.extend_(?:high|low)_|\.narrow_/);
+    assert.match(wasmBody("auto", name), /\.(?:add|sub)_sat_[su]/);
+  }
   assert.doesNotMatch(wasmBody("swar", name), /\bcall [^\n]*(?:__new|V128Fallback)/);
 }
-assert.notDeepEqual(readFileSync(`${dir}/swar.wasm`), readFileSync(`${dir}/swar-control.wasm`));
+assert.notDeepEqual(readFileSync(`${dir}/swar.wasm`), readFileSync(`${dir}/${portable ? "control" : "swar-control"}.wasm`));
 console.log("Cross-sign saturation matched every byte pair and signed and unsigned halfword boundaries.");
