@@ -234,6 +234,56 @@ function __asSimdUtfDispatch(): void {
 }
 `;
 
+const sampledEntry = `
+function __asSimdUtfAsciiHeading(src: usize, len: i32, dst: usize): i32 {
+  const end = <u64>src + <u32>len;
+  const outEnd = <u64>dst + (<u64>len << 1);
+  if (outEnd > (<u64>memory.size() << 16) || (end > dst && outEnd > src)) return 0;
+  let pos = 0;
+  // Keep the original outer-loop checkpoints. A mixed block can change
+  // both the table row and the stores before a malformed-input return.
+  while (len - pos >= 80) {
+    const p = src + <usize>pos;
+    const a = v128.load(p), b = v128.load(p, 16);
+    const c = v128.load(p, 32), d = v128.load(p, 48);
+    if (!block_is_ascii(a, b, c, d)) break;
+    const out = dst + (<usize>pos << 1);
+    store_ascii_as_utf16le(a, out);
+    store_ascii_as_utf16le(b, out + 32);
+    store_ascii_as_utf16le(c, out + 64);
+    store_ascii_as_utf16le(d, out + 96);
+    pos += 64;
+  }
+  return pos;
+}
+
+function __asSimdUtfDispatch(): void {
+  if (len >= 128 && len <= 0x3fffffff &&
+      <u64>src + <u32>len <= (<u64>memory.size() << 16)) {
+    const first = load<u64>(src);
+    if (((first ^ 0x808080f0808080f0) & 0xc0c0c0f8c0c0c0f8) == 0) {
+      pos = __asSimdUtfPrefix(src, len, dst);
+      out += <usize>pos;
+    } else if (len >= 256 && (first & 0x8080808080808080) == 0) {
+      // Sample once at entry so mixed windows keep the original dispatch.
+      const sample = load<u64>(src + <usize>((len >>> 1) & ~3));
+      if (((sample ^ 0x808080f0808080f0) & 0xc0c0c0f8c0c0c0f8) == 0) {
+        pos = __asSimdUtfAsciiHeading(src, len, dst);
+        out += <usize>pos << 1;
+        if (pos && len - pos >= 128) {
+          const next = load<u64>(src + <usize>pos);
+          if (((next ^ 0x808080f0808080f0) & 0xc0c0c0f8c0c0c0f8) == 0) {
+            const run = __asSimdUtfPrefix(src + <usize>pos, len - pos, out);
+            pos += run;
+            out += <usize>run;
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
 const resume = (probe: boolean) => `
 function __asSimdUtfResume(): void {
   if (${probe
@@ -570,7 +620,7 @@ function __asSimdUtfTwoDispatch(): void {
 /** Specialize recognized UTF conversions at entry or at an existing loop boundary. */
 export function scheduleSupplementaryUtf(
   parser: Parser,
-  placement: "entry" | "reentry" | "adaptive" | "fused" | "probe" | "off" = "entry",
+  placement: "entry" | "sampled" | "reentry" | "adaptive" | "fused" | "probe" | "off" = "entry",
   fixedWidth?: UtfFixedWidth,
   packing?: SupplementaryPacking,
   continuation?: ContinuationSchedule,
@@ -652,10 +702,11 @@ export function scheduleSupplementaryUtf(
       ? !(loopStatements[fixedAt - 1] instanceof IfStatement)
       : !(loopStatements[fixedAt] instanceof WhileStatement))) return false;
 
-  const entry = placement === "entry" || placement === "adaptive";
-  const reentry = placement !== "entry" && placement !== "off";
+  const sampledEntryEnabled = placement === "sampled";
+  const entry = placement === "entry" || placement === "adaptive" || sampledEntryEnabled;
+  const reentry = placement !== "entry" && placement !== "off" && !sampledEntryEnabled;
   const supplementary = entry || reentry;
-  const helperCount = paired || wordGroupStart(packing) < 4 ? 6 : 4;
+  const helperCount = (paired || wordGroupStart(packing) < 4 ? 6 : 4) + Number(sampledEntryEnabled);
   const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
   const fixedHelpers = fixedWidth ? (two ? 3 : fixedWidth === "three-mixed" || tripletPrefix ? 2 : 1) : 0;
   const fixedSource = !fixedWidth ? "" : two
@@ -668,7 +719,7 @@ export function scheduleSupplementaryUtf(
       : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
   const source = new Source(SourceKind.User, owner.normalizedPath,
     (supplementary ? helpers(placement === "fused" || packing !== undefined, packing, paired) : "") +
-    (entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
+    (sampledEntryEnabled ? sampledEntry : entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
     fixedSource + (words ? wordContinuation(continuation) : "") + (gate ? sharedUtfGate : ""));
   const tokenizer = new Tokenizer(source);
   const previous = parser.currentSource;

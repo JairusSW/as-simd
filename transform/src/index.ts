@@ -257,7 +257,7 @@ export default class AsSimdTransform extends Transform {
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
       utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
     const utfGate = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GATE"];
-    const supplementary = packing ? utfGate === "entry" || utfGate === "probe" ? utfGate : "fused" : utfPrefix === "1" ? "entry" :
+    const supplementary = packing ? utfGate === "entry" || utfGate === "sampled" || utfGate === "probe" ? utfGate : "fused" : utfPrefix === "1" ? "entry" :
       utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
     const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"] ?? (armWago && speedProfile ? "three-prefix" : undefined);
     const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "three-halves" ||
@@ -330,9 +330,13 @@ export default class AsSimdTransform extends Transform {
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode || encodeLengths)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
           encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp,
-          decodeDispatch, encodeProbes, shortEncode, bmpStores, encodeLengths) &&
-          process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-        console.error("[as-simd] scheduled UTF transcoding runs");
+          decodeDispatch, encodeProbes, shortEncode, bmpStores, encodeLengths)) {
+        if (supplementary === "sampled") {
+          this.outlinedHelpers.push("~lib/utf-as/assembly/utf/utf8/__asSimdUtfAsciiHeading");
+        }
+        if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+          console.error("[as-simd] scheduled UTF transcoding runs");
+      }
     }
     const blakeTarget = simdTarget();
     const batchDefault = engine === "v8" || engine === "wago"

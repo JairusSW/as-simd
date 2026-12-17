@@ -3,13 +3,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { lateRuns } from "../late-runs.mjs";
 
 const [arch, suite, inputs, receipts, prefix = "", ...variants] = process.argv.slice(2);
-assert.ok(["wiki", "files", "text"].includes(suite));
+assert.ok(["wiki", "files", "text", "late"].includes(suite));
 assert.ok(variants.length > 0);
 const hash = data => createHash("sha256").update(data).digest("hex");
 const moduleHash = (engine, name) =>
-  hash(readFileSync(join("build/utf-fixed-width", arch + "-" + engine, name + ".wasm")));
+  hash(readFileSync(join(process.env.UTF_FIXED_ROOT ?? "build/utf-fixed-width", arch + "-" + engine, name + ".wasm")));
 const baseline = process.env.UTF_FIXED_BASELINE ?? "control";
 const receipt = name => join(receipts, prefix + name + ".jsonl");
 const lines = name => {
@@ -25,8 +26,11 @@ const aliases = new Map([
   ["Heading. Heading. 世界漢字中文東京京都。", "ascii-to-three"],
   ["é" + "ASCII text. ".repeat(4) + "文", "mixed-ascii-48"],
   ["é" + "ASCII text. ".repeat(9) + "文", "mixed-ascii-108"],
+  ["𐐷🎵🚀𠮷𝄞", "supplementary"],
+  ["a🎵é中𐐷b🚀ø好𝄞", "mixed-supplementary"],
 ]);
 function data(name, repeats) {
+  if (suite === "late") return Buffer.from(lateRuns.get(name));
   return suite === "text"
     ? Buffer.from(name.repeat(repeats))
     : readFileSync(join(inputs, name + (suite === "wiki" ? ".html" : ".min.json")));
@@ -68,7 +72,8 @@ if (arch === "x64" || existsSync(receipt(stem + "-forward")) || existsSync(recei
     if (![baseline, ...variants].includes(a.variant)) continue;
     const name = [...aliases].find(([, alias]) => alias === a.input)?.[0] ?? a.input;
     if (suite === "text" && !aliases.has(name)) continue;
-    if (suite === "files" && aliases.has(name)) continue;
+    if (suite === "files" && (aliases.has(name) || lateRuns.has(name))) continue;
+    if (suite === "late" && !lateRuns.has(name)) continue;
     const b = reverse.find(row => row.input === a.input && row.variant === a.variant);
     const bytes = data(name, 1024);
     for (const [i, row] of [a, b].entries()) {

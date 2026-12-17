@@ -6,13 +6,14 @@ out=$3
 wago=${4:-}
 shift 4
 baseline=${UTF_FIXED_BASELINE:-control}
+root=${UTF_FIXED_ROOT:-build/utf-fixed-width}
 mkdir -p "$out"
 export UTF_BENCH_DECODE_ONLY=1 UTF_BENCH_WIKIPEDIA="$payloads"
 for order in forward reverse; do
   for engine in node bun; do
     profile=v8
     if [ "$engine" = bun ]; then profile=jsc; fi
-    dir="build/utf-fixed-width/$arch-$profile"
+    dir="$root/$arch-$profile"
     for mode in "$@"; do
       if [ "$order" = reverse ]; then
         "$engine" corpora/utf-as/run.mjs "$dir/$mode.wasm" "$dir/$baseline.wasm" > "$out/$engine-$mode-wiki-$order.jsonl"
@@ -22,7 +23,7 @@ for order in forward reverse; do
     done
   done
   if [ -n "$wago" ]; then
-    "$wago" "build/utf-fixed-width/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+    "$wago" "$root/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
       "$baseline" "$@" > "$out/wago-plain-wiki-$order.jsonl"
   fi
 done
