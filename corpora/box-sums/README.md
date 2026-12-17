@@ -228,6 +228,39 @@ end to publish the usual fallback scratch state. Short buffers,
 unsafe overlaps and trapping input spans take the original loop.
 Set `AS_SIMD_WORD_BOX_SUM=0` to isolate the packed filter schedule.
 
+In the x64 V8 profile the fast loop advances two output vectors using
+16 new 64-bit input loads and four 64-bit stores. Each completed vertical
+column is reused across horizontal taps. The test corpus ran through all
+five profiles on both architecture targets. The separate 24-program
+application corpus passed its output checks, and all six SIMD-free
+deployment modules were byte-identical to the previous revision.
+
+At 1 MiB on Ryzen, the packed schedule reached 115–363× the prior
+SIMD-free transform and 19–43% of stock SIMD. Reported MiB/s count one
+input row. For JavaScript runtimes, the packed rate in the table comes
+from its pair against the prior transform. Stock SIMD, optimized
+native SIMD, and the direct polyfill each ran in separate pairs.
+Wago ran all five profiles together.
+
+| Runtime | Filter | Stock SIMD MiB/s | Native as-simd MiB/s | Packed SWAR MiB/s | vs. prior SWAR |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Halfword smoother | 3,499 | 10,197 | 1,198 | 272.51× |
+| V8 | Halfword gradient | 5,671 | 12,496 | 2,002 | 255.30× |
+| V8 | Word tent | 3,979 | 11,957 | 1,601 | 362.77× |
+| JavaScriptCore | Halfword smoother | 4,262 | 6,154 | 790 | 115.03× |
+| JavaScriptCore | Halfword gradient | 5,749 | 10,992 | 1,189 | 141.79× |
+| JavaScriptCore | Word tent | 4,660 | 9,532 | 931 | 162.14× |
+| Wago | Halfword smoother | 3,123 | 5,419 | 961 | 243.45× |
+| Wago | Halfword gradient | 3,295 | 4,982 | 1,311 | 216.23× |
+| Wago | Word tent | 2,916 | 5,128 | 863 | 212.04× |
+
+The Ryzen 5950X capture used logical CPU 2, AssemblyScript 0.28.21,
+Node 26.4.0, Bun 1.4.0, and Wago `227dfd64`. The archive includes the
+five-profile report, emitted Wasm, input hash, and both module orders
+at 64 KiB and 1 MiB. Regenerate the input with
+`node corpora/float-formats/input.mjs build/portable-box-sums/x64/input.bin fp8-convert`.
+[Raw AMD64 samples and full report](results/portable-x64-samples.tar.gz).
+
 ```sh
 arch=x64
 atock -t build -- npm run build:transform
