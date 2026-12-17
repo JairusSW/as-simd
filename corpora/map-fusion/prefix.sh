@@ -51,7 +51,7 @@ case "$action" in
     for engine in $engines; do
       dir="$out/$engine"
       expected=ordered
-      if [ "$engine" = wago ] || { [ "$arch" = x64 ] && [ "$engine" = jsc ]; }; then
+      if [ "$arch" = portable ] || [ "$engine" = wago ] || { [ "$arch" = x64 ] && [ "$engine" = jsc ]; }; then
         expected=grouped
       fi
       (
@@ -61,6 +61,15 @@ case "$action" in
           -o "$dir/default.wasm"
       )
       cmp "$dir/$expected.wasm" "$dir/default.wasm"
+      if [ "$arch" = portable ]; then
+        (
+          unset AS_SIMD_ENGINE AS_SIMD_MAP_COMMON_PREFIX
+          AS_SIMD_TARGET=portable node_modules/.bin/asc \
+            corpora/map-fusion/prefix.ts --config none --enable simd -O3 --exportRuntime --transform ./transform \
+            -o "$dir/explicit-portable.wasm"
+        )
+        cmp "$dir/$expected.wasm" "$dir/explicit-portable.wasm"
+      fi
     done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;

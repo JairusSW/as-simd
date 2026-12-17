@@ -1027,9 +1027,12 @@ export class VectorMapFusion extends ExpressionRewriter {
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
     const commonPrefixSetting = process.env["AS_SIMD_MAP_COMMON_PREFIX"];
-    const tunedPrefix = knownEngine && (target === "arm64" || target === "x64")
-      ? engine === "wago" || (target === "x64" && engine === "jsc") ? "grouped" : "ordered"
-      : undefined;
+    let tunedPrefix: "ordered" | "grouped" | undefined;
+    if (knownEngine && (target === "arm64" || target === "x64")) {
+      tunedPrefix = engine === "wago" || (target === "x64" && engine === "jsc") ? "grouped" : "ordered";
+    } else if (engine === undefined && (target === undefined || target === "portable")) {
+      tunedPrefix = "grouped";
+    }
     const commonPrefix = commonPrefixSetting ?? tunedPrefix;
     if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped")) this.commonPrefix = commonPrefix;
     const defaultByteMap = target === "x64" && knownEngine ? engine === "wago" ? "shuffle" : "swizzle" :
