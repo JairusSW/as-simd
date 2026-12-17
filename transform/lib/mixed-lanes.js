@@ -263,7 +263,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const seedSetting = process.env["AS_SIMD_MIXED_WORD_SEED"];
     const qualifySeed = tuneTwoInputs && seedSetting !== "0";
     const directInputs = new Set();
-    let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false, maskedSeeds = 0;
+    let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false, maskedSeeds = 0, maskedInputs = 0;
     const defined = new Set();
     const resolve = (expr) => productSchedule ? immutableConstantInput(m, expr) : expr;
     function supported(expr) {
@@ -316,11 +316,13 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
             }
             case b.SIMDTernaryId: {
                 const v = n;
+                const mask = b.getExpressionId(v.c);
                 if (!maskedSeed || v.op !== b.BitselectVec128 ||
                     b.getExpressionId(v.a) !== b.LoadId || b.getExpressionId(v.b) !== b.LoadId ||
-                    b.getExpressionId(v.c) !== b.ConstId)
+                    (mask !== b.ConstId && (maskedSeed.tuned || mask !== b.LoadId)))
                     return false;
                 maskedSeeds++;
+                maskedInputs = mask === b.LoadId ? 3 : 2;
                 return supported(v.a) && supported(v.b) && supported(v.c);
             }
             case b.BinaryId: {
@@ -384,7 +386,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                 return false;
         }
     }
-    if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
+    if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > (maskedInputs || 2))
         return;
     const rotations = rotates.size + byteRotates.size;
     if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations))
@@ -403,7 +405,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     }
     if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2))
         return;
-    if (maskedSeed && (maskedSeeds !== 1 || directLoads !== 2 || directInputs.size !== 2 ||
+    if (maskedSeed && (maskedSeeds !== 1 || loads !== maskedInputs || directLoads !== maskedInputs || directInputs.size !== maskedInputs ||
         multiplies < 2 || hasVariableRotate || foldedCountAssignment))
         return;
     if (maskedSeed?.tuned && (multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations))

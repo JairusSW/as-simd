@@ -19,11 +19,13 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok([1, 2, 3, 4].includes(outputSpans));
 const fourInputs = process.env.AS_SIMD_INPUT_SPANS === "4";
-if (fourInputs) assert.equal(outputSpans, 1);
+const threeInputLoop = process.env.AS_SIMD_INPUT_SPANS === "3";
+if (fourInputs || threeInputLoop) assert.equal(outputSpans, 1);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const inputAlias = process.env.AS_SIMD_INPUT_ALIAS;
 const overlapText = process.env.AS_SIMD_FORWARD_OVERLAP;
 const overlap = overlapText === undefined ? undefined : Number(overlapText);
+if (threeInputLoop) assert.ok(outputAlias === undefined && inputAlias === undefined && overlap === undefined);
 assert.ok(overlap === undefined || (!outputAlias && !inputAlias && !fourInputs && outputSpans === 1 &&
   process.env.AS_SIMD_OUTPUT_SKEW === undefined && Number.isInteger(overlap) &&
   overlap > 0 && overlap < length && String(overlap) === overlapText));
@@ -51,6 +53,7 @@ if (outputAlias) provenance.outputAlias = outputAlias;
 if (inputAlias) provenance.inputAlias = inputAlias;
 if (overlap !== undefined) provenance.forwardOverlap = overlap;
 if (fourInputs) provenance.inputSpans = 4;
+if (threeInputLoop) provenance.inputSpans = 3;
 if (phase !== undefined) provenance.bufferPhases = [];
 if (skew !== undefined) {
   provenance.outputPhases = [];
@@ -68,7 +71,7 @@ for (const path of [baseline, candidate]) {
     },
   });
   const exports = instance.exports;
-  const threeInputs = outputSpans === 2 &&
+  const threeInputs = threeInputLoop || outputSpans === 2 &&
     Object.entries(exports).some(([name, fn]) => !name.startsWith("__") && typeof fn === "function" && fn.length === 6);
   const inputBytes = fourInputs ? length * 4 + 48 : threeInputs ? length * 3 + 32 : length * 2 + 16 + (overlap ?? 0);
   const outputOffset = overlap ??
@@ -93,6 +96,7 @@ for (const path of [baseline, candidate]) {
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
   if (inputAlias || fourInputs) assert.equal(fn.length, fourInputs ? 6 : 4, name);
+  if (threeInputLoop) assert.equal(fn.length, 5, name);
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
   if (overlap !== undefined) assert.equal(fn.length, 4, name);
   const calls = variants.map(({ exports, base, outputOffset }) => {
@@ -104,6 +108,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       case 3: return () => exports[name](dst, base, blocks);
       case 4: return () => exports[name](aliasFirst ? base : dst, base, secondSource, blocks);
       case 5:
+        if (threeInputLoop) return () => exports[name](dst, base, secondSource, secondSource + length + 16, blocks);
         assert.equal(outputSpans, 2, name);
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);
       case 6:

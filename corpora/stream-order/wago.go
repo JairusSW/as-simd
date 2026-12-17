@@ -101,7 +101,8 @@ func main() {
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
 	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
-	maskedMixer := len(os.Args) == 6 && os.Args[5] == "masked-mixer"
+	maskedRuntime := len(os.Args) == 6 && os.Args[5] == "masked-mixer-runtime"
+	maskedMixer := maskedRuntime || len(os.Args) == 6 && os.Args[5] == "masked-mixer"
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
@@ -265,9 +266,12 @@ func main() {
 				profiles = append(profiles, "vector-inputs", "inputs-gp-store", "simd", "all-gp")
 			}
 			kernels = []string{"saltedFinalize"}
-		case "masked-mixer":
+		case "masked-mixer", "masked-mixer-runtime":
 			profiles = []string{"plain", "hand", "control", "vector", "words"}
 			kernels = []string{"maskedFingerprint"}
+			if maskedRuntime {
+				kernels = []string{"maskedRuntimeFingerprint"}
+			}
 		case "ordered-streams":
 			profiles = []string{"plain", "control", "ordered4", "ordered8", "ordered16"}
 		case "structural-mask":
@@ -1628,7 +1632,7 @@ func main() {
 		inputSize = 4*length + 48
 		outputOffset = (inputSize + 63) &^ 63
 	}
-	if threeInputs {
+	if threeInputs || maskedRuntime {
 		inputSize = 3*length + 32
 		outputOffset = inputSize
 	}
@@ -1779,6 +1783,10 @@ func main() {
 			if threeInputs {
 				third := v.args[2] + uint64(length) + 16
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], third, v.args[3]}
+			}
+			if maskedRuntime {
+				third := v.args[2] + uint64(length) + 16
+				return []uint64{v.args[0], v.args[1], v.args[2], third, v.args[3]}
 			}
 			if mapOutputs {
 				if outputAlias != "" {
@@ -1953,6 +1961,9 @@ func main() {
 			}
 			if fourMaskInputs {
 				receipt["inputSpans"] = 4
+			}
+			if maskedRuntime {
+				receipt["inputSpans"] = 3
 			}
 			if phase >= 0 {
 				receipt["bufferPhase"] = v.args[1] & 63

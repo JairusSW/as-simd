@@ -4,9 +4,16 @@ cd "$(dirname "$0")/../.."
 
 arch=${1:?pass arm64 or x64}
 mode=${2:?pass build or measure}
-out="build/masked-mixer/$arch"
+suite=masked-mixer
+inputSpans=
 payload=corpora/applications/buffers.ts
 source=corpora/alu-mix/masked-fingerprint.ts
+if [ "${AS_SIMD_MASKED_MIXER_RUNTIME:-0}" = 1 ]; then
+  suite=masked-mixer-runtime
+  source=corpora/alu-mix/masked-runtime-fingerprint.ts
+  inputSpans=3
+fi
+out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 if [ "$mode" = build ]; then
@@ -37,13 +44,19 @@ if [ "$mode" = build ]; then
     rg -q 'i64x2\.extract_lane' "$dir/vector-loop.wat"
     rg -q 'i64\.mul' "$dir/words-loop.wat"
     rg -q 'i64\.load' "$dir/words-loop.wat"
-    node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/vector.wasm" "$dir/words.wasm"
-    node corpora/stream-order/traps.mjs --large-groups \
-      "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/vector.wasm" "$dir/words.wasm"
+    set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/vector.wasm" "$dir/words.wasm"
+    if [ "$inputSpans" = 3 ]; then
+      node corpora/alu-mix/check-masked-runtime.mjs "$@"
+    else
+      node corpora/check.mjs "$@"
+      node corpora/stream-order/traps.mjs --large-groups "$@"
+    fi
   done
 elif [ "$mode" = measure ]; then
   wago=${3:?pass the Wago stream runner}
   export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
+  pairs="plain:vector control:vector hand:vector control:words vector:words"
+  if [ "$inputSpans" = 3 ]; then pairs="$pairs plain:words hand:words"; fi
   receipts="$out/results"
   if [ "$AS_SIMD_BUFFER_PHASE" != 0 ]; then receipts="$out/results-phase$AS_SIMD_BUFFER_PHASE"; fi
   mkdir -p "$receipts"
@@ -51,18 +64,18 @@ elif [ "$mode" = measure ]; then
     for order in forward reverse; do
       for engine in v8 jsc; do
         if [ "$engine" = v8 ]; then runtime=node; else runtime=bun; fi
-        for pair in plain:vector control:vector hand:vector control:words vector:words; do
+        for pair in $pairs; do
           before=${pair%:*}; after=${pair#*:}
           first=$before; second=$after
           if [ "$order" = reverse ]; then first=$after; second=$before; fi
-          "$runtime" corpora/applications/run.mjs "$out/$engine/$first.wasm" "$out/$engine/$second.wasm" "$payload" "$size" 4194304 \
-            > "$receipts/$arch-masked-mixer-$before-to-$after-$runtime-$order-$size.jsonl"
+          AS_SIMD_INPUT_SPANS="$inputSpans" "$runtime" corpora/applications/run.mjs "$out/$engine/$first.wasm" "$out/$engine/$second.wasm" "$payload" "$size" 4194304 \
+            > "$receipts/$arch-$suite-$before-to-$after-$runtime-$order-$size.jsonl"
         done
       done
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
-        > "$receipts/$arch-masked-mixer-wago-$order-$size-host.json"
-      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$out/wago" "$payload" "$order" "$revision" masked-mixer \
-        > "$receipts/$arch-masked-mixer-wago-$order-$size.jsonl"
+        > "$receipts/$arch-$suite-wago-$order-$size-host.json"
+      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$out/wago" "$payload" "$order" "$revision" "$suite" \
+        > "$receipts/$arch-$suite-wago-$order-$size.jsonl"
     done
   done
 else
