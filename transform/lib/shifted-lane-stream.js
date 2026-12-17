@@ -32,7 +32,7 @@ export function shiftLaneStream(m, func, value, sources, dst, count, label, { mo
     const previousOutput = alignedStores ? slot(b.v128) : undefined;
     const previousResult = late ? slot(b.v128) : undefined;
     const output = slot(b.v128);
-    const staged = unary ? sources : alignedInputs;
+    const staged = unary || alignedStores ? sources : alignedInputs;
     const inputs = new Map(staged.map(source => [source, Array.from({ length: 4 }, () => slot(b.v128))]));
     const length = slot(b.i64), limit = slot(b.i64);
     const wide = (index) => m.i64.extend_u(get(index));

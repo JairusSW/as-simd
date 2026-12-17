@@ -8,12 +8,13 @@ const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
   "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
-  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "shifted-binary-peeled-store",
+  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "shifted-binary-peeled-store", "shifted-binary-store-shuffle",
   "parity-stream", "parity-stream-selected",
   "result-pipeline", "disjoint-tiles", "alias-layout", "alias-dense"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
 const storePeel = suite === "shifted-binary-peeled-store";
+const storeShuffle = suite === "shifted-binary-store-shuffle";
 const paritySelected = suite === "parity-stream-selected";
 const parityStream = suite.startsWith("parity-stream");
 const resultPipeline = suite === "result-pipeline";
@@ -66,7 +67,7 @@ function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file,
     ...(resultPipeline || disjointTiles || parityStream || aliasDense || suite.startsWith("shifted") &&
-        (suite.endsWith("selected") || suite.endsWith("late") || suite.endsWith("peeled") || jsPeel || storePeel)
+        (suite.endsWith("selected") || suite.endsWith("late") || suite.endsWith("peeled") || jsPeel || storePeel || storeShuffle)
       ? ["-t", `${out}/${name}.wat`] : [])], settings);
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
   return file;
@@ -256,16 +257,24 @@ if (aliasLayout || aliasDense) {
   const jsc = variant("jsc", undefined, "binary-peel-default-jsc", { AS_SIMD_BINARY_PEEL: undefined });
   assert.deepEqual(readFileSync(jsc), readFileSync(`${out}/jsc.wasm`));
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--long-pipeline", `${out}/plain.wasm`, compiledDefault]);
-} else if (storePeel) {
+} else if (storePeel || storeShuffle) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   for (const engine of ["v8", "jsc", "wago"]) {
-    const [shared, store] = ["pipe8", "store-pipe8"].map(mode =>
+    const [shared, ...candidates] = (storeShuffle ? ["pipe8", "store-shuffle1", "store-shuffle8"] :
+      ["pipe8", "store-pipe8"]).map(mode =>
       variant(engine, undefined, `binary-peel-${mode}-${engine}`, { AS_SIMD_BINARY_PEEL: mode }));
-    verify(shared, [store], paired);
-    const sharedWat = wat(shared), storeWat = wat(store);
-    for (const name of paired) assert.equal(peeledInterior(storeWat, name), peeledInterior(sharedWat, name), name);
+    verify(shared, candidates, paired);
+    for (const candidate of candidates) {
+      const functions = wat(candidate);
+      if (storeShuffle) {
+        for (const name of paired) assert.equal(shiftedLoop(functions, name).match(/i8x16\.shuffle/g)?.length, 4, name);
+      } else {
+        const sharedWat = wat(shared);
+        for (const name of paired) assert.equal(peeledInterior(functions, name), peeledInterior(sharedWat, name), name);
+      }
+    }
     run(process.execPath, ["corpora/stream-order/traps.mjs", "--shifted-binary",
-      `${out}/plain.wasm`, shared, store]);
+      `${out}/plain.wasm`, shared, ...candidates]);
   }
 } else if (jsPeel) {
   const paired = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);

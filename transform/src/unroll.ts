@@ -792,6 +792,14 @@ export class VectorLoopUnroller {
   private peelBinaryLoop(func: number, body: number[], count: number, saved: number,
     loopName: string, setting: string, fallback: () => number,
     phaseMinimums?: readonly (readonly [phase: number, minBlocks: number])[]): number {
+    const splice = /^store-shuffle([1-9]|1[0-5])$/.exec(setting);
+    if (splice) {
+      const shifted = groupVectorStores(this.module, func, body, count, saved,
+        loopName + "-as-simd-binary-store", 4, "end-pairs-desc",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        "paired-binary", undefined, 4096, { mode: "stores", phase: Number(splice[1]) });
+      return shifted ? this.module.block(null, [shifted, fallback()]) : 0;
+    }
     const peel = /^(store-)?(pairs|pipe)(4|8)$/.exec(setting);
     if (!peel) return 0;
     const label = loopName + "-as-simd-binary-peel";

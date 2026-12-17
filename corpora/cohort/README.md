@@ -2316,6 +2316,14 @@ destination-aligned Wago rates were 23,595 MiB/s for phase 0 → 8 and
 Wago gains are limited to shorter spans and the JavaScript engines
 lose throughput. [Raw samples and summaries](results/arm64-binary-peel-store.tar.gz).
 
+`AS_SIMD_BINARY_PEEL=store-shuffle8` keeps both input loads at their
+original positions and assembles each aligned store from two adjacent
+SIMD results. The suffix is the destination's byte phase (1–15).
+This variant keeps the first and last stores at their original
+addresses and checks the entire span before reordering any loads.
+Build phase 1 and phase 8 variants on all three engines with
+`node corpora/cohort/build-unary-pipeline.mjs shifted-binary-store-shuffle`.
+
 #### ARM64 V8 and JavaScriptCore
 
 The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and
