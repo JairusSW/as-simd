@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -416,6 +416,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly selectedLabelThreshold = process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0";
   private readonly saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
+  private readonly nativeFloatPairs = nativeFloatPairMode();
   private readonly narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
   private readonly narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
   private readonly extendedNarrowMasks: boolean;
@@ -423,7 +424,7 @@ export class VectorOptimizer extends ExpressionRewriter {
 
   private packNarrowMasks(expr: number): number {
     const func = this.narrowMaskLocals ? this.currentFunction : undefined;
-    return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons);
+    return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons, this.nativeFloatPairs);
   }
   private readonly narrowPack = process.env["AS_SIMD_NARROW_PACK"];
   private readonly stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";

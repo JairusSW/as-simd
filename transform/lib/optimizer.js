@@ -7,7 +7,7 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -408,13 +408,14 @@ export class VectorOptimizer extends ExpressionRewriter {
     selectedLabelThreshold = process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0";
     saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
+    nativeFloatPairs = nativeFloatPairMode();
     narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
     narrowMaskLocals = process.env["AS_SIMD_NARROW_MASK_LOCALS"] !== "0";
     extendedNarrowMasks;
     packedFloatComparisons;
     packNarrowMasks(expr) {
         const func = this.narrowMaskLocals ? this.currentFunction : undefined;
-        return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons);
+        return fuseNarrowMasks(this.module, expr, func, this.extendedNarrowMasks, this.packedFloatComparisons, this.nativeFloatPairs);
     }
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
     stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";

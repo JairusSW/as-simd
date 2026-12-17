@@ -32,15 +32,17 @@ function exactHalfwordCast(expr, ops) {
     if (word.id !== b.UnaryId || (word.op !== ops[1] &&
         (word.op !== ops[0] || cast.op !== b.ConvertSVecI32x4ToVecF32x4)))
         return;
-    return { input: word.value, extension: cast.value };
+    return { input: word.value, extension: cast.value, signed: word.op === ops[0] };
 }
-function exactHalfwordComparisons(a, c, extensions) {
+function exactHalfwordComparisons(a, c, extensions, mixedOnly) {
     const relation = floatRelations.get(a.op), high = floatRelations.get(c.op);
     if (!relation || !high)
         return;
     const left = exactHalfwordCast(a.left, extensions.low), right = exactHalfwordCast(a.right, extensions.low);
+    if (!left || !right || mixedOnly && left.signed === right.signed)
+        return;
     const highLeft = exactHalfwordCast(c.left, extensions.high), highRight = exactHalfwordCast(c.right, extensions.high);
-    if (!left || !right || !highLeft || !highRight)
+    if (!highLeft || !highRight)
         return;
     const sameLocal = (low, high) => {
         const first = b.getExpressionInfo(low);
@@ -92,7 +94,7 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, f
         return 0;
     if (b.getExpressionId(low) !== b.BinaryId || b.getExpressionId(high) !== b.BinaryId)
         return 0;
-    const exact = bits === 16 && floatPairs && exactHalfwordComparisons(b.getExpressionInfo(low), b.getExpressionInfo(high), extensions);
+    const exact = bits === 16 && floatPairs && exactHalfwordComparisons(b.getExpressionInfo(low), b.getExpressionInfo(high), extensions, floatPairs === "mixed");
     const [a, c] = exact || [b.getExpressionInfo(floats?.lower(low, 0) ?? low),
         b.getExpressionInfo(floats?.lower(high, 0) ?? high)];
     if (a.id !== b.BinaryId || c.id !== b.BinaryId)
@@ -240,7 +242,7 @@ function reuseHalf(first, second, seen, maskLocal) {
     seen.add(hi.index);
     return first;
 }
-export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats, floatPairs = process.env["AS_SIMD_NATIVE_FLOAT_PAIRS"] === "1") {
+export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats, floatPairs = false) {
     const narrow = b.getExpressionInfo(expr);
     const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
         narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;

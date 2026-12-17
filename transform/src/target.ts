@@ -84,6 +84,12 @@ export function extendedNarrowMasksEnabled(speedBuild: boolean): boolean {
   return speedBuild && (setting === undefined ? nativeFloatComparisons() : setting === "1");
 }
 
+export function nativeFloatPairMode(): boolean | "mixed" {
+  const setting = process.env["AS_SIMD_NATIVE_FLOAT_PAIRS"];
+  if (setting !== undefined) return setting === "mixed" ? "mixed" : setting === "1";
+  return simdTarget() === "x64" && nativeFloatComparisons() ? "mixed" : false;
+}
+
 function nativeFloatComparisons(): boolean {
   const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];

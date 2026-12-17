@@ -124,6 +124,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly selectedLabelThreshold;
     private readonly saturatedBias;
     private readonly wrappingNarrow;
+    private readonly nativeFloatPairs;
     private readonly narrowMasks;
     private readonly narrowMaskLocals;
     private readonly extendedNarrowMasks;

@@ -7,6 +7,7 @@ import { mixedComparisonMask, narrowComparisonConstant, planPackedThreshold, rev
 
 type Width = 8 | 16;
 type Pair = (lo: number, hi: number, keepAssignment?: boolean) => number;
+type FloatPairs = boolean | "mixed";
 
 const instructions = b as unknown as Record<string, number>;
 function comparisons(bits: 16 | 32) {
@@ -36,15 +37,17 @@ function exactHalfwordCast(expr: number, ops: number[]) {
   const word = b.getExpressionInfo(cast.value) as b.UnaryInfo;
   if (word.id !== b.UnaryId || (word.op !== ops[1] &&
       (word.op !== ops[0] || cast.op !== b.ConvertSVecI32x4ToVecF32x4))) return;
-  return { input: word.value, extension: cast.value };
+  return { input: word.value, extension: cast.value, signed: word.op === ops[0] };
 }
 
-function exactHalfwordComparisons(a: b.BinaryInfo, c: b.BinaryInfo, extensions: { low: number[]; high: number[] }) {
+function exactHalfwordComparisons(a: b.BinaryInfo, c: b.BinaryInfo, extensions: { low: number[]; high: number[] },
+  mixedOnly: boolean) {
   const relation = floatRelations.get(a.op), high = floatRelations.get(c.op);
   if (!relation || !high) return;
   const left = exactHalfwordCast(a.left, extensions.low), right = exactHalfwordCast(a.right, extensions.low);
+  if (!left || !right || mixedOnly && left.signed === right.signed) return;
   const highLeft = exactHalfwordCast(c.left, extensions.high), highRight = exactHalfwordCast(c.right, extensions.high);
-  if (!left || !right || !highLeft || !highRight) return;
+  if (!highLeft || !highRight) return;
   const sameLocal = (low: number, high: number) => {
     const first = b.getExpressionInfo(low) as b.LocalGetInfo | b.LocalSetInfo;
     const second = b.getExpressionInfo(high) as b.LocalGetInfo;
@@ -91,11 +94,11 @@ function packedThreshold(m: b.Module, bits: Width, low: number, high: number,
 
 function mergeComparisonMasks(m: b.Module, bits: Width, low: number, high: number,
   extensions: { low: number[]; high: number[] }, reuse: Pair, extended: boolean,
-  floats?: FloatComparisons, floatPairs = false, budget = { remaining: 48 }): number {
+  floats?: FloatComparisons, floatPairs: FloatPairs = false, budget = { remaining: 48 }): number {
   if (--budget.remaining < 0) return 0;
   if (b.getExpressionId(low) !== b.BinaryId || b.getExpressionId(high) !== b.BinaryId) return 0;
   const exact = bits === 16 && floatPairs && exactHalfwordComparisons(
-    b.getExpressionInfo(low) as b.BinaryInfo, b.getExpressionInfo(high) as b.BinaryInfo, extensions);
+    b.getExpressionInfo(low) as b.BinaryInfo, b.getExpressionInfo(high) as b.BinaryInfo, extensions, floatPairs === "mixed");
   const [a, c] = exact || [b.getExpressionInfo(floats?.lower(low, 0) ?? low) as b.BinaryInfo,
     b.getExpressionInfo(floats?.lower(high, 0) ?? high) as b.BinaryInfo];
   if (a.id !== b.BinaryId || c.id !== b.BinaryId) return 0;
@@ -240,7 +243,7 @@ function reuseHalf(first: number, second: number, seen: Set<number>, maskLocal?:
 
 export function fuseNarrowMasks(m: b.Module, expr: number, func?: number,
   extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats?: FloatComparisons,
-  floatPairs = process.env["AS_SIMD_NATIVE_FLOAT_PAIRS"] === "1"): number {
+  floatPairs: FloatPairs = false): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
     narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
