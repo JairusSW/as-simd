@@ -473,6 +473,20 @@ packed tail loads exactly within each vector window. It also handles
 forward overlap or a possible trap, completing each block before
 reading the next one. Shared memory and Memory64 retain the original
 loop.
+
+The ARM64 V8, JavaScriptCore, and Wago profiles select four words for
+SIMD-free builds. At 1 MiB on M4 Max, the ranges below are the
+four-filter geometric means at the two address placements.
+
+| Runtime | vs. previous polyfill | vs. two words | Share of stock SIMD throughput |
+| --- | ---: | ---: | ---: |
+| V8 | 123.0–123.3× | 1.13× | 27–28% |
+| JavaScriptCore | 99.5–101.9× | 1.10× | 26–29% |
+| Wago | 130.7–132.2× | 1.05–1.06× | 35% |
+
+Set `AS_SIMD_WORD_GRADIENT=0` to restore the previous polyfill.
+[Verified M4 Max measurements](gradient-words-results/arm64.tar.gz).
+
 The build emits the same AssemblyScript gradient loops for stock SIMD
 and both packed schedules. The extrema are expressed directly in the
 loop body.

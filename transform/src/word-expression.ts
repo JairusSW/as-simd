@@ -874,7 +874,7 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
-  const gradientWords = Number(process.env["AS_SIMD_WORD_GRADIENT"] ?? "0");
+  const gradientWords = Number(process.env["AS_SIMD_WORD_GRADIENT"] ?? (streamArm ? "4" : "0"));
   let streamGradient = allowStream && [2, 4].includes(gradientWords) &&
     ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
   const channelEngine = engine === "v8" || engine === "jsc" || engine === "wago";
