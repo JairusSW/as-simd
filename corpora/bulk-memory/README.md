@@ -123,6 +123,14 @@ and 15-byte-gap native paths stayed within about 3% of the preceding
 optimizer at both sizes. The handwritten cache tile led the automatic
 schedule at 1 MiB on both tested gaps that use repeat copies.
 
+`AS_SIMD_REPEAT_COPY=tile` caps copies at the first doubled prefix
+that reaches 16 KiB. The repeated tile remains a multiple of the
+original gap, so unaligned periods retain their phase. For the
+tiled benchmark, set `AS_SIMD_REPEAT_COPY_SWEEP=tile` and use
+`out=build/repeat-copy-tile/$arch`. The `control` and
+`word-control` builds use uncapped doubling, and the automatic
+builds use the capped schedule.
+
 The capture used AssemblyScript 0.28.20 at transform revision
 `c5690861bf57077925ca3dbec20d3843cafe1729`, Node 26.4.0, Bun 1.4.0,
 and Wago built with Go 1.27.4. It used logical CPU 2, 64-byte-aligned

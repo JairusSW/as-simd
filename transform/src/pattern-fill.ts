@@ -6,6 +6,16 @@ const splats = new Set([
 ]);
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 export const patternFillMinimum = 4096;
+export const repeatCopyTileBytes = 16384;
+
+export function repeatCopyEnabled(): boolean {
+  const mode = process.env["AS_SIMD_REPEAT_COPY"];
+  return mode === "1" || mode === "tile";
+}
+
+export function repeatCopyTiled(): boolean {
+  return process.env["AS_SIMD_REPEAT_COPY"] === "tile";
+}
 
 /** AssemblyScript generator for an in-bounds copy in the original forward order. */
 export function forwardCopySource(dst: string, src: string, bytes: string, prefix: string, repeat: boolean): string {
@@ -13,13 +23,22 @@ export function forwardCopySource(dst: string, src: string, bytes: string, prefi
   if (!repeat) return direct;
   const written = prefix + "Written", left = prefix + "Left";
   const available = prefix + "Available", chunk = prefix + "Chunk";
+  const gap = prefix + "Gap", tile = prefix + "Tile", ready = prefix + "Ready";
+  const tiled = repeatCopyTiled();
+  const setup = tiled ? `const ${gap} = ${dst} - ${src};
+      let ${tile} = ${gap};
+      while (${tile} < ${repeatCopyTileBytes}) ${tile} <<= 1;` : "";
+  const cap = tiled ? `const ${ready} = ${gap} + ${written};
+        const ${available} = ${ready} < ${tile} ? ${ready} : ${tile};`
+    : `const ${available} = ${dst} - ${src} + ${written};`;
   return `if (${dst} <= ${src} || ${dst} - ${src} >= ${bytes}) {
       ${direct}
     } else {
+      ${setup}
       let ${written}: usize = 0;
       while (${written} < ${bytes}) {
         const ${left} = ${bytes} - ${written};
-        const ${available} = ${dst} - ${src} + ${written};
+        ${cap}
         const ${chunk} = ${left} < ${available} ? ${left} : ${available};
         memory.copy(${dst} + ${written}, ${src}, ${chunk});
         ${written} += ${chunk};

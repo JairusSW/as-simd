@@ -44,15 +44,31 @@ for (const { api, start } of variants) {
   assert.equal(api.copyIndexed(start, start, 100, 7), 100);
   assert.equal(api.copyRemaining(start, start, 100, 7), 100);
 }
-// An overlapping copy can trap after several writes. Compare the complete
-// observable suffix with the stock vector loop after that trap.
+const largeSeed = Uint8Array.from({ length: 131072 }, (_, i) => i * 197 ^ (i >>> 5));
+const large = variants.map(({ api }) => ({ api, base: api.__pin(api.__new(largeSeed.length, 1)) }));
+for (const gap of [16, 17, 31, 4095, 4096, 16383, 16384, 20001]) {
+  for (const blocks of [4095, 4096, 4097]) {
+    const expected = largeSeed.slice();
+    for (let i = 0; i < blocks * 16; i += 16) expected.copyWithin(gap + i, i, i + 16);
+    for (const { api, base } of large) {
+      const bytes = new Uint8Array(api.memory.buffer, base, largeSeed.length);
+      bytes.set(largeSeed);
+      assert.equal(api.copyCursor(base + gap, base, blocks), -1);
+      assert.deepEqual(new Uint8Array(api.memory.buffer, base, largeSeed.length), expected,
+        `full tiles at gap ${gap}, ${blocks} blocks`);
+    }
+  }
+}
+// Reserve a boundary page separate from the allocations above. The call
+// must retain the stock loop's visible writes before the first trap.
+for (const { api } of variants) api.memory.grow(1);
 for (const gap of [15, 16, 31, 1024]) {
   const results = variants.map(({ api }) => {
     const end = api.memory.buffer.byteLength;
-    const bytes = new Uint8Array(api.memory.buffer, end - seed.length);
-    bytes.set(seed);
+    const start = end - seed.length;
+    new Uint8Array(api.memory.buffer, start, seed.length).set(seed);
     assert.throws(() => api.copyCursor(end - 65, end - 65 - gap, 257), WebAssembly.RuntimeError);
-    return bytes.slice();
+    return new Uint8Array(api.memory.buffer, start, seed.length).slice();
   });
   for (const bytes of results.slice(1)) assert.deepEqual(bytes, results[0], "partial writes at gap " + gap);
 }

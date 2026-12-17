@@ -3,7 +3,13 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 action=${2:?build or measure}
-out="${AS_SIMD_REPEAT_RESULTS:-build/repeat-copy/$arch}"
+sweep=${AS_SIMD_REPEAT_COPY_SWEEP:-growth}
+case "$sweep" in
+  growth) directory=repeat-copy; baseline=0; candidate=1 ;;
+  tile) directory=repeat-copy-tile; baseline=1; candidate=tile ;;
+  *) exit 2 ;;
+esac
+out="${AS_SIMD_REPEAT_RESULTS:-build/$directory/$arch}"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
@@ -16,9 +22,10 @@ case "$action" in
         case "$profile" in
           plain) set -- ;;
           hand) set --; hand=1 ;;
-          auto) repeat=1 ;;
-          word-control) simd=--disable ;;
-          word-auto) simd=--disable; repeat=1 ;;
+          control) repeat=$baseline ;;
+          auto) repeat=$candidate ;;
+          word-control) simd=--disable; repeat=$baseline ;;
+          word-auto) simd=--disable; repeat=$candidate ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_REPEAT_COPY="$repeat" \
           AS_SIMD_BYTE_INDEX_BULK=1 AS_SIMD_FORWARD_WORD_BULK=1 \

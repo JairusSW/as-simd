@@ -1,5 +1,5 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
-import { forwardCopySource } from "./pattern-fill.js";
+import { forwardCopySource, repeatCopyEnabled } from "./pattern-fill.js";
 
 type PackedValue = {
   emit(words: readonly string[]): string;
@@ -105,7 +105,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
 
 /** Emit whole-span replacements after all the original loads are proven in bounds. */
 export function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[], prefix: string): string {
-  const repeat = process.env["AS_SIMD_REPEAT_COPY"] === "1";
+  const repeat = repeatCopyEnabled();
   return alternatives.map(({ left, right, result }) => {
     const same = `${params[left]} == ${params[right]}`;
     if ("byte" in result) return `

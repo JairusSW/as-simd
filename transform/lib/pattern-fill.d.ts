@@ -1,5 +1,8 @@
 import b from "assemblyscript/binaryen";
 export declare const patternFillMinimum = 4096;
+export declare const repeatCopyTileBytes = 16384;
+export declare function repeatCopyEnabled(): boolean;
+export declare function repeatCopyTiled(): boolean;
 export declare function forwardCopySource(dst: string, src: string, bytes: string, prefix: string, repeat: boolean): string;
 export declare function uniformByte(m: b.Module, expr: number, writes: ReadonlySet<number>): number | undefined;
 export declare function invariantPattern(expr: number, writes: ReadonlySet<number>): boolean;

@@ -36,6 +36,7 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
 compile("plain", []);
 const flags = ["--transform", "./transform"];
 const repeatEnv = { AS_SIMD_REPEAT_COPY: "1" };
+const tileEnv = { AS_SIMD_REPEAT_COPY: "tile" };
 const maskFixture = "corpora/bulk-memory/equal-bitwise.ts";
 compile("mask-plain", [], maskFixture);
 const wordMaskEnv = {
@@ -49,6 +50,7 @@ const maskControl = compile("mask-control", flags, maskFixture, true, true, fals
 const maskTree = compile("mask-tree", flags, maskFixture, true, true, false, false, "branch", "tree");
 const maskRepeat = compile("mask-repeat", flags, maskFixture, true, true, false, false, "branch", "tree", repeatEnv);
 assert.match(maskRepeat, /loop \$[^\n]*as-simd-repeat-copy/);
+assert.match(compile("mask-tile", flags, maskFixture, true, true, false, false, "branch", "tree", tileEnv), /i32\.clz/);
 const wordMaskRepeat = compile("word-mask-repeat", flags, maskFixture, false, true, false, false, "branch", "0", {
   ...wordMaskEnv, ...repeatEnv,
 });
@@ -65,7 +67,7 @@ for (const [name, instruction] of [
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-equal-bitwise.mjs",
   out + "/mask-plain.wasm", out + "/mask-control.wasm", out + "/mask-tree.wasm", out + "/mask-scalar-selected.wasm",
-  out + "/mask-repeat.wasm", out + "/word-mask-repeat.wasm",
+  out + "/mask-repeat.wasm", out + "/word-mask-repeat.wasm", out + "/mask-tile.wasm",
 ], { stdio: "inherit" });
 const equalFixture = "transform/__tests__/equal-input-fixture.ts";
 compile("equal-plain", [], equalFixture);
@@ -75,6 +77,7 @@ assert.match(equalOutlined, /call \$as-simd\.equal-input-fill/);
 assert.match(equalOutlined, /call \$as-simd\.equal-input-copy/);
 const equalRepeat = compile("equal-repeat", flags, equalFixture, true, true, false, true, "outline", "0", repeatEnv);
 assert.match(equalRepeat, /loop \$as-simd\.equal-input-copy-as-simd-repeat-copy/);
+assert.match(compile("equal-tile", flags, equalFixture, true, true, false, true, "outline", "0", tileEnv), /i32\.clz/);
 const equalIsolated = compile("equal-isolate", flags, equalFixture, true, true, false, true, "isolate");
 assert.match(equalIsolated, /call \$[^\n]*terminalBlend\.as-simd-dense/);
 assert.doesNotMatch(equalIsolated, /call \$[^\n]*postLoopStore\.as-simd-dense/);
@@ -89,7 +92,7 @@ for (const [name, extra] of [
 execFileSync(process.execPath, [
   "corpora/stream-order/traps.mjs", "--large-groups", "--equal-inputs",
   out + "/equal-plain.wasm", out + "/equal-auto.wasm", out + "/equal-outline.wasm", out + "/equal-isolate.wasm",
-  out + "/equal-repeat.wasm",
+  out + "/equal-repeat.wasm", out + "/equal-tile.wasm",
 ], { stdio: "inherit" });
 const forwardFixture = "corpora/bulk-memory/forward.ts";
 const allocatedFlags = [...flags, "--exportRuntime"];
@@ -100,8 +103,14 @@ const nativeRepeat = compile("forward-native-repeat", allocatedFlags, forwardFix
   true, false, false, "branch", "0", repeatEnv);
 const wordRepeat = compile("forward-word-repeat", allocatedFlags, forwardFixture, false,
   true, true, false, "branch", "0", repeatEnv);
+const nativeTile = compile("forward-native-tile", allocatedFlags, forwardFixture, true,
+  true, false, false, "branch", "0", tileEnv);
+const wordTile = compile("forward-word-tile", allocatedFlags, forwardFixture, false,
+  true, true, false, "branch", "0", tileEnv);
 assert.match(nativeRepeat, /loop \$[^\n]*as-simd-repeat-copy/);
 assert.equal(wordRepeat.match(/memory\.copy/g)?.length, 6);
+assert.match(nativeTile, /i32\.clz/);
+assert.match(wordTile, /i32\.const 16384/);
 assert.equal(forwardAuto.match(/memory\.copy/g)?.length, 3);
 assert.equal(forwardAuto.match(/memory\.fill/g)?.length, (forwardControl.match(/memory\.fill/g)?.length ?? 0) + 1);
 for (const [name, extra] of [
@@ -116,6 +125,7 @@ execFileSync(process.execPath, [
   "corpora/bulk-memory/check-forward.mjs", out + "/forward-native.wasm",
   out + "/forward-control.wasm", out + "/forward-auto.wasm",
   out + "/forward-native-repeat.wasm", out + "/forward-word-repeat.wasm",
+  out + "/forward-native-tile.wasm", out + "/forward-word-tile.wasm",
 ], { stdio: "inherit" });
 const reverseFixture = "corpora/bulk-memory/reverse.ts";
 const reverseOptions = ["--use", "HAND=0"];

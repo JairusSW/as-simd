@@ -6,7 +6,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
-import { forwardCopySource, patternFillMinimum } from "./pattern-fill.js";
+import { forwardCopySource, patternFillMinimum, repeatCopyEnabled } from "./pattern-fill.js";
 
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
 const name = (expr: Expression) => expr instanceof IdentifierExpression ? expr.text : undefined;
@@ -201,7 +201,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
   if (!injected.includes("v128") || (!modes.forward && !source.text.includes("--") && !source.text.includes("for")))
     return false;
   const checksum = modes.checksum === true && !modes.forward;
-  const repeatCopy = process.env["AS_SIMD_REPEAT_COPY"] === "1";
+  const repeatCopy = repeatCopyEnabled();
   const reserved = (symbol: string) => builtins.has(symbol) || checksum && symbol === "store";
   let shadowed = [...(globalAliases ?? [])].some(reserved);
   walk(source, node => {
