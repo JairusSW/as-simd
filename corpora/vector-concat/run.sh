@@ -14,12 +14,12 @@ case "${1:?expected build or measure}" in
       dir="$root/$engine"
       mkdir -p "$dir"
       cp "$root/plain.wasm" "$dir/plain.wasm"
-      for variant in control auto; do
+      for variant in control auto; do (
         setting=0
         if [ "$variant" = auto ]; then setting=1; fi
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PACKED_CONCAT="$setting" \
-          compile --transform ./transform -o "$dir/$variant.wasm" -t "$dir/$variant.wat"
-      done
+        export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PACKED_CONCAT="$setting"
+        compile --transform ./transform -o "$dir/$variant.wasm" -t "$dir/$variant.wat"
+      ); done
     done
     node --input-type=module - "$root/input.bin" <<'JS'
 import { writeFileSync } from "node:fs";
