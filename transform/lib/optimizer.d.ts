@@ -13,6 +13,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly halfwordHighMask;
     private readonly unsignedRangeWidth;
     private readonly widenedArithmetic;
+    private readonly widenedCoefficients;
     private readonly byteDifferences;
     private readonly selectedDifferences;
     private readonly constantBytePairs;

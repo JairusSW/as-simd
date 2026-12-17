@@ -142,6 +142,7 @@ func main() {
 	widthSweep := false
 	rangeShifts := len(os.Args) == 6 && os.Args[5] == "range-shifts"
 	widenedMix := len(os.Args) == 6 && os.Args[5] == "word-widened-mix"
+	widenedCoefficients := len(os.Args) == 6 && os.Args[5] == "widened-coefficients"
 	quarterSwar := len(os.Args) == 6 && (os.Args[5] == "quarter-swar" || os.Args[5] == "quarter-pipeline" || os.Args[5] == "quarter-x64-pipeline")
 	boxAverage := len(os.Args) == 6 && (os.Args[5] == "box-average" || os.Args[5] == "box-rolling" || os.Args[5] == "box-rolling-x64")
 	orderedStreams := len(os.Args) == 6 && os.Args[5] == "ordered-streams"
@@ -191,7 +192,7 @@ func main() {
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
-		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-paired-products" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
+		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-paired-products" || os.Args[5] == "widened-coefficients" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
 		os.Args[5] == "uniform-clamp-levels" || os.Args[5] == "weighted-average")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "word-popcount-shuffle" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "bitmap-map-count-byte" || os.Args[5] == "word-map-scratch" ||
@@ -929,6 +930,9 @@ func main() {
 		case "widened-paired-products":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"stereoProducts", "lumaWeightedPairs", "complexPower"}
+		case "widened-coefficients":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"pcmGains", "phaseScale", "coordinateScale", "sequenceScale"}
 		case "weighted-average":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
@@ -1557,7 +1561,7 @@ func main() {
 	if fourMaskInputs && !fourInputLogic && !stencilRows || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
-	if boxSums || floatGates || overlapStreams || sparseWordSets {
+	if boxSums || floatGates || overlapStreams || sparseWordSets || widenedCoefficients {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {

@@ -72,6 +72,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     halfwordHighMask;
     unsignedRangeWidth;
     widenedArithmetic;
+    widenedCoefficients;
     byteDifferences;
     selectedDifferences;
     constantBytePairs;
@@ -287,6 +288,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             (tunedArmArithmetic && engine === "v8" ? "clz" : "ctz")) === "clz";
         const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
         this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
+        this.widenedCoefficients = process.env["AS_SIMD_WIDENED_PRODUCTS_COEFFICIENTS"] === "1";
         this.laneFields = (process.env["AS_SIMD_LANE_FIELDS"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
             (tunedArmArithmetic || (tunedX64Pairs && engine === "wago") ? "1" : "0")) === "1";
@@ -524,7 +526,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
         }
         if (this.widenedArithmetic && expr && b.getExpressionId(expr) === b.BinaryId) {
-            const fused = fuseWidenedArithmetic(this.module, expr);
+            const fused = fuseWidenedArithmetic(this.module, expr, this.widenedCoefficients);
             if (fused !== expr) {
                 this.rewrites++;
                 return super.visit(fused);

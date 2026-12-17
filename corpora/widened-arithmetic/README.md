@@ -56,6 +56,45 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 Set `AS_SIMD_WIDENED_ARITHMETIC=0` to disable the pass.
 Set `AS_SIMD_WIDENED_ARITHMETIC=1` to test it on other targets.
 
+## Coefficients that fit the original lane width
+
+With `AS_SIMD_WIDENED_PRODUCTS_COEFFICIENTS=1`, the widening pass
+repackages constant coefficients when their upper bits already match
+the source lane's sign or zero extension. It also recognizes a
+broadcast runtime coefficient widened from a matching 32-bit type.
+The fused instruction evaluates the original operands in the same
+order. A coefficient that needs more bits keeps the full-width
+multiply.
+
+The [fixture](coefficients.ts) checks signed PCM gains, unsigned phase
+scaling, signed coordinate scaling with a loaded coefficient, and a
+sequence factor that exceeds 32 bits. The build checks exact output,
+overlap, and writes before traps. It verifies the relevant instruction
+in each exported Wasm body.
+
+```sh
+arch=x64
+out=build/widened-coefficients/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- env "PATH=$PATH" GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+  npm run build:transform
+  sh corpora/widened-arithmetic/build.sh "$1" widened-coefficients
+  cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner" corpora/stream-order/wago.go "$3"
+' sh "$arch" "$out" "$revision"
+atock -t bench -d 'as-simd: widened coefficients' -e 3m -- env "PATH=$PATH" \
+  sh corpora/measure-paired-streams.sh "$out" widened-coefficients "$revision" auto
+node --input-type=module - "$out" <<'JS'
+import { reportStreams } from "./corpora/report-paired-streams.mjs";
+const build = process.argv[2];
+reportStreams(build + "/results", {
+  build, profiles: ["plain", "control", "hand", "auto"],
+  baselines: ["plain", "control", "hand"], candidates: ["auto"],
+  kernels: ["pcmGains", "phaseScale", "coordinateScale", "sequenceScale"],
+});
+JS
+```
+
 ## Signed halfword pair products
 
 The widening pass also recognizes a sum of two signed halfword

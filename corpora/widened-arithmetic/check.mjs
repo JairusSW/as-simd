@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const kernels = {
+  pcmGains: (view, a, b, dst) => {
+    for (const [i, gain] of [-32768, -17, 257, 32767].entries())
+      view.setInt32(dst + i * 4, gain * view.getInt16(a + i * 2, true), true);
+  },
+  phaseScale: (view, a, b, dst) => {
+    for (let i = 0; i < 2; i++)
+      view.setBigUint64(dst + i * 8, BigInt(view.getUint32(a + 8 + i * 4, true)) * 0xffffffffn, true);
+  },
+  coordinateScale: (view, a, b, dst) => {
+    for (let i = 0; i < 2; i++)
+      view.setBigInt64(dst + i * 8, BigInt(view.getInt32(a + i * 4, true)) * BigInt(view.getInt32(b, true)), true);
+  },
+  sequenceScale: (view, a, b, dst) => {
+    for (let i = 0; i < 2; i++)
+      view.setBigUint64(dst + i * 8, BigInt(view.getUint32(a + i * 4, true)) * 0x100000001n, true);
+  },
   pcmProducts: (view, a, b, dst) => {
     for (let i = 0; i < 4; i++)
       view.setInt32(dst + i * 4, view.getInt16(a + i * 2, true) * view.getInt16(b + i * 2, true), true);

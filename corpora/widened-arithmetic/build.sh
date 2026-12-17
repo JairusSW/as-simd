@@ -12,6 +12,10 @@ case "$suite" in
     source=corpora/widened-arithmetic/paired-products.ts
     instructions=i32x4.dot_i16x8_s
     ;;
+  widened-coefficients)
+    source=corpora/widened-arithmetic/coefficients.ts
+    instructions="i32x4.extmul_low_i16x8_s i64x2.extmul_high_i32x4_u i64x2.extmul_low_i32x4_s"
+    ;;
   weighted-average)
     source=corpora/widened-arithmetic/weighted-average.ts
     instructions="i8x16.avgr_u i16x8.avgr_u"
@@ -30,10 +34,15 @@ for engine in v8 jsc wago; do
       hand) hand=1; set -- ;;
     esac
     weighted=0
+    coefficients=0
     if [ "$suite" = weighted-average ]; then enabled=1; fi
     if [ "$suite/$profile" = weighted-average/auto ]; then weighted=1; fi
+    if [ "$suite" = widened-coefficients ]; then
+      enabled=1
+      if [ "$profile" = auto ]; then coefficients=1; fi
+    fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WIDENED_ARITHMETIC="$enabled" \
-      AS_SIMD_WEIGHTED_AVERAGE="$weighted" \
+      AS_SIMD_WEIGHTED_AVERAGE="$weighted" AS_SIMD_WIDENED_PRODUCTS_COEFFICIENTS="$coefficients" \
       node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
       --use "HAND=$hand" "$@" -o "$out/$profile.wasm"
   done
@@ -45,11 +54,22 @@ for engine in v8 jsc wago; do
   for instruction in $instructions; do
     rg -q -F "$instruction" "$out/auto.wat"
   done
+  if [ "$suite" = widened-coefficients ]; then
+    for expect in pcmGains:i32x4.extmul_low_i16x8_s phaseScale:i64x2.extmul_high_i32x4_u \
+      coordinateScale:i64x2.extmul_low_i32x4_s sequenceScale:i64x2.mul; do
+      awk -v name="\"${expect%:*}\"" -v opcode="${expect#*:}" '
+        $1 == "(export" && $2 == name { id = $4; sub(/\)\)$/, "", id) }
+        /^  \(func / { active = $2 == "(;" id ";)" }
+        active && $1 == opcode { found = 1 }
+        END { exit !found }
+      ' "$out/auto.wat"
+    done
+  fi
   if [ "$suite" = widened-paired-products ] && rg -q 'i32x4\.(mul|extmul_[a-z_]+_i16x8_s)' "$out/auto.wat"; then
     echo "$out still contains an unfused pair product" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ]; then
+  if [ "$arch" = arm64 ] && [ "$suite" != widened-coefficients ]; then
     (
       unset AS_SIMD_WIDENED_ARITHMETIC AS_SIMD_WEIGHTED_AVERAGE
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \

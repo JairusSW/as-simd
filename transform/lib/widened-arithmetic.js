@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { constantBytes } from "./dot-product.js";
 import { preservesLocal } from "./packed-arithmetic.js";
+import { integerConstantValue } from "./swar.js";
 const extensions = new Map([
     [b.ExtendLowSVecI8x16ToVecI16x8, { bytes: 1, high: false, signed: true, wideningMultiply: b.ExtMulLowSVecI16x8 }],
     [b.ExtendHighSVecI8x16ToVecI16x8, { bytes: 1, high: true, signed: true, wideningMultiply: b.ExtMulHighSVecI16x8 }],
@@ -121,7 +122,33 @@ function fuseSignedPairDot(m, left, right) {
         return;
     return m.i32x4.dot_i16x8_s(a.input, c.input);
 }
-export function fuseWidenedArithmetic(m, expr) {
+function narrowedCoefficient(m, expr, width) {
+    const { bytes, signed, high } = width;
+    const node = b.getExpressionInfo(expr);
+    let literal = constantBytes(m, expr);
+    if (!literal && bytes === 4 && node.id === b.UnaryId && node.op === b.SplatVecI64x2) {
+        const scalar = b.getExpressionInfo(node.value);
+        if (scalar.id === b.UnaryId && scalar.op === (signed ? b.ExtendSInt32 : b.ExtendUInt32))
+            return m.i32x4.splat(scalar.value);
+        const bits = integerConstantValue(node.value, 64);
+        if (bits !== null)
+            literal = Array.from({ length: 16 }, (_, i) => Number((bits >> BigInt((i & 7) * 8)) & 255n));
+    }
+    if (!literal || literal.length !== 16)
+        return;
+    const narrowed = Array(16).fill(0);
+    for (let lane = 0; lane < 16 / (bytes * 2); lane++) {
+        const offset = lane * bytes * 2;
+        const extension = signed && (literal[offset + bytes - 1] & 128) ? 255 : 0;
+        for (let i = 0; i < bytes; ++i) {
+            if (literal[offset + bytes + i] !== extension)
+                return;
+            narrowed[(high ? 8 : 0) + lane * bytes + i] = literal[offset + i];
+        }
+    }
+    return m.v128.const(narrowed);
+}
+export function fuseWidenedArithmetic(m, expr, coefficients = false) {
     const { op, left, right } = b.getExpressionInfo(expr);
     if (op === b.AddVecI32x4) {
         const dot = fuseSignedPairDot(m, left, right);
@@ -133,9 +160,18 @@ export function fuseWidenedArithmetic(m, expr) {
         return expr;
     const a = b.getExpressionInfo(left);
     const c = b.getExpressionInfo(right);
-    if (a.id !== b.UnaryId || c.id !== b.UnaryId)
-        return expr;
-    const aw = extensions.get(a.op), cw = extensions.get(c.op);
+    const aw = a.id === b.UnaryId ? extensions.get(a.op) : undefined;
+    const cw = c.id === b.UnaryId ? extensions.get(c.op) : undefined;
+    if (coefficients && product && aw?.bytes === product && !cw) {
+        const factor = narrowedCoefficient(m, right, aw);
+        if (factor)
+            return raw._BinaryenBinary(m.ptr, aw.wideningMultiply, a.value, factor);
+    }
+    if (coefficients && product && cw?.bytes === product && !aw) {
+        const factor = narrowedCoefficient(m, left, cw);
+        if (factor)
+            return raw._BinaryenBinary(m.ptr, cw.wideningMultiply, factor, c.value);
+    }
     if (!aw || !cw || aw.bytes !== (product ?? sum) || cw.bytes !== aw.bytes || aw.signed !== cw.signed)
         return expr;
     const { bytes, signed, high } = aw;
