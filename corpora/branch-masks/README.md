@@ -135,3 +135,7 @@ handwritten and automatic SIMD against the same inputs. The trap tests
 check overlap, tails, and preceding writes. The timing report checks
 input and module hashes, both execution orders, and all samples before
 computing rates. [M4 Max measurements](results/streams/arm64.tar.gz).
+
+The measured default functions match the selected candidate bodies.
+All nine profiles of the 24-program application cohort match their
+pre-change Wasm hashes on both architectures.

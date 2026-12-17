@@ -18,5 +18,8 @@ for (const name of ["floorDepth", "lowerEnvelope"]) {
   const selected = body("default-disable", name);
   assert.equal(selected, body(arch === "arm64" ? "auto" : "control", name), `${engine}/${name}`);
 }
+for (const name of ["shadowBlend", "changedCounters"]) {
+  assert.equal(body("default-disable", name), body("control", name), `${engine}/${name}`);
+}
 const selectedNative = body("default-enable", "shadowBlend");
 assert.equal(selectedNative, body(arch === "arm64" && engine === "wago" ? "native" : "native-control", "shadowBlend"));
