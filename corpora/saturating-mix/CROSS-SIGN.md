@@ -13,10 +13,10 @@ PCM sign bit. Flipping the result's sign bit converts it back to signed
 PCM. The SIMD-free build applies the same identities before lowering
 the lane operations into packed words. Set
 `AS_SIMD_WORD_WIDENED_SATURATION=1` to request the SIMD-free narrowing
-pass explicitly. On ARM64, JavaScriptCore and Wago select the native
-rewrite automatically. The ARM64 SIMD-free speed profiles for all three
-runtimes also select it. Set `AS_SIMD_CROSS_SIGN_SATURATION=0` to
-retain the previous lowering.
+pass explicitly. All three AMD64 runtimes and ARM64 JavaScriptCore and
+Wago select the native rewrite automatically. All three SIMD-free speed
+profiles on both targets select it. Set `AS_SIMD_CROSS_SIGN_SATURATION=0`
+to select the previous lowering.
 
 The build compares stock SIMD, the previous optimizer, handwritten
 narrow arithmetic, automatic native code, the direct polyfill, and
@@ -38,6 +38,21 @@ and 8,091 on Wago. They were 166×, 153×, and 155× the previous
 SIMD-free path. The JavaScript SIMD-free pairs used allocator-selected
 placement. The native and Wago pairs used phase zero.
 [Paired timings, input, and Wasm](cross-sign-arm64.tar.gz).
+
+## Ryzen 9 5950X results
+
+At 64 KiB the native rewrite improved by **1.31–1.78×** on V8,
+**1.61–1.75×** on JavaScriptCore, and **1.58–1.84×** on Wago
+against the previous optimizer. At 1 MiB Wago was **1.51–1.70×**
+as fast as stock SIMD across all seven kernels. JavaScriptCore
+reached **1.59–1.72×** stock SIMD across the four luma kernels.
+
+At 1 MiB the optimized SIMD-free build processed the PCM-plus-level
+kernel at 3,979 MiB/s for V8, 5,270 for JavaScriptCore, and 3,392
+for Wago. The paired speedups over the previous fallback were
+98×, 118×, and 107×. JavaScript used allocator-selected placement for
+the SIMD-free pairs. The native and Wago pairs used phase zero.
+[Paired timings, input, and Wasm](cross-sign-ryzen.tar.gz).
 
 ```sh
 arch=arm64
