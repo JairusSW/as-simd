@@ -435,6 +435,20 @@ on JavaScriptCore, and 10,508 on Wago. All three ARM64 deployment
 profiles select the schedule from 64 KiB. Their default builds match
 the explicit schedule at that cutoff byte for byte.
 
+On Ryzen 9 5950X, the geometric means at 1 MiB across the same four
+filters and the two address placements were:
+
+| Runtime | vs. stock SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: |
+| V8 | 2.85–3.22× | 2.98–3.37× |
+| JavaScriptCore | 1.88–1.94× | 1.98–2.04× |
+| Wago | 1.91–1.97× | 1.91–1.99× |
+
+In the aligned case, the signed 7×3 filter reached 12,984 MiB/s on
+V8, 5,265 on JavaScriptCore, and 6,861 on Wago. Wago's 5×5 grayscale
+filter ran at 0.97–1.01× stock SIMD across both sizes and placements.
+[Verified Ryzen measurements](rectangular-gradient-results/x64.tar.gz).
+
 Use the wide horizontal gradient commands above with
 `AS_SIMD_ROWS_SUITE=rows-gradient-rectangular` and
 `root=build/rectangular-gradient`. The suite compares stock SIMD,
