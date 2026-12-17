@@ -54,9 +54,15 @@ for target in "$@"; do
     if [ "$engine" = jsc ]; then schedule=batch-shared; fi
     (
       unset AS_SIMD_SCAN_FUSION AS_SIMD_SCAN_BANKS
-      # Keep the control binary stable for both archived experiments.
+      # Keep the control binaries used by the archived comparisons.
       if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ] || [ "${AS_SIMD_TEXT_TABLE:-0}" = 1 ]; then
-        export AS_SIMD_SCAN_SHORT_BATCH=0
+        export AS_SIMD_SCAN_FUSION="$schedule" AS_SIMD_SCAN_SHORT_BATCH=0
+      elif [ "${AS_SIMD_TEXT_GP_BATCH:-0}" = 1 ] || [ "${AS_SIMD_TEXT_GROUP_SUMS:-0}" = 1 ]; then
+        export AS_SIMD_SCAN_FUSION="$schedule"
+        unset AS_SIMD_SCAN_SHORT_BATCH
+        if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then
+          export AS_SIMD_SCAN_SHORT_BATCH=1
+        fi
       else
         unset AS_SIMD_SCAN_SHORT_BATCH
       fi
@@ -75,7 +81,8 @@ for target in "$@"; do
       options=${item#*:}
       banks=${options%:*}
       short=${options#*:}
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_BANKS="$banks" AS_SIMD_SCAN_SHORT_BATCH="$short" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION="$schedule" \
+        AS_SIMD_SCAN_BANKS="$banks" AS_SIMD_SCAN_SHORT_BATCH="$short" \
         "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
         --transform ./transform -o "$dir/$profile.wasm"
       if cmp -s "$dir/default.wasm" "$dir/$profile.wasm"; then
@@ -86,7 +93,7 @@ for target in "$@"; do
     if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then
       (
         unset AS_SIMD_SCAN_FUSION AS_SIMD_SCAN_BANKS AS_SIMD_SCAN_SHORT_BATCH
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION="$schedule" AS_SIMD_SCAN_SHORT_BATCH=1 \
           "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
             --transform ./transform -o "$dir/selected.wasm"
       )
@@ -94,8 +101,11 @@ for target in "$@"; do
     fi
   fi
   if [ "${AS_SIMD_TEXT_GROUP_SUMS:-0}" = 1 ]; then
+    short=0
+    if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then short=1; fi
     for width in 2 4; do
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_GROUP_SUM="$width" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION="$schedule" \
+        AS_SIMD_SCAN_SHORT_BATCH="$short" AS_SIMD_SCAN_GROUP_SUM="$width" \
         "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
           --transform ./transform -o "$dir/sum$width.wasm" -t "$dir/sum$width.wat"
       awk -v suffix="-fused-scan-batch-sum$width" -v expected="$((12 / width))" '

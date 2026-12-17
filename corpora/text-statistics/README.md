@@ -235,6 +235,11 @@ was within 1% in both runs. These are byte-statistics kernels. The
 complete json-as parser was outside this capture.
 [Raw samples and module hashes](results/gp-arm64.tar.gz).
 
+The ARM64 V8 and JavaScriptCore defaults select the mixed schedule for
+groups of three byte-count scans that include a continuation count.
+Both profiles reproduced the measured Wasm byte for byte. The Wago
+and AMD64 profiles retain their existing SIMD schedule.
+
 ```sh
 export AS_SIMD_TEXT_MODULES=build/text-statistics-gp
 export AS_SIMD_TEXT_GP_BATCH=1 AS_SIMD_TEXT_BYTES='65536 1048576'

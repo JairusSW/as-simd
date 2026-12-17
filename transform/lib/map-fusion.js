@@ -1086,7 +1086,11 @@ export class VectorMapFusion extends ExpressionRewriter {
         const requestedScan = process.env["AS_SIMD_SCAN_FUSION"];
         this.scanSchedule = requestedScan ?? schedule;
         this.scanTable = this.scanSchedule === "batch-table" || this.scanSchedule === "batch-table-mixed";
-        this.scanGpBatch = this.scanSchedule === "batch-gp";
+        if (this.scanSchedule === "batch-gp")
+            this.scanGpBatch = "all";
+        else if (requestedScan === undefined && speedBuild && target === "arm64" &&
+            (engine === "v8" || engine === "jsc"))
+            this.scanGpBatch = "continuation";
         const scanBanks = Number(process.env["AS_SIMD_SCAN_BANKS"]);
         this.scanBanks = scanBanks === 2 || scanBanks === 4 ? scanBanks : 1;
         const groupSum = Number(process.env["AS_SIMD_SCAN_GROUP_SUM"]);
@@ -1893,7 +1897,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const outer = label + "-batch";
         const table = this.scanTable ? scanByteTable(m, scans.map(scan => scan.mask.value)) : undefined;
         const groupSum = !table && this.scanBanks === 1 ? this.scanGroupSum : 1;
-        const packedScan = this.scanGpBatch ? scans.find(scan => highBytePrefix(scan) !== undefined) : undefined;
+        const packedScan = this.scanGpBatch === "all" ? scans.find(scan => highBytePrefix(scan) !== undefined) :
+            this.scanGpBatch === "continuation" && scans.length === 3 ? scans.find(isContinuationMask) : undefined;
         const prefix = packedScan ? highBytePrefix(packedScan) : 0;
         const inner = outer + (table ? "-table" : packedScan ? "-gp" : groupSum > 1 ? `-sum${groupSum}` : "-group");
         const classified = table ? slot(b.v128) : undefined;
