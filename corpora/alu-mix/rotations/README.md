@@ -65,10 +65,28 @@ store loop. `AS_SIMD_MASKED_MIXER=vector` uses the shared SIMD selection
 and extracts two words for the GP finalizer. With `words`, each lane
 selects bits in GP registers before running the same arithmetic.
 
-Both modes start the next SIMD result between the GP lane computations.
-The `control` mode uses the same complete-span and overlap guard with
-SIMD for every block. The build checks the generated loop and compares
-full output and partial writes at traps with stock SIMD.
+The transform starts the next SIMD result between the GP lane
+computations before Binaryen cleanup. In the measured ARM64 V8 code,
+the SIMD multiply sequence runs ahead of the GP multiplies, and the
+final SIMD shift and store follow them. The `control` mode uses the
+same complete-span and overlap guard with SIMD for every block.
+The build checks the generated loop and compares full output and
+partial writes at traps with stock SIMD.
+
+At 1 MiB on M4 Max, the faster schedule on each engine produced these
+input rates relative to the guarded SIMD control. Each entry is in MiB/s.
+
+| Runtime | Schedule | Aligned | Unaligned by one byte |
+| --- | --- | ---: | ---: |
+| V8 | GP mask | 11,295 → 20,050 (1.78×) | 11,417 → 19,378 (1.70×) |
+| JavaScriptCore | SIMD mask | 11,852 → 17,675 (1.49×) | 11,300 → 16,650 (1.47×) |
+| Wago | SIMD mask | 10,033 → 14,869 (1.48×) | 9,531 → 14,200 (1.49×) |
+
+Against stock SIMD in separate pairs, the SIMD mask schedule reached
+1.83–1.84× on V8, 1.46–1.49× on JavaScriptCore, and 1.47–1.50× on Wago.
+Against the handwritten implementation it reached 1.26–1.27×, 1.06–1.07×,
+and 1.13–1.14× respectively. The capture includes both placements at
+64 KiB and 1 MiB. [Samples, Wasm hashes, and V8 instructions](results/arm64-masked-mixer.tar.gz).
 
 ```sh
 arch=arm64
@@ -80,6 +98,9 @@ atock -t bench -d 'as-simd: masked fingerprints' -e 2m -- \
   sh corpora/alu-mix/masked-fingerprint.sh "$arch" measure build/masked-mixer/wago-build/wago
 node corpora/stream-cursors/report-tiles.mjs corpora/applications/buffers.ts "build/masked-mixer/$arch/results"
 ```
+
+Set `AS_SIMD_BUFFER_PHASE=1` for the measurement and report commands
+and read the unaligned samples from `results-phase1`.
 
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
