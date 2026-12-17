@@ -62,3 +62,54 @@ for 64 KiB and 1 MiB output spans.
 `AS_SIMD_FACTOR_WEIGHTED_SUMS=0` disables coefficient grouping.
 `AS_SIMD_ROLLING_FIR=2` or `4` enables rolling loads across two or
 four output vectors per group. Use `0` to disable rolling loads.
+
+## Paired halfword dots
+
+The opt-in dot schedules pair adjacent signed 16-bit taps in
+`i32x4.dot_i16x8_s`, carry overlapping sample tiles across groups, and
+accumulate in 32-bit lanes. The `zip2` and `zip4` layouts interleave the
+samples before each dot. The `split2` and `split4` layouts compute even
+and odd outputs separately and interleave the finished outputs. Each
+layout passes the scalar oracle, including the aliasing and trapping
+cases. The interleaved four-channel FIR uses the rolling schedule.
+
+The table shows 1 MiB output spans on the Ryzen 5950X, across two
+buffer placements. Rates are median output MiB/s from the comparison with
+the rolling as-simd control. The stock and handwritten columns come
+from separate paired comparisons.
+
+| Runtime | Kernel | Schedule | MiB/s | vs. stock | vs. rolling | vs. handwritten |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Wago | Smoothing | split4 | 11,535–13,179 | 2.94–3.30× | 1.88–1.99× | 2.05–2.19× |
+| Wago | Slope | split4 | 16,581–18,746 | 4.46–4.97× | 2.64–2.74× | 2.73–2.96× |
+| V8 | Slope | split4 | 18,209–21,698 | 4.12–4.69× | 1.38–1.42× | 2.35–2.61× |
+| JavaScriptCore | Slope | zip2 | 18,848–20,768 | 2.41–2.45× | 1.47–1.49× | 1.62–1.75× |
+
+Ryzen V8's `split4` smoothing rate was 0.54–0.60× the rolling
+control. On the M4 Max, the largest dot improvement over the rolling
+control at 1 MiB was 1.05× for Wago's slope kernel. The schedules in
+this experiment require an explicit `AS_SIMD_FIR_DOT` setting.
+
+The [capture](results/halfword-dot-schedules.tar.gz) contains both sizes,
+both placements, the exact WebAssembly modules, raw samples, reports,
+input bytes, hashes, and revisions. To regenerate the reports from the
+capture:
+
+```sh
+out=build/integer-fir-dot-replay
+mkdir -p "$out"
+tar -C "$out" -xzf corpora/integer-fir/results/halfword-dot-schedules.tar.gz
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+cp "$out/arm64/input.bin" "$out/x64/input.bin"
+for arch in arm64 x64; do
+  for phase in 0 1; do
+    AS_SIMD_FIR_DOT_CAPTURE=1 node corpora/integer-fir/report.mjs \
+      "$out/$arch/phase-$phase" "$out/$arch" "$phase"
+  done
+done
+```
+
+To rebuild and measure, use the commands above with
+`AS_SIMD_FIR_DOT_CAPTURE=1` exported, set `out=build/integer-fir-dot/$arch`,
+and omit the `verify` command. The capture build checks all four dot
+schedules against the scalar oracle.
