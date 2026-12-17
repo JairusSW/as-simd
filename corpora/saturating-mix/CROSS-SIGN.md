@@ -87,4 +87,25 @@ saturating subtractions produce the clipped result, with no wider lanes.
 Set `AS_SIMD_UNSIGNED_CLAMP_CORPUS=1` for both the build and
 measurement commands. Report with
 `node corpora/saturating-mix/cross-sign.mjs report "build/unsigned-clamps/$arch"`.
-The automatic experiment sets `AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP=1`.
+The same runtime presets select this lowering as the other
+cross-signed saturation cases. Set
+`AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP=0` to disable just the unsigned
+clamp extensions.
+
+| Runtime and target | Native at 1 MiB vs. previous optimizer | SWAR at 1 MiB vs. previous fallback |
+| --- | ---: | ---: |
+| M4 V8 | 0.92–1.01× | 90–141× |
+| M4 JavaScriptCore | 1.24–1.25× | 79–122× |
+| M4 Wago | 1.24–1.31× | 94–137× |
+| Ryzen V8 | 1.05–1.43× | 66–106× |
+| Ryzen JavaScriptCore | 1.25–1.60× | 56–90× |
+| Ryzen Wago | 1.24–1.28× | 61–83× |
+
+Ryzen Wago reached **1.52–1.58× stock SIMD** and **1.24–1.32×
+handwritten SIMD** across the six kernels at 1 MiB. Its offset-PCM
+mix reached **10,914 MiB/s**. At the same size, M4 JavaScriptCore's
+SIMD-free offset-PCM mix reached **9,110 MiB/s**, or **120×** the
+previous fallback. M4 V8 retains the previous native lowering.
+Both captures used phase zero for the native and SIMD-free pairs.
+[M4 archive](unsigned-clamps-arm64.tar.gz) ·
+[Ryzen archive](unsigned-clamps-ryzen.tar.gz).
