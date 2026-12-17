@@ -156,7 +156,7 @@ func main() {
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
-	mapPrefixes := len(os.Args) == 6 && os.Args[5] == "map-prefix"
+	mapPrefixes := len(os.Args) == 6 && (os.Args[5] == "map-prefix" || os.Args[5] == "map-prefix-chain")
 	mapChannel := len(os.Args) == 6 && os.Args[5] == "map-channel-chain"
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4" ||
@@ -1080,6 +1080,9 @@ func main() {
 		case "map-prefix":
 			profiles = []string{"plain", "hand", "control", "ordered", "grouped"}
 			kernels = []string{"prefixLuma", "prefixPcm", "prefixGainBias"}
+		case "map-prefix-chain":
+			profiles = []string{"plain", "hand", "control", "ordered", "grouped"}
+			kernels = []string{"prefixLumaChain", "prefixPcmChain"}
 		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {

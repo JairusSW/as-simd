@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { reportStreams } from "../report-paired-streams.mjs";
 
 const [action, dir] = process.argv.slice(2);
-const kernels = ["prefixLuma", "prefixPcm", "prefixGainBias"];
+const chains = process.env.AS_SIMD_MAP_PREFIX_CHAIN === "1";
+const kernels = chains ? ["prefixLumaChain", "prefixPcmChain"] : ["prefixLuma", "prefixPcm", "prefixGainBias"];
 const profiles = ["plain", "hand", "control", "ordered", "grouped"];
 if (action === "report") {
   const [results = dir + "/results", tail = "17", phase = "0", ...lengths] = process.argv.slice(4);
@@ -36,6 +37,10 @@ for (const profile of profiles) {
       assert.match(body, /loop [^\n]*-as-simd-fused-prefix\n/);
       assert.doesNotMatch(body, /-as-simd-fused-prefix-group4/);
     } else assert.doesNotMatch(body, /-as-simd-fused-prefix/);
+    if (chains && (profile === "ordered" || profile === "grouped")) {
+      const tails = [...body.matchAll(/loop [^\n]*-as-simd-prefix-tail$/gm)];
+      assert.equal(tails.length, kernel === "prefixLumaChain" ? 3 : 4, `${profile}/${kernel}`);
+    }
   }
 }
 
@@ -67,7 +72,10 @@ function compare(kernel, [dst, src, aux], blocks, shorter, compareHand = false) 
 }
 for (const kernel of kernels) {
   for (const blocks of [0, 1, 7, 8, 9, 16, 31, 32, 257, 4095, 4096, 4097]) {
-    for (const shorter of new Set([0, Math.max(0, blocks - 1), blocks, blocks + 2])) {
+    const widths = [0, Math.max(0, blocks - 1), blocks, blocks + 2];
+    if (chains) widths.push(blocks >>> 1, blocks + (blocks >>> 4));
+    if (chains && blocks <= 257) widths.push(blocks * 2);
+    for (const shorter of new Set(widths)) {
       compare(kernel, [1, 70003, 140007], blocks, shorter, true);
       for (const layout of [[1, 16, 140007], [16, 1, 140007], [1, 1, 140007],
         [1, 70003, 1], [1, 70003, 18], [18, 70003, 1], [1, 70003, 16 * shorter + 1]]) {
@@ -78,7 +86,11 @@ for (const kernel of kernels) {
   for (const blocks of [8, 9, 31, 257, 4097]) {
     for (const shorter of [blocks - 1, blocks + 2]) {
       for (const position of [0, 1, 2]) {
-        const counts = position === 2 && kernel === "prefixPcm" ? Math.min(blocks, shorter) : Math.max(blocks, shorter);
+        const counts = chains
+          ? position === 0 ? Math.max(blocks, shorter)
+            : kernel === "prefixLumaChain" ? position === 1 ? blocks : (blocks >>> 1) + (shorter >>> 1)
+              : position === 1 ? shorter : Math.max(shorter, (shorter >>> 1) + (blocks >>> 2))
+          : position === 2 && kernel === "prefixPcm" ? Math.min(blocks, shorter) : Math.max(blocks, shorter);
         for (const skew of [-1, 0, 1, 15]) {
           const layout = [1, 70003, 140007];
           layout[position] = size - 16 * counts + skew;

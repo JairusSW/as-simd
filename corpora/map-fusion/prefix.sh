@@ -3,7 +3,13 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture or portable}
 action=${2:?build, qualify, runner or measure}
-out=${AS_SIMD_MAP_PREFIX_DIR:-build/map-prefix/$arch}
+suite=map-prefix
+fixture=prefix
+if [ "${AS_SIMD_MAP_PREFIX_CHAIN:-0}" = 1 ]; then
+  suite=map-prefix-chain
+  fixture=prefix-chain
+fi
+out=${AS_SIMD_MAP_PREFIX_DIR:-build/$suite/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 compile() (
   if [ "$arch" = portable ]; then
@@ -25,11 +31,11 @@ case "$action" in
       mkdir -p "$dir"
       for profile in plain hand control ordered grouped; do
         mode=0
-        source=corpora/map-fusion/prefix.ts
+        source=corpora/map-fusion/$fixture.ts
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          hand) source=corpora/map-fusion/prefix-hand.ts; set -- ;;
+          hand) source=corpora/map-fusion/$fixture-hand.ts; set -- ;;
           ordered|grouped) mode=$profile ;;
         esac
         AS_SIMD_MAP_COMMON_PREFIX="$mode" compile "$source" --config none --enable simd -O3 --exportRuntime "$@" \
@@ -57,7 +63,7 @@ case "$action" in
       (
         unset AS_SIMD_MAP_COMMON_PREFIX
         compile \
-          corpora/map-fusion/prefix.ts --config none --enable simd -O3 --exportRuntime --transform ./transform \
+          "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
           -o "$dir/default.wasm"
       )
       cmp "$dir/$expected.wasm" "$dir/default.wasm"
@@ -65,7 +71,7 @@ case "$action" in
         (
           unset AS_SIMD_ENGINE AS_SIMD_MAP_COMMON_PREFIX
           AS_SIMD_TARGET=portable node_modules/.bin/asc \
-            corpora/map-fusion/prefix.ts --config none --enable simd -O3 --exportRuntime --transform ./transform \
+            "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
             -o "$dir/explicit-portable.wasm"
         )
         cmp "$dir/$expected.wasm" "$dir/explicit-portable.wasm"
@@ -78,7 +84,7 @@ case "$action" in
     results=${AS_SIMD_PAIRED_RESULTS:-"$out/results"}
     sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
     AS_SIMD_PAIRED_BASELINES="plain hand control" AS_SIMD_STREAM_SWEEP_BYTES="${sizes%% *}" \
-      sh corpora/measure-paired-streams.sh "$out" map-prefix "$revision" ordered grouped
+      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" ordered grouped
     # The size list is space separated so each size reaches the reporter as its own argument.
     node corpora/map-fusion/prefix.mjs report "$out" "$results" "$AS_SIMD_MAP_PREFIX_TAIL" \
       "${AS_SIMD_PAIRED_PHASE:-0}" $sizes > "$results/summary.md"

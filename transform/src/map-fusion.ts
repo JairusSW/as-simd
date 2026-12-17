@@ -1320,14 +1320,21 @@ export class VectorMapFusion extends ExpressionRewriter {
       if (stage?.offset === zero.index) return { stage, end: index + 3 };
       return undefined;
     };
-    const first = readStage(start), next = first && readStage(first.end);
-    if (!first || !next || first.stage.blocks === next.stage.blocks ||
-        first.stage.dst !== next.stage.dst || !next.stage.dstReads) return;
-    const stages = [first.stage, next.stage];
-    if (!invariantBases(stages)) return;
+    const first = readStage(start);
+    if (!first) return;
+    const stages = [first.stage];
+    let end = first.end;
+    while (stages.length < 4) {
+      const next = readStage(end);
+      if (!next || first.stage.dst !== next.stage.dst || !next.stage.dstReads ||
+          !invariantBases([...stages, next.stage])) break;
+      stages.push(next.stage);
+      end = next.end;
+    }
+    if (stages.every(stage => stage.blocks === first.stage.blocks)) return;
     return {
-      expression: this.fuseGuarded(stages, children.slice(start, next.end), [], [], undefined, schedule),
-      end: next.end,
+      expression: this.fuseGuarded(stages, children.slice(start, end), [], [], undefined, schedule),
+      end,
     };
   }
 
@@ -2151,7 +2158,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const c = (n: number) => m.i32.const(n);
     const get = (n: number) => m.local.get(n, b.i32);
     const extend = (n: number) => m.i64.extend_u(get(n));
-    const prefixSpans = prefix ? [slot(b.i64), slot(b.i64)] : undefined;
+    const prefixSpans = prefix ? stages.map(() => slot(b.i64)) : undefined;
+    const largest = prefix && stages.length > 2 ? slot(b.i32) : undefined;
     const end = (n: number, extent = span) => {
       const bytes = m.local.get(extent, b.i64);
       return m.i64.add(extend(n), n === packedInput?.source ?
@@ -2159,13 +2167,17 @@ export class VectorMapFusion extends ExpressionRewriter {
     };
     const fits = (n: number, extent?: number) => m.i64.le_u(end(n, extent), m.local.get(capacity, b.i64));
     const prefixDstEnd = () => {
+      if (largest !== undefined) return m.i64.add(extend(dst), m.i64.shl(extend(largest), m.i64.const(4)));
       const [firstSpan, secondSpan] = prefixSpans!;
       return m.select(m.i32.lt_u(get(first.blocks), get(later[0].blocks)), end(dst, secondSpan), end(dst, firstSpan));
     };
+    const laterUses = prefixSpans ? later.flatMap((stage, i) =>
+      [...new Set(stage.sources.filter(src => !readsPrevious(src)))].map(src =>
+        ({ src, extent: prefixSpans[i + 1] }))) : [...auxiliary].map(src => ({ src, extent: span }));
     const checked = prefixSpans ? [
       m.i64.le_u(prefixDstEnd(), m.local.get(capacity, b.i64)),
       ...[...new Set(first.sources)].map(source => fits(source, prefixSpans[0])),
-      ...[...auxiliary].map(source => fits(source, prefixSpans[1])),
+      ...laterUses.map(({ src, extent }) => fits(src, extent)),
     ] : [...sources, dst].map(source => fits(source));
     let safe = checked.reduce((prev, next) => m.i32.and(prev, next));
     for (const src of new Set(first.sources)) {
@@ -2175,11 +2187,11 @@ export class VectorMapFusion extends ExpressionRewriter {
         m.i64.le_u(end(src, prefixSpans?.[0]), extend(dst)));
       safe = m.i32.and(safe, independent);
     }
-    for (const src of auxiliary) {
+    for (const { src, extent } of laterUses) {
       // Later inputs must be disjoint: they previously observed a completed
       // pass, whereas the fused loop produces each output only as it advances.
       const independent = m.i32.or(m.i64.le_u(prefixSpans ? prefixDstEnd() : end(dst), extend(src)),
-        m.i64.le_u(end(src, prefixSpans?.[1]), extend(dst)));
+        m.i64.le_u(end(src, extent), extend(dst)));
       safe = m.i32.and(safe, independent);
     }
     const substitute = new SubstituteLoad(m);
@@ -2375,7 +2387,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const finish = prefix ? stages.flatMap(stage => {
       const tail = stage.label + "-as-simd-prefix-tail";
       // Each original loop resumes at the first unfused vector. Restore
-      // scratch offsets even when the second loop has no unfused work.
+      // scratch offsets even when the loop has no unfused work.
       return [
         m.local.set(stage.index, get(blocks)),
         m.loop(tail, m.if(m.i32.lt_u(get(stage.index), get(stage.blocks)), m.block(null, [
@@ -2414,9 +2426,19 @@ export class VectorMapFusion extends ExpressionRewriter {
       safe,
     ], b.i32), c(0));
     const fused = m.if(guard, fast, exit === undefined ? m.block(null, original) : undefined);
-    return prefix ? m.block(null, [
-      m.local.set(blocks, m.select(m.i32.lt_u(get(first.blocks), get(later[0].blocks)), get(first.blocks), get(later[0].blocks))),
+    if (!prefix) return fused;
+    const other = later[0].blocks;
+    const shortest = m.local.set(blocks,
+      m.select(m.i32.lt_u(get(first.blocks), get(other)), get(first.blocks), get(other)));
+    if (largest === undefined) return m.block(null, [shortest, fused]);
+    return m.block(null, [
+      shortest,
+      m.local.set(largest, m.select(m.i32.lt_u(get(first.blocks), get(other)), get(other), get(first.blocks))),
+      ...later.slice(1).flatMap(stage => [
+        m.local.set(blocks, m.select(m.i32.lt_u(get(stage.blocks), get(blocks)), get(stage.blocks), get(blocks))),
+        m.local.set(largest, m.select(m.i32.lt_u(get(largest), get(stage.blocks)), get(stage.blocks), get(largest))),
+      ]),
       fused,
-    ]) : fused;
+    ]);
   }
 }
