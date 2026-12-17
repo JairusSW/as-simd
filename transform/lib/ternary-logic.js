@@ -24,15 +24,36 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
     const type = b.getExpressionType(root);
     const vector = type === b.v128;
     const inputs = new BitInputs(memory, type);
+    const literals = vector && process.env["AS_SIMD_LOGIC_LITERAL_MASKS"] === "1" ? new Map() : undefined;
     const keys = [];
     let cost = 0;
     const patterns = fourInputs ? fourColumns : columns;
     const full = fourInputs ? 0xffff : 255;
     let budget = 32;
+    function inputBits(key) {
+        const prior = keys.indexOf(key);
+        if (prior >= 0)
+            return patterns[prior];
+        if (keys.length === patterns.length)
+            return;
+        return patterns[keys.push(key) - 1];
+    }
     function read(expr) {
         if (--budget < 0)
             return;
         const id = b.getExpressionId(expr);
+        if (literals && (id === b.SelectId || id === b.IfId)) {
+            const { condition, ifTrue, ifFalse } = b.getExpressionInfo(expr);
+            if (b.getExpressionId(condition) !== b.ConstId || b.getExpressionType(condition) !== b.i32 || !ifFalse)
+                return;
+            const chosen = b.getExpressionInfo(condition).value !== 0;
+            if (id === b.IfId)
+                return read(chosen ? ifTrue : ifFalse);
+            const first = read(ifTrue), second = read(ifFalse);
+            if (first === undefined || second === undefined)
+                return;
+            return chosen ? first : second;
+        }
         let op;
         let children = [];
         if (id === b.BinaryId) {
@@ -70,6 +91,17 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
             if (Array.isArray(constant) && (constant[0] === 0 || constant[0] === 255) &&
                 constant.every(byte => byte === constant[0]))
                 return constant[0] ? full : 0;
+            if (literals && (Array.isArray(constant) || constant instanceof Uint8Array) && constant.length === 16) {
+                const bytes = Array.from(constant, byte => byte & 255);
+                const key = "c" + bytes.join(",");
+                const opposite = "c" + bytes.map(byte => byte ^ 255).join(",");
+                if (literals.has(opposite)) {
+                    const value = inputBits(opposite);
+                    return value === undefined ? undefined : full ^ value;
+                }
+                literals.set(key, expr);
+                return inputBits(key);
+            }
             if (constant === 0 || constant === 0n)
                 return 0;
             if (constant === -1 || constant === -1n)
@@ -84,12 +116,7 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
             return;
         }
         const key = inputs.read(expr);
-        if (key === undefined)
-            return;
-        const prior = keys.indexOf(key);
-        if (prior < 0 && keys.length === patterns.length)
-            return;
-        return patterns[prior < 0 ? keys.push(key) - 1 : prior];
+        return key === undefined ? undefined : inputBits(key);
     }
     const bits = read(root);
     if (bits === undefined || keys.length < 3)
@@ -101,8 +128,10 @@ export function synthesizeTernaryLogic(m, func, root, memory, selectCost, fourIn
     const word = type === b.i32 ? m.i32 : m.i64;
     const all = () => type === b.i32 ? m.i32.const(-1) : m.i64.const(-1n);
     function emit(term) {
-        if (term.kind === "input")
-            return m.copyExpression(values.get(keys[term.index]));
+        if (term.kind === "input") {
+            const key = keys[term.index];
+            return m.copyExpression(literals?.get(key) ?? values.get(key));
+        }
         if (term.kind === "constant") {
             if (vector)
                 return m.v128.const(Array(16).fill(term.bits ? 255 : 0));

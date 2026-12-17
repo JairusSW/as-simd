@@ -5,8 +5,10 @@ action=${1:?build, verify, verify-default, verify-profile or measure}
 arch=${2:?arm64 or x64}
 out=build/ternary-logic/$arch
 variant=${AS_SIMD_TERNARY_VARIANT:-native}
+suite=ternary-logic
 case "$variant" in
   native) ;;
+  literal) out="build/ternary-logic-literal/$arch"; suite=literal-mask-logic ;;
   word|word-scratch) out="build/ternary-logic-$variant/$arch" ;;
   *) echo "unknown ternary variant: $variant" >&2; exit 2 ;;
 esac
@@ -53,6 +55,7 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
       fusion=0
       wordFusion=0
       wordLocals=0
+      literalMasks=0
       simd=--enable
       set -- --transform ./transform
       case "$profile" in
@@ -60,8 +63,16 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         hand) source=hand; set -- ;;
         auto) fusion=1 ;;
       esac
+      if [ "$variant" = literal ]; then
+        source=literal-masks
+        export AS_SIMD_FOUR_INPUT_LOGIC=1
+        fusion=1
+        if [ "$profile" = auto ]; then literalMasks=1; fi
+        if [ "$profile" = hand ]; then source=literal-masks-hand; fi
+      fi
       unset AS_SIMD_WORD_SCRATCH
-      if [ "$variant" != native ] && { [ "$profile" = control ] || [ "$profile" = auto ]; }; then
+      if { [ "$variant" = word ] || [ "$variant" = word-scratch ]; } &&
+        { [ "$profile" = control ] || [ "$profile" = auto ]; }; then
         simd=--disable
         wordFusion=$fusion
         wordLocals=1
@@ -73,12 +84,17 @@ if [ "$action" = build ] || [ "$action" = verify ]; then
         fi
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_TERNARY_LOGIC="$fusion" WAGO_PLUGINS= \
+        AS_SIMD_LOGIC_LITERAL_MASKS="$literalMasks" \
         AS_SIMD_WORD_TERNARY_LOGIC="$wordFusion" \
         AS_SIMD_WORD_LOCALS="$wordLocals" AS_SIMD_WORD_VALUES="$wordLocals" \
         node_modules/.bin/asc "corpora/ternary-logic/$source.ts" --config none "$simd" simd \
-        --use "FAST_SELECT=$fastSelect" --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
+          --use "FAST_SELECT=$fastSelect" --exportRuntime -O3 "$@" -o "$dir/$profile.wasm"
     done
-    node corpora/ternary-logic/check.mjs "$dir" "$fastSelect" "$variant"
+    if [ "$variant" = literal ]; then
+      node corpora/ternary-logic/check-literal-masks.mjs "$dir" "$fastSelect"
+    else
+      node corpora/ternary-logic/check.mjs "$dir" "$fastSelect" "$variant"
+    fi
   done
   if [ "$action" = verify ]; then exit; fi
   node --input-type=module - "$out/input.bin" <<'NODE'
@@ -96,4 +112,4 @@ NODE
   exit
 fi
 test "$action" = measure
-sh corpora/measure-paired-streams.sh "$out" ternary-logic "$revision" auto
+sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" auto

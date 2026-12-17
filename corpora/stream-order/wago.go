@@ -232,7 +232,7 @@ func main() {
 	projectedByteSets := len(os.Args) == 6 && os.Args[5] == "projected-byte-sets"
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
 	morphologyStages := stencilRows || len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar" || os.Args[5] == "morphology-stencil-masks" || os.Args[5] == "morphology-stencil-mixed" || os.Args[5] == "morphology-stencil-roll" || os.Args[5] == "morphology-stencil-packing")
-	ternaryLogic := len(os.Args) == 6 && os.Args[5] == "ternary-logic"
+	ternaryLogic := len(os.Args) == 6 && (os.Args[5] == "ternary-logic" || os.Args[5] == "literal-mask-logic")
 	mixedSeeds := len(os.Args) == 6 && (os.Args[5] == "mixed-seeds" || os.Args[5] == "mixed-seed-pipeline")
 	populationStream := len(os.Args) == 6 && (os.Args[5] == "population-stream" || os.Args[5] == "population-stores" || os.Args[5] == "population-store-schedules")
 	thresholdWindows := len(os.Args) == 6 && os.Args[5] == "threshold-windows"
@@ -363,6 +363,9 @@ func main() {
 		case "ternary-logic":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"consensusMask", "disagreementMask", "unanimousMask", "maskedAgreement"}
+		case "literal-mask-logic":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"channelOverlay", "parityOverlay", "protectedOverlay"}
 		case "four-input-logic":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"priorityOverlay", "gatedDifference", "blockedUnion"}

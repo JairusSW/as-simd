@@ -172,3 +172,18 @@ three AMD64 engines. An explicit
 `AS_SIMD_TERNARY_VARIANT=word-scratch sh corpora/ternary-logic/run.sh
 verify-profile "$arch"` compares the selected binaries byte for byte
 with the measured profiles.
+
+## Complementary literal masks
+
+`AS_SIMD_LOGIC_LITERAL_MASKS=1` lets Boolean synthesis treat a literal
+vector and its complement as opposite forms of one input. Channel
+overlays can become a single bit-select. When both arms of a select
+XOR with the same input, the four-input search can now apply that XOR
+once to the selected result.
+
+The literal-mask suite builds a channel overlay, parity overlay, and
+masked union in stock SIMD, as-simd, and handwritten bit-select forms.
+Use `AS_SIMD_TERNARY_VARIANT=literal sh corpora/ternary-logic/run.sh build arm64`
+to build and check it. The same variant supports the `measure` action.
+Run `node corpora/ternary-logic/report.mjs RESULTS BUILD literal`
+to reconstruct paired rates from the receipts.

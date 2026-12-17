@@ -63,6 +63,7 @@ export function fourInputRecipe(bits: number, selectCost: Cost): LogicRecipe | u
     if (!on || !off) continue;
     const a = expand(on, rest), b = expand(off, rest);
     if (high === low) offer(a);
+    else if ((high ^ low) === 255) offer(combine("xor", b, condition));
     else if (!low) offer(combine("and", a, condition));
     else if (high === 255) offer(combine("or", b, condition));
     else if (!high) offer(selectCost ? combine("andnot", b, condition) : combine("and", b, combine("not", condition)));

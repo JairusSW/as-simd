@@ -72,6 +72,8 @@ export function fourInputRecipe(bits, selectCost) {
         const a = expand(on, rest), b = expand(off, rest);
         if (high === low)
             offer(a);
+        else if ((high ^ low) === 255)
+            offer(combine("xor", b, condition));
         else if (!low)
             offer(combine("and", a, condition));
         else if (high === 255)
