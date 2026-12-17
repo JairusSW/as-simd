@@ -2342,6 +2342,15 @@ SIMD. The Wago losses at 256 KiB and V8 losses at 64 KiB rule out
 enabling the tested schedule across all sizes and runtimes.
 [Raw samples, module hashes, and replay summaries](results/arm64-binary-store-shuffle.tar.gz).
 
+To regenerate the stitched-store summaries, use the module build above
+at the revision in the archive manifest. Set
+`AS_SIMD_COHORT_ROUND_BYTES=8388608` and pass `65536 262144 1048576`
+to both the timing and reporting scripts. The input phase and output
+skew pairs are `0:8`, `1:0`, and `1:7`. For each pair and engine, set
+`AS_SIMD_COHORT_ALTERNATIVES` to the four `binary-peel-*` profiles
+in the manifest ending in that engine name, using `store-shuffle1` for
+output phase 1 and `store-shuffle8` for output phase 8.
+
 #### ARM64 V8 and JavaScriptCore
 
 The same `AS_SIMD_BINARY_PEEL` choices can be tested on V8 and
