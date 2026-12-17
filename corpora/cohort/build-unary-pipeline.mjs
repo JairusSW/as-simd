@@ -266,7 +266,7 @@ if (aliasLayout || aliasDense) {
     verify(shared, candidates, paired);
     for (const candidate of candidates) {
       const functions = wat(candidate);
-      if (candidate.includes("store-shuffle")) {
+      if (candidate.includes("/binary-peel-store-shuffle")) {
         for (const name of paired) assert.equal(shiftedLoop(functions, name).match(/i8x16\.shuffle/g)?.length, 4, name);
       } else {
         const sharedWat = wat(shared);
