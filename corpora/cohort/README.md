@@ -138,7 +138,8 @@ also changed, so their throughput requires fresh capture.
 
 To plan a refresh from multiple captures, pass their directories in
 newest-first order. The planner replays the raw samples for each exact
-Wasm match and prints one JSON record per runtime and placement.
+Wasm match and prints one JSON record per runtime and placement. Older
+captures without a summary or raw samples are skipped with a diagnostic.
 `reuse` records include the prior capture, throughput, per-kernel
 ratios against stock and handwritten SIMD, and the kernels below each
 target. `measure` records identify the remaining work. The direct

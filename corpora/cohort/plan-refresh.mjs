@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [modules, payload, ...captures] = process.argv.slice(2);
@@ -18,6 +18,11 @@ for (const capture of captures) {
   const { commit: buildCommit } = JSON.parse(readFileSync(join(modules, arch, "manifest.json"), "utf8"));
   if (!architectures.has(arch)) architectures.set(arch, { buildCommit, verified: new Map() });
   const { verified } = architectures.get(arch);
+  const missing = ["summary.jsonl", "samples.tar.gz"].filter(file => !existsSync(join(capture, file)));
+  if (missing.length) {
+    console.error(`Skipping ${capture}: missing ${missing.join(", ")}`);
+    continue;
+  }
   const lines = execFileSync(process.execPath, [
     "corpora/cohort/verify-current.mjs", "--json", "--matching-runs", `--revision=${commit}`,
     `--capture=${capture}`, `--against=${modules}`, payload,
