@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 
 arch=${1:?target architecture}
-action=${2:?build, runner or measure}
+action=${2:?build, qualify, runner or measure}
 root=build/utf-entry
 variants="sampled sampled-pair fused"
 if [ "${UTF_ENTRY_COLD:-0}" = 1 ]; then
@@ -25,7 +25,7 @@ case "$action" in
     printf 'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n' >> observe.ts
     compile() (
       unset AS_SIMD_UTF_SUPPLEMENTARY AS_SIMD_UTF_SUPPLEMENTARY_GATE AS_SIMD_UTF_SUPPLEMENTARY_GROUP
-      if [ -n "$gate" ]; then
+      if [ -n "$prefix" ]; then
         export AS_SIMD_UTF_SUPPLEMENTARY="$prefix" AS_SIMD_UTF_SUPPLEMENTARY_GATE="$gate" AS_SIMD_UTF_SUPPLEMENTARY_GROUP="$group"
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$localdir/node_modules/.bin/asc" \
@@ -39,6 +39,9 @@ case "$action" in
         gate= group= prefix=
         case "$profile" in
           plain) set -- ;;
+          control)
+            if [ "$arch" = x64 ] && [ "$engine" != wago ]; then prefix=0; fi
+            ;;
           sampled) gate=sampled; group=single; prefix=dot ;;
           sampled-pair) gate=sampled; group=pair-interleave; prefix=dot ;;
           cold) gate=sampled-cold; group=single; prefix=dot ;;
@@ -66,6 +69,23 @@ case "$action" in
       fi
     done
     printf '%s\n' "$(git rev-parse HEAD)" > "$arch-source-revision"
+    ;;
+  qualify)
+    test "$root" = build/utf-entry-cold && test "$arch" = x64
+    asc="$PWD/node_modules/.bin/asc"
+    cd "$root"
+    unset AS_SIMD_UTF_SUPPLEMENTARY AS_SIMD_UTF_SUPPLEMENTARY_GATE AS_SIMD_UTF_SUPPLEMENTARY_GROUP
+    for engine in v8 jsc wago; do
+      dir=$arch-$engine
+      case "$engine" in
+        v8) expected=cold-pair ;;
+        jsc) expected=cold ;;
+        wago) expected=control ;;
+      esac
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" installed.ts \
+        --config none --enable simd --exportRuntime -O3 --transform as-simd -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+    done
     ;;
   runner)
     sh corpora/json-as/digit-runs/build-wago.sh "$root/$arch-runner" corpora/utf-as/threshold/wago.go "$revision"

@@ -210,8 +210,11 @@ export default class AsSimdTransform extends Transform {
     const armWago = simdTarget() === "arm64" && engine === "wago";
     const wagoSupplementary = engine === "wago" && (armWago || simdTarget() === "x64") && speedProfile;
     const utfPrefixSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY"];
+    const utfGateSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GATE"];
+    const tunedX64Entry = speedProfile && simdTarget() === "x64" && (engine === "v8" || engine === "jsc") &&
+      utfPrefixSetting === undefined && utfGateSetting === undefined;
     const utfPrefix = utfPrefixSetting ??
-      (armJs ? "hybrid-dot" : wagoSupplementary ? "dot" : "0");
+      (armJs ? "hybrid-dot" : wagoSupplementary || tunedX64Entry ? "dot" : "0");
     const x64Wago = simdTarget() === "x64" && engine === "wago";
     const isolateJson = x64Wago && (jsonStructuralSetting === "late-isolated" ||
       jsonStructuralSetting === undefined && speedProfile);
@@ -256,7 +259,7 @@ export default class AsSimdTransform extends Transform {
     }
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
       utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
-    const utfGate = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GATE"];
+    const utfGate = utfGateSetting ?? (tunedX64Entry ? "sampled-cold" : undefined);
     const supplementary = packing ? utfGate === "entry" || utfGate === "sampled" || utfGate === "sampled-cold" || utfGate === "probe" ? utfGate : "fused" : utfPrefix === "1" ? "entry" :
       utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
     const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"] ?? (armWago && speedProfile ? "three-prefix" : undefined);
@@ -283,7 +286,7 @@ export default class AsSimdTransform extends Transform {
       encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
       : encodeSetting === "1" ? "points" : undefined;
     const defaultGroup = speedProfile && utfPrefixSetting === undefined
-      ? armWago ? "pair" : armJs && engine === "v8" ? "pair-interleave" : "single"
+      ? armWago ? "pair" : (armJs || tunedX64Entry) && engine === "v8" ? "pair-interleave" : "single"
       : "single";
     const groupSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GROUP"] ?? defaultGroup;
     const pairedUtf = packing !== undefined &&
