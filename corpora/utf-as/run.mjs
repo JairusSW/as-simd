@@ -65,10 +65,12 @@ for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
   modules.push({ e, ptr, moduleHash: hash(bytes) });
 }
 const host = verify ? {} : hostSnapshot();
+const decodeOnly = process.env.UTF_BENCH_DECODE_ONLY === "1";
+const encodeOnly = process.env.UTF_BENCH_ENCODE_ONLY === "1";
+assert.ok(!(decodeOnly && encodeOnly), "select at most one conversion direction");
+const directions = decodeOnly ? [true] : encodeOnly ? [false] : [true, false];
 for (const { seed, text } of inputs) {
-  for (const decode of process.env.UTF_BENCH_DECODE_ONLY === "1"
-    ? [true]
-    : [true, false]) {
+  for (const decode of directions) {
     const input = Buffer.from(text, decode ? "utf8" : "utf16le");
     const callsPerRound = documents
       ? Math.ceil(16777216 / input.length)

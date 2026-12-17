@@ -17,7 +17,7 @@ const variants = [];
 const wordVariants = [];
 for (const enable of [
   "0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul",
-  "entry-split", "entry-mixed", "entry-wrap", "entry-resume", "entry-resume-call", "entry-sampled",
+  "entry-split", "entry-mixed", "entry-wrap", "entry-resume", "entry-resume-call", "entry-sampled", "entry-sampled-vector",
 ]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
@@ -36,18 +36,25 @@ for (const enable of [
   assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
-  const wrapped = enable === "entry-wrap" || enable === "entry-sampled" || enable.startsWith("entry-resume");
-  const mixed = enable.startsWith("hybrid") || enable === "entry-mixed" || wrapped;
+  const sampled = enable.startsWith("entry-sampled");
+  const wrapped = enable === "entry-wrap" || sampled || enable.startsWith("entry-resume");
+  const mixed = enable.startsWith("hybrid") || enable === "entry-mixed" || (wrapped && enable !== "entry-sampled-vector");
   if (mixed) {
     assert.match(text, /i64\.load offset=16[\s\S]*i64\.load offset=24/);
     assert.match(text, /v128\.store[\s\S]*i64\.store offset=16[\s\S]*i64\.store offset=24/);
   }
-  if (enable === "hybrid-mul" || enable === "entry-mixed" || wrapped)
+  if (mixed && enable !== "hybrid")
     assert.equal([...text.matchAll(/i64\.const 16385\s+i64\.mul/g)].length, 4);
   if (enable === "entry-split" || enable === "entry-mixed" || wrapped)
     assert.match(text, /call [^\n]*__asSimdEncodeLeadingSurrogates/);
   if (wrapped) assert.match(text, /call [^\n]*__asSimdEncodeOrdinaryUtf16/);
-  if (enable === "entry-sampled") assert.match(text, /call [^\n]*__asSimdEncodeDenseUtf16/);
+  if (sampled) assert.match(text, /call [^\n]*__asSimdEncodeDenseUtf16/);
+  if (enable === "entry-sampled-vector") {
+    const leading = text.match(/^ \(func [^\n]*__asSimdEncodeLeadingSurrogates [\s\S]*?^ \)/m)?.[0];
+    assert.ok(leading);
+    assert.match(leading, /v128\.store[\s\S]*v128\.store offset=16/);
+    assert.doesNotMatch(leading, /i64\.store/);
+  }
   if (enable.startsWith("entry-resume")) {
     const ordinary = text.match(/^ \(func [^\n]*__asSimdEncodeOrdinaryUtf16 [\s\S]*?^ \)/m)?.[0];
     assert.ok(ordinary, "the ordinary loop should remain in a separate function");

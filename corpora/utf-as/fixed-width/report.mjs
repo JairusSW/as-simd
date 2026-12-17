@@ -12,6 +12,8 @@ const hash = data => createHash("sha256").update(data).digest("hex");
 const moduleHash = (engine, name) =>
   hash(readFileSync(join(process.env.UTF_FIXED_ROOT ?? "build/utf-fixed-width", arch + "-" + engine, name + ".wasm")));
 const baseline = process.env.UTF_FIXED_BASELINE ?? "control";
+const decode = process.env.UTF_BENCH_ENCODE_ONLY !== "1";
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const receipt = name => join(receipts, prefix + name + ".jsonl");
 const lines = name => {
   const path = receipt(name);
@@ -29,11 +31,15 @@ const aliases = new Map([
   ["𐐷🎵🚀𠮷𝄞", "supplementary"],
   ["a🎵é中𐐷b🚀ø好𝄞", "mixed-supplementary"],
 ]);
-function data(name, repeats) {
+function utf8Data(name, repeats) {
   if (suite === "late") return Buffer.from(lateRuns.get(name));
   return suite === "text"
     ? Buffer.from(name.repeat(repeats))
     : readFileSync(join(inputs, name + (suite === "wiki" ? ".html" : ".min.json")));
+}
+function data(name, repeats) {
+  const bytes = utf8Data(name, repeats);
+  return decode ? bytes : Buffer.from(utf8.decode(bytes), "utf16le");
 }
 function median(samples) {
   assert.equal(samples.length, 9);
@@ -49,7 +55,7 @@ for (const [engine, target] of [["node", "v8"], ["bun", "jsc"]]) {
     const [forward, reverse] = ["forward", "reverse"].map(order => lines(stem + "-" + order));
     for (const a of forward) {
       const b = reverse.find(row => row.seed === a.seed);
-      assert.ok(a.decode && b?.decode);
+      assert.ok(a.decode === decode && b?.decode === decode);
       const bytes = data(a.seed, a.repeats);
       const hashes = [baseline, variant].map(name => moduleHash(target, name));
       for (const [i, row] of [a, b].entries()) {

@@ -86,7 +86,7 @@ const wordPackMultiply = `
 
 export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
-  "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
+  "entry-resume" | "entry-resume-call" | "entry-sampled" | "entry-sampled-vector" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 export type UtfEncodeLengths = "popcount" | "packed";
 export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix" | "prefix-mixed" | "public" | "public-mixed";
@@ -268,23 +268,24 @@ function utfEncoder(owner: Source): FunctionDeclaration | undefined {
       stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
 }
 
-function sourceText(packing: UtfEncodeSchedule): string {
-  const mixed = mixedPacking(packing);
+function sourceText(packing: UtfEncodeSchedule, mixed: boolean): string {
   const entry = packing.startsWith("entry");
   return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
-${packing === "direct" || mixed ? direct : points}
+${packing === "direct" || packing === "entry-wrap" || mixed ? direct : points}
 }
 ${mixed ? (packing !== "hybrid" ? wordPackMultiply : wordPack) : ""}
 ${packing.startsWith("entry-resume") ? leadingRun(true) + wrappedEntry +
   (packing === "entry-resume-call" ? coldResumeDispatch : resumeDispatch) :
-  packing === "entry-wrap" ? leadingRun(true) + wrappedEntry :
+  packing === "entry-wrap" ? leadingRun(mixed) + wrappedEntry :
   entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
 `;
 }
 
 /** Schedule runs inside the fingerprinted utf-as encoder. */
-export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean {
+export function scheduleUtfSupplementaryEncode(
+  parser: Parser, owner: Source, packing: UtfEncodeSchedule, vectorOnly = false,
+): boolean {
   const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements[5];
@@ -292,10 +293,10 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
   const surrogates = loop.body.statements[9];
   if (!(surrogates instanceof IfStatement) || !(surrogates.ifTrue instanceof BlockStatement)) return false;
 
-  const source = new Source(SourceKind.User, owner.normalizedPath, sourceText(packing));
+  const mixed = !vectorOnly && mixedPacking(packing);
+  const source = new Source(SourceKind.User, owner.normalizedPath, sourceText(packing, mixed));
   const tokenizer = new Tokenizer(source);
   const entry = packing.startsWith("entry");
-  const mixed = mixedPacking(packing);
   const previous = parser.currentSource;
   parser.currentSource = owner;
   try {

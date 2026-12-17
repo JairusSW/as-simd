@@ -279,7 +279,7 @@ export default class AsSimdTransform extends Transform {
         const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ||
             encodeSetting === "entry-split" || encodeSetting === "entry-mixed" || encodeSetting === "entry-wrap" ||
             encodeSetting === "entry-resume" || encodeSetting === "entry-resume-call" || encodeSetting === "entry-sampled" ||
-            encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
+            encodeSetting === "entry-sampled-vector" || encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
             : encodeSetting === "1" ? "points" : undefined;
         const defaultGroup = speedProfile && utfPrefixSetting === undefined
             ? armWago ? "pair" : (armJs || tunedX64Entry) && engine === "v8" ? "pair-interleave" : "single"

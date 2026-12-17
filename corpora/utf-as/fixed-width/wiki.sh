@@ -8,7 +8,8 @@ shift 4
 baseline=${UTF_FIXED_BASELINE:-control}
 root=${UTF_FIXED_ROOT:-build/utf-fixed-width}
 mkdir -p "$out"
-export UTF_BENCH_DECODE_ONLY=1 UTF_BENCH_WIKIPEDIA="$payloads"
+export UTF_BENCH_WIKIPEDIA="$payloads"
+if [ "${UTF_BENCH_ENCODE_ONLY:-0}" != 1 ]; then export UTF_BENCH_DECODE_ONLY=1; fi
 for order in forward reverse; do
   for engine in node bun; do
     profile=v8

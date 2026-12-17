@@ -81,6 +81,10 @@ func main() {
 	swarBMP := batch == "scalar-bmp" || swarBMPEntry
 	encodeOnly := bmpStores || batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid" || batch == "encode-two"
 	batched := batch == "1" || batch == "decode" || encodeOnly || swarBMP
+	encodeInstalled := os.Getenv("UTF_BENCH_ENCODE_ONLY") == "1"
+	if batched && encodeInstalled {
+		panic("select either the installed encoder or a batched benchmark")
+	}
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
@@ -170,11 +174,14 @@ func main() {
 			decode.method = "decodeBatch"
 			decode.direction = "UTF-8 to UTF-16"
 		}
-		if !encodeOnly {
+		if !encodeOnly && !encodeInstalled {
 			measure(out, variants, in.name, decode, order, revision)
 		}
 		if batch == "1" || encodeOnly || swarBMP {
 			encode := conversion{littleEndian, in.input, len(units), len(in.input), "encodeBatch", "UTF-16 to UTF-8"}
+			measure(out, variants, in.name, encode, order, revision)
+		} else if encodeInstalled {
+			encode := conversion{littleEndian, in.input, len(units), len(in.input), "utf16le_to_utf8", ""}
 			measure(out, variants, in.name, encode, order, revision)
 		}
 	}

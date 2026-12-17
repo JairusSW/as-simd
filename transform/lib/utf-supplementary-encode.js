@@ -233,21 +233,20 @@ function utfEncoder(owner) {
     return owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === ordinaryEncoder) ??
         owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
 }
-function sourceText(packing) {
-    const mixed = mixedPacking(packing);
+function sourceText(packing, mixed) {
     const entry = packing.startsWith("entry");
     return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
-${packing === "direct" || mixed ? direct : points}
+${packing === "direct" || packing === "entry-wrap" || mixed ? direct : points}
 }
 ${mixed ? (packing !== "hybrid" ? wordPackMultiply : wordPack) : ""}
 ${packing.startsWith("entry-resume") ? leadingRun(true) + wrappedEntry +
         (packing === "entry-resume-call" ? coldResumeDispatch : resumeDispatch) :
-        packing === "entry-wrap" ? leadingRun(true) + wrappedEntry :
+        packing === "entry-wrap" ? leadingRun(mixed) + wrappedEntry :
             entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
 `;
 }
-export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
+export function scheduleUtfSupplementaryEncode(parser, owner, packing, vectorOnly = false) {
     const encoder = utfEncoder(owner);
     if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement))
         return false;
@@ -257,10 +256,10 @@ export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
     const surrogates = loop.body.statements[9];
     if (!(surrogates instanceof IfStatement) || !(surrogates.ifTrue instanceof BlockStatement))
         return false;
-    const source = new Source(0, owner.normalizedPath, sourceText(packing));
+    const mixed = !vectorOnly && mixedPacking(packing);
+    const source = new Source(0, owner.normalizedPath, sourceText(packing, mixed));
     const tokenizer = new Tokenizer(source);
     const entry = packing.startsWith("entry");
-    const mixed = mixedPacking(packing);
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {

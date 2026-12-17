@@ -576,8 +576,10 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
             return false;
     }
     const owner = files.get("utf8");
-    const sampled = encode === "entry-sampled";
-    const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
+    const vectorSample = encode === "entry-sampled-vector";
+    const sampled = encode === "entry-sampled" || vectorSample;
+    const encoded = encode !== undefined &&
+        scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode, vectorSample);
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle, bmpStores);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     const lengths = encodeLengths !== undefined && scheduleUtfEncodeLengths(parser, owner, encodeLengths);
