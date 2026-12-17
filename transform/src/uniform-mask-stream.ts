@@ -1,0 +1,175 @@
+import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
+
+type UniformByte = 0 | 255;
+type RunAction = { fill: UniformByte } | { source: number };
+type Run = { byte: UniformByte; action: RunAction };
+type Input = { cursor: number; align: number };
+
+const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
+const union = new Set([b.OrVec128, b.MaxUVecI8x16, b.MaxUVecI16x8, b.MaxUVecI32x4]);
+const product = new Set([b.MulVecI16x8, b.MulVecI32x4, b.MulVecI64x2]);
+
+const raw = b as unknown as {
+  _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenBinary(module: number, op: number, left: number, right: number): number;
+};
+
+function input(expr: number): Input | undefined {
+  if (b.getExpressionId(expr) !== b.LoadId) return;
+  const { ptr, type, bytes, offset, isAtomic, align } = b.getExpressionInfo(expr) as b.LoadInfo;
+  if (type !== b.v128 || bytes !== 16 || offset || isAtomic) return;
+  const cursor = local(ptr);
+  return cursor === undefined ? undefined : { cursor, align };
+}
+
+function maskMap(value: number) {
+  const id = b.getExpressionId(value);
+  if (id === b.SIMDTernaryId) {
+    const { op, a, b: rhs, c } = b.getExpressionInfo(value) as b.SIMDTernaryInfo;
+    if (op !== b.BitselectVec128) return;
+    const left = input(a), right = input(rhs), mask = input(c);
+    if (!left || !right || !mask) return;
+    const runs: Run[] = [{ byte: 0, action: { source: right.cursor } }, { byte: 255, action: { source: left.cursor } }];
+    return { op, left, right, mask, runs };
+  }
+  if (id !== b.BinaryId) return;
+  const { op, left: a, right: maskExpr } = b.getExpressionInfo(value) as b.BinaryInfo;
+  const left = input(a), mask = input(maskExpr);
+  if (!left || !mask) return;
+  const copy = { source: left.cursor };
+  let runs: Run[];
+  if (intersection.has(op)) runs = [{ byte: 0, action: { fill: 0 } }, { byte: 255, action: copy }];
+  else if (union.has(op)) runs = [{ byte: 0, action: copy }, { byte: 255, action: { fill: 255 } }];
+  else if (op === b.AndNotVec128) runs = [{ byte: 0, action: copy }, { byte: 255, action: { fill: 0 } }];
+  else if (product.has(op)) runs = [{ byte: 0, action: { fill: 0 } }];
+  else return;
+  return { op, left, right: undefined, mask, runs };
+}
+
+/** A complete-span guard lets uniform masks replace a map with a fill or
+ * copy, including the original input reads that the shortcut bypasses. */
+export function uniformMaskRuns(m: b.Module, func: number, body: number[], count: number, saved: number,
+  label: string, mode: "simd" | "mixed"): number {
+  if (!m.hasMemory() || !(m.getFeatures() & b.Features.BulkMemory) || m.getMemoryInfo().shared ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+      body.length < 4 || b.getExpressionId(body[0]) !== b.StoreId) return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  const dst = local(store.ptr);
+  if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic || b.getExpressionType(store.value) !== b.v128)
+    return 0;
+  const map = maskMap(store.value);
+  if (!map) return 0;
+  const { op, left, right, mask, runs } = map;
+  const cursors = [dst, left.cursor, mask.cursor, ...(right ? [right.cursor] : [])];
+  const pending = new Set(cursors);
+  if (cursors.length !== pending.size || body.length !== cursors.length + 1 || pending.has(count) || pending.has(saved))
+    return 0;
+  for (const expr of body.slice(1)) {
+    if (b.getExpressionId(expr) !== b.LocalSetId) return 0;
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    const add = binary(set.value, b.AddInt32);
+    if (set.isTee || !add || local(add.left) !== set.index || !constant(add.right, 16) ||
+        !pending.delete(set.index)) return 0;
+  }
+
+  const i = m.i32, l = m.i64;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const wide = (index: number) => l.extend_u(get(index));
+  const span = raw._BinaryenFunctionAddVar(func, b.i64);
+  const limit = raw._BinaryenFunctionAddVar(func, b.i64);
+  const end = (index: number) => l.add(wide(index), m.local.get(span, b.i64));
+  const inside = (index: number) => l.le_u(end(index), m.local.get(limit, b.i64));
+  const wholeOrDisjoint = (index: number) => i.or(i.eq(get(dst), get(index)),
+    i.or(l.le_u(end(dst), wide(index)), l.le_u(end(index), wide(dst))));
+  let valid = inside(dst);
+  for (const index of cursors.slice(1)) valid = i.and(valid, i.and(inside(index), wholeOrDisjoint(index)));
+
+  const width = 8;
+  const tested = raw._BinaryenFunctionAddVar(func, b.i32);
+  const budget = raw._BinaryenFunctionAddVar(func, b.i32);
+  const first = raw._BinaryenFunctionAddVar(func, b.i64);
+  const index = raw._BinaryenFunctionAddVar(func, b.i32);
+  const bytes = (blocks: number) => i.shl(blocks, i.const(4));
+  const address = () => i.add(get(mask.cursor), bytes(get(tested)));
+  const enough = () => i.ge_u(get(count), i.const(width));
+  const advance = (blocks: () => number) => [
+    ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
+    m.local.set(count, i.sub(get(count), blocks())),
+  ];
+  const mixed = mode === "mixed";
+  const all = (byte: UniformByte, at: () => number) => {
+    const vectors = mixed ? 4 : width;
+    const partial = Array.from({ length: vectors }, (_, j) => m.v128.load(j * 16, 1, at()))
+      .reduce(byte ? m.v128.and : m.v128.or);
+    const matches = i.eqz(m.v128.any_true(byte ? m.v128.not(partial) : partial));
+    if (!mixed) return matches;
+    const words = Array.from({ length: (width - vectors) * 2 }, (_, j) =>
+      l.load(vectors * 16 + j * 8, 1, at())).reduce(byte ? l.and : l.or);
+    return i.and(matches, l.eq(words, l.const(byte ? -1n : 0n)));
+  };
+
+  const exit = label + "-done", admitted = label + "-admit", sample = label + "-sample";
+  const peek = (at: number) => m.local.set(first, l.load(0, 1, at));
+  const matchesFirst = (byte: UniformByte) => l.eq(m.local.get(first, b.i64), l.const(byte ? -1n : 0n));
+  const tryRun = ({ byte, action }: Run) => {
+    const scan = label + "-scan-" + byte, endRun = scan + "-end";
+    const copy = "source" in action
+      ? m.if(i.ne(get(dst), get(action.source)), m.memory.copy(get(dst), get(action.source), bytes(get(tested))))
+      : m.memory.fill(get(dst), i.const(action.fill), bytes(get(tested)));
+    return m.if(matchesFirst(byte), m.block(null, [
+      m.local.set(tested, i.const(0)),
+      m.block(endRun, [m.loop(scan, m.block(null, [
+        m.br(endRun, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
+        m.br(endRun, i.eqz(all(byte, address))),
+        m.local.set(tested, i.add(get(tested), i.const(width))),
+        m.br(scan),
+      ]))]),
+      m.if(get(tested), m.block(null, [
+        copy, ...advance(() => get(tested)),
+        m.br(exit, i.eqz(enough())),
+        m.br(label),
+      ])),
+    ]));
+  };
+  const readAt = (source: Input, offset: number) => m.v128.load(offset, source.align, get(source.cursor));
+  const update = Array.from({ length: width }, (_, j) => {
+    const offset = j * 16;
+    const a = readAt(left, offset), gate = readAt(mask, offset);
+    const value = right ? m.v128.bitselect(a, readAt(right, offset), gate) : raw._BinaryenBinary(m.ptr, op, a, gate);
+    return m.v128.store(offset, store.align, get(dst), value);
+  });
+  const dense = label + "-dense";
+
+  // A few probes admit the alternate schedule. Only scans of the whole
+  // group authorize an omitted load, a fill, or a copy.
+  const sampleAt = () => i.add(get(mask.cursor), bytes(get(index)));
+  const step = raw._BinaryenFunctionAddVar(func, b.i32);
+  const run = m.block(exit, [
+    m.local.set(step, i.and(i.shr_u(get(count), i.const(2)), i.const(-width))),
+    m.local.set(index, i.const(0)),
+    m.block(admitted, [m.loop(sample, m.block(null, [
+      peek(sampleAt()),
+      ...runs.map(({ byte }) => m.br(admitted, m.if(matchesFirst(byte), all(byte, sampleAt), i.const(0)))),
+      m.br(sample, i.lt_u(m.local.tee(index, i.add(get(index), get(step)), b.i32), i.shl(get(step), i.const(2)))),
+    ]))]),
+    m.br(exit, i.eq(get(index), i.shl(get(step), i.const(2)))),
+    m.loop(label, m.block(null, [
+      peek(get(mask.cursor)),
+      ...runs.map(tryRun),
+      m.local.set(budget, i.const(16)),
+      m.loop(dense, m.block(null, [
+        ...update, ...advance(() => i.const(width)),
+        m.br(exit, i.eqz(enough())),
+        m.br(dense, m.local.tee(budget, i.sub(get(budget), i.const(1)), b.i32)),
+      ])),
+      m.br(label),
+    ])),
+  ]);
+  const eligible = i.and(i.ge_u(get(count), i.const(1024)), i.lt_u(get(count), i.const(0x10000000)));
+  return m.if(eligible, m.block(null, [
+    m.local.set(span, l.shl(wide(count), l.const(4))),
+    m.local.set(limit, l.shl(l.extend_u(m.memory.size()), l.const(16))),
+    m.if(valid, run),
+  ]));
+}

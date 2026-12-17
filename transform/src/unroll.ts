@@ -14,6 +14,7 @@ import { repeatCopyMode } from "./pattern-fill.js";
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { copyNeutralRuns, groupVectorStores, resumeFixedPoint, uniformOutputPrefix } from "./grouped-stores.js";
+import { uniformMaskRuns } from "./uniform-mask-stream.js";
 import { nativeBinaryWindowSchedule, nativeBoxSumSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
@@ -675,7 +676,8 @@ export class VectorLoopUnroller {
       neutralCopy === "resume-mixed" || neutralCopy === "in-place";
     const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
     const fixedRuns = process.env["AS_SIMD_RESUME_FIXED_POINT"] === "1";
-    if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns) &&
+    const maskRuns = process.env["AS_SIMD_MASK_RUNS"];
+    if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || maskRuns === "simd" || maskRuns === "mixed") &&
         process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
       const loop = node<b.LoopInfo>(expr, b.LoopId);
       const header = loop && node<b.BlockInfo>(loop.body, b.BlockId);
@@ -690,7 +692,10 @@ export class VectorLoopUnroller {
           : 0;
         const fixed = fixedRuns ? resumeFixedPoint(this.module, func, body, control.counter, control.saved,
           loop.name + "-as-simd-fixed-runs") : 0;
-        const prefix = copy || fixed || (uniformPrefix ? uniformOutputPrefix(this.module, func, body,
+        const masked = maskRuns === "simd" || maskRuns === "mixed"
+          ? uniformMaskRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-mask-runs", maskRuns)
+          : 0;
+        const prefix = masked || copy || fixed || (uniformPrefix ? uniformOutputPrefix(this.module, func, body,
           control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);
         if (prefix) result = this.module.block(null, [prefix, result]);
       }
