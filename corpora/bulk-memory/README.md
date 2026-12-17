@@ -214,9 +214,22 @@ revision `0cfb9ffc45c7c41028d058921be58c9b63384da5`, Node 26.4.0,
 Bun 1.4.0, and the pinned Wago runner on CPU 2.
 [Paired rates, samples, and module hashes](results/grouped-native-copy-x64/).
 
+The four-vector path is selected for x64 V8 and JavaScriptCore speed
+builds. With the normal compiler settings and disjoint 1 MiB buffers,
+the cursor and indexed forms reached 1.79–1.81× the prior V8 schedule
+and 1.75–1.78× the prior JavaScriptCore schedule. All four comparisons
+matched the handwritten implementation. Wago remains opt-in after a
+9% regression on the 64 KiB indexed copy in the same run. Set
+`AS_SIMD_NATIVE_COPY=0` to disable grouping or `4` or `8` to select a
+width explicitly.
+[Default-selection capture and module hashes](results/grouped-native-copy-x64/vector-trial/).
+
 Use the pinned payload and Wago runner from the repeat-copy build for
 both sweeps. Stage them under `build/repeat-copy-vector4/$arch` and
 `build/repeat-copy-vector8/$arch` as `input.bin` and `runner/wago`.
+Use the x64 `vector-trial` sweep with layout `disjoint` to reproduce the
+comparison on ordinary compiler settings, forcing four vectors even
+under Wago. The x64 `vector-default` sweep uses the shipped selection.
 
 ```sh
 for sweep in vector4 vector8; do

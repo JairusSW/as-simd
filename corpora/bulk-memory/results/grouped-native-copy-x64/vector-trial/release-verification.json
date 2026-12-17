@@ -1,0 +1,39 @@
+{
+  "arch": "x64",
+  "compiler": "Version 0.28.20",
+  "cohort_baseline": "ed7c2f6f8eef7f30425a258e92c0737071bbadc5",
+  "cohort_sha256": {
+    "v8": "45e368b38011f65361f6434dd79039bfa74d9ff53a82bd6f7a563e4738f89a31",
+    "swar-v8": "de1bb03a28cb902d006eed4c76a403ed599902339791aefbeae9a49bf8f7a2d5",
+    "jsc": "2f2338eeed648f0d196e6089f4a29ee9f1d201dd7dde27b2d40430fd814b3734",
+    "swar-jsc": "5d5041095ea21f82105ea50f221dec9e96e09f2c386cdd962e1dbb987763b69d",
+    "wago": "c0da260331e97b62e6cd6e6ed7043c46a1ab3b43084db9ce3936a02585e5efdc",
+    "swar-wago": "de1bb03a28cb902d006eed4c76a403ed599902339791aefbeae9a49bf8f7a2d5"
+  },
+  "release_copy_sha256": {
+    "v8": {
+      "auto": "17daaf9cfbe984b864aed80369b32a2b02ebe21d06200954e5d8dad0486ce982",
+      "control": "b7fe2245a2ec7a1d90f79407c37cf58893c728fe327788f3abd9def90a82189b",
+      "hand": "ea93c8beabd9c53618b57d6da1727478b948757591e6071054bcd583a80a46a0",
+      "plain": "d856ab90c875750e956b2fcdd517ae8e3b0029e5a8f13f3e5cc1b68f590f22ac",
+      "word-auto": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f",
+      "word-control": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f"
+    },
+    "jsc": {
+      "auto": "8563b8e34b5e0363a323f05e54394232eb288a8a7591cfd7c7854e73cd6842e5",
+      "control": "40c13eef215d333362e219f8918144cd9716ad00ee507ca8cfd8fb4b9a0be5ef",
+      "hand": "ea93c8beabd9c53618b57d6da1727478b948757591e6071054bcd583a80a46a0",
+      "plain": "d856ab90c875750e956b2fcdd517ae8e3b0029e5a8f13f3e5cc1b68f590f22ac",
+      "word-auto": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f",
+      "word-control": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f"
+    },
+    "wago": {
+      "auto": "b7fe2245a2ec7a1d90f79407c37cf58893c728fe327788f3abd9def90a82189b",
+      "control": "b7fe2245a2ec7a1d90f79407c37cf58893c728fe327788f3abd9def90a82189b",
+      "hand": "ea93c8beabd9c53618b57d6da1727478b948757591e6071054bcd583a80a46a0",
+      "plain": "d856ab90c875750e956b2fcdd517ae8e3b0029e5a8f13f3e5cc1b68f590f22ac",
+      "word-auto": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f",
+      "word-control": "d34d142f0e77f27fc3ee7706c9d2355d9a260f680abaced2cd01cad2d96e238f"
+    }
+  }
+}
