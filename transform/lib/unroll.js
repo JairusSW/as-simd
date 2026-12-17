@@ -1026,11 +1026,11 @@ export class VectorLoopUnroller {
                     fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
                 ]);
         }
-        const orderedMap = (kind) => {
+        const orderedMap = (kind, width = 4, minimum = 4096) => {
             if (!this.speedBuild || !header || !grouped || tail || groupOption !== undefined ||
                 this.orderedMapFallbacks.has(expr))
                 return 0;
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-" + kind, 4, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, 4096);
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-" + kind, width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, minimum);
             if (!fast)
                 return 0;
             this.orderedMapFallbacks.add(expr);
@@ -1042,6 +1042,13 @@ export class VectorLoopUnroller {
                 this.orderedMapFallbacks.delete(expr);
             }
         };
+        const cursorMap = target === "x64" && /^(forward|relative)(4|8)$/.exec(process.env["AS_SIMD_ORDERED_CURSOR_MAPS"] ?? "");
+        if (cursorMap) {
+            const kind = cursorMap[1] === "relative" ? "ordered-cursor-relative" : "ordered-cursor";
+            const fast = orderedMap(kind, Number(cursorMap[2]), 1024);
+            if (fast)
+                return fast;
+        }
         const relativeMaps = process.env["AS_SIMD_ORDERED_RELATIVE_MAPS"];
         const tunedRelativeMaps = relativeMaps === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
             process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] === undefined && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&

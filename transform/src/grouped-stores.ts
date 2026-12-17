@@ -126,7 +126,8 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number | "auto",
-  kind: "all" | "ordered" | "ordered-bitwise" | "ordered-relative" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
+  kind: "all" | "ordered" | "ordered-bitwise" | "ordered-relative" | "ordered-cursor" | "ordered-cursor-relative" |
+    "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" | "locals" | "locals-desc" | "locals-end-desc" |
     "end-index" | "end-pairs" | "end-pairs-desc" | "end-tiles-desc" | "end-pipeline" | "end-result-pipeline" |
@@ -378,7 +379,9 @@ export function groupVectorStores(
   const endIndexed = localEndIndex || kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
   const misalignedBitwise = kind === "ordered-bitwise";
   const misalignedRelative = kind === "ordered-relative";
-  const ordered = kind === "ordered" || misalignedBitwise || misalignedRelative;
+  const cursorRelative = kind === "ordered-cursor-relative";
+  const cursorGroup = kind === "ordered-cursor" || cursorRelative;
+  const ordered = kind === "ordered" || misalignedBitwise || misalignedRelative || cursorGroup;
   if (locals.some(expr => !independent(vectorSet(expr)!.value))) return 0;
   if (interleaveInputs !== undefined) for (const input of interleaveInputs) reads.set(input, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
@@ -428,8 +431,8 @@ export function groupVectorStores(
   const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
   if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad)) return 0;
   const compactOrder = process.env["AS_SIMD_ORDERED_COMPACT"];
-  const relativeOrder = misalignedRelative || ordered && compactOrder === "relative";
-  if (misalignedBitwise || ordered && (compactOrder === "1" || relativeOrder)) {
+  const relativeOrder = cursorRelative || misalignedRelative || !cursorGroup && ordered && compactOrder === "relative";
+  if (cursorGroup || misalignedBitwise || ordered && (compactOrder === "1" || relativeOrder)) {
     if (misalignedBitwise) {
       const andNot = value.id === b.BinaryId && value.op === b.AndNotVec128 && bitwiseLoads(store.value) === 2;
       const parity = loadCount === 3 && reads.has(dst) && bitwiseLoads(store.value, true) === 3;
