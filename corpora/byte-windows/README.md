@@ -116,6 +116,56 @@ generic `v128` spelling. The
 [Ryzen SIMD-free archive](runtime-morphology-swar-ryzen.tar.gz)
 contains the exact modules, fixture checksum, and raw paired samples.
 
+## Thresholded rectangular morphology
+
+The [rectangular mask fixtures](rectangular-mask.ts) compute three-row
+dilation with five or nine horizontal taps and five-row signed erosion
+with five horizontal taps. They compare ordinary SIMD loads to a common
+cutoff and combine the masks. The handwritten baseline compares once
+after finding the full rectangle's extremum.
+
+The transform checks that the rows have matching tap offsets and that the
+cutoff is invariant. It reduces each column to an extremum and compares
+that result once, then carries reduced neighboring masks between groups.
+The paired variant extracts the column masks, reduces two output vectors
+in one 64-bit GP register, and expands them at the stores. The original
+loop handles spans where load reordering could change an overlap or trap.
+
+These are direct 1 MiB comparisons across two cutoffs and two alignments.
+MiB/s uses cutoff 95 on aligned buffers in the stock SIMD comparison.
+
+| Host | Runtime | Filter | Schedule | MiB/s | vs. stock SIMD |
+| --- | --- | --- | --- | ---: | ---: |
+| Ryzen 5950X | V8 | 9×3 dilation | SIMD tree | 14,702 | 6.89–8.03× |
+| Ryzen 5950X | JavaScriptCore | 5×5 erosion | SIMD tree | 11,216 | 3.49–3.71× |
+| Ryzen 5950X | Wago | 5×5 erosion | Paired masks | 5,878 | 2.86–3.57× |
+| M4 Max | V8 | 9×3 dilation | SIMD tree | 21,702 | 7.28–7.56× |
+| M4 Max | JavaScriptCore | 9×3 dilation | SIMD tree | 21,754 | 7.57–7.88× |
+| M4 Max | Wago | 9×3 dilation | SIMD tree | 15,029 | 5.76–6.05× |
+
+The ARM64 speed profiles and AMD64 V8 select four-vector SIMD trees.
+AMD64 JavaScriptCore selects paired masks for nine horizontal taps.
+On the 9×3 dilation, paired masks reached 11,585 MiB/s against the
+four-vector tree and ran 1.26–1.48× as fast across placements and cutoffs.
+AMD64 Wago selects paired masks for five rows, where the SIMD trees
+were near stock throughput. On that five-row erosion the paired
+schedule reached 1.72–2.16× the handwritten baseline.
+
+Set `AS_SIMD_MORPHOLOGY_RECTANGULAR=1` and
+`AS_SIMD_RUNTIME_MORPHOLOGY_DIR=build/rectangular-mask/<arch>` for the
+build, runner, measure and report commands above. To verify the defaults,
+also set `AS_SIMD_MORPHOLOGY_DEFAULT=1`, point the output to a fresh
+directory, set `AS_SIMD_MORPHOLOGY_COMPARISON_DIR` to the measured build,
+then run `build` and `qualify-rectangular`. To disable the optimization
+or force a schedule, set `AS_SIMD_NATIVE_RECTANGULAR_MASK` to `0`,
+`tree2`, `tree4`, or `packed-pairs4`.
+
+The [rectangular capture](rectangular-mask-results.tar.gz) includes Wasm
+modules, input hashes, raw samples, and reports for both architectures.
+The fixture uses 256-byte row offsets in a contiguous synthetic buffer.
+It checks the interior filtering kernel. Row padding and image boundaries
+are handled by the caller.
+
 ## Rectangular extrema without SIMD
 
 The [5×5 fixtures](rectangular-words.ts) use ordinary AssemblyScript SIMD
