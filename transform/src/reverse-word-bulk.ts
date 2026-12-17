@@ -201,6 +201,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
   if (!injected.includes("v128") || (!modes.forward && !source.text.includes("--") && !source.text.includes("for")))
     return false;
   const checksum = modes.checksum === true && !modes.forward;
+  const repeatCopy = process.env["AS_SIMD_REPEAT_COPY"] === "1";
   const reserved = (symbol: string) => builtins.has(symbol) || checksum && symbol === "store";
   let shadowed = [...(globalAliases ?? [])].some(reserved);
   walk(source, node => {
@@ -316,11 +317,25 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
       const bounds = src ? `${fits(dst)} && ${fits(src)}` : fits(dst);
       // Bulk memory snapshots the source. Keep the original loop when an
       // overlapping store can change a source vector read later in that loop.
+      const repeat = repeatCopy && !backward && !!src;
       const direction = src ? backward ? `&& (${d} >= ${s} || ${s} - ${d} >= ${span})`
-        : `&& (${d} <= ${s} || ${d} - ${s} >= ${span})` : "";
+        : `&& (${d} <= ${s} || ${d} - ${s} >= ${repeat ? 16 : span})` : "";
       const address = (pointer: string) => cursor === "backward" ? `${pointer} - ${span}` :
         byteRange ? `${pointer} + ${index}` : index ? `${pointer} + (usize(${index}) << 4)` : pointer;
-      const filled = alias + "Filled", left = alias + "Left", chunk = alias + "Chunk";
+      const filled = alias + "Filled", left = alias + "Left", chunk = alias + "Chunk", available = alias + "Available";
+      const directCopy = `memory.copy(${d}, ${s}, ${span});`;
+      const copy = repeat ? `if (${d} <= ${s} || ${d} - ${s} >= ${span}) {
+          ${directCopy}
+        } else {
+          let ${filled}: usize = 0;
+          while (${filled} < ${span}) {
+            const ${left} = ${span} - ${filled};
+            const ${available} = ${d} - ${s} + ${filled};
+            const ${chunk} = ${left} < ${available} ? ${left} : ${available};
+            memory.copy(${d} + ${filled}, ${s}, ${chunk});
+            ${filled} += ${chunk};
+          }
+        }` : directCopy;
       const operation = record ? `v128.store(${d}, ${record});
         let ${filled}: usize = 16;
         while (${filled} < ${span}) {
@@ -328,7 +343,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
           const ${chunk} = ${left} < ${filled} ? ${left} : ${filled};
           memory.copy(${d} + ${filled}, ${d}, ${chunk});
           ${filled} += ${chunk};
-        }` : src ? `memory.copy(${d}, ${s}, ${span});` : `memory.fill(${d}, u8(${byte}), ${span});`;
+        }` : src ? copy : `memory.fill(${d}, u8(${byte}), ${span});`;
       const minimum = byteRange ? (record ? patternFillMinimum : 1024) : record ? patternFillMinimum / 16 : 64;
       const remaining = index ? `${count} - ${index}` : count;
       const eligible = index ? `${index} < ${count} && ${remaining} >= ${minimum}` : `${count} >= ${minimum}`;

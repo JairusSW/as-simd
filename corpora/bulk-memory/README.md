@@ -89,6 +89,35 @@ Use `AS_SIMD_HALFWORD_SUITE=reverse-word-bulk`, pass buffer sizes
 `AS_SIMD_REVERSE_WORD_BULK=0` to disable the SIMD-free rewrite
 or `1` to try it on another target.
 
+## Forward copies that repeat a prefix
+
+A forward copy loop can propagate its own writes when the destination
+starts inside the input. If the gap is at least 16 bytes, every vector
+load reads a fully initialized prefix. The experimental
+`AS_SIMD_REPEAT_COPY=1` lowering grows that prefix with `memory.copy`,
+doubling the amount available on each iteration. The original loop
+handles shorter gaps, partial traps, and short buffers. The same
+schedule works with Wasm SIMD disabled.
+
+The corpus compares the cursor, indexed, and byte-range loop forms in
+stock SIMD, the prior optimizer, the new schedule, and a handwritten
+schedule that reuses a prefix of roughly 16 KiB. It also compares both
+SIMD-free schedules. The oracle tests gaps around the vector-width and
+bulk-size cutoffs and compares memory after trapping calls.
+
+```sh
+arch=x64
+out=build/repeat-copy/$arch
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/bulk-memory/repeat-copy.sh "$1" build
+  cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner"
+' sh "$arch" "$out"
+atock -t bench -d 'as-simd: forward repeat copy' -e 3m -- sh corpora/bulk-memory/repeat-copy.sh "$arch" measure
+node corpora/bulk-memory/report-repeat-copy.mjs "$out"
+```
+
 ## Repeated vectors
 
 For a loop that writes the same 16-byte pattern, as-simd can store

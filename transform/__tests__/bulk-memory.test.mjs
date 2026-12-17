@@ -83,6 +83,13 @@ const allocatedFlags = [...flags, "--exportRuntime"];
 compile("forward-native", ["--exportRuntime"], forwardFixture);
 const forwardControl = compile("forward-control", allocatedFlags, forwardFixture, false);
 const forwardAuto = compile("forward-auto", allocatedFlags, forwardFixture, false, true, true);
+const repeatEnv = { AS_SIMD_REPEAT_COPY: "1" };
+const nativeRepeat = compile("forward-native-repeat", allocatedFlags, forwardFixture, true,
+  true, false, false, "branch", "0", repeatEnv);
+const wordRepeat = compile("forward-word-repeat", allocatedFlags, forwardFixture, false,
+  true, true, false, "branch", "0", repeatEnv);
+assert.match(nativeRepeat, /loop \$[^\n]*as-simd-repeat-copy/);
+assert.equal(wordRepeat.match(/memory\.copy/g)?.length, 6);
 assert.equal(forwardAuto.match(/memory\.copy/g)?.length, 3);
 assert.equal(forwardAuto.match(/memory\.fill/g)?.length, (forwardControl.match(/memory\.fill/g)?.length ?? 0) + 1);
 for (const [name, extra] of [
@@ -96,6 +103,7 @@ for (const [name, extra] of [
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-forward.mjs", out + "/forward-native.wasm",
   out + "/forward-control.wasm", out + "/forward-auto.wasm",
+  out + "/forward-native-repeat.wasm", out + "/forward-word-repeat.wasm",
 ], { stdio: "inherit" });
 const reverseFixture = "corpora/bulk-memory/reverse.ts";
 const reverseOptions = ["--use", "HAND=0"];

@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=${1:?arm64 or x64}
+action=${2:?build or measure}
+out="${AS_SIMD_REPEAT_RESULTS:-build/repeat-copy/$arch}"
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+
+case "$action" in
+  build)
+    for engine in v8 jsc wago; do
+      mkdir -p "$out/$engine"
+      for profile in plain control auto hand word-control word-auto; do
+        set -- --transform ./transform
+        hand=0 repeat=0 simd=--enable
+        case "$profile" in
+          plain) set -- ;;
+          hand) set --; hand=1 ;;
+          auto) repeat=1 ;;
+          word-control) simd=--disable ;;
+          word-auto) simd=--disable; repeat=1 ;;
+        esac
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_REPEAT_COPY="$repeat" \
+          AS_SIMD_BYTE_INDEX_BULK=1 AS_SIMD_FORWARD_WORD_BULK=1 \
+          node_modules/.bin/asc corpora/bulk-memory/repeat-copy.ts --config none "$simd" simd \
+          -O3 --exportRuntime --use HAND="$hand" "$@" -o "$out/$engine/$profile.wasm" \
+          --textFile "$out/$engine/$profile.wat"
+      done
+      for profile in auto word-auto; do
+        for kernel in Cursor Indexed Remaining; do
+          awk -v kernel="$kernel" '
+            $1 == "(func" { active = $2 ~ ("/(repeat|copy)" kernel "$") }
+            active && $1 == "memory.copy" { copies++ }
+            END { exit copies < 2 }
+          ' "$out/$engine/$profile.wat"
+        done
+      done
+    done
+    ;;
+  measure)
+    for layout in ${AS_SIMD_REPEAT_LAYOUTS:-disjoint 15 17 4096}; do
+      unset AS_SIMD_FORWARD_OVERLAP
+      if [ "$layout" != disjoint ]; then export AS_SIMD_FORWARD_OVERLAP="$layout"; fi
+      AS_SIMD_PAIRED_BASELINES="plain control hand word-control" \
+        AS_SIMD_PAIRED_RESULTS="$out/results/$layout" AS_SIMD_PAIRED_PHASE=0 \
+        sh corpora/measure-paired-streams.sh "$out" repeat-copy "$revision" auto word-auto
+    done
+    ;;
+  *) exit 2 ;;
+esac

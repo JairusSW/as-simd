@@ -299,7 +299,7 @@ function recordAddress(ptr, index) {
 export function bulkVectorMemory(m, body, strides, counter, originalLoop, range, byteIndex = false, pattern) {
     if (body.length !== 1 ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return undefined;
     const store = b.getExpressionInfo(body[0]);
     if (store.id !== b.StoreId ||
@@ -358,8 +358,29 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
                 strides.size !==
                     (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2)))
             return undefined;
-        valid = m.i32.and(valid, m.i32.and(inBounds(src), m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(m.i32.sub(dst(), src()), length()))));
+        const gap = () => m.i32.sub(dst(), src());
+        const direct = () => m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(gap(), length()));
+        const repeat = pattern?.repeatFunc;
+        valid = m.i32.and(valid, m.i32.and(inBounds(src), repeat ? m.i32.or(direct(), m.i32.ge_u(gap(), m.i32.const(16))) : direct()));
         operation = m.memory.copy(dst(), src(), length());
+        if (repeat) {
+            const raw = b;
+            const written = raw._BinaryenFunctionAddVar(repeat, b.i32);
+            const chunk = raw._BinaryenFunctionAddVar(repeat, b.i32);
+            const available = () => m.i32.add(gap(), get(written));
+            const remaining = () => m.i32.sub(length(), get(written));
+            const label = b.getExpressionInfo(originalLoop).name + "-as-simd-repeat-copy";
+            const expand = m.block(null, [
+                m.local.set(written, m.i32.const(0)),
+                m.loop(label, m.block(null, [
+                    m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
+                    m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
+                    m.local.set(written, m.i32.add(get(written), get(chunk))),
+                    m.br(label, m.i32.lt_u(get(written), length())),
+                ])),
+            ]);
+            operation = m.if(direct(), operation, expand);
+        }
     }
     else {
         if (strides.size !== 1)
@@ -397,7 +418,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         : m.if(m.i32.and(eligible, valid), fast);
     return { expression, replacesLoop };
 }
-export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc) {
+export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, repeatFunc) {
     const distance = binary(guard.left, b.SubInt32);
     if (!distance || !constant(guard.right, 16))
         return;
@@ -417,5 +438,5 @@ export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc) {
     if (!add || local(add.left) !== index || !constant(add.right, 16))
         return;
     const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
-    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1 })?.expression;
+    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1, repeatFunc })?.expression;
 }

@@ -296,8 +296,8 @@ function recordAddress(ptr: number, index: number): boolean {
   return other !== undefined && other !== index && recordScale(address.left, index);
 }
 
-/** Replace complete, in-bounds private-memory spans. The original iteration
- * order remains observable on a trapping span or an overlapping forward copy. */
+/** Replace complete, in-bounds private-memory spans. A forward dependency
+ * of at least one vector can expand its already initialized prefix. */
 export function bulkVectorMemory(
   m: b.Module,
   body: number[],
@@ -306,12 +306,12 @@ export function bulkVectorMemory(
   originalLoop: number,
   range?: Pick<b.BinaryInfo, "op" | "left" | "right">,
   byteIndex = false,
-  pattern?: { func?: number; saved: number },
+  pattern?: { func?: number; saved: number; repeatFunc?: number },
 ): { expression: number; replacesLoop: boolean } | undefined {
   if (
     body.length !== 1 ||
     !(m.getFeatures() & b.Features.BulkMemory) ||
-    m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)
+    m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)
   )
     return undefined;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -384,17 +384,37 @@ export function bulkVectorMemory(
           (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2))
     )
       return undefined;
+    const gap = () => m.i32.sub(dst(), src());
+    const direct = () => m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(gap(), length()));
+    const repeat = pattern?.repeatFunc;
     valid = m.i32.and(
       valid,
       m.i32.and(
         inBounds(src),
-        m.i32.or(
-          m.i32.le_u(dst(), src()),
-          m.i32.ge_u(m.i32.sub(dst(), src()), length()),
-        ),
+        repeat ? m.i32.or(direct(), m.i32.ge_u(gap(), m.i32.const(16))) : direct(),
       ),
     );
     operation = m.memory.copy(dst(), src(), length());
+    if (repeat) {
+      const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
+      const written = raw._BinaryenFunctionAddVar(repeat, b.i32);
+      const chunk = raw._BinaryenFunctionAddVar(repeat, b.i32);
+      const available = () => m.i32.add(gap(), get(written));
+      const remaining = () => m.i32.sub(length(), get(written));
+      const label = (b.getExpressionInfo(originalLoop) as b.LoopInfo).name + "-as-simd-repeat-copy";
+      // Each vector load precedes its store. With gap >= 16 the entire
+      // load is in the initialized prefix, even when gap is unaligned.
+      const expand = m.block(null, [
+        m.local.set(written, m.i32.const(0)),
+        m.loop(label, m.block(null, [
+          m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
+          m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
+          m.local.set(written, m.i32.add(get(written), get(chunk))),
+          m.br(label, m.i32.lt_u(get(written), length())),
+        ])),
+      ]);
+      operation = m.if(direct(), operation, expand);
+    }
   } else {
     if (strides.size !== 1) return undefined;
     const writes = new Set([...strides.keys(), counter, pattern?.saved ?? -1]);
@@ -450,7 +470,7 @@ export function bulkVectorMemory(
 // For an unsigned remaining-byte guard, an initial index beyond the limit
 // wraps the subtraction. Retain the original loop on that path.
 export function bulkRemainingBytes(
-  m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number,
+  m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number,
 ): number | undefined {
   const distance = binary(guard.left, b.SubInt32);
   if (!distance || !constant(guard.right, 16)) return;
@@ -467,5 +487,5 @@ export function bulkRemainingBytes(
   if (!add || local(add.left) !== index || !constant(add.right, 16)) return;
   const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
   return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true,
-    { func: patternFunc, saved: -1 })?.expression;
+    { func: patternFunc, saved: -1, repeatFunc })?.expression;
 }

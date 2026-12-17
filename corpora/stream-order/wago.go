@@ -99,7 +99,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	wordResiduals := len(os.Args) == 6 && (os.Args[5] == "word-residuals" || os.Args[5] == "word-residuals-select")
-	overlapStreams := len(os.Args) == 6 && os.Args[5] == "overlap-streams"
+	overlapStreams := len(os.Args) == 6 && (os.Args[5] == "overlap-streams" || os.Args[5] == "repeat-copy")
 	pcmStreams := len(os.Args) == 6 && os.Args[5] == "pcm-x64"
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
 	genericLanes := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "generic-")
@@ -1358,6 +1358,9 @@ func main() {
 		case "pcm-x64":
 			profiles = []string{"plain", "hand", "wago-default", "polyfill", "swar-wago"}
 			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
+		case "repeat-copy":
+			profiles = []string{"plain", "control", "auto", "hand", "word-control", "word-auto"}
+			kernels = []string{"repeatCursor", "repeatIndexed", "repeatRemaining"}
 		case "alignment-in-place", "alignment-selected", "alignment-width":
 			profiles = []string{"control", "place4"}
 			if alignmentSelected {

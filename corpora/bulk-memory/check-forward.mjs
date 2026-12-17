@@ -12,7 +12,10 @@ const variants = await Promise.all(process.argv.slice(2).map(async path => {
 
 for (const blocks of [0, 1, 63, 64, 65, 257]) {
   const length = blocks * 16;
-  for (const [dst, src] of [[3, 8195], [8195, 3], [7, 7], [11, 7], [7, 11], [27, 7], [7, 27]]) {
+  for (const [dst, src] of [
+    [3, 8195], [8195, 3], [7, 7], [7, 11], [7, 27],
+    ...[1, 15, 16, 17, 20, 31, 33, 255, 1023, 1024, 1025].map(gap => [7 + gap, 7]),
+  ]) {
     const jobs = [
       ["copyCursor", dst, base => [base + dst, base + src, blocks], -1],
       ["copyIndexed", dst + 48, base => [base + dst, base + src, 3, blocks + 3], blocks + 3],
@@ -40,5 +43,17 @@ for (const { api, start } of variants) {
   assert.throws(() => api.copyRemaining(0x30000000, start, 7, 1060), WebAssembly.RuntimeError);
   assert.equal(api.copyIndexed(start, start, 100, 7), 100);
   assert.equal(api.copyRemaining(start, start, 100, 7), 100);
+}
+// An overlapping copy can trap after several writes. Compare the complete
+// observable suffix with the stock vector loop after that trap.
+for (const gap of [15, 16, 31, 1024]) {
+  const results = variants.map(({ api }) => {
+    const end = api.memory.buffer.byteLength;
+    const bytes = new Uint8Array(api.memory.buffer, end - seed.length);
+    bytes.set(seed);
+    assert.throws(() => api.copyCursor(end - 65, end - 65 - gap, 257), WebAssembly.RuntimeError);
+    return bytes.slice();
+  });
+  for (const bytes of results.slice(1)) assert.deepEqual(bytes, results[0], "partial writes at gap " + gap);
 }
 console.log("Forward bulk loops match the vector-by-vector oracle for overlaps, tails, and traps.");
