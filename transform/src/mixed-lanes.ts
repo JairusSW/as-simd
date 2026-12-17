@@ -242,7 +242,7 @@ export function mixedLaneStore(
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
   pipelineSeed?: "mixed" | "words",
-  maskedSeed?: { mode: "vector" | "words"; tuned: boolean; allGp: boolean },
+  maskedSeed?: { mode: "vector" | "words"; tunedInputs?: number; allGp: boolean },
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -355,7 +355,7 @@ export function mixedLaneStore(
         const mask = b.getExpressionId(v.c);
         if (!maskedSeed || v.op !== b.BitselectVec128 ||
             b.getExpressionId(v.a) !== b.LoadId || b.getExpressionId(v.b) !== b.LoadId ||
-            (mask !== b.ConstId && (maskedSeed.tuned || mask !== b.LoadId))) return false;
+            (mask !== b.ConstId && mask !== b.LoadId)) return false;
         maskedSeeds++;
         maskedInputs = mask === b.LoadId ? 3 : 2;
         return supported(v.a) && supported(v.b) && supported(v.c);
@@ -430,7 +430,8 @@ export function mixedLaneStore(
   if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2)) return;
   if (maskedSeed && (maskedSeeds !== 1 || loads !== maskedInputs || directLoads !== maskedInputs || directInputs.size !== maskedInputs ||
       multiplies < 2 || hasVariableRotate || foldedCountAssignment)) return;
-  if (maskedSeed?.tuned && (multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations)) return;
+  if (maskedSeed?.tunedInputs !== undefined &&
+      (maskedInputs !== maskedSeed.tunedInputs || multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations)) return;
   if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
       byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
   if (!averagePeriod && !productSchedule && multiplies < 2 && shifts < 8 && rotations < 2)

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const size = 6 * 65536;
+const files = process.argv.slice(2);
+const defaultRange = files[0] === "--default-range";
+if (defaultRange) files.shift();
+const size = (defaultRange ? 20 : 6) * 65536;
 let seed = 0xcc25103e;
 const input = Uint8Array.from({ length: size }, () => {
   seed ^= seed << 13;
@@ -26,8 +29,13 @@ for (const position of [0, 1, 2, 3]) {
   }
 }
 cases.push([[1, 70019, 140037, 210055], 0xffffffff]);
+if (defaultRange) {
+  for (const count of [16383, 16384, 16385]) {
+    cases.push([[1, 300019, 600037, 900055], count], [[900055, 300019, 600037, 900055], count]);
+  }
+}
 
-const variants = await Promise.all(process.argv.slice(2).map(async path => {
+const variants = await Promise.all(files.map(async path => {
   const { instance: { exports } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("unexpected AssemblyScript abort"); } },
   });

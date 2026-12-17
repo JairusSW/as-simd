@@ -238,7 +238,11 @@ export function groupVectorStores(
     selection === "masked-mixer-words" || selection === "masked-mixer-all-words" ? "words" : undefined;
   const words = kind === "interleaved-words"
     ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product,
-      seedPipeline, maskedSeed ? { mode: maskedSeed, tuned: process.env["AS_SIMD_MASKED_MIXER"] === undefined, allGp: allMaskedGp } : undefined)
+      seedPipeline, maskedSeed ? {
+        mode: maskedSeed,
+        tunedInputs: process.env["AS_SIMD_MASKED_MIXER"] === undefined ? body.length - 2 : undefined,
+        allGp: allMaskedGp,
+      } : undefined)
     : undefined;
   const interleaveInputs = words?.interleaveInputs;
   if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||

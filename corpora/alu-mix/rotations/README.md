@@ -155,6 +155,12 @@ along with `AS_SIMD_MASKED_MIXER_RUNTIME=1` to reproduce the sweep.
 Use `build/masked-mixer-runtime-all/$arch/results` for the aligned report.
 [Samples, hashes, and emitted loops](results/arm64-masked-mixer-runtime-all.tar.gz).
 
+The ARM64 profiles select these runtime-mask schedules for spans of
+64–256 KiB per input. At both ends of that range, the builds check
+output, overlaps, and trap prefixes against stock SIMD. The default
+hot loops match the measured loops and the previous constant-mask and
+24-program application modules rebuild byte for byte.
+
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
 guarded serial and interleaved modules.

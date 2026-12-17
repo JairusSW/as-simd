@@ -1010,19 +1010,22 @@ export class VectorLoopUnroller {
     const interleave = tuneRotateMixer ? 4 : Number(pipeline);
     const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
     const maskedMixerSetting = process.env["AS_SIMD_MASKED_MIXER"];
-    const defaultMaskedMixer = engine === "v8" ? "words" : engine === "jsc" || engine === "wago" ? "vector" : undefined;
+    const runtimeMask = body.length === 5;
+    const defaultMaskedMixer = engine === "v8" ? "words" :
+      engine === "jsc" ? runtimeMask ? "all-vector" : "vector" :
+      engine === "wago" ? "vector" : undefined;
     const tunedMaskedMixer = maskedMixerSetting === undefined && target === "arm64" && defaultMaskedMixer !== undefined &&
       groupOption === undefined && pipeline === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
       process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === undefined && process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
     const maskedMixer = maskedMixerSetting ?? (tunedMaskedMixer ? defaultMaskedMixer : undefined);
-    if (this.speedBuild && header && grouped && !tail && (body.length === 4 || (!tunedMaskedMixer && body.length === 5)) &&
+    if (this.speedBuild && header && grouped && !tail && (body.length === 4 || runtimeMask) &&
         (maskedMixer === "control" || enableMixed && (maskedMixer === "vector" || maskedMixer === "words" ||
           maskedMixer === "all-vector" || maskedMixer === "all-words"))) {
       const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
         loop.name + "-as-simd-masked-mixer", 4, "interleaved-words",
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        `masked-mixer-${maskedMixer}`, undefined, tunedMaskedMixer ? 4096 : 128);
+        `masked-mixer-${maskedMixer}`, tunedMaskedMixer && runtimeMask ? 16384 : undefined, tunedMaskedMixer ? 4096 : 128);
       if (staged) return this.module.block(null, [staged, expr]);
     }
     const seedPipeline = process.env["AS_SIMD_SHARED_SEED_PIPELINE"] ??

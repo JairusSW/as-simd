@@ -319,7 +319,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                 const mask = b.getExpressionId(v.c);
                 if (!maskedSeed || v.op !== b.BitselectVec128 ||
                     b.getExpressionId(v.a) !== b.LoadId || b.getExpressionId(v.b) !== b.LoadId ||
-                    (mask !== b.ConstId && (maskedSeed.tuned || mask !== b.LoadId)))
+                    (mask !== b.ConstId && mask !== b.LoadId))
                     return false;
                 maskedSeeds++;
                 maskedInputs = mask === b.LoadId ? 3 : 2;
@@ -408,7 +408,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     if (maskedSeed && (maskedSeeds !== 1 || loads !== maskedInputs || directLoads !== maskedInputs || directInputs.size !== maskedInputs ||
         multiplies < 2 || hasVariableRotate || foldedCountAssignment))
         return;
-    if (maskedSeed?.tuned && (multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations))
+    if (maskedSeed?.tunedInputs !== undefined &&
+        (maskedInputs !== maskedSeed.tunedInputs || multiplies !== 2 || shifts !== 3 || rightShifts !== 3 || masks || rotations))
         return;
     if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
         byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
