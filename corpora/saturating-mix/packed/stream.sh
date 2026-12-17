@@ -112,6 +112,7 @@ case "$action" in
           elif [ "$schedule" = current ] || [ "$schedule" = default ]; then
             unset AS_SIMD_WORD_SAT_STREAM
             if [ "$suite" = packed-saturation-adaptive ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; fi
+            if [ "$suite" = packed-saturation-multiply-mask ]; then export AS_SIMD_WORD_SAT_MULTIPLY_MASK=0; fi
             if [ "$suite" = packed-saturation-units ] && [ "$engine" = wago ]; then
               if [ "$schedule" = current ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; else unset AS_SIMD_WORD_SAT_ADAPTIVE; fi
             fi
@@ -209,11 +210,33 @@ case "$action" in
     done
     node corpora/saturating-mix/packed/pcm.mjs "$root/pcm"
     ;;
+  verify)
+    [ "$suite" = packed-saturation-multiply-mask ]
+    unset AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_MULTIPLY_MASK
+    for engine in v8 jsc wago; do
+      out="$root/$arch-$engine"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/saturating-mix/packed/plain.ts --config none --disable simd --transform ./transform \
+        -O3 --exportRuntime --use PACKED_MODE=0 -o "$out/default.wasm" -t "$out/default.wat"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$out/default.wasm"
+      case "$arch-$engine" in
+        x64-jsc) cmp "$out/multiply-mask-word.wasm" "$out/default.wasm" ;;
+        x64-v8) node corpora/saturating-mix/packed/check-schedule.mjs "$out" multiply-mask-word ;;
+        *) cmp "$out/control.wasm" "$out/default.wasm" ;;
+      esac
+      node corpora/saturating-mix/packed/check.mjs "$out" --stream default
+      node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/default.wasm"
+    done
+    ;;
   check|measure)
     runner=${3:?Wago runner}
+    results="$root"
+    if [ "$suite" = packed-saturation-multiply-mask ]; then
+      results="$root/capture-$arch/phase-$AS_SIMD_BUFFER_PHASE"
+    fi
     for size in 65536 1048576; do
-      out="$root/results-$size"
-      mkdir -p "$out"
+      out="$results/results-$size"
+      if [ "$action" = measure ]; then mkdir -p "$out"; fi
       for stem in tone loud noise; do
         input="$root/pcm/$stem.pcm"
         if [ "$action" = check ]; then
@@ -221,9 +244,13 @@ case "$action" in
           continue
         fi
         for order in forward reverse; do
-          for runtime in "${AS_SIMD_NODE:-node}" "${AS_SIMD_BUN:-bun}"; do
+          for runtime in node bun; do
             engine=v8
-            if [ "$runtime" = "${AS_SIMD_BUN:-bun}" ]; then engine=jsc; fi
+            binary=${AS_SIMD_NODE:-node}
+            if [ "$runtime" = bun ]; then
+              engine=jsc
+              binary=${AS_SIMD_BUN:-bun}
+            fi
             dir="$root/$arch-$engine"
             for mode in $comparisons; do
               case "$mode" in
@@ -231,8 +258,8 @@ case "$action" in
                 *) base=control; candidate=$mode ;;
               esac
               if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
-              "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
-                > "$out/${runtime##*/}-$mode-$stem-$order.jsonl"
+              "$binary" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
+                > "$out/$runtime-$mode-$stem-$order.jsonl"
             done
           done
           if [ "$suite" = packed-saturation-adaptive ]; then

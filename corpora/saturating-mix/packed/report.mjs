@@ -24,8 +24,9 @@ const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : units ? ["pla
   multiplyMask ? ["plain", "bound", "multiply-mask", "multiply-mask-wide", "multiply-mask-word"] :
   streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
   ["plain", "mask", "subtract", "predicted", "auto", "branch"];
-const moduleRoot = adaptive || units || mantissa || indexedX64 || nativeIndexed || splitStream || multiplyMask ? "build/packed-saturation-stream-" + experiment :
-  streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
+const moduleRoot = process.env.AS_SIMD_SAT_MODULE_ROOT ??
+  (adaptive || units || mantissa || indexedX64 || nativeIndexed || splitStream || multiplyMask ? "build/packed-saturation-stream-" + experiment :
+    streaming ? "build/packed-saturation-stream" : "build/packed-saturation");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>
   hash(readFileSync(join(moduleRoot, arch + "-" + engine, mode + ".wasm")));

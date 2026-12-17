@@ -1865,7 +1865,9 @@ export function lowerWordExpressions(
       if (sat.unsigned) return streamUnsignedSaturation ? unsignedSchedule : undefined;
       if (!streamSaturation) return;
       if (saturationSchedule || !x64Saturation) return chooseSaturation(sat);
-      // JSC benefited consistently only for signed byte subtraction.
+      if (process.env["AS_SIMD_WORD_SAT_MULTIPLY_MASK"] !== "0" &&
+          (engine === "jsc" || engine === "v8" && !sat.subtract)) return "multiply-mask-word";
+      // With the earlier clamp, JSC benefited consistently only for byte subtraction.
       return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
     };
     const equalitySetting = process.env["AS_SIMD_WORD_EQUAL_RUNS"];

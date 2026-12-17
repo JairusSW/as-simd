@@ -1,5 +1,72 @@
 # Signed saturation with SIMD disabled
 
+## Multiply-expanded overflow masks
+
+The AMD64 SIMD-free profiles for JavaScriptCore and V8 use a packed
+integer multiply to expand overflow flags before selecting signed
+saturation bounds. After shifting the flags to the bottom of each lane,
+multiplying by 255 or 65,535 fills each flagged lane. The products occupy
+disjoint lanes, so this introduces no carries between them. Computing and
+storing one 64-bit word at a time performed better than staging four or
+eight words. The fast path retains the existing span and overlap guards.
+
+On the Ryzen 5950X, JavaScriptCore selects the one-word schedule for
+signed byte and halfword addition and subtraction. V8 selects it for
+addition and retains its previous subtraction path, including its
+equal-run optimization. Wago and ARM64 retain their earlier choices.
+`AS_SIMD_WORD_SAT_MULTIPLY_MASK=0` restores the previous defaults.
+
+The rate columns show the selected halfword mixing schedule on 1 MiB of
+full-range noise. The control gain column covers all three inputs, both
+sizes, and both placements. Stock SIMD ran in a separate comparison with
+the previous SIMD-free control. Rates are input MiB/s.
+
+| Ryzen runtime | Offset 0 | Offset 1 | Gain over previous SIMD-free mix | Stock SIMD, offsets 0 / 1 |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 4,835 | 4,999 | 1.03–1.11× | 23,504 / 23,937 |
+| JavaScriptCore | 4,881 | 4,899 | 1.07–1.19× | 20,048 / 22,952 |
+
+JavaScriptCore's signed byte subtraction reached up to 1.22× the prior
+SIMD-free path. The build checked the selected schedules against every
+byte pair, at least 128,000 halfword pairs, overlap cases, and the writes
+preceding traps. The [capture](multiply-mask-capture.tar.gz) contains the
+Ryzen raw samples, both hosts' modules and reports, the exact input
+bytes, revisions, and SHA-256 hashes. The remote result transfer
+overwrote the M4 raw files after their reports had been verified, so the
+capture contains only the checked reports for M4.
+
+To replay a Ryzen report from the capture:
+
+```sh
+out=build/saturation-mask-replay
+mkdir -p "$out"
+tar -C "$out" -xzf corpora/saturating-mix/packed/multiply-mask-capture.tar.gz
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+AS_SIMD_SAT_MODULE_ROOT="$out" AS_SIMD_SAT_PHASE=0 \
+  node corpora/saturating-mix/packed/report.mjs x64 "$out/pcm" \
+  "$out/capture-x64/phase-0/results-1048576" '' wago 1048576 multiply-mask
+```
+
+To rebuild and measure on the selected host, set `arch=arm64` on the Mac
+or `arch=x64` on the Ryzen. Use Wago at revision `227dfd64`.
+
+```sh
+export AS_SIMD_SAT_EXPERIMENT=multiply-mask
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/saturating-mix/packed/stream.sh "$arch" build
+atock -t test -- sh corpora/saturating-mix/packed/stream.sh "$arch" verify
+atock -t bench -d 'as-simd: packed saturation masks' -e 10m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_SAT_PHASE=$phase sh corpora/saturating-mix/packed/stream.sh "$1" measure "$2"
+  done
+' sh "$arch" "$WAGO_RUNNER"
+```
+
+The harness writes each architecture and placement to its own capture
+directory under `build/packed-saturation-stream-multiply-mask`.
+
+## Initial packed schedules
+
 The x64 and ARM64 packed arithmetic profiles lower signed 8- and 16-bit saturating
 addition and subtraction to operations on two GP words. Per-lane guard bits
 contain the carry or borrow. The resulting overflow flags flip the wrapped
