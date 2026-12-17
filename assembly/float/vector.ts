@@ -49,9 +49,17 @@ import { FloatFormat } from "./formats";
   }
 }
 
+/** Identify NaNs without changing the original payload bits. */
+@inline export function floatNaNMask(bits: v128, magnitude: v128): v128 {
+  if (isDefined(AS_SIMD_FLOAT_NAN_MASK) && AS_SIMD_FLOAT_NAN_MASK == 2)
+    return f32x4.ne(bits, bits);
+  if (isDefined(AS_SIMD_FLOAT_NAN_MASK) && AS_SIMD_FLOAT_NAN_MASK == 1)
+    return i32x4.gt_s(magnitude, i32x4.splat(0x7f800000));
+  return i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+}
+
 @inline export function quietNaNs(bits: v128): v128 {
-  const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const nan = floatNaNMask(bits, v128.and(bits, i32x4.splat(0x7fffffff)));
   return v128.or(bits, v128.and(nan, i32x4.splat(0x00400000)));
 }
 
@@ -260,7 +268,7 @@ import { FloatFormat } from "./formats";
   // Every overflow code is either the maximum finite value or its successor.
   const code = v128.or(i32x4.min_u(result, i32x4.splat(overflow)), signs);
   if (finite) return code;
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const nan = floatNaNMask(values, magnitude);
   return v128.bitselect(i32x4.splat(nanCode), code, nan);
 }
 
@@ -276,7 +284,7 @@ import { FloatFormat } from "./formats";
   const fraction = i32x4.sub(f32x4.add(magnitude, f32x4.splat(0.5)), i32x4.splat(0x3f000000));
   const tiny = i32x4.lt_u(magnitude, i32x4.splat(0x38800000));
   const code = v128.or(v128.bitselect(fraction, bounded, tiny), sign);
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const nan = floatNaNMask(values, magnitude);
   return v128.bitselect(i32x4.splat(0x7e00), code, nan);
 }
 

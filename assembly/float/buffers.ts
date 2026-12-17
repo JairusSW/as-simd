@@ -1,7 +1,8 @@
 import { FloatFormat, convertFloat16ToFP8, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
 import { lookupFloatBits, smallFloatTable } from "./tables";
 import {
-  decodeCompactHalfwords, encodeFourFloats, loadEightCompactCodes, loadFourFloats, prepareCompactCodes, quietNaNs, storeCompactSixteen,
+  decodeCompactHalfwords, encodeFourFloats, floatNaNMask, loadEightCompactCodes, loadFourFloats, prepareCompactCodes,
+  quietNaNs, storeCompactSixteen,
   widenPreparedCompact,
 } from "./vector";
 
@@ -420,9 +421,11 @@ export function convertFloat16BufferToFP8(
 }
 
 @inline function roundBF16(bits: v128): v128 {
+  if (isDefined(AS_SIMD_BF16_ROUND_MASK) && AS_SIMD_BF16_ROUND_MASK == 1)
+    return i32x4.shr_u(roundBF16Upper(bits), 16);
   const upper = i32x4.shr_u(bits, 16);
   const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const nan = floatNaNMask(bits, magnitude);
   const bias = i32x4.add(i32x4.splat(0x7fff), v128.and(upper, i32x4.splat(1)));
   const rounded = i32x4.shr_u(i32x4.add(bits, bias), 16);
   return v128.bitselect(v128.or(upper, i32x4.splat(0x40)), rounded, nan);
@@ -430,9 +433,15 @@ export function convertFloat16BufferToFP8(
 
 @inline function roundBF16Upper(bits: v128): v128 {
   const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const nan = floatNaNMask(bits, magnitude);
   const parity = v128.and(i32x4.shr_u(bits, 16), i32x4.splat(1));
-  const rounded = i32x4.add(bits, i32x4.add(i32x4.splat(0x7fff), parity));
+  const bias = i32x4.add(i32x4.splat(0x7fff), parity);
+  if (isDefined(AS_SIMD_BF16_ROUND_MASK) && AS_SIMD_BF16_ROUND_MASK == 1) {
+    // In NaN lanes keep the original payload and set only the quiet bit.
+    const rounded = i32x4.add(bits, v128.andnot(bias, nan));
+    return v128.or(rounded, v128.and(nan, i32x4.splat(0x00400000)));
+  }
+  const rounded = i32x4.add(bits, bias);
   return v128.bitselect(v128.or(bits, i32x4.splat(0x00400000)), rounded, nan);
 }
 

@@ -34,6 +34,15 @@ if (fixture === "pair-lookup-normal") {
 }
 for (let offset = 0; offset < input.length; offset += 4) {
   nextBits();
+  if (fixture === "nan-masks-finite" || fixture === "nan-masks-nonfinite") {
+    const sign = state & 0x80000000;
+    const exponent = 96 + ((state >>> 23) & 63);
+    const finite = sign | (exponent << 23) | (state & 0x007fffff);
+    // Preserve a mix of signaling and quiet payloads, as well as infinity.
+    const special = sign | 0x7f800000 | ((offset & 32) === 0 ? state & 0x007fffff : 0);
+    input.writeUInt32LE((fixture === "nan-masks-nonfinite" && (offset & 12) === 0 ? special : finite) >>> 0, offset);
+    continue;
+  }
   if (fixture === "signal") {
     // Keep both FP32 halves and FP64 words finite with useful signed values.
     if ((offset & 7) === 0) {

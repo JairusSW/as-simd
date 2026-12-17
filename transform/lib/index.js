@@ -559,9 +559,17 @@ export default class AsSimdTransform extends Transform {
         if (privateMemory && packedMXFP4 && !options.globalAliases?.has("AS_SIMD_MX_FP4_PIPELINE") && fp4Source(parser)) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_PIPELINE", mxFP4Pipeline);
         }
-        if (speedProfile && canSpecialize && armJs && parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
-            source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ENCODE", "3");
+        const floatBuffers = parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
+            source.internalPath === "~lib/as-simd/assembly/float/buffers");
+        if (canSpecialize && floatBuffers) {
+            const bf16Encode = process.env["AS_SIMD_BF16_ENCODE"] ?? (speedProfile && armJs ? "3" : undefined);
+            if (bf16Encode !== undefined && /^[0-4]$/.test(bf16Encode) && !options.globalAliases?.has("AS_SIMD_BF16_ENCODE"))
+                (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ENCODE", bf16Encode);
+            const nanMask = process.env["AS_SIMD_FLOAT_NAN_MASK"];
+            if ((nanMask === "1" || nanMask === "2") && !options.globalAliases?.has("AS_SIMD_FLOAT_NAN_MASK"))
+                (options.globalAliases ??= new Map()).set("AS_SIMD_FLOAT_NAN_MASK", nanMask);
+            if (process.env["AS_SIMD_BF16_ROUND_MASK"] === "1" && !options.globalAliases?.has("AS_SIMD_BF16_ROUND_MASK"))
+                (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ROUND_MASK", "1");
         }
     }
     afterInitialize(program) {
