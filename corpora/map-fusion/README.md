@@ -36,6 +36,26 @@ over different extents. `AS_SIMD_MAP_COMMON_PREFIX=ordered` uses one
 vector per fused iteration. `grouped` processes four vectors per
 iteration before its one-vector tail.
 
+At 1 MiB, with the shorter pass ending 17 vectors earlier, the
+selected native schedules measured these ranges across all three
+kernels. Both module orders contribute to each comparison.
+
+| Host | Runtime | Default schedule | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | --- | ---: | ---: |
+| M4 Max | V8 | Ordered | 1.71–1.96× | 1.00–1.01× |
+| M4 Max | JavaScriptCore | Ordered | 1.68–1.97× | 0.98–0.99× |
+| M4 Max | Wago | Grouped | 2.24–2.26× | 1.29–1.37× |
+| Ryzen 5950X | V8 | Ordered | 1.50–1.80× | 1.01–1.07× |
+| Ryzen 5950X | JavaScriptCore | Grouped | 1.51–1.77× | 0.96–0.99× |
+| Ryzen 5950X | Wago | Grouped | 2.17–2.66× | 1.28–1.42× |
+
+The Wago PCM limiter reached **32,504 MiB/s** on M4 and
+**19,386 MiB/s** on Ryzen. These measurements use aligned input
+placement. The compiler enables the schedule for the named
+runtime and target profiles in speed builds. Set
+`AS_SIMD_MAP_COMMON_PREFIX=0` to disable this rewrite.
+[M4 Wasm and samples](prefix-arm64.tar.gz) · [Ryzen Wasm and samples](prefix-ryzen.tar.gz).
+
 ```sh
 arch=arm64
 atock -t test -d 'as-simd: qualify map prefixes' -- env "PATH=$PATH" sh -ec '
