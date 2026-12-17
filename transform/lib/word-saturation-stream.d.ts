@@ -1,6 +1,6 @@
 import { CallExpression, type Expression, type FunctionDeclaration, type Statement } from "assemblyscript/dist/assemblyscript.js";
 import { type WordStreamSetup } from "./word-stream-loop.js";
-export declare const saturationSchedules: readonly ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive", "split-pair", "split-staged", "split-wide", "split-word"];
+export declare const saturationSchedules: readonly ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive", "split-pair", "split-staged", "split-wide", "split-word", "multiply-mask", "multiply-mask-wide", "multiply-mask-word"];
 export type SaturationSchedule = typeof saturationSchedules[number];
 export type IndexedSaturationSchedule = "bound" | "staged" | "ordered";
 export type UnsignedSaturationSchedule = "unsigned-word" | "unsigned-pair";

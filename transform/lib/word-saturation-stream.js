@@ -2,7 +2,7 @@ import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { emitWordCursorLoop, indexedWordLocals, resolveWordLocals, wordCursorLayout, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { wordEqualRunScanner } from "./word-equal-runs.js";
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive",
-    "split-pair", "split-staged", "split-wide", "split-word"];
+    "split-pair", "split-staged", "split-wide", "split-word", "multiply-mask", "multiply-mask-wide", "multiply-mask-word"];
 export function matchWordSaturation(value, vector, lane, pointer, resolve) {
     if (!(value instanceof CallExpression) || value.args.length !== 2)
         return;
@@ -40,6 +40,7 @@ function stagedSplitSaturation(bits, subtract, prefix, width, dst, src, mix) {
 }
 function saturationLoop(sat, prefix, width, schedule, stageWords) {
     const { bits, subtract, unsigned } = sat;
+    const multiplyMask = schedule.startsWith("multiply-mask");
     return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(bits === 16 && !subtract), ([dst, src, mix]) => {
         if (schedule === "split-staged")
             return stagedSplitSaturation(bits, subtract, prefix, width, dst, src, mix);
@@ -64,7 +65,7 @@ function saturationLoop(sat, prefix, width, schedule, stageWords) {
         const body = [];
         const flush = () => {
             body.push(...prepare);
-            if (schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
+            if (multiplyMask || schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
                 body.push(...clampedStores);
             }
             else {
@@ -102,11 +103,15 @@ function saturationLoop(sat, prefix, width, schedule, stageWords) {
             prepare.push(`const ${a} = load<u64>(${src}, ${offset});`, `const ${b} = load<u64>(${mix}, ${offset});`, `const ${raw} = ${rawSum};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
             flags.push(overflow);
             wrappedStores.push(`store<u64>(${dst}, ${wrapped}, ${offset});`);
-            const clamp = schedule === "bound"
-                ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
-                : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+            let clamp = `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+            if (schedule === "bound" || multiplyMask) {
+                const flags = `(${overflow} >> ${bits - 1})`;
+                const mask = multiplyMask ? `(${flags} * ${2 ** bits - 1})` : `((${overflow} << 1) - ${flags})`;
+                const positive = multiplyMask ? `(${flags} & ~(${a} >> ${bits - 1}))` : `((${overflow} & ~${a}) >> ${bits - 1})`;
+                clamp = `((${wrapped} & ~${mask}) | (${overflow} - ${positive}))`;
+            }
             clampedStores.push(`store<u64>(${dst}, ${clamp}, ${offset});`);
-            if (stageWords || schedule === "vector" && word % 2 === 1)
+            if (stageWords || schedule === "multiply-mask-word" || schedule === "vector" && word % 2 === 1)
                 flush();
         }
         if (prepare.length)
@@ -116,7 +121,7 @@ function saturationLoop(sat, prefix, width, schedule, stageWords) {
 }
 export function wordSaturationBody(saturation, helper, prefix, schedule, stageWords = false, equal = "", scanner) {
     const { bits, subtract } = saturation;
-    const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" ? 4 : 2;
+    const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" || schedule === "multiply-mask-wide" ? 4 : 2;
     const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
     const wago = schedule === "wago-adaptive";
     let loop;

@@ -55,6 +55,13 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = split ]; then
   profiles="control $comparisons"
   export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = multiply-mask ]; then
+  root="$root-multiply-mask"
+  suite=packed-saturation-multiply-mask
+  comparisons="plain bound multiply-mask multiply-mask-wide multiply-mask-word"
+  profiles="control $comparisons"
+  export AS_SIMD_BUFFER_PHASE="${AS_SIMD_SAT_PHASE:-0}"
+fi
 
 case "$action" in
   build)
@@ -126,8 +133,9 @@ case "$action" in
         elif [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
-        if [ "$schedule" != 0 ] &&
-            { [ "$schedule" != current ] || { [ "$suite" != packed-saturation-mantissa ] && [ "$suite" != packed-saturation-split ]; }; }; then
+        if [ "$schedule" != 0 ] && { [ "$schedule" != current ] ||
+            { [ "$suite" != packed-saturation-mantissa ] && [ "$suite" != packed-saturation-split ] &&
+              [ "$suite" != packed-saturation-multiply-mask ]; }; }; then
           rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"
         fi
         if [ "$profile" = mantissa ]; then
@@ -213,9 +221,9 @@ case "$action" in
           continue
         fi
         for order in forward reverse; do
-          for runtime in node bun; do
+          for runtime in "${AS_SIMD_NODE:-node}" "${AS_SIMD_BUN:-bun}"; do
             engine=v8
-            if [ "$runtime" = bun ]; then engine=jsc; fi
+            if [ "$runtime" = "${AS_SIMD_BUN:-bun}" ]; then engine=jsc; fi
             dir="$root/$arch-$engine"
             for mode in $comparisons; do
               case "$mode" in
@@ -224,7 +232,7 @@ case "$action" in
               esac
               if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
               "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
-                > "$out/$runtime-$mode-$stem-$order.jsonl"
+                > "$out/${runtime##*/}-$mode-$stem-$order.jsonl"
             done
           done
           if [ "$suite" = packed-saturation-adaptive ]; then

@@ -6,7 +6,7 @@ import {
 import { wordEqualRunScanner } from "./word-equal-runs.js";
 
 export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "mantissa", "wago-adaptive",
-  "split-pair", "split-staged", "split-wide", "split-word"] as const;
+  "split-pair", "split-staged", "split-wide", "split-word", "multiply-mask", "multiply-mask-wide", "multiply-mask-word"] as const;
 export type SaturationSchedule = typeof saturationSchedules[number];
 export type IndexedSaturationSchedule = "bound" | "staged" | "ordered";
 export type UnsignedSaturationSchedule = "unsigned-word" | "unsigned-pair";
@@ -58,6 +58,7 @@ function stagedSplitSaturation(bits: number, subtract: boolean, prefix: string, 
 
 function saturationLoop(sat: Saturation, prefix: string, width: number, schedule: LoopSchedule, stageWords: boolean) {
   const { bits, subtract, unsigned } = sat;
+  const multiplyMask = schedule.startsWith("multiply-mask");
   return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(bits === 16 && !subtract), ([dst, src, mix]) => {
     if (schedule === "split-staged") return stagedSplitSaturation(bits, subtract, prefix, width, dst, src, mix);
     if (unsigned || schedule.startsWith("split-")) {
@@ -81,7 +82,7 @@ function saturationLoop(sat: Saturation, prefix: string, width: number, schedule
     const body: string[] = [];
     const flush = () => {
       body.push(...prepare);
-      if (schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
+      if (multiplyMask || schedule === "always" || schedule === "bound" || schedule === "hybrid" || schedule === "mantissa") {
         body.push(...clampedStores);
       } else {
         body.push(`if ((${flags.join(" | ")}) == 0) {
@@ -131,11 +132,16 @@ function saturationLoop(sat: Saturation, prefix: string, width: number, schedule
       wrappedStores.push(`store<u64>(${dst}, ${wrapped}, ${offset});`);
       // A set overflow flag contributes one all-ones lane to the clear mask.
       // Subtracting one from a positive lane's saturation bit gives MAX.
-      const clamp = schedule === "bound"
-        ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
-        : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+      let clamp = `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+      if (schedule === "bound" || multiplyMask) {
+        const flags = `(${overflow} >> ${bits - 1})`;
+        // Multiplying the bottom bits fills disjoint lanes, with no carries.
+        const mask = multiplyMask ? `(${flags} * ${2 ** bits - 1})` : `((${overflow} << 1) - ${flags})`;
+        const positive = multiplyMask ? `(${flags} & ~(${a} >> ${bits - 1}))` : `((${overflow} & ~${a}) >> ${bits - 1})`;
+        clamp = `((${wrapped} & ~${mask}) | (${overflow} - ${positive}))`;
+      }
       clampedStores.push(`store<u64>(${dst}, ${clamp}, ${offset});`);
-      if (stageWords || schedule === "vector" && word % 2 === 1) flush();
+      if (stageWords || schedule === "multiply-mask-word" || schedule === "vector" && word % 2 === 1) flush();
     }
     if (prepare.length) flush();
     return body.join("\n");
@@ -145,7 +151,7 @@ function saturationLoop(sat: Saturation, prefix: string, width: number, schedule
 export function wordSaturationBody(saturation: Saturation, helper: string, prefix: string, schedule: Schedule,
   stageWords = false, equal = "", scanner?: string) {
   const { bits, subtract } = saturation;
-  const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" ? 4 : 2;
+  const width = stageWords ? 1 : schedule === "quad" || schedule === "split-wide" || schedule === "multiply-mask-wide" ? 4 : 2;
   const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
   const wago = schedule === "wago-adaptive";
   let loop: string;
