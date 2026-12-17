@@ -188,8 +188,13 @@ export function lowerNaNMask(m: b.Module, expr: number, func: number, mode: Mode
   if (boundId !== b.ConstId && boundId !== b.UnaryId && boundId !== b.LocalGetId && boundId !== b.GlobalGetId)
     return expr;
   const value = id === b.LocalSetId ? (b.getExpressionInfo(magnitude) as b.LocalSetInfo).value : magnitude;
+  const valueId = b.getExpressionId(value);
+  if (valueId !== b.LocalGetId && (valueId !== b.BinaryId ||
+      (b.getExpressionInfo(value) as b.BinaryInfo).op !== b.AndVec128)) return expr;
+  const boundMatches = broadcast(m, bound, width, infinity);
+  if (!boundMatches && b.getExpressionId(immutableConstantInput(m, bound)) === b.ConstId) return expr;
   let input = maskedInput(m, value, width);
-  if (input && broadcast(m, bound, width, infinity)) {
+  if (input && boundMatches) {
     if (id === b.LocalSetId) input = magnitude;
   } else {
     const locals = facts?.();

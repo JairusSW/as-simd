@@ -739,6 +739,7 @@ export default class AsSimdTransform extends Transform {
     let scalarFloatComparisons = 0;
     let laneIntervals = 0;
     let widenedShuffles = 0;
+    let nanMasks = 0;
     if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
@@ -753,11 +754,14 @@ export default class AsSimdTransform extends Transform {
         widenedShuffles = widener.rewrites;
       }
       vectors.run();
-      const nanTests = process.env["AS_SIMD_FLOAT_NAN_TESTS"];
+      const tunedNaNTests = simdTarget() === "x64" &&
+        (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago") &&
+        process.env["AS_SIMD_FLOAT_NAN_MASK"] === undefined;
+      const nanTests = process.env["AS_SIMD_FLOAT_NAN_TESTS"] ?? (tunedNaNTests ? "3" : undefined);
       if (speedBuild && (nanTests === "1" || nanTests === "2" || nanTests === "3")) {
         const masks = new NaNMasks(module, nanTests);
         masks.run();
-        widenedShuffles += masks.rewrites;
+        nanMasks = masks.rewrites;
       }
       const upperLanes = process.env["AS_SIMD_UPPER_LANES"];
       if (speedBuild && (upperLanes === "1" || (upperLanes === undefined && simdTarget() === "arm64" &&
@@ -905,7 +909,7 @@ export default class AsSimdTransform extends Transform {
     if (debug) {
       console.error(
         `[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +
-          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
+          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles + nanMasks} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
       );
     }
     let scratch = 0;
@@ -1005,7 +1009,7 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_INT_FLOAT_COMPARISONS"] === "1";
       laneIntervals = fuseExposedIntervals(module, integerIntervalPairs, CLEANUP_PASSES, intervalMode !== "no-i32-scalar");
     }
-    return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+    return laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + stats.rewrites + loops + constants +
       byteReductions + recordBatches +
       wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
   }
