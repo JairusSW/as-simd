@@ -26,7 +26,7 @@ function asciiPrefix(): string {
 `;
 }
 
-export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify", "two-byte"] as const;
+export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify", "two-byte", "two-byte-entry"] as const;
 export type UtfWordSchedule = typeof utfWordSchedules[number];
 
 export function utfWordSchedule(
@@ -258,18 +258,48 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
   }
   return bad != 0;`}
 }
+`;
+}
 
+function wordDispatch(scan: string): string {
+  return `
 function __asSimdUtfDispatchWords(): void {
   // Preserve the original out-of-bounds behavior and keep the signed bound
   // of its loop representable after adjusting the cursor.
   if (len >= 64 && len <= 0x7fffffbf &&
       <u64>buf + <u32>len <= (<u64>memory.size() << 16)) {
     pos = len & ~63;
-    const failed = __asSimdUtfWords(buf, pos);
+    const failed = ${scan};
     prevInput = v128.load(buf + <usize>pos - 16);
     prevIncomplete = is_incomplete(prevInput);
     error = v128.splat<u8>(failed ? 1 : 0);
   }
+}
+`;
+}
+
+function twoByteEntry(): string {
+  const words = Array.from({ length: 8 }, (_, i) => `word${i}`);
+  const nonAscii = words.map((word, i) => `((${word} & top) >> ${i})`).join(" | ");
+  const wider = words.map(word => `(${word} & (${word} << 1) & (${word} << 2))`).join(" | ");
+  return `
+@inline function __asSimdUtfTwoByteSample(ptr: usize): bool {
+  const top: u64 = 0x8080808080808080;
+  ${words.map((word, i) => `const ${word} = load<u64>(ptr, ${i * 8});`).join("\n  ")}
+  if (popcnt<u64>(${nonAscii}) < 12) return false;
+  return ((${wider}) & top) == 0;
+}
+
+function __asSimdUtfUseTwoByte(buf: usize, len: i32): bool {
+  // The caller has already proved the input span. For these lengths
+  // there are at least 64 bytes after the final sample position.
+  if (len < 65536) return false;
+  const step = usize(len >>> 3);
+  let hits = 0;
+  for (let index: usize = 1; index < 8; ++index) {
+    if (__asSimdUtfTwoByteSample(buf + index * step) && ++hits == 2) return true;
+  }
+  return false;
 }
 `;
 }
@@ -630,15 +660,23 @@ export function shareUtfValidatorNibbles(parser: Parser, moveLookup: boolean): n
 
 /** Lower full 64-byte blocks using adjacent 64-bit words. Retain the
  * validator's original tail, including its writes to exported scratch. */
-export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, foldPrefixPair: boolean): number {
+export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, foldPrefixPair: boolean,
+  fallback: UtfWordSchedule = "adaptive"): number {
+  const gated = mode === "two-byte-entry";
+  const general = gated ? fallback : mode;
+  const helpers = (general === "two-byte" ? 5 : general === "classify" ? 4 : 3) + (gated ? 7 : 0);
   let rewrites = 0;
   for (const owner of matchedValidators(parser)) {
     const fn = owner.statements.find(stmt =>
       stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
         !(fn.body.statements[4] instanceof WhileStatement)) continue;
-    const helpers = mode === "two-byte" ? 5 : mode === "classify" ? 4 : 3;
-    const declarations = parseValidatorFunctions(parser, owner, words(mode, foldPrefixPair), helpers + 1);
+    const candidate = gated ? words("two-byte", foldPrefixPair).replaceAll("__asSimdUtf", "__asSimdUtfShort") +
+      twoByteEntry() : "";
+    const scan = gated ? "__asSimdUtfUseTwoByte(buf, len) ? __asSimdUtfShortWords(buf, pos) : __asSimdUtfWords(buf, pos)"
+      : "__asSimdUtfWords(buf, pos)";
+    const body = words(general, foldPrefixPair) + candidate + wordDispatch(scan);
+    const declarations = parseValidatorFunctions(parser, owner, body, helpers + 1);
     const entry = declarations[helpers]?.body;
     if (!(entry instanceof BlockStatement)) continue;
     owner.statements.push(...declarations.slice(0, helpers));

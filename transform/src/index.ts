@@ -410,8 +410,10 @@ export default class AsSimdTransform extends Transform {
       const tunedPrefix = speedProfile && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "wago" || (target === "arm64" && engine === "jsc"));
       const foldPrefix = (process.env["AS_SIMD_UTF8_PREFIX_PAIR"] ?? (tunedPrefix ? "1" : "0")) === "1";
-      const schedule = utfWordSchedule(validatorWords, target, engine, speedProfile && foldPrefix);
-      const lowered = lowerUtfValidatorWords(parser, schedule, foldPrefix);
+      const tuneDirty = speedProfile && foldPrefix;
+      const schedule = utfWordSchedule(validatorWords, target, engine, tuneDirty);
+      const fallback = schedule === "two-byte-entry" ? utfWordSchedule(undefined, target, engine, tuneDirty) : undefined;
+      const lowered = lowerUtfValidatorWords(parser, schedule, foldPrefix, fallback);
       if (lowered && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error(`[as-simd] lowered ${lowered} UTF-8 validators to packed words`);
     }

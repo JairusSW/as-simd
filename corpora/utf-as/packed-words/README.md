@@ -140,6 +140,29 @@ for dense two-byte text. Mixed and East Asian text lost throughput
 against the existing SWAR profile.
 [Raw timings and verified module hashes](two-byte-results/arm64.tar.gz).
 
+The opt-in `two-byte-entry` profile samples up to seven evenly spaced
+64-byte windows for documents at least 64 KiB long. It selects the
+two-byte schedule after two windows with at least 12 non-ASCII bytes
+and no wider lead byte. The sample chooses a validator and does not
+skip any input. For this comparison, set
+`AS_SIMD_UTF8_TWO_BYTE_MODE=two-byte-entry` for both script actions,
+use `out=build/utf-two-byte-entry`, and pass `two-byte-entry` to the
+reporter. Both comparisons can use the same Wago runner.
+
+The M4 Max entry-probe measurements use the same SWAR control binaries
+as the ungated comparison:
+
+| Runtime | Russian HTML, SWAR → entry (MiB/s) | Dense two-byte text, SWAR → entry (MiB/s) | All documents |
+| --- | ---: | ---: | ---: |
+| V8 | 7,457 → 12,781 | 3,170 → 10,565 | 1.081× |
+| JavaScriptCore | 6,315 → 11,103 | 3,549 → 10,093 | 1.043× |
+| Wago | 5,473 → 8,195 | 2,364 → 5,926 | 1.041× |
+
+V8 reached 1.21× native SIMD on Russian HTML and 1.76× on dense two-byte
+text. The probe stays opt-in because the synthetic ASCII input lost
+4.5% on V8, Chinese HTML lost 6.8% on JavaScriptCore, and Canada JSON
+lost 7.5% on Wago.
+
 ```sh
 arch=arm64
 out=build/utf-two-byte

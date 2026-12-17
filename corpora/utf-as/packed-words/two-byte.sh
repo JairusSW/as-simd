@@ -4,7 +4,9 @@ cd "$(dirname "$0")/../../.."
 
 arch=${1:?pass arm64 or x64}
 action=${2:?pass build or measure}
-out=build/utf-two-byte
+mode=${AS_SIMD_UTF8_TWO_BYTE_MODE:-two-byte}
+case "$mode" in two-byte|two-byte-entry) ;; *) exit 2 ;; esac
+out="build/utf-$mode"
 src="$out/source"
 payloads=assembly/__benches__/payloads
 documents=assembly/__benches__/fixtures/simdutf
@@ -33,21 +35,21 @@ if [ "$action" = build ]; then
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$src/direct-entry.ts" \
         --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-current.wasm"
     )
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF8_SWAR_VALIDATION=two-byte "$asc" "$src/direct-entry.ts" \
-      --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-two-byte.wasm"
-    wasm-tools validate --features all,-simd,-relaxed-simd "$out/$arch-$engine-two-byte.wasm"
-    if cmp -s "$out/$arch-$engine-current.wasm" "$out/$arch-$engine-two-byte.wasm"; then
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF8_SWAR_VALIDATION="$mode" "$asc" "$src/direct-entry.ts" \
+      --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-$mode.wasm"
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/$arch-$engine-$mode.wasm"
+    if cmp -s "$out/$arch-$engine-current.wasm" "$out/$arch-$engine-$mode.wasm"; then
       echo "Expected a different validator for $arch-$engine" >&2
       exit 1
     fi
     node corpora/utf-as/validator/run.mjs "$out" "$out/json/$payloads" check \
-      "$arch-plain" "$arch-$engine-current" "$arch-$engine-two-byte"
+      "$arch-plain" "$arch-$engine-current" "$arch-$engine-$mode"
   done
-  for mode in 0 two-byte; do
-    AS_SIMD_TARGET="$arch" AS_SIMD_UTF8_SWAR_VALIDATION="$mode" "$asc" "$src/scratch-entry.ts" \
-      --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-check-$mode.wasm"
+  for schedule in 0 "$mode"; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_UTF8_SWAR_VALIDATION="$schedule" "$asc" "$src/scratch-entry.ts" \
+      --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-check-$schedule.wasm"
   done
-  node corpora/utf-as/packed-words/check.mjs "$out/$arch-check-0.wasm" "$out/$arch-check-two-byte.wasm"
+  node corpora/utf-as/packed-words/check.mjs "$out/$arch-check-0.wasm" "$out/$arch-check-$mode.wasm"
 elif [ "$action" = measure ]; then
   wago=${3:?pass the UTF-8 Wago validator runner}
   receipts="$out/results-$arch"
@@ -57,10 +59,10 @@ elif [ "$action" = measure ]; then
     for engine in v8 jsc; do
       if [ "$engine" = v8 ]; then runtime=node; else runtime=bun; fi
       "$runtime" corpora/utf-as/validator/run.mjs "$out" "$out/json/$payloads" "$order" \
-        "$arch-plain" "$arch-$engine-current" "$arch-$engine-two-byte" > "$receipts/$arch-$runtime-$order.jsonl"
+        "$arch-plain" "$arch-$engine-current" "$arch-$engine-$mode" > "$receipts/$arch-$runtime-$order.jsonl"
     done
     "$wago" "$out" "$out/json/$payloads" "$order" "$revision" \
-      "$arch-plain" "$arch-wago-current" "$arch-wago-two-byte" > "$receipts/$arch-wago-$order.jsonl"
+      "$arch-plain" "$arch-wago-current" "$arch-wago-$mode" > "$receipts/$arch-wago-$order.jsonl"
   done
 else
   exit 2

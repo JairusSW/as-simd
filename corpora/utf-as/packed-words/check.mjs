@@ -137,6 +137,21 @@ for (const len of [64, 65, 128, 191]) {
     assert.equal(!!api.validateUtf8(0, len), false);
   }
 }
+// The document probe admits this input. Wider sequences and malformed
+// pairs away from the probe windows must still be checked.
+const twoByteDocument = Buffer.from("Приветмир".repeat(5000));
+for (const offset of [30, 62, 126, 32766, 65534, twoByteDocument.length - 4]) {
+  for (const fragment of [[0xf0, 0x90, 0x80, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xc0, 0xaf]]) {
+    const input = Buffer.from(twoByteDocument);
+    input.set(fragment, offset);
+    const expected = isUtf8(input);
+    checkScratch(input, input.length, true);
+    for (const { api, ptr, memory } of optimized) {
+      memory().set(input, ptr);
+      assert.equal(!!api.validateUtf8(ptr, input.length), expected, `two-byte document at ${offset}/${fragment}`);
+    }
+  }
+}
 checkScratch(Buffer.alloc(0), 0);
 checkScratch(Buffer.alloc(0), -1);
 for (const accessible of [0, 7, 63, 64, 65, 127, 128, 129]) {
