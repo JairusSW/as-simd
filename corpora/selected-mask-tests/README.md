@@ -57,6 +57,8 @@ The table uses 1 MiB inputs. Each stock, polyfill, and control ratio uses its ow
 
 [SIMD-free samples and module hashes](swar-m4-ryzen.tar.gz) contain both input sizes, both process orders, and all four kernels on both hosts. The forced mixed-pattern comparison lost to the control in some AMD64 runs, so automatic builds keep the previous reduction for boxed locals on the affected engines.
 
+The transform suite passed at `f087c0c0`. The [24-program application cohort](../cohort) also passed on both architectures, with all 18 archived benchmark groups matching the rebuilt modules and inputs.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
