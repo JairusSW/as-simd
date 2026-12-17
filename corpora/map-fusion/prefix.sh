@@ -67,6 +67,14 @@ case "$action" in
       if [ "$arch" = portable ] || [ "$engine" = wago ] || { [ "$arch" = x64 ] && [ "$engine" = jsc ]; }; then
         expected=grouped
       fi
+      if [ "$arch" = portable ] && [ "$fixture" = prefix-chain ]; then
+        expected=staged
+        if [ ! -f "$dir/$expected.wasm" ]; then
+          AS_SIMD_MAP_COMMON_PREFIX="$expected" compile \
+            "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
+            -o "$dir/$expected.wasm"
+        fi
+      fi
       (
         unset AS_SIMD_MAP_COMMON_PREFIX
         compile \

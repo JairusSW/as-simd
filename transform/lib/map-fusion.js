@@ -994,6 +994,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     tuneForwardWords;
     forwardWindow;
     commonPrefix;
+    stagePortableChains;
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
@@ -1007,6 +1008,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         else if (engine === undefined && (target === undefined || target === "portable")) {
             tunedPrefix = "grouped";
         }
+        this.stagePortableChains = commonPrefixSetting === undefined && engine === undefined &&
+            (target === undefined || target === "portable");
         const commonPrefix = commonPrefixSetting ?? tunedPrefix;
         if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped" ||
             commonPrefix === "indexed" || commonPrefix === "staged" || commonPrefix === "staged-carry")) {
@@ -1321,8 +1324,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         if (stages.every(stage => stage.blocks === first.stage.blocks))
             return;
+        const selected = schedule === "grouped" && stages.length > 2 && this.stagePortableChains ? "staged" : schedule;
         return {
-            expression: this.fuseGuarded(stages, children.slice(start, end), [], [], undefined, schedule),
+            expression: this.fuseGuarded(stages, children.slice(start, end), [], [], undefined, selected),
             end,
         };
     }
