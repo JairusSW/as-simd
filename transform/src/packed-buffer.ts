@@ -134,6 +134,13 @@ function safeUse(id: Node, parent: Node | null): boolean {
   );
 }
 
+function mayInferDynamicArray(value: Expression): boolean {
+  if (value instanceof ArrayLiteralExpression) return true;
+  if (value instanceof ParenthesizedExpression) return mayInferDynamicArray(value.expression);
+  return value instanceof TernaryExpression &&
+    (mayInferDynamicArray(value.ifThen) || mayInferDynamicArray(value.ifElse));
+}
+
 function vectorCall(
   expr: Expression,
   name: string,
@@ -433,10 +440,13 @@ function lowerGroups(
   const functions: FunctionDeclaration[] = [];
   const statements: ExpressionStatement[] = [];
   const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
+  const packedConcats = process.env["AS_SIMD_PACKED_CONCAT"] !== "0";
   const atReceivers = new Set<Node>();
   const chained = new Map<Node, [CallExpression, Node | null]>();
   const receivers = new Map<Node, Node>();
   const staticSlices = new Set<CallExpression>();
+  const staticConcats = new Set<CallExpression>();
+  const concatOperands = new Map<CallExpression, Expression>();
   function origin(value: Node): Node {
     while (receivers.has(value)) value = receivers.get(value)!;
     return value;
@@ -466,7 +476,21 @@ function lowerGroups(
           const method = node.expression.property.text;
           const receiver = node.expression.expression;
           const argc = node.args.length;
-          if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+          if (packedConcats && receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+              method === "concat" && argc === 2 && (!node.typeArguments?.length ||
+                (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
+                 !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
+            staticConcats.add(node);
+            concatOperands.set(node, node.args[1]);
+            chained.set(node.args[0], [node, parent]);
+            receivers.set(node, node.args[0]);
+          } else if (packedConcats && method === "concat" && argc === 1 &&
+                (!node.typeArguments?.length && !mayInferDynamicArray(node.args[0]) ||
+                (node.typeArguments?.length === 1 && vectorArray(node.typeArguments[0])))) {
+            concatOperands.set(node, node.args[0]);
+            chained.set(receiver, [node, parent]);
+            receivers.set(node, receiver);
+          } else if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
               method === "slice" && argc >= 1 && argc <= 3 && (!node.typeArguments?.length ||
                 (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
                  !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
@@ -619,7 +643,7 @@ function lowerGroups(
 
   const packed = new Set<Node>();
   const elements = new Map<Slot, Node[]>();
-  const slicesBySlot = new Map<Slot, CallExpression[]>();
+  const staticCallsBySlot = new Map<Slot, CallExpression[]>();
   const resolved = new Set<Node>();
   const inspectedCalls = new Set<Node>();
   for (const fn of functions) {
@@ -690,11 +714,23 @@ function lowerGroups(
       if (assignedNames.has(node) || receivers.has(node)) continue; // Account for the entire chain at its receiver.
       let value = node;
       let parent = directParent;
-      const slices: CallExpression[] = [];
+      const staticCalls: CallExpression[] = [];
+      const otherOperands: Expression[] = [];
       while (chained.has(value)) {
         [value, parent] = chained.get(value)!;
-        if (value instanceof CallExpression && staticSlices.has(value)) slices.push(value);
+        if (value instanceof CallExpression) {
+          if (staticSlices.has(value) || staticConcats.has(value)) staticCalls.push(value);
+          const other = concatOperands.get(value);
+          if (other) otherOperands.push(other);
+        }
       }
+      const registerOperands = (slot: Slot) => {
+        if (staticCalls.length)
+          staticCallsBySlot.set(slot, [...(staticCallsBySlot.get(slot) ?? []), ...staticCalls]);
+        // The receiver appears before the second operand in the AST.
+        // Link both sources to the same allocation layout before visiting it.
+        for (const other of otherOperands) inputs.set(other, slot);
+      };
       // Native vector arrays always use inline 16-byte elements, including
       // parameters whose allocation site belongs to another module.
       const access =
@@ -706,9 +742,7 @@ function lowerGroups(
         if (list?.length === 1 && vectorArray(list[0].type)) packed.add(access);
       }
       const target = inputs.get(value);
-      if (target && slices.length) {
-        slicesBySlot.set(target, [...(slicesBySlot.get(target) ?? []), ...slices]);
-      }
+      if (target) registerOperands(target);
       if (target && node instanceof CallExpression && identities.has(node)) {
         inputs.set(node.args[0], target);
         resolved.add(value);
@@ -760,8 +794,7 @@ function lowerGroups(
           producer = list[0];
       }
       if (!producer) continue;
-      if (!target && slices.length)
-        slicesBySlot.set(producer, [...(slicesBySlot.get(producer) ?? []), ...slices]);
+      if (!target) registerOperands(producer);
       if (target) {
         connect(producer, target);
         resolved.add(value);
@@ -782,7 +815,7 @@ function lowerGroups(
 
   const seen = new Set<Slot>();
   let changed = false;
-  const packedSlices = new Set<CallExpression>();
+  const packedStaticCalls = new Set<CallExpression>();
   for (const start of edges.keys()) {
     if (seen.has(start)) continue;
     const group: Slot[] = [start];
@@ -813,7 +846,7 @@ function lowerGroups(
       changedSources?.add(binding.range.source);
       for (const use of elements.get(binding) ?? []) packed.add(use);
       if (native) continue;
-      for (const call of slicesBySlot.get(binding) ?? []) packedSlices.add(call);
+      for (const call of staticCallsBySlot.get(binding) ?? []) packedStaticCalls.add(call);
       for (const rewrite of literals.get(binding) ?? []) rewrite();
       for (const init of constructors.get(binding) ?? []) {
         changedSources?.add(init.range.source);
@@ -841,10 +874,10 @@ function lowerGroups(
   }
   // Convert static calls after literal operands have been replaced in their
   // original argument slots. Moving the receiver preserves evaluation order.
-  for (const call of packedSlices) {
+  for (const call of packedStaticCalls) {
     const receiver = call.args.shift()!;
     call.expression = Node.createPropertyAccessExpression(receiver,
-      Node.createIdentifierExpression("slice", call.range), call.range);
+      Node.createIdentifierExpression(staticConcats.has(call) ? "concat" : "slice", call.range), call.range);
     call.typeArguments = null;
     changedSources?.add(call.range.source);
   }

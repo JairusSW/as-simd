@@ -97,6 +97,14 @@ function safeUse(id, parent) {
             parent.typeArguments?.length === 1 &&
             simpleType(parent.typeArguments[0], "usize")));
 }
+function mayInferDynamicArray(value) {
+    if (value instanceof ArrayLiteralExpression)
+        return true;
+    if (value instanceof ParenthesizedExpression)
+        return mayInferDynamicArray(value.expression);
+    return value instanceof TernaryExpression &&
+        (mayInferDynamicArray(value.ifThen) || mayInferDynamicArray(value.ifElse));
+}
 function vectorCall(expr, name, arity) {
     return (expr instanceof CallExpression &&
         !expr.typeArguments?.length &&
@@ -328,10 +336,13 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     const functions = [];
     const statements = [];
     const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
+    const packedConcats = process.env["AS_SIMD_PACKED_CONCAT"] !== "0";
     const atReceivers = new Set();
     const chained = new Map();
     const receivers = new Map();
     const staticSlices = new Set();
+    const staticConcats = new Set();
+    const concatOperands = new Map();
     function origin(value) {
         while (receivers.has(value))
             value = receivers.get(value);
@@ -361,7 +372,23 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     const method = node.expression.property.text;
                     const receiver = node.expression.expression;
                     const argc = node.args.length;
-                    if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+                    if (packedConcats && receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+                        method === "concat" && argc === 2 && (!node.typeArguments?.length ||
+                        (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
+                            !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
+                        staticConcats.add(node);
+                        concatOperands.set(node, node.args[1]);
+                        chained.set(node.args[0], [node, parent]);
+                        receivers.set(node, node.args[0]);
+                    }
+                    else if (packedConcats && method === "concat" && argc === 1 &&
+                        (!node.typeArguments?.length && !mayInferDynamicArray(node.args[0]) ||
+                            (node.typeArguments?.length === 1 && vectorArray(node.typeArguments[0])))) {
+                        concatOperands.set(node, node.args[0]);
+                        chained.set(receiver, [node, parent]);
+                        receivers.set(node, receiver);
+                    }
+                    else if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
                         method === "slice" && argc >= 1 && argc <= 3 && (!node.typeArguments?.length ||
                         (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
                             !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
@@ -513,7 +540,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     }
     const packed = new Set();
     const elements = new Map();
-    const slicesBySlot = new Map();
+    const staticCallsBySlot = new Map();
     const resolved = new Set();
     const inspectedCalls = new Set();
     for (const fn of functions) {
@@ -581,12 +608,24 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 continue;
             let value = node;
             let parent = directParent;
-            const slices = [];
+            const staticCalls = [];
+            const otherOperands = [];
             while (chained.has(value)) {
                 [value, parent] = chained.get(value);
-                if (value instanceof CallExpression && staticSlices.has(value))
-                    slices.push(value);
+                if (value instanceof CallExpression) {
+                    if (staticSlices.has(value) || staticConcats.has(value))
+                        staticCalls.push(value);
+                    const other = concatOperands.get(value);
+                    if (other)
+                        otherOperands.push(other);
+                }
             }
+            const registerOperands = (slot) => {
+                if (staticCalls.length)
+                    staticCallsBySlot.set(slot, [...(staticCallsBySlot.get(slot) ?? []), ...staticCalls]);
+                for (const other of otherOperands)
+                    inputs.set(other, slot);
+            };
             const access = parent instanceof ElementAccessExpression && parent.expression === value
                 ? parent
                 : atCalls.get(value);
@@ -596,9 +635,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     packed.add(access);
             }
             const target = inputs.get(value);
-            if (target && slices.length) {
-                slicesBySlot.set(target, [...(slicesBySlot.get(target) ?? []), ...slices]);
-            }
+            if (target)
+                registerOperands(target);
             if (target && node instanceof CallExpression && identities.has(node)) {
                 inputs.set(node.args[0], target);
                 resolved.add(value);
@@ -650,8 +688,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             }
             if (!producer)
                 continue;
-            if (!target && slices.length)
-                slicesBySlot.set(producer, [...(slicesBySlot.get(producer) ?? []), ...slices]);
+            if (!target)
+                registerOperands(producer);
             if (target) {
                 connect(producer, target);
                 resolved.add(value);
@@ -674,7 +712,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             invalid.add(fn);
     const seen = new Set();
     let changed = false;
-    const packedSlices = new Set();
+    const packedStaticCalls = new Set();
     for (const start of edges.keys()) {
         if (seen.has(start))
             continue;
@@ -704,8 +742,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 packed.add(use);
             if (native)
                 continue;
-            for (const call of slicesBySlot.get(binding) ?? [])
-                packedSlices.add(call);
+            for (const call of staticCallsBySlot.get(binding) ?? [])
+                packedStaticCalls.add(call);
             for (const rewrite of literals.get(binding) ?? [])
                 rewrite();
             for (const init of constructors.get(binding) ?? []) {
@@ -726,9 +764,9 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         }
         changed = true;
     }
-    for (const call of packedSlices) {
+    for (const call of packedStaticCalls) {
         const receiver = call.args.shift();
-        call.expression = Node.createPropertyAccessExpression(receiver, Node.createIdentifierExpression("slice", call.range), call.range);
+        call.expression = Node.createPropertyAccessExpression(receiver, Node.createIdentifierExpression(staticConcats.has(call) ? "concat" : "slice", call.range), call.range);
         call.typeArguments = null;
         changedSources?.add(call.range.source);
     }

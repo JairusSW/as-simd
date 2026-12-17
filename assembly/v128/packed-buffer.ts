@@ -1,5 +1,6 @@
 import { Runtime } from "shared/runtime";
 import { BLOCK_MAXSIZE } from "rt/common";
+import { E_INVALIDLENGTH } from "util/error";
 import { lengthAt, checkedAddress } from "./record-address";
 import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
@@ -94,6 +95,21 @@ export class PackedVectorBuffer {
     const result = new PackedVectorBuffer(count);
     memory.copy(changetype<usize>(result), changetype<usize>(this) + (usize(first) << 4), usize(count) << 4);
     return result;
+  }
+
+  concat<U = PackedVectorBuffer>(other: PackedVectorBuffer): PackedVectorBuffer {
+    const left = this.length;
+    const right = other.length;
+    const length = left + right;
+    if (u32(length) > u32(BLOCK_MAXSIZE) >>> 4) throw new Error(E_INVALIDLENGTH);
+    const id = isDefined(__AS_SIMD_RAW_VECTOR_ARRAY_ID)
+      ? PackedVectorBuffer.vectorTypeId()
+      : idof<StaticArray<u64>>();
+    const result = __new(usize(length) << 4, id);
+    const leftBytes = usize(left) << 4;
+    memory.copy(result, changetype<usize>(this), leftBytes);
+    memory.copy(result + leftBytes, changetype<usize>(other), usize(right) << 4);
+    return changetype<PackedVectorBuffer>(result);
   }
 
   reverse(): PackedVectorBuffer {

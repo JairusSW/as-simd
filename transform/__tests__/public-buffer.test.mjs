@@ -69,6 +69,35 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     assert.equal(bytes.getInt32(scratch, true), 123);
     assert.deepEqual([0, 16, 32].map(i => bytes.getInt32(ordered + i, true)), [1, 2, 3]);
     api.__unpin(scratch);
+    const left = api.__pin(api.literal(true));
+    const right = api.__pin(api.literal(false));
+    const trace = api.__pin(api.allocate(1));
+    new DataView(api.memory.buffer).setInt32(trace, 0, true);
+    const empty = api.__pin(api.allocate(0));
+    for (const [join, high] of [
+      [() => api.joined(left, right), [89n, 0n, 21n, 34n]],
+      [() => api.joinedInferred(left, right), [89n, 0n, 21n, 34n]],
+      [() => api.joinedStatic(left, right), [89n, 0n, 21n, 34n, 34n]],
+      [() => api.joinedInOrder(trace, left, right), [89n, 0n, 21n, 34n]],
+      [() => api.joined(empty, right), [34n]],
+      [() => api.joined(left, empty), [89n, 0n, 21n]],
+      [() => api.joined(right, right), [34n, 34n]],
+      [() => api.joined(empty, empty), []],
+    ]) {
+      const result = api.__pin(join());
+      assert.notEqual(result, left);
+      assert.notEqual(result, right);
+      api.__collect();
+      const live = new DataView(api.memory.buffer);
+      assert.equal(live.getUint32(result - 4, true), high.length * 16);
+      assert.deepEqual(high.map((_, i) => live.getBigInt64(result + i * 16 + 8, true)), high);
+      if (high.length) api.update(result, 0);
+      assert.equal(api.read(left, 0), 89n);
+      assert.equal(api.read(right, 0), 34n);
+      api.__unpin(result);
+    }
+    assert.equal(new DataView(api.memory.buffer).getInt32(trace, true), 12);
+    for (const input of [empty, trace, right, left]) api.__unpin(input);
   }
 }
 // Pass arrays through inferred and explicit generic calls, then read the
@@ -95,13 +124,36 @@ for (const runtime of ["incremental", "minimal", "stub"]) {
     bytes.setBigInt64(host + 40, -91n, true);
     api.__collect();
     assert.equal(api.read(host, 2), -91n);
-    for (const allocate of [() => api.allocate(3), () => api.staticCopy(host, 0, 3)]) {
+    for (const allocate of [
+      () => api.allocate(3), () => api.staticCopy(host, 0, 3),
+      () => api.joined(host, api.allocate(0)),
+    ]) {
       const ptr = allocate();
       assert.equal(bytes.getUint32(ptr - 8, true), id);
       assert.equal(bytes.getUint32(ptr - 4, true), 48);
     }
     api.__unpin(host);
   }
+}
+// Inferred Array results retain their growable collection ABI.
+const mixedConcat = dir + "/mixed-concat";
+writeFileSync(mixedConcat + ".ts", `
+  export function mixed(): i64 {
+    const left = new StaticArray<v128>(1);
+    left[0] = i64x2(1, 2);
+    const right = [i64x2(3, 4)];
+    const result = left.concat(right);
+    result.push(i64x2(5, 6));
+    return 100 * i64x2.extract_lane(result[0], 1) +
+      10 * i64x2.extract_lane(result[1], 1) + i64x2.extract_lane(result[2], 1);
+  }
+`);
+for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
+  execFileSync("node_modules/.bin/asc", [mixedConcat + ".ts", "--config", "none", ...flags,
+    "-O3", "-o", mixedConcat + ".wasm"]);
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(mixedConcat + ".wasm"),
+    { env: { abort() { throw Error("abort"); } } });
+  assert.equal(api.mixed(), 246n);
 }
 for (const transparent of [true, false]) {
   const file = dir + (transparent ? "/forwarded" : "/opaque");

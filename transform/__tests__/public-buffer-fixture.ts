@@ -54,3 +54,26 @@ export function staticCopy(buffer: StaticArray<v128>, begin: i32, end: i32): Sta
 export function staticLiteral(): StaticArray<v128> {
   return StaticArray.slice<v128>([i64x2(7, 11), i64x2(13, 17)], 1);
 }
+
+type VectorBuffer = StaticArray<v128>;
+
+export function joined(left: VectorBuffer, right: VectorBuffer): VectorBuffer {
+  return left.concat<VectorBuffer>(right);
+}
+
+export function joinedInferred(left: VectorBuffer, right: VectorBuffer): VectorBuffer {
+  return left.concat(right);
+}
+
+export function joinedStatic(left: VectorBuffer, right: VectorBuffer): VectorBuffer {
+  return StaticArray.concat(StaticArray.concat<v128>(left, right), right);
+}
+
+function markBuffer(trace: usize, digit: i32, value: VectorBuffer): VectorBuffer {
+  store<i32>(trace, load<i32>(trace) * 10 + digit);
+  return value;
+}
+
+export function joinedInOrder(trace: usize, left: VectorBuffer, right: VectorBuffer): VectorBuffer {
+  return StaticArray.concat<v128>(markBuffer(trace, 1, left), markBuffer(trace, 2, right));
+}
