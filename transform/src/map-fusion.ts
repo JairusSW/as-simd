@@ -1022,7 +1022,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly forwardWindow?: { width: number; registers: boolean; minBlocks: number; consumerLimit: number; requireFanout: boolean };
   private readonly commonPrefix?: PrefixSchedule;
   private readonly stagePortableChains: boolean;
-  private readonly fusePrefixSuffix = process.env["AS_SIMD_MAP_PREFIX_SUFFIX"] === "1";
+  private readonly fusePrefixSuffix: boolean;
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -1038,6 +1038,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     this.stagePortableChains = commonPrefixSetting === undefined && engine === undefined &&
       (target === undefined || target === "portable");
+    const suffixSetting = process.env["AS_SIMD_MAP_PREFIX_SUFFIX"];
+    this.fusePrefixSuffix = suffixSetting === "1" || suffixSetting === undefined && this.stagePortableChains;
     const commonPrefix = commonPrefixSetting ?? tunedPrefix;
     if (speedBuild && (commonPrefix === "ordered" || commonPrefix === "grouped" ||
         commonPrefix === "indexed" || commonPrefix === "staged" || commonPrefix === "staged-carry")) {
@@ -2463,7 +2465,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     if (stages.length < 3) return;
     const bound = stages[stages.length - 1].blocks;
     const active = stages.filter(stage => stage.blocks === bound);
-    if (active.length < 2) return;
+    if (active.length < 2 || active.length === stages.length) return;
     const other = [...new Set(stages.filter(stage => stage.blocks !== bound).map(stage => stage.blocks))];
     const m = this.module;
     const start = slot(b.i32), index = slot(b.i32);

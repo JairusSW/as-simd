@@ -76,15 +76,15 @@ case "$action" in
         expected=grouped
       fi
       if [ "$arch" = portable ] && [ "$fixture" = prefix-chain ]; then
-        expected=staged
+        expected=suffix
         if [ ! -f "$dir/$expected.wasm" ]; then
-          AS_SIMD_MAP_COMMON_PREFIX="$expected" compile \
+          AS_SIMD_MAP_COMMON_PREFIX=staged AS_SIMD_MAP_PREFIX_SUFFIX=1 compile \
             "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
             -o "$dir/$expected.wasm"
         fi
       fi
       (
-        unset AS_SIMD_MAP_COMMON_PREFIX
+        unset AS_SIMD_MAP_COMMON_PREFIX AS_SIMD_MAP_PREFIX_SUFFIX
         compile \
           "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
           -o "$dir/default.wasm"
@@ -92,7 +92,7 @@ case "$action" in
       cmp "$dir/$expected.wasm" "$dir/default.wasm"
       if [ "$arch" = portable ]; then
         (
-          unset AS_SIMD_ENGINE AS_SIMD_MAP_COMMON_PREFIX
+          unset AS_SIMD_ENGINE AS_SIMD_MAP_COMMON_PREFIX AS_SIMD_MAP_PREFIX_SUFFIX
           AS_SIMD_TARGET=portable node_modules/.bin/asc \
             "corpora/map-fusion/$fixture.ts" --config none --enable simd -O3 --exportRuntime --transform ./transform \
             -o "$dir/explicit-portable.wasm"
