@@ -110,7 +110,7 @@ bulk-size cutoffs and compares memory after trapping calls.
 ```sh
 arch=x64
 out=build/repeat-copy/$arch
-atock -t build -- env GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+atock -t build -- env GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
   npm run build:transform
   sh corpora/bulk-memory/repeat-copy.sh "$1" build
   cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"
