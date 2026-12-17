@@ -7,6 +7,26 @@ const splats = new Set([
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 export const patternFillMinimum = 4096;
 
+/** AssemblyScript generator for an in-bounds copy in the original forward order. */
+export function forwardCopySource(dst: string, src: string, bytes: string, prefix: string, repeat: boolean): string {
+  const direct = `memory.copy(${dst}, ${src}, ${bytes});`;
+  if (!repeat) return direct;
+  const written = prefix + "Written", left = prefix + "Left";
+  const available = prefix + "Available", chunk = prefix + "Chunk";
+  return `if (${dst} <= ${src} || ${dst} - ${src} >= ${bytes}) {
+      ${direct}
+    } else {
+      let ${written}: usize = 0;
+      while (${written} < ${bytes}) {
+        const ${left} = ${bytes} - ${written};
+        const ${available} = ${dst} - ${src} + ${written};
+        const ${chunk} = ${left} < ${available} ? ${left} : ${available};
+        memory.copy(${dst} + ${written}, ${src}, ${chunk});
+        ${written} += ${chunk};
+      }
+    }`;
+}
+
 export function uniformByte(m: b.Module, expr: number, writes: ReadonlySet<number>): number | undefined {
   const value = b.getExpressionInfo(expr);
   if (value.id === b.ConstId) {

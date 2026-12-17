@@ -35,16 +35,25 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
 }
 compile("plain", []);
 const flags = ["--transform", "./transform"];
+const repeatEnv = { AS_SIMD_REPEAT_COPY: "1" };
 const maskFixture = "corpora/bulk-memory/equal-bitwise.ts";
 compile("mask-plain", [], maskFixture);
-const maskScalarSelected = compile("mask-scalar-selected", flags, maskFixture, false, true, false, false, "branch", "0", {
+const wordMaskEnv = {
   AS_SIMD_WORD_UNARY_STREAM: "4", AS_SIMD_WORD_INDEXED_STREAMS: "1",
   AS_SIMD_WORD_EQUAL_INPUTS: "1", AS_SIMD_WORD_WIDE_MAPS: "selected",
-});
+};
+const maskScalarSelected = compile("mask-scalar-selected", flags, maskFixture, false, true, false, false, "branch", "0", wordMaskEnv);
 assert.ok(maskScalarSelected.split("\n (func ").some(func =>
   func.startsWith("$corpora/bulk-memory/equal-bitwise/unmaskedLive (") && func.includes("memory.fill")));
 const maskControl = compile("mask-control", flags, maskFixture, true, true, false, false, "branch", "1");
 const maskTree = compile("mask-tree", flags, maskFixture, true, true, false, false, "branch", "tree");
+const maskRepeat = compile("mask-repeat", flags, maskFixture, true, true, false, false, "branch", "tree", repeatEnv);
+assert.match(maskRepeat, /loop \$[^\n]*as-simd-repeat-copy/);
+const wordMaskRepeat = compile("word-mask-repeat", flags, maskFixture, false, true, false, false, "branch", "0", {
+  ...wordMaskEnv, ...repeatEnv,
+});
+assert.ok((wordMaskRepeat.match(/memory\.copy/g)?.length ?? 0) >
+  (maskScalarSelected.match(/memory\.copy/g)?.length ?? 0));
 for (const [name, instruction] of [
   ["composite", "memory.copy"], ["maskedChange", "memory.fill"], ["unmaskedChanges", "memory.fill"],
 ]) {
@@ -56,6 +65,7 @@ for (const [name, instruction] of [
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-equal-bitwise.mjs",
   out + "/mask-plain.wasm", out + "/mask-control.wasm", out + "/mask-tree.wasm", out + "/mask-scalar-selected.wasm",
+  out + "/mask-repeat.wasm", out + "/word-mask-repeat.wasm",
 ], { stdio: "inherit" });
 const equalFixture = "transform/__tests__/equal-input-fixture.ts";
 compile("equal-plain", [], equalFixture);
@@ -63,6 +73,8 @@ assert.match(compile("equal-auto", flags, equalFixture, true, true, false, true)
 const equalOutlined = compile("equal-outline", flags, equalFixture, true, true, false, true, "outline");
 assert.match(equalOutlined, /call \$as-simd\.equal-input-fill/);
 assert.match(equalOutlined, /call \$as-simd\.equal-input-copy/);
+const equalRepeat = compile("equal-repeat", flags, equalFixture, true, true, false, true, "outline", "0", repeatEnv);
+assert.match(equalRepeat, /loop \$as-simd\.equal-input-copy-as-simd-repeat-copy/);
 const equalIsolated = compile("equal-isolate", flags, equalFixture, true, true, false, true, "isolate");
 assert.match(equalIsolated, /call \$[^\n]*terminalBlend\.as-simd-dense/);
 assert.doesNotMatch(equalIsolated, /call \$[^\n]*postLoopStore\.as-simd-dense/);
@@ -77,13 +89,13 @@ for (const [name, extra] of [
 execFileSync(process.execPath, [
   "corpora/stream-order/traps.mjs", "--large-groups", "--equal-inputs",
   out + "/equal-plain.wasm", out + "/equal-auto.wasm", out + "/equal-outline.wasm", out + "/equal-isolate.wasm",
+  out + "/equal-repeat.wasm",
 ], { stdio: "inherit" });
 const forwardFixture = "corpora/bulk-memory/forward.ts";
 const allocatedFlags = [...flags, "--exportRuntime"];
 compile("forward-native", ["--exportRuntime"], forwardFixture);
 const forwardControl = compile("forward-control", allocatedFlags, forwardFixture, false);
 const forwardAuto = compile("forward-auto", allocatedFlags, forwardFixture, false, true, true);
-const repeatEnv = { AS_SIMD_REPEAT_COPY: "1" };
 const nativeRepeat = compile("forward-native-repeat", allocatedFlags, forwardFixture, true,
   true, false, false, "branch", "0", repeatEnv);
 const wordRepeat = compile("forward-word-repeat", allocatedFlags, forwardFixture, false,

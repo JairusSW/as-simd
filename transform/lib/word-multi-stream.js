@@ -1,4 +1,5 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
+import { forwardCopySource } from "./pattern-fill.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
 function equalWordInputs(value, count) {
     const alternatives = [];
@@ -105,7 +106,8 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
         return;
     return { sources, emit: value.emit, alternatives, bitwiseOnly };
 }
-export function equalWordInputBody(alternatives, params) {
+export function equalWordInputBody(alternatives, params, prefix) {
+    const repeat = process.env["AS_SIMD_REPEAT_COPY"] === "1";
     return alternatives.map(({ left, right, result }) => {
         const same = `${params[left]} == ${params[right]}`;
         if ("byte" in result)
@@ -115,9 +117,13 @@ export function equalWordInputBody(alternatives, params) {
         return blocks;
       }`;
         const src = params[result.source];
+        const ordered = repeat ? `dst - ${src} >= 16` : `u64(dst) >= ${src}End`;
+        const copy = forwardCopySource("dst", src, "usize(span)", prefix, repeat);
         return `
-      if (${same} && (dst <= ${src} || u64(dst) >= ${src}End)) {
-        if (dst != ${src}) memory.copy(dst, ${src}, usize(span));
+      if (${same} && (dst <= ${src} || ${ordered})) {
+        if (dst != ${src}) {
+          ${copy}
+        }
         return blocks;
       }`;
     }).join("\n");

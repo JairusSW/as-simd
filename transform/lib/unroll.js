@@ -464,6 +464,7 @@ export class VectorLoopUnroller {
     boxWindow;
     reverseBulk;
     forwardPatterns;
+    repeatCopy;
     reversePatterns;
     equalInputs;
     equalBitwiseInputs;
@@ -534,6 +535,7 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_PATTERN_FILL"] ?? (tunedReverse ? "reverse" : "0");
         this.forwardPatterns = patterns === "1";
         this.reversePatterns = this.forwardPatterns || patterns === "reverse";
+        this.repeatCopy = speedBuild && process.env["AS_SIMD_REPEAT_COPY"] === "1";
     }
     rewrite(expr, func) {
         const isolateAliasFallback = this.equalInputSchedule === "isolate";
@@ -546,7 +548,7 @@ export class VectorLoopUnroller {
         const useHelper = this.equalInputSchedule === "outline" || this.equalInputSchedule === "layout" || returnAfterAlias;
         const binaryAlias = this.tunedTerminalAlias && terminalLoop ? "terminal" : this.equalInputs;
         const alias = binaryAlias || this.equalBitwiseInputs
-            ? bulkEqualInputLoop(this.module, expr, binaryAlias, this.equalBitwiseInputs, useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
+            ? bulkEqualInputLoop(this.module, expr, binaryAlias, this.equalBitwiseInputs, useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined, this.repeatCopy ? func : undefined)
             : undefined;
         const dense = this.rewriteLoop(expr, func);
         const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
@@ -739,7 +741,7 @@ export class VectorLoopUnroller {
         if (!loop || loop.type !== b.none)
             return expr;
         const patternFunc = this.forwardPatterns ? func : undefined;
-        const repeatFunc = this.speedBuild && process.env["AS_SIMD_REPEAT_COPY"] === "1" ? func : undefined;
+        const repeatFunc = this.repeatCopy ? func : undefined;
         if (!tail && (this.reverseBulk || this.reversePatterns)) {
             const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, this.reversePatterns ? func : undefined);
             if (reverse !== expr)

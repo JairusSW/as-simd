@@ -525,6 +525,7 @@ export class RecordEqualityBatches extends ExpressionRewriter {
 export class VectorLoopUnroller {
   private readonly reverseBulk: boolean;
   private readonly forwardPatterns: boolean;
+  private readonly repeatCopy: boolean;
   private readonly reversePatterns: boolean;
   private readonly equalInputs: boolean;
   private readonly equalBitwiseInputs: boolean | "tree";
@@ -592,6 +593,7 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_PATTERN_FILL"] ?? (tunedReverse ? "reverse" : "0");
     this.forwardPatterns = patterns === "1";
     this.reversePatterns = this.forwardPatterns || patterns === "reverse";
+    this.repeatCopy = speedBuild && process.env["AS_SIMD_REPEAT_COPY"] === "1";
   }
 
   rewrite(expr: number, func: number): number {
@@ -606,7 +608,8 @@ export class VectorLoopUnroller {
     const binaryAlias = this.tunedTerminalAlias && terminalLoop ? "terminal" : this.equalInputs;
     const alias = binaryAlias || this.equalBitwiseInputs
       ? bulkEqualInputLoop(this.module, expr, binaryAlias, this.equalBitwiseInputs,
-        useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined)
+        useHelper ? { names: this.equalInputHelpers, preserveCalls: this.equalInputSchedule === "outline" } : undefined,
+        this.repeatCopy ? func : undefined)
       : undefined;
     const dense = this.rewriteLoop(expr, func);
     const tile = /^(forward|reverse)(4|8)$/.exec(process.env["AS_SIMD_DISJOINT_TILES"] ?? "");
@@ -811,7 +814,7 @@ export class VectorLoopUnroller {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
     const patternFunc = this.forwardPatterns ? func : undefined;
-    const repeatFunc = this.speedBuild && process.env["AS_SIMD_REPEAT_COPY"] === "1" ? func : undefined;
+    const repeatFunc = this.repeatCopy ? func : undefined;
     if (!tail && (this.reverseBulk || this.reversePatterns)) {
       const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, this.reversePatterns ? func : undefined);
       if (reverse !== expr) return reverse;

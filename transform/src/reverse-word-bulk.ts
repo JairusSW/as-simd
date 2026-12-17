@@ -6,7 +6,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
-import { patternFillMinimum } from "./pattern-fill.js";
+import { forwardCopySource, patternFillMinimum } from "./pattern-fill.js";
 
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
 const name = (expr: Expression) => expr instanceof IdentifierExpression ? expr.text : undefined;
@@ -322,20 +322,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
         : `&& (${d} <= ${s} || ${d} - ${s} >= ${repeat ? 16 : span})` : "";
       const address = (pointer: string) => cursor === "backward" ? `${pointer} - ${span}` :
         byteRange ? `${pointer} + ${index}` : index ? `${pointer} + (usize(${index}) << 4)` : pointer;
-      const filled = alias + "Filled", left = alias + "Left", chunk = alias + "Chunk", available = alias + "Available";
-      const directCopy = `memory.copy(${d}, ${s}, ${span});`;
-      const copy = repeat ? `if (${d} <= ${s} || ${d} - ${s} >= ${span}) {
-          ${directCopy}
-        } else {
-          let ${filled}: usize = 0;
-          while (${filled} < ${span}) {
-            const ${left} = ${span} - ${filled};
-            const ${available} = ${d} - ${s} + ${filled};
-            const ${chunk} = ${left} < ${available} ? ${left} : ${available};
-            memory.copy(${d} + ${filled}, ${s}, ${chunk});
-            ${filled} += ${chunk};
-          }
-        }` : directCopy;
+      const filled = alias + "Filled", left = alias + "Left", chunk = alias + "Chunk";
       const operation = record ? `v128.store(${d}, ${record});
         let ${filled}: usize = 16;
         while (${filled} < ${span}) {
@@ -343,7 +330,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
           const ${chunk} = ${left} < ${filled} ? ${left} : ${filled};
           memory.copy(${d} + ${filled}, ${d}, ${chunk});
           ${filled} += ${chunk};
-        }` : src ? copy : `memory.fill(${d}, u8(${byte}), ${span});`;
+        }` : src ? forwardCopySource(d, s, span, alias, repeat) : `memory.fill(${d}, u8(${byte}), ${span});`;
       const minimum = byteRange ? (record ? patternFillMinimum : 1024) : record ? patternFillMinimum / 16 : 64;
       const remaining = index ? `${count} - ${index}` : count;
       const eligible = index ? `${index} < ${count} && ${remaining} >= ${minimum}` : `${count} >= ${minimum}`;

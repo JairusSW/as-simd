@@ -14,5 +14,5 @@ export declare function indexedMultiWordMap(expr: Expression, prefix: string, ve
     alternatives: EqualWordInputs[];
     bitwiseOnly: boolean;
 } | undefined;
-export declare function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[]): string;
+export declare function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[], prefix: string): string;
 export {};

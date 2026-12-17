@@ -5,6 +5,25 @@ const splats = new Set([
 ]);
 const raw = b;
 export const patternFillMinimum = 4096;
+export function forwardCopySource(dst, src, bytes, prefix, repeat) {
+    const direct = `memory.copy(${dst}, ${src}, ${bytes});`;
+    if (!repeat)
+        return direct;
+    const written = prefix + "Written", left = prefix + "Left";
+    const available = prefix + "Available", chunk = prefix + "Chunk";
+    return `if (${dst} <= ${src} || ${dst} - ${src} >= ${bytes}) {
+      ${direct}
+    } else {
+      let ${written}: usize = 0;
+      while (${written} < ${bytes}) {
+        const ${left} = ${bytes} - ${written};
+        const ${available} = ${dst} - ${src} + ${written};
+        const ${chunk} = ${left} < ${available} ? ${left} : ${available};
+        memory.copy(${dst} + ${written}, ${src}, ${chunk});
+        ${written} += ${chunk};
+      }
+    }`;
+}
 export function uniformByte(m, expr, writes) {
     const value = b.getExpressionInfo(expr);
     if (value.id === b.ConstId) {

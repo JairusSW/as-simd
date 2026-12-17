@@ -1,4 +1,5 @@
 import { CallExpression, Expression } from "assemblyscript/dist/assemblyscript.js";
+import { forwardCopySource } from "./pattern-fill.js";
 
 type PackedValue = {
   emit(words: readonly string[]): string;
@@ -103,7 +104,8 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
 }
 
 /** Emit whole-span replacements after all the original loads are proven in bounds. */
-export function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[]): string {
+export function equalWordInputBody(alternatives: readonly EqualWordInputs[], params: readonly string[], prefix: string): string {
+  const repeat = process.env["AS_SIMD_REPEAT_COPY"] === "1";
   return alternatives.map(({ left, right, result }) => {
     const same = `${params[left]} == ${params[right]}`;
     if ("byte" in result) return `
@@ -112,9 +114,13 @@ export function equalWordInputBody(alternatives: readonly EqualWordInputs[], par
         return blocks;
       }`;
     const src = params[result.source];
+    const ordered = repeat ? `dst - ${src} >= 16` : `u64(dst) >= ${src}End`;
+    const copy = forwardCopySource("dst", src, "usize(span)", prefix, repeat);
     return `
-      if (${same} && (dst <= ${src} || u64(dst) >= ${src}End)) {
-        if (dst != ${src}) memory.copy(dst, ${src}, usize(span));
+      if (${same} && (dst <= ${src} || ${ordered})) {
+        if (dst != ${src}) {
+          ${copy}
+        }
         return blocks;
       }`;
   }).join("\n");

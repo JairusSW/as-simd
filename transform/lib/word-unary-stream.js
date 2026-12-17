@@ -330,7 +330,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const stride = type === "f32" ? 4 : 8;
         const name = `${prefix}${shuffle?.kind ?? (multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary")}Stream${definitions.length}`;
         const params = ["src", "mix", "mask", "extra"].slice(0, sources.length);
-        const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params) : "";
+        const equal = multi?.alternatives.length ? equalWordInputBody(multi.alternatives, params, prefix) : "";
         const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
         const outside = [...params.map(src => `${src}End > limit`), "u64(dst) + span > limit"].join(" || ");
         const checkedSpan = `

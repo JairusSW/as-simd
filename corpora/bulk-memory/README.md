@@ -97,7 +97,9 @@ load reads a fully initialized prefix. The experimental
 `AS_SIMD_REPEAT_COPY=1` lowering grows that prefix with `memory.copy`,
 doubling the amount available on each iteration. The original loop
 handles shorter gaps, partial traps, and short buffers. The same
-schedule works with Wasm SIMD disabled.
+schedule works with Wasm SIMD disabled. When an existing equal-input
+rule reduces a map to a copy, such as XOR parity with two identical
+addresses, the lowering can expand the remaining input in both builds.
 
 The corpus compares the cursor, indexed, and byte-range loop forms in
 stock SIMD, the prior optimizer, the new schedule, and a handwritten
@@ -108,7 +110,7 @@ bulk-size cutoffs and compares memory after trapping calls.
 ```sh
 arch=x64
 out=build/repeat-copy/$arch
-atock -t build -- sh -ec '
+atock -t build -- env GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
   npm run build:transform
   sh corpora/bulk-memory/repeat-copy.sh "$1" build
   cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"

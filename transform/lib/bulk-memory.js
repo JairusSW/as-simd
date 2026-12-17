@@ -2,6 +2,36 @@ import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
 import { fillPattern, invariantPattern, patternFillMinimum, uniformByte } from "./pattern-fill.js";
 import { preserveFunctions } from "./no-inline.js";
+const raw = b;
+function copyFitsOrder(m, dst, src, bytes, repeat) {
+    return m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(m.i32.sub(dst(), src()), repeat ? m.i32.const(16) : bytes()));
+}
+function repeatCopySlots(func, label) {
+    return {
+        label: label + "-as-simd-repeat-copy",
+        written: raw._BinaryenFunctionAddVar(func, b.i32),
+        chunk: raw._BinaryenFunctionAddVar(func, b.i32),
+    };
+}
+function copySpan(m, dst, src, bytes, repeat) {
+    const direct = m.memory.copy(dst(), src(), bytes());
+    if (!repeat)
+        return direct;
+    const { label, written, chunk } = repeat;
+    const get = (index) => m.local.get(index, b.i32);
+    const available = () => m.i32.add(m.i32.sub(dst(), src()), get(written));
+    const remaining = () => m.i32.sub(bytes(), get(written));
+    const expand = m.block(null, [
+        m.local.set(written, m.i32.const(0)),
+        m.loop(label, m.block(null, [
+            m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
+            m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
+            m.local.set(written, m.i32.add(get(written), get(chunk))),
+            m.br(label, m.i32.lt_u(get(written), bytes())),
+        ])),
+    ]);
+    return m.if(copyFitsOrder(m, dst, src, bytes, false), direct, expand);
+}
 function localIndex(expr) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LocalGetId)
@@ -88,7 +118,7 @@ function equalBitwiseInputs(value, load, tree) {
     }
     return alternatives.length ? { inputs, alternatives } : undefined;
 }
-function equalInputBulkHelper(m, kind, helpers) {
+function equalInputBulkHelper(m, kind, helpers, repeatCopy) {
     const existing = helpers.names.get(kind);
     if (existing)
         return existing;
@@ -99,18 +129,18 @@ function equalInputBulkHelper(m, kind, helpers) {
     const dst = () => get(0), src = () => get(1), bytes = () => get(2);
     const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const inside = (pointer) => m.i64.le_u(m.i64.add(m.i64.extend_u(get(pointer)), m.i64.extend_u(bytes())), limit());
-    const forward = m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(m.i32.sub(dst(), src()), bytes()));
     const inBounds = m.i32.and(inside(0), inside(1));
-    const checked = kind === "copy" ? m.i32.and(inBounds, forward) : inBounds;
-    const bulk = kind === "copy" ? m.if(m.i32.ne(dst(), src()), m.memory.copy(dst(), src(), bytes()))
+    const checked = kind === "copy" ? m.i32.and(inBounds, copyFitsOrder(m, dst, src, bytes, repeatCopy)) : inBounds;
+    const repeat = kind === "copy" && repeatCopy ? { label: name + "-as-simd-repeat-copy", written: 3, chunk: 4 } : undefined;
+    const bulk = kind === "copy" ? m.if(m.i32.ne(dst(), src()), copySpan(m, dst, src, bytes, repeat))
         : m.memory.fill(dst(), get(3), bytes());
-    m.addFunction(name, b.createType(Array(kind === "copy" ? 3 : 4).fill(b.i32)), b.i32, [], m.if(checked, m.block(null, [bulk, m.i32.const(1)], b.i32), m.i32.const(0)));
+    m.addFunction(name, b.createType(Array(kind === "copy" ? 3 : 4).fill(b.i32)), b.i32, repeat ? [b.i32, b.i32] : [], m.if(checked, m.block(null, [bulk, m.i32.const(1)], b.i32), m.i32.const(0)));
     if (helpers.preserveCalls)
         preserveFunctions(m, [name]);
     helpers.names.set(kind, name);
     return name;
 }
-export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
+export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers, repeatFunc) {
     const loop = node(expr, b.LoopId);
     if (!loop || loop.type !== b.none || !m.hasMemory() ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
@@ -241,8 +271,19 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
     const inside = (address) => m.i64.le_u(m.i64.add(m.i64.extend_u(getPointer(address)), m.i64.extend_u(bytes())), limit());
     const spanSize = m.i32.and(m.i32.ge_u(remaining(), int(64)), m.i32.lt_u(remaining(), int(0x10000000)));
     const size = header ? spanSize : m.i32.and(copyExpr(guard.condition), spanSize);
-    const forward = (source) => m.i32.or(m.i32.le_u(getPointer(dst), getPointer(source)), m.i32.ge_u(m.i32.sub(getPointer(dst), getPointer(source)), bytes()));
-    const copy = (source) => m.if(m.i32.ne(getPointer(dst), getPointer(source)), m.memory.copy(getPointer(dst), getPointer(source), bytes()));
+    const destination = () => getPointer(dst);
+    const forward = (source) => copyFitsOrder(m, destination, () => getPointer(source), bytes, repeatFunc !== undefined);
+    let repeated;
+    let copies = 0;
+    const copy = (source) => {
+        const input = () => getPointer(source);
+        let repeat;
+        if (repeatFunc !== undefined) {
+            repeated ??= repeatCopySlots(repeatFunc, loop.name);
+            repeat = { ...repeated, label: repeated.label + "-" + copies++ };
+        }
+        return m.if(m.i32.ne(destination(), input()), copySpan(m, destination, input, bytes, repeat));
+    };
     const equal = (left, right) => m.i32.eq(getPointer(left), getPointer(right));
     let condition, write;
     if (ternary) {
@@ -260,7 +301,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
     }
     else if (helpers) {
         const isCopy = operation === "copy";
-        const helper = equalInputBulkHelper(m, isCopy ? "copy" : "fill", helpers);
+        const helper = equalInputBulkHelper(m, isCopy ? "copy" : "fill", helpers, repeatFunc !== undefined);
         const args = [getPointer(dst), getPointer(left), bytes()];
         if (!isCopy)
             args.push(int(operation));
@@ -358,29 +399,10 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
                 strides.size !==
                     (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2)))
             return undefined;
-        const gap = () => m.i32.sub(dst(), src());
-        const direct = () => m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(gap(), length()));
-        const repeat = pattern?.repeatFunc;
-        valid = m.i32.and(valid, m.i32.and(inBounds(src), repeat ? m.i32.or(direct(), m.i32.ge_u(gap(), m.i32.const(16))) : direct()));
-        operation = m.memory.copy(dst(), src(), length());
-        if (repeat) {
-            const raw = b;
-            const written = raw._BinaryenFunctionAddVar(repeat, b.i32);
-            const chunk = raw._BinaryenFunctionAddVar(repeat, b.i32);
-            const available = () => m.i32.add(gap(), get(written));
-            const remaining = () => m.i32.sub(length(), get(written));
-            const label = b.getExpressionInfo(originalLoop).name + "-as-simd-repeat-copy";
-            const expand = m.block(null, [
-                m.local.set(written, m.i32.const(0)),
-                m.loop(label, m.block(null, [
-                    m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
-                    m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
-                    m.local.set(written, m.i32.add(get(written), get(chunk))),
-                    m.br(label, m.i32.lt_u(get(written), length())),
-                ])),
-            ]);
-            operation = m.if(direct(), operation, expand);
-        }
+        const func = pattern?.repeatFunc;
+        valid = m.i32.and(valid, m.i32.and(inBounds(src), copyFitsOrder(m, dst, src, length, func !== undefined)));
+        const repeat = func === undefined ? undefined : repeatCopySlots(func, b.getExpressionInfo(originalLoop).name);
+        operation = copySpan(m, dst, src, length, repeat);
     }
     else {
         if (strides.size !== 1)

@@ -4,7 +4,7 @@ type EqualInputBulkHelpers = {
     names: Map<EqualInputBulkKind, string>;
     preserveCalls: boolean;
 };
-export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean | "terminal", bitwiseMaps: boolean | "tree", helpers?: EqualInputBulkHelpers): {
+export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean | "terminal", bitwiseMaps: boolean | "tree", helpers?: EqualInputBulkHelpers, repeatFunc?: number): {
     condition: number;
     fast: number;
     usesHelper: boolean;
