@@ -13,6 +13,7 @@ candidate=packed
 suite=runtime-morphology
 round=4194304
 swar=${AS_SIMD_MORPHOLOGY_SWAR:-0}
+rect=${AS_SIMD_MORPHOLOGY_RECTANGULAR:-0}
 if [ "${AS_SIMD_MORPHOLOGY_DEFAULT:-0}" = 1 ]; then
   baselines="plain hand"
   candidate=default
@@ -29,6 +30,11 @@ if [ "$swar" = 1 ]; then
   suite=runtime-morphology-swar
   round=1048576
 fi
+if [ "$rect" = 1 ]; then
+  baselines="plain hand tree2 packed-pairs"
+  candidate=tree4
+  suite=runtime-morphology-rectangular
+fi
 
 compile() (
   profile=$1
@@ -41,7 +47,9 @@ compile() (
   simd=--enable
   source=runtime-morphology
   layout=0
+  rectangular=0
   optimize=1
+  if [ "$rect" = 1 ]; then source=rectangular-mask; fi
   if [ "$swar" = 1 ] && [ "$profile" != hand ]; then
     source=runtime-morphology-swar
     if [ "$profile" != plain ]; then simd=--disable; fi
@@ -51,7 +59,11 @@ compile() (
     hand) hand=1 ;;
     tree) schedule=tree4; runtime=1; set -- --transform ./transform "$@" ;;
     packed) schedule=packed4; set -- --transform ./transform "$@" ;;
-    packed-pairs) schedule=packed-pairs4; set -- --transform ./transform "$@" ;;
+    packed-pairs)
+      if [ "$rect" = 1 ]; then rectangular=packed-pairs4; else schedule=packed-pairs4; fi
+      set -- --transform ./transform "$@"
+      ;;
+    tree2|tree4) rectangular=$profile; set -- --transform ./transform "$@" ;;
     control) set -- --transform ./transform "$@" ;;
     polyfill) optimize=0; set -- --transform ./transform "$@" ;;
     words) layout=packed; set -- --transform ./transform "$@" ;;
@@ -65,8 +77,13 @@ compile() (
       ;;
     *) exit 2 ;;
   esac
-  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_BINARY_MORPHOLOGY="$schedule" \
-    AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY="$runtime" AS_SIMD_WORD_RUNTIME_MORPHOLOGY="$layout" AS_SIMD_OPTIMIZE="$optimize" \
+  if [ "$rect" = 1 ]; then
+    unset AS_SIMD_NATIVE_BINARY_MORPHOLOGY AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY
+  else
+    export AS_SIMD_NATIVE_BINARY_MORPHOLOGY="$schedule" AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY="$runtime"
+  fi
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECTANGULAR_MASK="$rectangular" \
+    AS_SIMD_WORD_RUNTIME_MORPHOLOGY="$layout" AS_SIMD_OPTIMIZE="$optimize" \
     node_modules/.bin/asc "corpora/byte-windows/$source.ts" \
     --config none "$simd" simd --exportRuntime --use HAND="$hand" -O3 "$@" \
     -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
@@ -88,7 +105,12 @@ case "$action" in
           *) set -- "$@" "$dir/$profile.wasm" ;;
         esac
       done
-      if [ "$swar" = 1 ]; then
+      if [ "$rect" = 1 ]; then
+        for profile in tree2 tree4 packed-pairs; do
+          test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
+        done
+        set -- --rectangles "$@"
+      elif [ "$swar" = 1 ]; then
         for profile in words pairs; do
           test "$(rg -o 'RuntimeMorphology[0-9]+' "$dir/$profile.wat" | sort -u | wc -l | tr -d ' ')" = 3
         done
@@ -193,15 +215,16 @@ JS
             sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" "$candidate"
         else
           printf '\n### Cutoff %s, phase %s\n\n' "$threshold" "$phase"
-          node --input-type=module - "$out" "$results" "$input" "$phase" "$threshold" "$baselines" "$candidate" "$round" $sizes <<'JS'
+          node --input-type=module - "$out" "$results" "$input" "$phase" "$threshold" "$baselines" "$candidate" "$round" "$rect" $sizes <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase, threshold, baselineList, candidate, round, ...sizes] = process.argv.slice(2);
+const [build, results, input, phase, threshold, baselineList, candidate, round, rectangular, ...sizes] = process.argv.slice(2);
 const baselines = baselineList.split(" ");
 const options = {
   build, input, bufferPhase: Number(phase), byteThreshold: Number(threshold), sizes: sizes.map(Number),
   jsRoundBytes: Number(round), wagoRoundBytes: Number(round),
   baselines, candidates: [candidate], profiles: [...baselines, candidate],
-  kernels: ["dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"],
+  kernels: rectangular === "1" ? ["dilateMask5x3", "erodeMask5x5", "dilateMask9x3"] :
+    ["dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"],
 };
 reportStreams(results, options);
 if (candidate === "pairs") {

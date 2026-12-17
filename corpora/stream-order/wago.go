@@ -265,16 +265,20 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar", "runtime-morphology-native-pairs":
+		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar", "runtime-morphology-native-pairs",
+			"runtime-morphology-rectangular":
 			profiles = []string{"plain", "control", "hand", "tree", "packed"}
+			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			if suite == "runtime-morphology-default" {
 				profiles = []string{"plain", "hand", "default"}
 			} else if suite == "runtime-morphology-swar" {
 				profiles = []string{"plain", "hand", "polyfill", "control", "words", "pairs"}
 			} else if suite == "runtime-morphology-native-pairs" {
 				profiles = []string{"plain", "hand", "tree", "packed", "packed-pairs"}
+			} else if suite == "runtime-morphology-rectangular" {
+				profiles = []string{"plain", "hand", "tree2", "packed-pairs", "tree4"}
+				kernels = []string{"dilateMask5x3", "erodeMask5x5", "dilateMask9x3"}
 			}
-			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			var err error
 			byteThreshold, err = strconv.Atoi(os.Getenv("AS_SIMD_BYTE_THRESHOLD"))
 			must(err)

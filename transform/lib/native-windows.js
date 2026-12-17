@@ -32,27 +32,49 @@ function maskBound(m, expr, runtime) {
     const index = splat && splat.op === b.SplatVecI8x16 ? local(splat.value) : undefined;
     return index === undefined ? undefined : { local: index };
 }
-function maskComparison(m, expr, runtime) {
+function maskComparison(expr, boundOf) {
     const op = as(expr, b.BinaryId);
     if (!op || !byteMaskComparisons.has(op.op))
         return;
-    const right = maskBound(m, op.right, runtime);
+    const right = boundOf(op.right);
     if (right)
         return { op: op.op, bound: right, input: op.left };
-    const left = maskBound(m, op.left, runtime);
+    const left = boundOf(op.left);
     return left === undefined ? undefined : { op: byteMaskComparisons.get(op.op), bound: left, input: op.right };
 }
-function binaryWindow(m, expr, outer, runtime, wide) {
+function binaryWindow(m, expr, outer, runtime, maxLeaves, sharedBounds) {
+    const broadcasts = new Map();
+    function boundOf(value, depth = 0) {
+        if (depth > 16)
+            return;
+        if (sharedBounds) {
+            const ref = local(value);
+            if (ref !== undefined)
+                return broadcasts.get(ref);
+            const tee = as(value, b.LocalSetId);
+            if (tee?.isTee) {
+                if (broadcasts.has(tee.index))
+                    return;
+                const bound = boundOf(tee.value, depth + 1);
+                if (bound && !broadcasts.has(tee.index))
+                    broadcasts.set(tee.index, bound);
+                else
+                    return;
+                return bound;
+            }
+        }
+        return maskBound(m, value, runtime);
+    }
     if (outer.op === b.OrVec128 || outer.op === b.AndVec128) {
         let predicate;
         const leaves = [];
         function visit(x, depth) {
-            if (depth > (wide ? 8 : 2) || leaves.length >= (wide ? 9 : 3))
+            if (depth >= maxLeaves || leaves.length >= maxLeaves)
                 return false;
             const pair = as(x, b.BinaryId);
             if (pair?.op === outer.op)
                 return visit(pair.left, depth + 1) && visit(pair.right, depth + 1);
-            const comparison = maskComparison(m, x, runtime);
+            const comparison = maskComparison(x, boundOf);
             if (!comparison)
                 return false;
             if (predicate) {
@@ -69,7 +91,7 @@ function binaryWindow(m, expr, outer, runtime, wide) {
             return { ...predicate, combine: outer.op, leaves };
         return;
     }
-    const predicate = maskComparison(m, expr, runtime);
+    const predicate = maskComparison(expr, boundOf);
     if (!predicate)
         return;
     const extrema = as(predicate.input, b.BinaryId);
@@ -110,6 +132,9 @@ export function nativeRuntimeMorphology(speedBuild) {
         process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] !== undefined)
         return;
     const schedule = nativeBinaryWindowSchedule(speedBuild, "tree4");
+    const rectangular = process.env["AS_SIMD_NATIVE_RECTANGULAR_MASK"];
+    if (schedule && (rectangular === "tree2" || rectangular === "tree4" || rectangular === "packed-pairs4"))
+        schedule.rowLayouts.push("rows-binary-" + rectangular);
     return schedule && { schedule, packedWide: target === "x64" && engine === "jsc" };
 }
 export function nativeBoxSumSchedule(speedBuild) {
@@ -309,18 +334,19 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         const wideGradient = layout === "horizontal-gradient-tree4" || layout === "rows-gradient-tree4";
         const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout, minimum: wideGradient ? 4096 : schedule.rowMinimum,
             rowLayouts: [], adaptive: false, wide: undefined,
-            laneWindows: undefined, stridedEngine: undefined });
+            laneWindows: undefined, stridedEngine: undefined }, runtimeOnly);
         if (fast)
             return fast;
     }
     const rows = schedule.layout.startsWith("rows-");
-    const binary = schedule.layout.startsWith("binary-");
-    let packedMask = schedule.layout.startsWith("binary-packed");
+    const rowMask = schedule.layout.startsWith("rows-binary-");
+    const binary = rowMask || schedule.layout.startsWith("binary-");
+    let packedMask = binary && schedule.layout.includes("binary-packed");
     const runtimeMask = !!runtimeOnly || packedMask || process.env["AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY"] === "1";
     const wideMask = packedMask || runtimeMask && schedule.layout.startsWith("binary-tree");
     const sum = schedule.layout.startsWith("rows-sum");
     const rectangularGradient = schedule.layout === "rows-gradient-tree4";
-    const rectangular = sum || rectangularGradient || schedule.layout.startsWith("rows-tree");
+    const rectangular = rowMask || sum || rectangularGradient || schedule.layout.startsWith("rows-tree");
     const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
     const gradientTree = rectangularGradient || schedule.layout === "horizontal-gradient-tree4";
     const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
@@ -339,17 +365,17 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const outer = as(input, b.BinaryId);
     if (dst === undefined || !outer)
         return 0;
-    const mask = binary ? binaryWindow(m, store.value, outer, runtimeMask, wideMask) : undefined;
+    const mask = binary ? binaryWindow(m, store.value, outer, runtimeMask, rowMask ? 45 : wideMask ? 9 : 3, rowMask) : undefined;
     if (binary && (!mask || (schedule.binaryExtremaOnly && mask.leaves)))
         return 0;
-    if (runtimeOnly && (!mask || "literal" in mask.bound))
+    if (runtimeOnly && (!mask || (!rowMask && "literal" in mask.bound)))
         return 0;
     const extrema = gradient ? gradientOps.get(outer.op)?.find(([maximum, minimum]) => as(outer.left, b.BinaryId)?.op === maximum &&
         as(outer.right, b.BinaryId)?.op === minimum) : undefined;
     if (gradient && !extrema)
         return 0;
     const operation = extrema?.[0] ?? mask?.combine ?? outer.op;
-    if (rows && !sum && !extremaWidth.has(operation))
+    if (rows && !rowMask && !sum && !extremaWidth.has(operation))
         return 0;
     let { layout, minimum } = schedule;
     if (rows)
@@ -422,7 +448,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     for (const row of offsets.values())
         row.sort((a, d) => a - d);
     const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
-    if (runtimeOnly?.packedWide && taps === 9) {
+    if (!rowMask && runtimeOnly?.packedWide && taps === 9) {
         packedMask = true;
         layout = "packed-pairs4";
     }
@@ -468,7 +494,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
         tapStride <= 0 || tapStride % laneBytes || tapBytes > 16))
         return 0;
-    if ((rectangular && (taps < (sum ? 3 : 4) || taps > 9 || (sum && tapBytes > 16))) ||
+    if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || taps > 9 || (sum && tapBytes > 16))) ||
         (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
         [...offsets.values()].some(row => row.length !== taps ||
             row.some((x, i) => x !== row[0] + i * tapStride)))
@@ -530,20 +556,27 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const boundSlot = runtimeBound === undefined ? undefined : slot(b.v128);
     const threshold = (bound) => "literal" in bound
         ? m.v128.const(Array(16).fill(bound.literal)) : m.local.get(boundSlot, b.v128);
+    const testMask = (value) => mask ? raw._BinaryenBinary(m.ptr, mask.op, value, threshold(mask.bound)) : value;
+    let mergeColumn = combine;
+    if (rowMask && mask) {
+        const increasing = mask.op === b.GtSVecI8x16 || mask.op === b.GeSVecI8x16 ||
+            mask.op === b.GtUVecI8x16 || mask.op === b.GeUVecI8x16;
+        const maximum = increasing === (mask.combine === b.OrVec128);
+        const signed = signedByteComparisons.has(mask.op);
+        const op = maximum ? signed ? b.MaxSVecI8x16 : b.MaxUVecI8x16 : signed ? b.MinSVecI8x16 : b.MinUVecI8x16;
+        mergeColumn = (a, d) => raw._BinaryenBinary(m.ptr, op, a, d);
+    }
     const column = (offset) => {
-        let vectors = sources.map(source => {
-            const load = loadAt(source, offset);
-            return mask ? raw._BinaryenBinary(m.ptr, mask.op, load, threshold(mask.bound)) : load;
-        });
+        let vectors = sources.map(source => loadAt(source, offset)).map(value => rowMask ? value : testMask(value));
         if (!rectangular || layout.includes("-chain"))
             return vectors.reduce(combine);
         while (vectors.length > 1) {
             const next = [];
             for (let i = 0; i < vectors.length; i += 2)
-                next.push(i + 1 < vectors.length ? combine(vectors[i], vectors[i + 1]) : vectors[i]);
+                next.push(i + 1 < vectors.length ? mergeColumn(vectors[i], vectors[i + 1]) : vectors[i]);
             vectors = next;
         }
-        return vectors[0];
+        return rowMask ? testMask(vectors[0]) : vectors[0];
     };
     const label = loopName + "-as-simd-native-windows";
     const finish = (steps, seed, needed) => {
