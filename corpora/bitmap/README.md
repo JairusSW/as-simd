@@ -667,6 +667,38 @@ atock -t bench -d 'as-simd: separate-buffer neutral runs' -e 30m -- \
   sh corpora/bitmap/measure-neutral-copy.sh build/neutral-copy/wago-build/wago
 ```
 
+### Resuming neutral scans after dense regions
+
+`AS_SIMD_NEUTRAL_COPY=resume` samples up to eight evenly spaced
+128-byte groups before choosing the sparse loop. Dense inputs use the
+existing loop when none of the samples is neutral. The specialized
+loop checks every skipped group, copies neutral spans for separate
+outputs, and skips the copy when the output is the first input. After a
+dense group it can compute up to 4 KiB before checking for neutrality
+again. `resume-mixed` uses four SIMD vectors and eight GP words for
+each group check.
+
+The corpus compares PCM mix and residual, bitmap difference, and bitmap
+union with stock SIMD, the current optimizer, and its prefix-only neutral
+scan. The checks cover the 64 KiB admission cutoff, dense input before
+silence, live cursors, aliasing, and writes before memory traps.
+
+```sh
+arch=x64
+root="build/neutral-copy-resume/$arch"
+atock -t build -- env PATH="$PATH" GOPATH="$(go env GOPATH)" \
+  GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+  npm run build:transform
+  sh corpora/bitmap/neutral-resume.sh "$1" build
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner-build"
+  mkdir -p "$2/runner"
+  cp "$2/runner-build/wago" "$2/runner/wago"
+' sh "$arch" "$root"
+atock -t bench -d 'as-simd: resumable neutral maps' -e 5m -- \
+  env PATH="$PATH" sh corpora/bitmap/neutral-resume.sh "$arch" measure
+node corpora/bitmap/report-neutral-resume.mjs "$root" first-input late 1048576
+```
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

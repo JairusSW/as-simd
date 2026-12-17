@@ -164,7 +164,8 @@ func main() {
 	nativeQ15 := len(os.Args) == 6 && os.Args[5] == "native-q15"
 	quantizePack := len(os.Args) == 6 && os.Args[5] == "quantize-pack"
 	halfRangeWindows := len(os.Args) == 6 && os.Args[5] == "half-range-windows"
-	bitwiseGroups := len(os.Args) == 6 &&
+	neutralCopyResume := len(os.Args) == 6 && os.Args[5] == "neutral-copy-resume"
+	bitwiseGroups := neutralCopyResume || len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-end-tiles" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-copy" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
@@ -243,7 +244,7 @@ func main() {
 	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
 	stableAverage := len(os.Args) == 6 && os.Args[5] == "stable-average"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || neutralCopyResume || fixedPoint || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -1337,6 +1338,9 @@ func main() {
 		case "neutral-copy":
 			profiles = []string{"plain", "control", "vector", "mixed"}
 			kernels = []string{"bitmapDifference", "pcmMix", "pcmResidual", "bitmapUnion"}
+		case "neutral-copy-resume":
+			profiles = []string{"plain", "control", "vector", "resume", "resume-mixed"}
+			kernels = []string{"bitmapDifference", "pcmMix", "pcmResidual", "bitmapUnion"}
 		case "neutral-bitmap":
 			profiles = []string{"control", "auto"}
 			kernels = []string{"bitmapDifference", "setBitmapBits", "toggleBitmapBits"}
@@ -1564,7 +1568,7 @@ func main() {
 	if fourMaskInputs && !fourInputLogic && !stencilRows || channelShuffles || nativeMagnitude || rotatedFingerprint || len(os.Args) == 6 && (os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees") {
 		calls = 8388608 / length
 	}
-	if boxSums || floatGates || overlapStreams || sparseWordSets || widenedCoefficients {
+	if boxSums || floatGates || overlapStreams || sparseWordSets || widenedCoefficients || neutralCopyResume {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {

@@ -7,7 +7,8 @@ const density = Number(densityArg);
 assert.ok(Number.isSafeInteger(length) && length > 0 && length % 64 === 0);
 assert.ok(Number.isInteger(density) && density >= 0 && density <= 100);
 assert.ok(!layout || [
-  "neutral-probes", "dense-tail", "audio", "audio-runs", "audio-dense-tail", "parity", "parity-dense-tail", "parity-probes", "bitmap", "bitmap-probes",
+  "neutral-probes", "dense-tail", "audio", "audio-runs", "audio-dense-tail", "audio-dense-head", "audio-bursts",
+  "parity", "parity-dense-tail", "parity-probes", "bitmap", "bitmap-probes",
   "bitmap-intersection", "bitmap-intersection-probes",
 ].includes(layout));
 const payload = readFileSync(payloadPath);
@@ -24,7 +25,9 @@ const denseTail = layout === "dense-tail" || layout === "parity-dense-tail";
 if (audio) assert.equal(payload.length % 2, 0);
 for (let offset = 0; offset < length; offset += 64) {
   state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-  const active = layout === "audio-runs" && offset < length / 4 ? false :
+  const active = layout === "audio-dense-head" ? offset < length / 4 :
+    layout === "audio-bursts" ? offset < length / 8 || offset >= length / 2 && offset < length * 5 / 8 :
+    layout === "audio-runs" && offset < length / 4 ? false :
     state % 100 < density || ((denseTail || layout === "audio-dense-tail") && offset >= length * 3 / 4);
   if (!active && !audio && !parity && !bitmap) continue;
   for (let j = 0; j < 64; ++j) {

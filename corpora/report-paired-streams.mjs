@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"], build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, forwardOverlap, wagoBaselines = baselines, wagoRoundBytes = 4 * 1024 * 1024 }) {
+export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"],
+  build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, forwardOverlap, outputAlias,
+  sizes = [65536, 1048576], wagoBaselines = baselines, wagoRoundBytes = 4 * 1024 * 1024 }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const inputHash = build && hash(input);
@@ -28,7 +30,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
     const moduleHashes = build && Object.fromEntries(
       profiles.map((profile) => [profile, hash(`${build}/${engine}/${profile}.wasm`)]),
     );
-    for (const length of [65536, 1048576]) {
+    for (const length of sizes) {
       const calls = roundBytes / length;
       const wago =
         engine === "wago"
@@ -63,6 +65,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
                   assert.equal(row.order, orders[index]);
                   assert.equal(row.bufferPhase, bufferPhase);
                   assert.equal(row.forwardOverlap, forwardOverlap);
+                  if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
                   assert.equal(row.size, length);
                   assert.equal(row.calls, calls);
                   assert.equal(row.samplesNS.length, 9);
@@ -85,6 +88,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               assert.equal(row.samples.length, 9);
               assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
               assert.equal(row.forwardOverlap, forwardOverlap);
+              if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
               if (inputSpans !== undefined) assert.equal(row.inputSpans, inputSpans);
               if (moduleHashes) {
                 const order = index ? [candidate, baseline] : [baseline, candidate];

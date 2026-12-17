@@ -9,7 +9,7 @@ results=${AS_SIMD_PAIRED_RESULTS:-"$out/results"}
 input=${AS_SIMD_PAIRED_INPUT:-"$out/input.bin"}
 mkdir -p "$results"
 "$out/runner/wago" "$out/wago" "$input" check "$revision" "$suite"
-for length in 65536 1048576; do
+for length in ${AS_SIMD_PAIRED_SIZES:-65536 1048576}; do
   for order in forward reverse; do
     for engine in ${AS_SIMD_PAIRED_JS_ENGINES-v8 jsc}; do
       runtime=node

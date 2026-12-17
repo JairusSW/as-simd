@@ -602,8 +602,9 @@ export class VectorLoopUnroller {
             }
         }
         const neutralCopy = process.env["AS_SIMD_NEUTRAL_COPY"];
+        const copyRuns = neutralCopy === "simd" || neutralCopy === "mixed" || neutralCopy === "resume" || neutralCopy === "resume-mixed";
         const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
-        if (this.speedBuild && (uniformPrefix || neutralCopy === "simd" || neutralCopy === "mixed") &&
+        if (this.speedBuild && (uniformPrefix || copyRuns) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);
             const header = loop && node(loop.body, b.BlockId);
@@ -613,7 +614,7 @@ export class VectorLoopUnroller {
             const jump = work && node(work.children.at(-1) ?? 0, b.BreakId);
             if (loop && control && work && jump?.name === loop.name && !jump.condition && !jump.value) {
                 const body = work.children.slice(0, -1);
-                const copy = neutralCopy === "simd" || neutralCopy === "mixed"
+                const copy = copyRuns
                     ? copyNeutralRuns(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-neutral-copy", neutralCopy)
                     : 0;
                 const prefix = copy || (uniformPrefix ? uniformOutputPrefix(this.module, func, body, control.counter, control.saved, loop.name + "-as-simd-uniform-output") : 0);

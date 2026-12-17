@@ -11,6 +11,7 @@ case "$suite" in
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   neutral-copy) candidates="vector mixed"; source_file=corpora/bitmap/neutral-copy.ts; kernel_count=4 ;;
+  neutral-copy-resume) candidates="vector resume resume-mixed"; source_file=corpora/bitmap/neutral-copy.ts; kernel_count=4 ;;
   neutral-bitmap) candidates=auto; source_file=corpora/bitmap/neutral-bitmap.ts ;;
   neutral-intersection) candidates=auto; source_file=corpora/bitmap/intersection.ts; kernel_count=1 ;;
   stable-average) candidates="equal rounded"; source_file=corpora/frame-blend/stable.ts; kernel_count=2 ;;
@@ -35,18 +36,19 @@ for arch in "$@"; do
         adaptive) group=; adaptive=1 ;;
         resume) group=; adaptive=2 ;;
         auto) group= ;;
-        equal|rounded|vector|mixed) group= ;;
+        equal|rounded|vector|mixed|resume-mixed) group= ;;
         *) group=$variant ;;
       esac
       if [ "$suite" = parity-update ]; then set -- "$@" --use "HAND=$hand"; fi
       if [ "$suite" = parity-alias ]; then set -- "$@" --enable bulk-memory --use HAND=0; fi
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
-        if [ "$suite" = neutral-copy ]; then
+        if [ "$suite" = neutral-copy ] || [ "$suite" = neutral-copy-resume ]; then
           unset AS_SIMD_SPARSE_UPDATES
           case "$variant" in
             vector) export AS_SIMD_NEUTRAL_COPY=simd ;;
             mixed) export AS_SIMD_NEUTRAL_COPY=mixed ;;
+            resume|resume-mixed) export AS_SIMD_NEUTRAL_COPY="$variant" ;;
             *) export AS_SIMD_NEUTRAL_COPY=0 ;;
           esac
         fi
@@ -75,8 +77,11 @@ for arch in "$@"; do
     done
     for variant in $candidates; do
       if [ "$variant" = hand ] || { [ "$variant" = auto ] && [ "$arch" != arm64 ]; }; then continue; fi
-      if [ "$suite" = neutral-copy ]; then
-        test "$(rg -c '^ +loop .*as-simd-neutral-copy-scan$' "$dir/$variant.wat")" -eq "$kernel_count"
+      if [ "$suite" = neutral-copy ] || [ "$suite" = neutral-copy-resume ]; then
+        label=as-simd-neutral-copy-scan
+        case "$variant" in resume*) label=as-simd-neutral-copy-dense ;; esac
+        awk -v label="$label" -v count="$kernel_count" '
+          /loop / && $0 ~ (label "$") { found++ } END { exit found != count }' "$dir/$variant.wat"
         continue
       fi
       if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_OUTPUT_PREFIX:-0}" = 1 ]; then
@@ -119,7 +124,7 @@ for arch in "$@"; do
     done
     set -- "$dir/plain.wasm" "$dir/control.wasm"
     for variant in $candidates; do set -- "$@" "$dir/$variant.wasm"; done
-    if [ "$suite" = neutral-copy ]; then set -- --neutral-copy "$@"; fi
+    if [ "$suite" = neutral-copy ] || [ "$suite" = neutral-copy-resume ]; then set -- --neutral-copy "$@"; fi
     if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_OUTPUT_PREFIX:-0}" = 1 ]; then
       set -- --uniform-output "$@"
     fi

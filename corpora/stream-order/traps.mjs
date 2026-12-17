@@ -162,10 +162,11 @@ for (const name of Object.keys(variants[0]).filter(
   if (neutralCopy) {
     const count = 4097;
     const delta = 140005;
-    const data = ["copy-zero", "copy-short", "copy-islands", "copy-dense-tail"];
+    const data = ["copy-zero", "copy-short", "copy-islands", "copy-dense-tail", "copy-dense-head"];
     cases.push(
       ...[4095, 4096, count, 4104].flatMap(blocks => data.map(kind => [[1, 70003, delta], blocks, kind])),
       ...[70003, 69995, 70011, delta, delta - 1, delta + 1].map(dst => [[dst, 70003, delta], count, "copy-zero"]),
+      [[70003, 70003, delta], count, "copy-dense-head"],
       ...[0, 1, 2].flatMap(index => [-1, 0, 1].map(skew => {
         const offsets = [1, 70003, delta];
         offsets[index] = windowSize - count * 16 + skew;
@@ -303,7 +304,8 @@ for (const name of Object.keys(variants[0]).filter(
       } else if (typeof sparse === "string" && sparse.startsWith("copy-")) {
         const delta = offsets[2];
         const blocks = sparse === "copy-short" ? 63 : sparse === "copy-dense-tail" ? count >>> 1 : count;
-        region.fill(0, delta, delta + 16 * blocks);
+        const first = sparse === "copy-dense-head" ? count >>> 2 : 0;
+        region.fill(0, delta + 16 * first, delta + 16 * blocks);
         if (sparse === "copy-islands") {
           // Exercise a mixed group's GP half, then a SIMD half and the tail.
           for (const byte of [64 * 16 + 63, 128 * 16 + 127, 256 * 16 + 1, count * 16 - 1]) {
