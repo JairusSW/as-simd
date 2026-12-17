@@ -9,6 +9,7 @@ case "$suite" in
   rows-wide) source=rectangular.ts; output=build/rectangular-windows; modes="rows-tree2 rows-tree4 rows-tree-load4"; check=--rows-wide ;;
   rows-gradient) source=gradient.ts; output=build/gradient-windows; modes="rows-gradient2 rows-gradient4 rows-gradient8 rows-gradient-stream4 rows-gradient-stream8"; check=--rows ;;
   rows-gradient-horizontal) source=horizontal-gradient.ts; output=build/horizontal-gradient; modes="horizontal-gradient2 horizontal-gradient4 horizontal-gradient8"; check=--wide ;;
+  rows-gradient-horizontal-wide) source=wide-gradient.ts; output=build/wide-gradient; modes="horizontal-gradient-tree4"; check=--wide ;;
   *) exit 2 ;;
 esac
 if [ "$suite" = rows-wide ]; then
@@ -56,6 +57,7 @@ for target in "$@"; do
       *) default= ;;
     esac
   fi
+  if [ "$suite" = rows-gradient-horizontal-wide ]; then default=; fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
     set --
@@ -80,6 +82,7 @@ for target in "$@"; do
     )
     if [ "${profile#rows-}" != "$profile" ] || [ "${profile#horizontal-gradient}" != "$profile" ]; then
       case "$profile" in
+        horizontal-gradient-tree4) [ "$(rg --count --include-zero 'loop .*as-simd-native-windows' "$dir/$profile.wat")" -eq 4 ] ;;
         horizontal-gradient-*load*) [ "$(rg --count --include-zero 'loop .*as-simd-native-windows' "$dir/$profile.wat")" -eq 3 ] ;;
         *) [ "$(rg --count --include-zero 'i8x16.shuffle' "$dir/$profile.wat")" -ge 6 ] ;;
       esac
@@ -128,4 +131,7 @@ for target in "$@"; do
   set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm"
   for mode in $modes; do set -- "$@" "$dir/$mode.wasm"; done
   node "$fixture/check-native.mjs" "$check" "$@"
+  if [ "$suite" = rows-gradient-horizontal-wide ]; then
+    node "$fixture/check-native.mjs" "$check" --large "$@"
+  fi
 done

@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
   ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "wide-swar-ordered", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
-    "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
+    "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads", "rows-gradient-horizontal-wide"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const binaryMorphology = mode === "binary-morphology" || mode === "native-binary-morphology";
@@ -81,6 +81,7 @@ for (const file of captures) {
       "rows-gradient-stream": ["plain", "hand", "current", "rows-gradient4", "rows-gradient-stream4", "rows-gradient-stream8"],
       "rows-gradient-horizontal": ["plain", "hand", "current", "horizontal-gradient2", "horizontal-gradient4", "horizontal-gradient8"],
       "rows-gradient-horizontal-loads": ["plain", "hand", "current", "horizontal-gradient4", "horizontal-gradient-load4", "horizontal-gradient-load8", "horizontal-gradient-preload4"],
+      "rows-gradient-horizontal-wide": ["plain", "hand", "current", "horizontal-gradient-tree4"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -92,7 +93,8 @@ for (const file of captures) {
     const shortStreams = { streams: 5, unary: 6, swizzle: 1, memory: 5, chacha: 1 };
     const streams = Object.hasOwn(shortStreams, suite);
     const cohort = suite === "cohort" || streams;
-    const kernels = binaryMorphology ? 2 : suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
+    const kernels = suite === "rows-gradient-horizontal-wide" ? 4 :
+      binaryMorphology ? 2 : suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
     assert.equal(rows.length, kernels * expected[suite].length);
     for (const a of rows) {
       assert.ok(expected[suite].includes(a.name));
@@ -132,7 +134,8 @@ for (const file of captures) {
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);
-  assert.equal(rows.length, binaryMorphology ? 2 : suite === "cohort" || pairCohort ? 24 : 3);
+  assert.equal(rows.length, suite === "rows-gradient-horizontal-wide" ? 4 :
+    binaryMorphology ? 2 : suite === "cohort" || pairCohort ? 24 : 3);
   for (const a of rows) {
     const r = reverse.find(row => row.name === a.name);
     for (const row of [a, r]) {

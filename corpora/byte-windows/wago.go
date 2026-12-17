@@ -139,27 +139,40 @@ func rowReference(kernel string, width int, input, output []byte) {
 
 func gradientReference(kernel string, rowCount int, input, output []byte) {
 	const pitch = 256
-	laneBytes := 1
-	if kernel == "gradient16" {
-		laneBytes = 2
-	} else if kernel == "gradient32" {
-		laneBytes = 4
+	laneBytes, step, taps := 1, 1, 3
+	switch kernel {
+	case "gradient16":
+		laneBytes, step = 2, 2
+	case "gradient32":
+		laneBytes, step = 4, 4
+	case "gradientGray9":
+		taps = 9
+	case "gradientSigned7":
+		laneBytes, step, taps = 2, 2, 7
+	case "gradientDepth5":
+		laneBytes, step, taps = 4, 4, 5
+	case "gradientRGBA5":
+		step, taps = 4, 5
 	}
-	load := func(index int) uint32 {
+	load := func(index int) int64 {
 		switch laneBytes {
 		case 2:
-			return uint32(binary.LittleEndian.Uint16(input[index:]))
+			value := binary.LittleEndian.Uint16(input[index:])
+			if kernel == "gradientSigned7" {
+				return int64(int16(value))
+			}
+			return int64(value)
 		case 4:
-			return binary.LittleEndian.Uint32(input[index:])
+			return int64(binary.LittleEndian.Uint32(input[index:]))
 		default:
-			return uint32(input[index])
+			return int64(input[index])
 		}
 	}
 	for i := 0; i < len(output); i += laneBytes {
 		low, high := load(i), load(i)
 		for row := 0; row < rowCount; row++ {
-			for col := 0; col < 3; col++ {
-				value := load(i + row*pitch + col*laneBytes)
+			for col := 0; col < taps; col++ {
+				value := load(i + row*pitch + col*step)
 				low = min(low, value)
 				high = max(high, value)
 			}
@@ -168,7 +181,7 @@ func gradientReference(kernel string, rowCount int, input, output []byte) {
 		case 2:
 			binary.LittleEndian.PutUint16(output[i:], uint16(high-low))
 		case 4:
-			binary.LittleEndian.PutUint32(output[i:], high-low)
+			binary.LittleEndian.PutUint32(output[i:], uint32(high-low))
 		default:
 			output[i] = byte(high - low)
 		}
@@ -209,7 +222,8 @@ func main() {
 		panic("empty payload")
 	}
 	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
-	horizontalGradient := windowSuite == "rows-gradient-horizontal"
+	wideGradient := windowSuite == "rows-gradient-horizontal-wide"
+	horizontalGradient := windowSuite == "rows-gradient-horizontal" || wideGradient
 	gradient := windowSuite == "rows-gradient" || horizontalGradient
 	rows := windowSuite == "rows" || windowSuite == "rows-wide" || windowSuite == "rows-gradient"
 	rowWidth := 3
@@ -281,6 +295,9 @@ func main() {
 	}
 	if gradient {
 		kernels = []string{"gradient8", "gradient16", "gradient32"}
+	}
+	if wideGradient {
+		kernels = []string{"gradientGray9", "gradientSigned7", "gradientDepth5", "gradientRGBA5"}
 	}
 	for _, kernel := range kernels {
 		expected := make([]byte, length)

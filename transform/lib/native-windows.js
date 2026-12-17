@@ -152,6 +152,7 @@ export function nativeWindowSchedule(speedBuild) {
         "rows-gradient2", "rows-gradient4", "rows-gradient8",
         "horizontal-gradient2", "horizontal-gradient4", "horizontal-gradient8",
         "horizontal-gradient-load4", "horizontal-gradient-load8", "horizontal-gradient-preload4",
+        "horizontal-gradient-tree4",
         "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
@@ -195,11 +196,14 @@ export function nativeWindowSchedule(speedBuild) {
         rowLayouts, rowMinimum: minimumOverride ?? 64, binaryExtremaOnly: false,
     };
 }
-function separableExtrema(m, slot, combine, column, destination, width, taps, tapStride, seeded) {
+function separableShifts(taps, tapStride, seedTaps) {
     const sizes = [taps];
-    while (sizes[0] > (seeded ? 2 : 1))
-        sizes.unshift(Math.ceil(sizes[0] / 2));
-    const shifts = sizes.slice(1).map((size, i) => (size - sizes[i]) * tapStride);
+    while (sizes[0] > seedTaps)
+        sizes.unshift(Math.max(seedTaps, Math.ceil(sizes[0] / 2)));
+    return sizes.slice(1).map((size, i) => (size - sizes[i]) * tapStride);
+}
+function separableExtrema(m, slot, combine, column, destination, width, taps, tapStride, seeded) {
+    const shifts = separableShifts(taps, tapStride, seeded ? 2 : 1);
     const halo = shifts.length;
     const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, slot));
     const vector = (level, i) => m.local.get(slots[level][i], b.v128);
@@ -232,6 +236,45 @@ function separableExtrema(m, slot, combine, column, destination, width, taps, ta
             steps.push(m.local.set(locals[i], vector(level, width + i)));
     return { seed, steps, needed: width + halo };
 }
+function separableGradient(m, slot, combine, extrema, subtract, column, destination, width, taps, tapStride) {
+    const seedTaps = 3;
+    const shifts = separableShifts(taps, tapStride, seedTaps);
+    const halo = shifts.length;
+    const masks = shifts.map(shift => Array.from({ length: 16 }, (_, lane) => lane + shift));
+    const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, () => [slot(), slot()]));
+    const input = Array.from({ length: seedTaps }, slot);
+    const get = (index) => m.local.get(index, b.v128);
+    const reduce = (level, index) => extrema.map((kind, bound) => {
+        const a = slots[level][index][bound];
+        const b = slots[level][index + 1][bound];
+        return combine(kind, get(a), m.i8x16.shuffle(get(a), get(b), masks[level]));
+    });
+    const seed = [];
+    const steps = [];
+    for (let i = 0; i < width + halo; i++) {
+        const work = i < halo ? seed : steps;
+        for (const [tap, local] of input.entries())
+            work.push(m.local.set(local, column(i * 16 + tap * tapStride)));
+        for (const [bound, kind] of extrema.entries())
+            work.push(m.local.set(slots[0][i][bound], input.map(get).reduce((a, b) => combine(kind, a, b))));
+        for (let level = 1; level < halo && level <= i; level++) {
+            const index = i - level;
+            const pair = reduce(level - 1, index);
+            for (const [bound, local] of slots[level][index].entries())
+                work.push(m.local.set(local, pair[bound]));
+        }
+        if (i >= halo) {
+            const [high, low] = reduce(halo - 1, i - halo);
+            work.push(m.v128.store((i - halo) * 16, 1, destination(), combine(subtract, high, low)));
+        }
+    }
+    for (const [level, vectors] of slots.entries())
+        for (let i = 0; i < halo - level; i++) {
+            for (const [bound, local] of vectors[i].entries())
+                steps.push(m.local.set(local, get(vectors[width + i][bound])));
+        }
+    return { seed, steps, needed: width + halo };
+}
 export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
     for (const layout of schedule.rowLayouts) {
         const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout, minimum: schedule.rowMinimum, rowLayouts: [], adaptive: false, wide: undefined,
@@ -244,6 +287,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const sum = schedule.layout.startsWith("rows-sum");
     const rectangular = sum || schedule.layout.startsWith("rows-tree");
     const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
+    const gradientTree = schedule.layout === "horizontal-gradient-tree4";
     const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
@@ -275,7 +319,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         layout = layout.slice("rows-".length);
     if (binary)
         layout = layout.slice("binary-".length);
-    const maxTaps = rectangular ? 45 : rows ? 12 : binary ? 5 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
+    const maxTaps = rectangular ? 45 : rows ? 12 : binary ? 5 : gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
     let sumBias = 0;
     function read(expr, kind, depth, inputs) {
@@ -370,12 +414,13 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const tree = layout.startsWith("tree");
     const rollLanes = layout === "roll-lanes-stream4";
     const laneBytes = !binary && (paired || tree || rows || horizontalGradient || rollLanes) ? widthOfLane : 1;
-    if (!laneBytes || (!rows && !tree && !layout.startsWith("mask") && inputs.length !== 3) ||
+    if (!laneBytes || (gradientTree ? taps < 5 || tapBytes > 16 :
+        !rows && !tree && !layout.startsWith("mask") && inputs.length !== 3) ||
         (!rows && !paired && !tree && !horizontalGradient && !binary && !rollLanes &&
             ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
         return 0;
     const strided = tapStride !== laneBytes;
-    if (strided && ((!sum && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
+    if (strided && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
         (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
         tapStride <= 0 || tapStride % laneBytes || tapBytes > 16))
         return 0;
@@ -507,6 +552,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return finish(steps, [load(0)], width + 1);
     }
     if (horizontalGradient && extrema) {
+        if (gradientTree) {
+            const { steps, seed, needed } = separableGradient(m, () => slot(b.v128), (kind, a, b) => raw._BinaryenBinary(m.ptr, kind, a, b), extrema, outer.op, column, () => address(dst), width, taps, tapStride);
+            return finish(steps, seed, needed);
+        }
         const reduce = (kind, a, x, y) => raw._BinaryenBinary(m.ptr, kind, raw._BinaryenBinary(m.ptr, kind, m.local.get(a, b.v128), m.local.get(x, b.v128)), m.local.get(y, b.v128));
         const output = (i, [a, x, y]) => m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0], a, x, y), reduce(extrema[1], a, x, y)));
         if (layout.includes("-load") || layout.includes("-preload")) {
