@@ -10,6 +10,13 @@ if [ "${AS_SIMD_DELTA_CORPUS:-0}" = 1 ]; then
   suite=word-positive-deltas
   fixture=delta
 fi
+profiles="plain polyfill control auto native-control native hand"
+pairs="plain:auto polyfill:auto control:auto plain:native native-control:native hand:native"
+if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
+  suite="$suite-shipped"
+  profiles="plain shipped auto"
+  pairs="shipped:auto plain:auto"
+fi
 root="build/$suite/$arch"
 source="corpora/branch-masks/$fixture.ts"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -19,7 +26,7 @@ case "$action" in
     for engine in v8 jsc wago; do
       dir="$root/$engine"
       mkdir -p "$dir"
-      for profile in plain polyfill control auto native-control native hand; do
+      for profile in $profiles; do
         entry="$source"
         feature=--disable
         optimize=1
@@ -38,15 +45,29 @@ case "$action" in
         if [ "$fixture" = delta ]; then
           case "$profile" in control) select=1 ;; auto|native) delta=1 ;; esac
         fi
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
-          AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" \
-          node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime \
-          "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        if [ "$profile" = shipped ]; then
+          set -- env -u AS_SIMD_OPTIMIZE -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE \
+            -u AS_SIMD_POSITIVE_DELTA AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime "$@"
+        else
+          set -- env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
+            AS_SIMD_MASKED_AVERAGE="$average" AS_SIMD_POSITIVE_DELTA="$delta" \
+            node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime "$@"
+        fi
+        "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$feature" = --disable ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
+      if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
+        node corpora/check.mjs "$dir/plain.wasm" "$dir/shipped.wasm" "$dir/auto.wasm"
+        node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/shipped.wasm" "$dir/auto.wasm"
+        if [ "$fixture" = delta ]; then
+          node corpora/branch-masks/delta-check.mjs "$dir/plain.wasm" "$dir/shipped.wasm" "$dir/auto.wasm"
+        fi
+        continue
+      fi
       node corpora/check.mjs "$dir/plain.wasm" "$dir/polyfill.wasm" "$dir/control.wasm" "$dir/auto.wasm" \
         "$dir/native-control.wasm" "$dir/native.wasm" "$dir/hand.wasm"
       node corpora/stream-order/traps.mjs --large-groups \
@@ -90,7 +111,7 @@ case "$action" in
           for runtime in node bun; do
             case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
             dir="$root/$engine"
-            for pair in plain:auto polyfill:auto control:auto plain:native native-control:native hand:native; do
+            for pair in $pairs; do
               baseline=${pair%:*}
               candidate=${pair#*:}
               if [ "$order" = forward ]; then set -- "$baseline" "$candidate"; else set -- "$candidate" "$baseline"; fi
