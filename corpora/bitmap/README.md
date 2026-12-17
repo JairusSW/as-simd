@@ -716,6 +716,28 @@ atock -t bench -d 'as-simd: resumable neutral maps' -e 5m -- \
 node corpora/bitmap/report-neutral-resume.mjs "$root" first-input late 1048576
 ```
 
+The x64 V8 speed profile selects the in-place-only schedule. On Ryzen,
+the selected build with a dense prefix and later silence reached
+1.70–1.78× the previous optimizer at 1 MiB and 1.60–1.61× at 64 KiB,
+across aligned and one-byte-offset buffers. At 1 MiB that was
+1.79–1.92× stock SIMD. The independent 24-program comparison was
+0.998–1.000× the prior optimizer across both sizes and placements.
+The pass changed only the V8 PCM mix, PCM residual, and bitmap
+difference bodies in that corpus.
+
+Set `AS_SIMD_NEUTRAL_COPY=0` to disable the default or `in-place` to
+select the alias-only schedule explicitly. To reproduce the default
+comparison, run `build-selected`, then `measure-selected` under
+`atock`. The reporter takes the byte phase as its last argument when
+reading these samples.
+
+```sh
+atock -t build -- env PATH="$PATH" sh corpora/bitmap/neutral-resume.sh x64 build-selected
+atock -t bench -d 'as-simd: selected in-place map schedule' -e 2m -- \
+  env PATH="$PATH" sh corpora/bitmap/neutral-resume.sh x64 measure-selected
+node corpora/bitmap/report-neutral-resume.mjs build/neutral-copy-selected/x64 first-input late 1048576 1
+```
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

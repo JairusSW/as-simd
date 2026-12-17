@@ -601,8 +601,12 @@ export class VectorLoopUnroller {
                 result = this.module.if(alias.condition, alias.fast, fallback);
             }
         }
-        const neutralCopy = process.env["AS_SIMD_NEUTRAL_COPY"];
-        const copyRuns = neutralCopy === "simd" || neutralCopy === "mixed" || neutralCopy === "resume" || neutralCopy === "resume-mixed";
+        const neutralCopy = process.env["AS_SIMD_NEUTRAL_COPY"] ??
+            (target === "x64" && engine === "v8" && process.env["AS_SIMD_GROUPED_STORES"] === undefined &&
+                process.env["AS_SIMD_SPARSE_UPDATES"] === undefined && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+                process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined ? "in-place" : undefined);
+        const copyRuns = neutralCopy === "simd" || neutralCopy === "mixed" || neutralCopy === "resume" ||
+            neutralCopy === "resume-mixed" || neutralCopy === "in-place";
         const uniformPrefix = process.env["AS_SIMD_UNIFORM_OUTPUT_PREFIX"] === "1";
         if (this.speedBuild && (uniformPrefix || copyRuns) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {

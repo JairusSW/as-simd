@@ -1144,7 +1144,7 @@ const zeroCopyOperations = new Set([
 
 /** Copy the unchanged spans of a sparse out-of-place map and hand dense input back. */
 export function copyNeutralRuns(m: b.Module, func: number, body: number[], count: number, saved: number,
-  label: string, mode: "simd" | "mixed" | "resume" | "resume-mixed"): number {
+  label: string, mode: "simd" | "mixed" | "resume" | "resume-mixed" | "in-place"): number {
   if (!m.hasMemory() || !(m.getFeatures() & b.Features.BulkMemory) ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
       m.getMemoryInfo().shared || body.length !== 4 || b.getExpressionId(body[0]) !== b.StoreId) return 0;
@@ -1173,14 +1173,16 @@ export function copyNeutralRuns(m: b.Module, func: number, body: number[], count
   }
 
   const i = m.i32, l = m.i64;
-  const resumable = mode === "resume" || mode === "resume-mixed";
+  const inPlace = mode === "in-place";
+  const resumable = inPlace || mode === "resume" || mode === "resume-mixed";
   const get = (index: number) => m.local.get(index, b.i32);
   const wide = (index: number) => l.extend_u(get(index));
   const span = () => l.shl(wide(count), l.const(4));
   const end = (index: number) => l.add(wide(index), span());
   const limit = () => l.shl(l.extend_u(m.memory.size()), l.const(16));
   const disjoint = (input: number) => i.or(l.le_u(end(dst), wide(input)), l.le_u(end(input), wide(dst)));
-  const baseSafe = resumable ? i.or(i.eq(get(dst), get(src)), disjoint(src)) : disjoint(src);
+  const baseSafe = inPlace ? i.const(1) :
+    resumable ? i.or(i.eq(get(dst), get(src)), disjoint(src)) : disjoint(src);
   const valid = [...cursors.map(cursor => l.le_u(end(cursor), limit())), baseSafe, disjoint(delta),
     i.ne(get(src), get(delta))].reduce((a, value) => i.and(a, value));
   const size = i.and(i.ge_u(get(count), i.const(4096)), i.lt_u(get(count), i.const(0x10000000)));
@@ -1212,15 +1214,21 @@ export function copyNeutralRuns(m: b.Module, func: number, body: number[], count
   if (resumable) {
     const admitted = label + "-admitted", sample = label + "-sample", dense = label + "-dense";
     const step = raw._BinaryenFunctionAddVar(func, b.i32);
-    const copy = m.memory.copy(get(dst), get(src), bytes(get(tested)));
+    const copy = inPlace ? [] : [
+      m.if(i.ne(get(dst), get(src)), m.memory.copy(get(dst), get(src), bytes(get(tested)))),
+    ];
+    const sampleNeutral = inPlace
+      ? m.if(l.eq(l.load(0, 1, address()), l.const(0)), i.eqz(changed()), i.const(0))
+      : i.eqz(changed());
     const more = () => i.ge_u(get(count), i.const(width));
-    return m.if(m.if(size, valid, i.const(0)), m.block(exit, [
+    const eligible = inPlace ? i.and(size, i.eq(get(dst), get(src))) : size;
+    return m.if(m.if(eligible, valid, i.const(0)), m.block(exit, [
       // A bounded probe skips the specialized loop for dense input. It
       // selects a schedule only. Every skipped vector is checked again.
       m.local.set(step, i.and(i.shr_u(get(count), i.const(3)), i.const(-width))),
       m.local.set(tested, i.const(0)),
       m.block(admitted, [m.loop(sample, m.block(null, [
-        m.br(admitted, i.eqz(changed())),
+        m.br(admitted, sampleNeutral),
         m.br(sample, i.lt_u(m.local.tee(tested, i.add(get(tested), get(step)), b.i32),
           i.shl(get(step), i.const(3)))),
       ])), m.br(exit)]),
@@ -1228,7 +1236,7 @@ export function copyNeutralRuns(m: b.Module, func: number, body: number[], count
         m.local.set(tested, i.const(0)),
         scanRun,
         m.if(get(tested), m.block(null, [
-          m.if(i.ne(get(dst), get(src)), copy),
+          ...copy,
           ...advance(() => get(tested)),
         ])),
         m.br(exit, i.eqz(more())),
