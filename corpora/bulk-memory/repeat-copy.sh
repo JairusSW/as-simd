@@ -9,6 +9,7 @@ case "$sweep" in
   tile) directory=repeat-copy-tile; baseline=1; candidate=tile ;;
   adaptive) directory=repeat-copy-adaptive; baseline=tile; candidate=adaptive ;;
   vector4|vector8) directory=repeat-copy-$sweep; baseline=tile; candidate=tile ;;
+  vector-default|vector-trial) directory=repeat-copy-$sweep; baseline=0; candidate=0 ;;
   *) exit 2 ;;
 esac
 out="${AS_SIMD_REPEAT_RESULTS:-build/$directory/$arch}"
@@ -32,17 +33,35 @@ case "$action" in
         case "$sweep:$profile" in
           vector4:auto) vectors=4 ;;
           vector8:auto) vectors=8 ;;
+          vector-default:auto) vectors=default ;;
+          vector-trial:auto) vectors=4 ;;
           vector*:hand) hand=2 ;;
         esac
+        unset AS_SIMD_NATIVE_COPY AS_SIMD_BYTE_INDEX_BULK AS_SIMD_FORWARD_WORD_BULK
+        if [ "$vectors" != default ]; then export AS_SIMD_NATIVE_COPY="$vectors"; fi
+        case "$sweep" in
+          vector-default|vector-trial) ;;
+          *) export AS_SIMD_BYTE_INDEX_BULK=1 AS_SIMD_FORWARD_WORD_BULK=1 ;;
+        esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_REPEAT_COPY="$repeat" \
-          AS_SIMD_NATIVE_COPY="$vectors" \
-          AS_SIMD_BYTE_INDEX_BULK=1 AS_SIMD_FORWARD_WORD_BULK=1 \
           node_modules/.bin/asc corpora/bulk-memory/repeat-copy.ts --config none "$simd" simd \
           -O3 --exportRuntime --use HAND="$hand" "$@" -o "$out/$engine/$profile.wasm" \
           --textFile "$out/$engine/$profile.wat"
       done
-      if [ "$sweep" = vector4 ] || [ "$sweep" = vector8 ]; then
-        for kernel in Cursor Indexed Remaining; do
+      case "$sweep" in
+        vector4|vector8) scheduled="Cursor Indexed Remaining" ;;
+        vector-trial) scheduled="Cursor Indexed" ;;
+        vector-default)
+          case "$arch:$engine" in
+            x64:v8|x64:jsc) scheduled="Cursor Indexed" ;;
+            *)
+              cmp "$out/$engine/auto.wasm" "$out/$engine/control.wasm"
+              scheduled="" ;;
+          esac ;;
+        *) scheduled="" ;;
+      esac
+      if [ -n "$scheduled" ]; then
+        for kernel in $scheduled; do
           awk -v kernel="$kernel" '
             $1 == "(func" { active = $2 ~ ("/(repeat|copy)" kernel "$") }
             active && /as-simd-vector-copy/ { matched = 1 }
@@ -50,6 +69,7 @@ case "$action" in
           ' "$out/$engine/auto.wat"
         done
       fi
+      case "$sweep" in vector-default|vector-trial) continue ;; esac
       for profile in auto word-auto; do
         for kernel in Cursor Indexed Remaining; do
           awk -v kernel="$kernel" '

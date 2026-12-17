@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes, type PackedByteSum } from "./ho
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
-import { exactMapSchedule, firRollingWidth, i64ProductProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
+import { exactMapSchedule, firRollingWidth, i64ProductProfile, nativeCopyWidth, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -527,6 +527,7 @@ export class VectorLoopUnroller {
   private readonly reverseBulk: boolean;
   private readonly forwardPatterns: boolean;
   private readonly repeatCopy: boolean;
+  private readonly copyWidth?: 4 | 8;
   private readonly reversePatterns: boolean;
   private readonly equalInputs: boolean;
   private readonly equalBitwiseInputs: boolean | "tree";
@@ -595,6 +596,7 @@ export class VectorLoopUnroller {
     this.forwardPatterns = patterns === "1";
     this.reversePatterns = this.forwardPatterns || patterns === "reverse";
     this.repeatCopy = speedBuild && repeatCopyMode() !== undefined;
+    this.copyWidth = nativeCopyWidth(speedBuild && !!(module.getFeatures() & b.Features.SIMD128));
   }
 
   rewrite(expr: number, func: number): number {
@@ -816,7 +818,7 @@ export class VectorLoopUnroller {
     if (!loop || loop.type !== b.none) return expr;
     const patternFunc = this.forwardPatterns ? func : undefined;
     const repeatFunc = this.repeatCopy ? func : undefined;
-    const vectorCopyFunc = this.speedBuild && (this.module.getFeatures() & b.Features.SIMD128) ? func : undefined;
+    const vectorSchedule = this.copyWidth === undefined ? undefined : { func, width: this.copyWidth };
     if (!tail && (this.reverseBulk || this.reversePatterns)) {
       const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, this.reversePatterns ? func : undefined);
       if (reverse !== expr) return reverse;
@@ -838,7 +840,7 @@ export class VectorLoopUnroller {
       range = node<b.BinaryInfo>(guard.condition, b.BinaryId);
       if (range?.op === b.GeUInt32 && process.env["AS_SIMD_BYTE_INDEX_BULK"] === "1" &&
           process.env["AS_SIMD_BULK_MEMORY"] !== "0")
-        return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc, repeatFunc, vectorCopyFunc) ?? expr;
+        return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc, repeatFunc, vectorSchedule) ?? expr;
       if (
         !range ||
         ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op) &&
@@ -1737,7 +1739,7 @@ export class VectorLoopUnroller {
     const bulk =
       process.env["AS_SIMD_BULK_MEMORY"] !== "0"
         ? bulkVectorMemory(m, body, strides, counterIndex, expr, range, false,
-          { func: patternFunc, saved: savedIndex, repeatFunc, vectorCopyFunc })
+          { func: patternFunc, saved: savedIndex, repeatFunc, vectorSchedule })
         : undefined;
     if (bulk?.replacesLoop) return bulk.expression;
     if (compactUnary) return bulk ? m.block(null, [bulk.expression, expr]) : expr;

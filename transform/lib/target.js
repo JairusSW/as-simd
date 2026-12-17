@@ -2,6 +2,15 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
+export function nativeCopyWidth(speedBuild) {
+    if (!speedBuild)
+        return;
+    const setting = process.env["AS_SIMD_NATIVE_COPY"];
+    if (setting !== undefined)
+        return setting === "4" ? 4 : setting === "8" ? 8 : undefined;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return simdTarget() === "x64" && (engine === "v8" || engine === "jsc") ? 4 : undefined;
+}
 function tunedFirWidth() {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
     if (engine !== "v8" && engine !== "jsc" && engine !== "wago")

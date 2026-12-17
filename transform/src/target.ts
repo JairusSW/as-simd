@@ -6,6 +6,14 @@ export function simdTarget(): string | undefined {
   return target === "native" ? process.arch : target;
 }
 
+export function nativeCopyWidth(speedBuild: boolean): 4 | 8 | undefined {
+  if (!speedBuild) return;
+  const setting = process.env["AS_SIMD_NATIVE_COPY"];
+  if (setting !== undefined) return setting === "4" ? 4 : setting === "8" ? 8 : undefined;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return simdTarget() === "x64" && (engine === "v8" || engine === "jsc") ? 4 : undefined;
+}
+
 export type I64ProductSchedule = "gp" | "mixed" | "auto";
 export type IntegerProductFactoring = "all" | "qword";
 

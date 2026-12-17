@@ -1,4 +1,8 @@
 import b from "assemblyscript/binaryen";
+type VectorCopySchedule = {
+    func: number;
+    width: 4 | 8;
+};
 type EqualInputBulkKind = "copy" | "fill";
 type EqualInputBulkHelpers = {
     names: Map<EqualInputBulkKind, string>;
@@ -14,10 +18,10 @@ export declare function bulkVectorMemory(m: b.Module, body: number[], strides: M
     func?: number;
     saved: number;
     repeatFunc?: number;
-    vectorCopyFunc?: number;
+    vectorSchedule?: VectorCopySchedule;
 }): {
     expression: number;
     replacesLoop: boolean;
 } | undefined;
-export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number, vectorCopyFunc?: number): number | undefined;
+export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number, vectorSchedule?: VectorCopySchedule): number | undefined;
 export {};

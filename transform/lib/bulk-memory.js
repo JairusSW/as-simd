@@ -437,9 +437,9 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         valid = m.i32.and(valid, m.i32.and(inBounds(src), copyFitsOrder(m, dst, src, length, func !== undefined)));
         const label = b.getExpressionInfo(originalLoop).name;
         const repeat = func === undefined ? undefined : repeatCopySlots(func, label);
-        const width = process.env["AS_SIMD_NATIVE_COPY"];
-        const vector = pattern?.vectorCopyFunc !== undefined && (width === "4" || width === "8")
-            ? vectorCopy(m, pattern.vectorCopyFunc, label + "-as-simd-vector-copy", dst, src, length, width === "4" ? 4 : 8)
+        const schedule = pattern?.vectorSchedule;
+        const vector = schedule
+            ? vectorCopy(m, schedule.func, label + "-as-simd-vector-copy", dst, src, length, schedule.width)
             : undefined;
         operation = copySpan(m, dst, src, length, repeat, vector);
     }
@@ -479,7 +479,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         : m.if(m.i32.and(eligible, valid), fast);
     return { expression, replacesLoop };
 }
-export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, repeatFunc, vectorCopyFunc) {
+export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, repeatFunc, vectorSchedule) {
     const distance = binary(guard.left, b.SubInt32);
     if (!distance || !constant(guard.right, 16))
         return;
@@ -499,5 +499,5 @@ export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, rep
     if (!add || local(add.left) !== index || !constant(add.right, 16))
         return;
     const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
-    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1, repeatFunc, vectorCopyFunc })?.expression;
+    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1, repeatFunc, vectorSchedule })?.expression;
 }
