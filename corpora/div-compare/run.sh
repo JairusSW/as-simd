@@ -304,6 +304,14 @@ JS
         fi
         continue
       fi
+      if [ "$corpus" = dynamic-round-compare ] && [ "${AS_SIMD_DYNAMIC_ROUND_SWAR:-0}" = 1 ]; then
+        unset AS_SIMD_WORD_ROUNDED_MASKS
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
+          "corpora/$corpus/index.ts" --config none --disable simd --exportRuntime \
+          -O3 --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/auto.wasm" "$dir/default.wasm"
+        continue
+      fi
       measured=auto
       case "$corpus/$arch/$engine" in
         lane-intervals/x64/jsc|lane-intervals/x64/wago) ;;

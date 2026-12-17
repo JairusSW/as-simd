@@ -80,6 +80,7 @@ export function injectPortableVectors(
   floatMemory?: FloatMemoryMode,
   nativeIndexedStreams?: NativeIndexedProfile,
   wordPrefix?: PackedPrefixProfile,
+  scalarMemory = false,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean; sampledEquality: boolean } {
   let rewritten = 0;
@@ -301,7 +302,7 @@ export function injectPortableVectors(
       const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild,
         (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps,
         defaultPairwisePopcount, stereoWordStores, observableScratch, floatMemory, parser.options?.globalAliases ?? undefined,
-        wordBulk.equalInputs);
+        wordBulk.equalInputs, scalarMemory);
       const { helpers } = lowered;
       automaticWordStores ||= lowered.automaticWordStores;
       fusedWordMaps ||= lowered.fusedWordMaps;

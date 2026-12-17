@@ -477,7 +477,7 @@ export default class AsSimdTransform extends Transform {
             equalInputs: scalarBulk && (equalWordInputs === undefined ? tunedWordBulk : equalWordInputs === "1") }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
             scratchSetting === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
             (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined, nativeIndexProfile, scalarMemory && speedProfile ? (wordPrefix === "shift" || wordPrefix === "multiply" || wordPrefix === "independent"
-            ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined);
+            ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined, scalarMemory);
         this.fallbackSources = fallback.rewritten;
         this.sampledWordEquality = fallback.sampledEquality;
         if (simdTarget() === "arm64") {

@@ -32,7 +32,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, floatMemory, nativeIndexedStreams, wordPrefix) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, floatMemory, nativeIndexedStreams, wordPrefix, scalarMemory = false) {
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;
@@ -184,7 +184,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             const factorCounts = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
             const intervalMode = engine === "wago" ? "factored-wrap" : "factored-xor";
             const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (!speedBuild ? "0" : factorCounts ? intervalMode : "direct");
-            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores, observableScratch, floatMemory, parser.options?.globalAliases ?? undefined, wordBulk.equalInputs);
+            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores, observableScratch, floatMemory, parser.options?.globalAliases ?? undefined, wordBulk.equalInputs, scalarMemory);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
             fusedWordMaps ||= lowered.fusedWordMaps;

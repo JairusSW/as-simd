@@ -498,6 +498,7 @@ export default class AsSimdTransform extends Transform {
       nativeIndexProfile,
       scalarMemory && speedProfile ? (wordPrefix === "shift" || wordPrefix === "multiply" || wordPrefix === "independent"
         ? wordPrefix : wordPrefix === undefined && tunedWordBulk ? "profile" : undefined) : undefined,
+      scalarMemory,
     );
     this.fallbackSources = fallback.rewritten;
     this.sampledWordEquality = fallback.sampledEquality;

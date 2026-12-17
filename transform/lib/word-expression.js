@@ -43,6 +43,8 @@ const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
 const streamLaneNames = new Set([...streamMemoryNames, "i8", "u8", "i16", "u16", "i32", "ASC_FEATURE_THREADS"]);
 const floatDotNames = new Set(["f32", "f64", "ASC_FEATURE_THREADS"]);
+const roundedMaskNames = new Set([...streamLaneNames, "v128", "f32x4", "f64x2", "f32", "f64",
+    "abs", "ceil", "floor", "trunc", "nearest"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
     ["not", 1],
@@ -709,7 +711,7 @@ function windowStore(window, prefix, result, store, reuseLoads, borrow) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false, floatMemory, globalAliases, equalWordInputs = false) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false, floatMemory, globalAliases, equalWordInputs = false, scalarMemory = false) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -823,6 +825,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"] ?? tunedRuntimeWord;
     const runtimeWordMorphology = allowStream && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
         (runtimeWordLayout === "packed" || runtimeWordLayout === "pairs") ? runtimeWordLayout : undefined;
+    const roundedMaskSetting = process.env["AS_SIMD_WORD_ROUNDED_MASKS"];
+    let streamRoundedMasks = scalarMemory && allowStream && (roundedMaskSetting === "1" ||
+        roundedMaskSetting === undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
+            (target === "x64" || target === "arm64") && streamEngine !== undefined) &&
+        !Array.from(roundedMaskNames).some(name => globalAliases?.has(name));
     const tunedMorphology = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
         (target === "arm64" || target === "x64") && streamEngine !== undefined;
     const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"] ??
@@ -976,6 +983,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 streamGradient = false;
                 cursorMaps = undefined;
             }
+            if (streamRoundedMasks && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && roundedMaskNames.has(node.name.text)) ||
+                (node instanceof ImportStatement && (roundedMaskNames.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => roundedMaskNames.has(decl.name.text))))))
+                streamRoundedMasks = false;
             if ((streamFloatUnary || streamFloatBinary) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => floatDotNames.has(decl.name.text)))))) {
@@ -1821,8 +1832,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (runtimeWordMorphology && statement && !seen.has("i8x16") && !seen.has("v128") &&
             !globalAliases?.has("i8x16") && !globalAliases?.has("v128"))
             streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, call => laneOperation(call, injected)?.[0], definitions, statement));
-        if (allowStream && statement && process.env["AS_SIMD_WORD_ROUNDED_MASKS"] === "1" &&
-            ["v128", "f32x4", "f64x2"].every(name => !seen.has(name) && !globalAliases?.has(name)))
+        if (streamRoundedMasks && statement)
             streamLoops.push(...streamWordRoundedMasks(fn, prefix, call => operation(call) ?? laneOperation(call, injected)?.[0], definitions, statement));
         const streamLabels = packedLabelStreams &&
             ((name) => injected.includes(name) && !seen.has(name));
