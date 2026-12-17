@@ -80,6 +80,33 @@ for arch in arm64 x64; do
 done
 ```
 
+### Reuse timings when the Wasm matches
+
+Build the current revision for both targets with
+`AS_SIMD_COHORT_SWAR=1`. The replay checks the bytes of every Wasm
+module in each archived comparison and verifies the payload, samples,
+and all 24 kernel rates. An engine or layout whose build changed needs a
+fresh run. Use the original runner and host when comparing the resulting
+timings with new measurements.
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+for arch in arm64 x64; do
+  AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIR="build/cohort-continuity/$arch" \
+    atock -t test -- node corpora/cohort/build.mjs "$arch"
+  node corpora/cohort/verify-current.mjs --matching-runs --revision=f243b126 \
+    --capture="corpora/cohort/results/deployment/f243b126/$arch" \
+    --against=build/cohort-continuity build/twitter.min.json
+done
+```
+
+The [arm64 and x64 manifests for ed7c2f6f](results/code-identity-ed7c2f6f/)
+matched 20 archived timing rows. They cover native V8 and JavaScriptCore
+on arm64 and native V8, JavaScriptCore, and Wago on x64, at both
+alignments and payload sizes. Native arm64 Wago and all six mixed
+native/SWAR host and runtime pairs require fresh timing.
+
 ## Packed subtraction in streaming maps
 
 On ARM64, the SIMD-free V8 and JavaScriptCore profiles now group

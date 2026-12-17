@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,13 +12,16 @@ const againstOption = args.find(arg => arg.startsWith("--against="));
 const against = againstOption?.slice("--against=".length);
 const captureOption = args.find(arg => arg.startsWith("--capture="));
 const captureDirectory = captureOption?.slice("--capture=".length);
+const matchingRuns = args.includes("--matching-runs");
 assert.ok(revision === undefined || /^[0-9a-f]{7,40}$/.test(revision));
 const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg =>
-  arg !== "--direct" && arg !== revisionOption && arg !== againstOption && arg !== captureOption);
+  arg !== "--direct" && arg !== "--matching-runs" &&
+  arg !== revisionOption && arg !== againstOption && arg !== captureOption);
 assert.ok(againstOption === undefined || (against && revision && !prebuilt),
   "--against requires --revision and a directory containing one build per architecture");
 assert.ok(captureOption === undefined || (captureDirectory && !args.includes("--direct")),
   "--capture requires one deployment capture directory");
+assert.ok(!matchingRuns || against && captureDirectory, "--matching-runs requires --against and --capture");
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const latest = join(archive, "deployment", "ba17993d", "arm64");
@@ -121,7 +125,28 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
       buildCommit = current.commit;
       assert.match(buildCommit, /^[0-9a-f]{40}$/);
       assert.equal(git("rev-parse", `${buildCommit}^{commit}`), buildCommit);
-      assert.deepEqual({ ...current, commit }, manifest);
+      if (matchingRuns) {
+        assert.equal(current.arch, manifest.arch, "architecture");
+        assert.equal(current.asc, manifest.asc, "AssemblyScript version");
+        const native = portable ? "portable" : engine;
+        const profiles = swarOnly ? [] : ["plain", "hand", native];
+        if (swar || swarOnly) profiles.push("polyfill", `swar-${native}`);
+        const changed = profiles.filter(profile => {
+          const bytes = readFileSync(join(modules, `${profile}.wasm`));
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          assert.equal(digest, current.sha256[profile], `${arch}/${profile}`);
+          assert.match(manifest.sha256[profile], /^[0-9a-f]{64}$/);
+          return digest !== manifest.sha256[profile];
+        });
+        if (changed.length) {
+          const phaseLabel = phase === undefined ? "" : `, phase ${phase}`;
+          const track = swarOnly ? "SWAR only" : directSwar ? "native and SWAR" : "native";
+          console.log(`${arch}/${engine} ${track}${phaseLabel} needs fresh timing (${changed.join(", ")} changed).`);
+          return;
+        }
+      } else {
+        assert.deepEqual({ ...current, commit }, manifest);
+      }
     } else {
       assert.deepEqual(current, manifest);
     }
