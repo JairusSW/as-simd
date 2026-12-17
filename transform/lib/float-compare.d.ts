@@ -2,7 +2,6 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { type IntegerFloatComparisonMode } from "./int-float-compare.js";
 export declare function isOrderedFloatComparison(op: number): boolean;
-export declare function lowerNaNMask(m: b.Module, expr: number, func: number, mode: "1" | "2"): number;
 export declare class FloatComparisons extends ExpressionRewriter {
     private readonly options;
     private readonly bounds;

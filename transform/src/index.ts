@@ -45,6 +45,7 @@ import { hoistLoopConstants } from "./loop-constants.js";
 import { channelBiasMode, exposeChannelBiasInputs } from "./saturated-bias.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
+import { NaNMasks } from "./nan-mask.js";
 import { byteFloatBlendEnabled, floatBlendSchedule } from "./float-blend.js";
 import { exposeFloatInputs } from "./float-reciprocal.js";
 import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
@@ -752,6 +753,12 @@ export default class AsSimdTransform extends Transform {
         widenedShuffles = widener.rewrites;
       }
       vectors.run();
+      const nanTests = process.env["AS_SIMD_FLOAT_NAN_TESTS"];
+      if (speedBuild && (nanTests === "1" || nanTests === "2" || nanTests === "3")) {
+        const masks = new NaNMasks(module, nanTests);
+        masks.run();
+        widenedShuffles += masks.rewrites;
+      }
       const upperLanes = process.env["AS_SIMD_UPPER_LANES"];
       if (speedBuild && (upperLanes === "1" || (upperLanes === undefined && simdTarget() === "arm64" &&
           (roundEngine === "v8" || roundEngine === "jsc")))) {

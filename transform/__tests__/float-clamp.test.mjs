@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { fuseFloatNarrow, lowerFloatClamp } from "../lib/float-clamp.js";
-import { FloatComparisons, lowerNaNMask } from "../lib/float-compare.js";
+import { FloatComparisons } from "../lib/float-compare.js";
+import { lowerNaNMask, NaNMasks } from "../lib/nan-mask.js";
+
 import { eliminateFloatRounding } from "../lib/float-rounding.js";
 
 const m = new b.Module();
@@ -284,3 +286,113 @@ for (const [i, [signed, , , , nanCode]] of cases.entries()) {
   }
 }
 console.log("Float packing absorbs equivalent clamps and retains unproven unsigned narrowing.");
+
+const localNaNSource = `(module
+  (memory (export "memory") 1)
+  (func (export "retained") (param $p i32) (result i32)
+    (local $inf v128) (local $mask v128) (local $mag v128) (local $alias v128)
+    (local.set $inf (v128.const i32x4 0x7f800000 0x7f800000 0x7f800000 0x7f800000))
+    (local.set $mask (i32x4.splat (i32.const 0x7fffffff)))
+    (local.set $mag (v128.and (v128.load (local.get $p)) (local.get $mask)))
+    (local.set $alias (local.get $mag))
+    (v128.store (i32.const 32) (local.get $mag))
+    (i32.xor
+      (i32x4.bitmask (i32x4.gt_u (local.get $alias) (local.get $inf)))
+      (i32.shl (i32x4.bitmask (i32x4.gt_u (local.get $mag) (local.get $inf))) (i32.const 4))))
+  (func (export "tee") (param $p i32) (result i32)
+    (local $mag v128)
+    (local $mask v128)
+    (local.set $mask (v128.const i64x2 0x7fffffffffffffff 0x7fffffffffffffff))
+    (v128.store (i32.const 48)
+      (i64x2.ge_s
+        (i64x2.splat (i64.const 0x7ff0000000000000))
+        (local.tee $mag (v128.and (local.get $mask) (v128.load (local.get $p))))))
+    (v128.store (i32.const 64) (local.get $mag))
+    (i64x2.bitmask (v128.load (i32.const 48))))
+  (func (export "reassigned") (param $p i32) (param $raw i32) (result i32)
+    (local $mag v128)
+    (local.set $mag (v128.and (v128.load (local.get $p)) (i32x4.splat (i32.const 0x7fffffff))))
+    (if (local.get $raw) (then (local.set $mag (v128.load (local.get $p)))))
+    (i32x4.bitmask (i32x4.gt_u (local.get $mag) (i32x4.splat (i32.const 0x7f800000)))))
+  (func (export "earlyRead") (param $p i32) (result i32)
+    (local $inf v128) (local $mag v128) (local $result i32)
+    (local.set $mag (v128.and (v128.load (local.get $p)) (i32x4.splat (i32.const 0x7fffffff))))
+    (local.set $result (i32x4.bitmask (i32x4.gt_u (local.get $mag) (local.get $inf))))
+    (local.set $inf (i32x4.splat (i32.const 0x7f800000)))
+    (local.get $result))
+  (func (export "optionalBound") (param $p i32) (param $write i32) (result i32)
+    (local $inf v128) (local $mag v128)
+    (local.set $mag (v128.and (v128.load (local.get $p)) (i32x4.splat (i32.const 0x7fffffff))))
+    (if (local.get $write) (then (local.set $inf (i32x4.splat (i32.const 0x7f800000)))))
+    (i32x4.bitmask (i32x4.gt_u (local.get $mag) (local.get $inf))))
+  (func (export "nested") (param $p i32) (result i32)
+    (local $mag v128) (local $before i32)
+    (local.set $mag
+      (v128.and
+        (block (result v128)
+          (local.set $before (i32x4.bitmask
+            (i32x4.gt_u (local.get $mag) (i32x4.splat (i32.const 0x7f800000)))))
+          (v128.load (local.get $p)))
+        (i32x4.splat (i32.const 0x7fffffff))))
+    (i32.or (i32.shl (local.get $before) (i32.const 4))
+      (i32x4.bitmask (i32x4.gt_u (local.get $mag) (i32x4.splat (i32.const 0x7f800000))))))
+  (func (export "backedge") (param $p i32) (param $raw i32) (result i32)
+    (local $mag v128) (local $result i32)
+    (local.set $mag (v128.and (v128.load (local.get $p)) (i32x4.splat (i32.const 0x7fffffff))))
+    (loop $again
+      (local.set $result (i32x4.bitmask (i32x4.gt_u (local.get $mag) (i32x4.splat (i32.const 0x7f800000)))))
+      (if (local.get $raw) (then
+        (local.set $mag (v128.load (local.get $p)))
+        (local.set $raw (i32.const 0))
+        (br $again))))
+    (local.get $result))
+  (func $parameter (param $mag v128) (result i32)
+    (i32x4.bitmask (i32x4.gt_u (local.get $mag) (i32x4.splat (i32.const 0x7f800000)))))
+  (func (export "parameter") (param $p i32) (result i32)
+    (call $parameter (v128.load (local.get $p))))
+)`;
+const localImplementations = [];
+for (const mode of [undefined, "1", "2", "3"]) {
+  const module = b.parseText(localNaNSource);
+  module.setFeatures(b.Features.SIMD128);
+  if (mode) {
+    const masks = new NaNMasks(module, mode);
+    masks.run();
+    assert.equal(masks.rewrites, mode === "1" ? 4 : 5);
+    const optimized = module.emitText();
+    assert.equal((optimized.match(/i32x4\.gt_u/g) ?? []).length, 5);
+    assert.equal((optimized.match(/i32x4\.gt_s/g) ?? []).length, mode === "1" ? 4 : 0);
+    assert.equal((optimized.match(/f32x4\.ne/g) ?? []).length, mode === "1" ? 0 : 4);
+    assert.equal((optimized.match(/f64x2\.eq/g) ?? []).length, mode === "1" ? 0 : 1);
+    assert.equal((optimized.match(/v128\.load/g) ?? []).length, 11);
+    assert.equal((optimized.match(/local\.tee/g) ?? []).length, mode === "3" ? 3 : 1);
+  }
+  assert.ok(module.validate());
+  localImplementations.push((await WebAssembly.instantiate(module.emitBinary())).instance.exports);
+  module.dispose();
+}
+
+for (let i = 0; i < 4096; i++) {
+  const expected = [];
+  for (const implementation of localImplementations) {
+    const memory = new DataView(implementation.memory.buffer);
+    for (let lane = 0; lane < 4; lane++) {
+      const index = (i * 4 + lane) % edges.length;
+      const random = Math.imul((i + 1) ^ lane, 0x9e3779b9) ^ (i << lane);
+      memory.setUint32(lane * 4, i < edges.length ? edges[index] : random, true);
+    }
+    if (i === 0) {
+      memory.setBigUint64(0, 0xfff0000000000001n, true);
+      memory.setBigUint64(8, 0x7ff0000000000000n, true);
+    }
+    const results = [
+      implementation.retained(0), implementation.tee(0), implementation.reassigned(0, i & 1),
+      implementation.earlyRead(0), implementation.optionalBound(0, i & 1), implementation.parameter(0),
+      implementation.backedge(0, i & 1), implementation.nested(0),
+      ...new Uint8Array(memory.buffer, 32, 48),
+    ];
+    if (!expected.length) expected.push(...results);
+    else assert.deepEqual(results, expected);
+  }
+}
+console.log("Local NaN masks preserve retained magnitudes, tees, early reads, and alternate assignments.");

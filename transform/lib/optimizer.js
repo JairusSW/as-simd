@@ -16,7 +16,7 @@ import { fuseMaskedAverage, fusePackedArithmetic, fusePackedTags } from "./packe
 import { lowerNativeQ15 } from "./native-q15.js";
 import { factorWeightedSum, fuseIntegerAffine, QwordConstantProducts } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
-import { FloatComparisons, lowerNaNMask } from "./float-compare.js";
+import { FloatComparisons } from "./float-compare.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { lowerExactFloatInteger } from "./exact-float-integer.js";
 import { fuseFractionalQ15 } from "./fractional-q15.js";
@@ -117,7 +117,6 @@ export class VectorOptimizer extends ExpressionRewriter {
     q15Boost;
     floatBlend = floatBlendSchedule();
     byteFloatBlend = byteFloatBlendEnabled();
-    nanTests = process.env["AS_SIMD_FLOAT_NAN_TESTS"];
     selectCost;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -772,11 +771,6 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
-                if (this.speedBuild && (this.nanTests === "1" || this.nanTests === "2") && b.getExpressionType(expr) === b.v128) {
-                    rewritten = lowerNaNMask(this.module, expr, this.currentFunction, this.nanTests);
-                    if (rewritten !== expr)
-                        break;
-                }
                 if (this.floatComparisons) {
                     rewritten = this.floatComparisons.lower(expr, this.currentFunction);
                     if (rewritten !== expr)
