@@ -37,6 +37,8 @@ Pinned to logical CPU 2, the stereo PCM kernel gained on all three runtimes. The
 
 [Raw samples and module hashes for both hosts](m4-ryzen.tar.gz) include all four kernels at 64 KiB and 1 MiB.
 
+At `324096cc`, all 24 programs in the [application cohort](../cohort) passed the output oracle on both architectures. Rebuilt modules and inputs matched the archived timings for all 18 runtime, SIMD mode, and placement groups.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
