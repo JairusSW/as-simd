@@ -74,7 +74,7 @@ export function uniformMaskRuns(m, func, body, count, saved, label, mode) {
             !pending.delete(set.index))
             return 0;
     }
-    const absorbing = mode === "absorbing";
+    const absorbing = mode === "absorbing" || tuned && !right;
     const gated = mode === "gate" || mode === "either" || absorbing;
     const reversible = mode === "either" && !right && op !== b.AndNotVec128;
     if (mode !== "outline" && !tuned && !gated)
