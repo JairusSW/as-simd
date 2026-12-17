@@ -305,6 +305,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
+    positiveDelta = process.env["AS_SIMD_POSITIVE_DELTA"] ??
+        (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "measured" : "0");
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
     exactFloatInteger = process.env["AS_SIMD_EXACT_FLOAT_INTEGER"] !== "0";
     floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
@@ -862,8 +864,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = maskedExtremum(this.module, expr);
                 if (rewritten !== expr)
                     break;
-                if (this.speedBuild && process.env["AS_SIMD_POSITIVE_DELTA"] === "1")
-                    rewritten = this.reduction.fusePositiveDifference(expr);
+                if (this.speedBuild && (this.positiveDelta === "1" || this.positiveDelta === "measured"))
+                    rewritten = this.reduction.fusePositiveDifference(expr, this.positiveDelta === "measured");
                 if (rewritten !== expr)
                     break;
                 if (this.armSelect)

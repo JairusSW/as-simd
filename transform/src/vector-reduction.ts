@@ -324,7 +324,7 @@ export class VectorReductionRewriter {
 
   constructor(private readonly module: b.Module) {}
 
-  fusePositiveDifference(expr: number): number {
+  fusePositiveDifference(expr: number, measuredOnly = false): number {
     const mask = b.getExpressionInfo(expr) as b.BinaryInfo;
     if (mask.op !== b.AndVec128) return expr;
     const first = b.getExpressionInfo(mask.left) as b.BinaryInfo;
@@ -335,6 +335,7 @@ export class VectorReductionRewriter {
     const sub = compareFirst ? second : first;
     const order = integerComparisons.get(compare.op);
     if (!order || sub.op !== { 8: b.SubVecI8x16, 16: b.SubVecI16x8, 32: b.SubVecI32x4 }[order.bits]) return expr;
+    if (measuredOnly && (order.bits === 8 && order.signed || order.bits === 16 && !order.signed)) return expr;
     const [high, low] = order.greater ? [compare.left, compare.right] : [compare.right, compare.left];
     const reversed = compareFirst && !order.greater;
     // Keep whichever input expressions originally evaluated first. The

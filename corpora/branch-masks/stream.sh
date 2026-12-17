@@ -65,18 +65,17 @@ case "$action" in
     done
     ;;
   verify-default)
-    test "$fixture" = stream
     for engine in v8 jsc wago; do
       dir="$root/$engine"
       for feature in disable enable; do
-        env -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE \
+        env -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE -u AS_SIMD_POSITIVE_DELTA \
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "$source" --config none -O3 "--$feature" simd --exportRuntime \
           --transform ./transform -o "$dir/default-$feature.wasm" -t "$dir/default-$feature.wat"
       done
       node corpora/stream-order/traps.mjs --large-groups \
         "$dir/plain.wasm" "$dir/default-disable.wasm" "$dir/default-enable.wasm"
-      node corpora/branch-masks/stream-default.mjs "$arch" "$engine" "$dir"
+      node corpora/branch-masks/stream-default.mjs "$arch" "$engine" "$dir" "$fixture"
     done
     ;;
   measure)

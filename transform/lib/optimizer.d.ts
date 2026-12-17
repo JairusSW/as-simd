@@ -60,6 +60,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly extractMasks;
     private readonly packedTags;
     private readonly floatClamps;
+    private readonly positiveDelta;
     private readonly floatRounding;
     private readonly exactFloatInteger;
     private readonly floatNarrow;
