@@ -188,6 +188,34 @@ atock -t bench -d 'as-simd: forward repeat copy' -e 3m -- sh corpora/bulk-memory
 node corpora/bulk-memory/report-repeat-copy.mjs "$out"
 ```
 
+### Grouped native copies
+
+The `vector4` and `vector8` sweeps compare the existing bulk-memory
+lowering with a native loop that stages four or eight vector loads
+before their corresponding stores. This schedule is used on
+forward-safe spans of 256 KiB and larger. The handwritten comparison
+stages eight vectors. The control and candidates use the same
+cache-tiled schedule when the destination overlaps a later read.
+
+Use the pinned payload and Wago runner from the repeat-copy build for
+both sweeps. Stage them under `build/repeat-copy-vector4/$arch` and
+`build/repeat-copy-vector8/$arch` as `input.bin` and `runner/wago`.
+
+```sh
+for sweep in vector4 vector8; do
+  AS_SIMD_REPEAT_COPY_SWEEP="$sweep" sh corpora/bulk-memory/repeat-copy.sh "$arch" build
+done
+atock -t bench -d 'as-simd: grouped native copy' -e 5m -- sh -ec '
+  for sweep in vector4 vector8; do
+    AS_SIMD_REPEAT_COPY_SWEEP="$sweep" AS_SIMD_REPEAT_LAYOUTS="disjoint 17" \
+      sh corpora/bulk-memory/repeat-copy.sh "$1" measure
+  done
+' sh "$arch"
+for sweep in vector4 vector8; do
+  node corpora/bulk-memory/report-repeat-copy.mjs "build/repeat-copy-$sweep/$arch" disjoint 17
+done
+```
+
 ## Repeated vectors
 
 For a loop that writes the same 16-byte pattern, as-simd can store

@@ -8,6 +8,7 @@ case "$sweep" in
   growth) directory=repeat-copy; baseline=0; candidate=1 ;;
   tile) directory=repeat-copy-tile; baseline=1; candidate=tile ;;
   adaptive) directory=repeat-copy-adaptive; baseline=tile; candidate=adaptive ;;
+  vector4|vector8) directory=repeat-copy-$sweep; baseline=tile; candidate=tile ;;
   *) exit 2 ;;
 esac
 out="${AS_SIMD_REPEAT_RESULTS:-build/$directory/$arch}"
@@ -19,7 +20,7 @@ case "$action" in
       mkdir -p "$out/$engine"
       for profile in plain control auto hand word-control word-auto; do
         set -- --transform ./transform
-        hand=0 repeat=0 simd=--enable
+        hand=0 repeat=0 simd=--enable vectors=0
         case "$profile" in
           plain) set -- ;;
           hand) set --; hand=1 ;;
@@ -28,12 +29,27 @@ case "$action" in
           word-control) simd=--disable; repeat=$baseline ;;
           word-auto) simd=--disable; repeat=$candidate ;;
         esac
+        case "$sweep:$profile" in
+          vector4:auto) vectors=4 ;;
+          vector8:auto) vectors=8 ;;
+          vector*:hand) hand=2 ;;
+        esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_REPEAT_COPY="$repeat" \
+          AS_SIMD_NATIVE_COPY="$vectors" \
           AS_SIMD_BYTE_INDEX_BULK=1 AS_SIMD_FORWARD_WORD_BULK=1 \
           node_modules/.bin/asc corpora/bulk-memory/repeat-copy.ts --config none "$simd" simd \
           -O3 --exportRuntime --use HAND="$hand" "$@" -o "$out/$engine/$profile.wasm" \
           --textFile "$out/$engine/$profile.wat"
       done
+      if [ "$sweep" = vector4 ] || [ "$sweep" = vector8 ]; then
+        for kernel in Cursor Indexed Remaining; do
+          awk -v kernel="$kernel" '
+            $1 == "(func" { active = $2 ~ ("/(repeat|copy)" kernel "$") }
+            active && /as-simd-vector-copy/ { matched = 1 }
+            END { exit !matched }
+          ' "$out/$engine/auto.wat"
+        done
+      fi
       for profile in auto word-auto; do
         for kernel in Cursor Indexed Remaining; do
           awk -v kernel="$kernel" '

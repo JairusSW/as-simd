@@ -3,6 +3,7 @@ import { binary, constant, local } from "./byte-loop.js";
 import { fillPattern, invariantPattern, patternFillMinimum, repeatCopyMode, repeatCopyTileBytes, repeatCopyTileMinimum, uniformByte } from "./pattern-fill.js";
 import { preserveFunctions } from "./no-inline.js";
 const raw = b;
+const vectorCopyMinimum = 262144;
 function copyFitsOrder(m, dst, src, bytes, repeat) {
     return m.i32.or(m.i32.le_u(dst(), src()), m.i32.ge_u(m.i32.sub(dst(), src()), repeat ? m.i32.const(16) : bytes()));
 }
@@ -14,8 +15,7 @@ function repeatCopySlots(func, label) {
         tile: repeatCopyMode() !== "growth" ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined,
     };
 }
-function copySpan(m, dst, src, bytes, repeat) {
-    const direct = m.memory.copy(dst(), src(), bytes());
+function copySpan(m, dst, src, bytes, repeat, direct = m.memory.copy(dst(), src(), bytes())) {
     if (!repeat)
         return direct;
     const { label, written, chunk, tile } = repeat;
@@ -41,6 +41,26 @@ function copySpan(m, dst, src, bytes, repeat) {
         m.if(m.i32.ge_u(bytes(), m.i32.const(repeatCopyTileMinimum)), expand(tile, label + "-tile"), expand(undefined, label)) :
         expand(tile, label);
     return m.if(copyFitsOrder(m, dst, src, bytes, false), direct, propagate);
+}
+function vectorCopy(m, func, label, dst, src, bytes, width) {
+    const step = width * 16;
+    const offset = raw._BinaryenFunctionAddVar(func, b.i32);
+    const position = () => m.local.get(offset, b.i32);
+    const dstAt = () => m.i32.add(dst(), position());
+    const srcAt = () => m.i32.add(src(), position());
+    const stop = () => m.i32.and(bytes(), m.i32.const(-step));
+    const vectors = Array.from({ length: width }, () => raw._BinaryenFunctionAddVar(func, b.v128));
+    const copy = m.block(null, [
+        m.local.set(offset, m.i32.const(0)),
+        m.loop(label, m.block(null, [
+            ...vectors.map((vector, index) => m.local.set(vector, m.v128.load(index * 16, 1, srcAt()))),
+            ...vectors.map((vector, index) => m.v128.store(index * 16, 1, dstAt(), m.local.get(vector, b.v128))),
+            m.local.set(offset, m.i32.add(position(), m.i32.const(step))),
+            m.br(label, m.i32.lt_u(position(), stop())),
+        ])),
+        m.memory.copy(dstAt(), srcAt(), m.i32.sub(bytes(), position())),
+    ]);
+    return m.if(m.i32.ge_u(bytes(), m.i32.const(vectorCopyMinimum)), m.if(m.i32.ne(dst(), src()), copy), m.memory.copy(dst(), src(), bytes()));
 }
 function localIndex(expr) {
     const info = b.getExpressionInfo(expr);
@@ -415,8 +435,13 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
             return undefined;
         const func = pattern?.repeatFunc;
         valid = m.i32.and(valid, m.i32.and(inBounds(src), copyFitsOrder(m, dst, src, length, func !== undefined)));
-        const repeat = func === undefined ? undefined : repeatCopySlots(func, b.getExpressionInfo(originalLoop).name);
-        operation = copySpan(m, dst, src, length, repeat);
+        const label = b.getExpressionInfo(originalLoop).name;
+        const repeat = func === undefined ? undefined : repeatCopySlots(func, label);
+        const width = process.env["AS_SIMD_NATIVE_COPY"];
+        const vector = pattern?.vectorCopyFunc !== undefined && (width === "4" || width === "8")
+            ? vectorCopy(m, pattern.vectorCopyFunc, label + "-as-simd-vector-copy", dst, src, length, width === "4" ? 4 : 8)
+            : undefined;
+        operation = copySpan(m, dst, src, length, repeat, vector);
     }
     else {
         if (strides.size !== 1)
@@ -454,7 +479,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         : m.if(m.i32.and(eligible, valid), fast);
     return { expression, replacesLoop };
 }
-export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, repeatFunc) {
+export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, repeatFunc, vectorCopyFunc) {
     const distance = binary(guard.left, b.SubInt32);
     if (!distance || !constant(guard.right, 16))
         return;
@@ -474,5 +499,5 @@ export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc, rep
     if (!add || local(add.left) !== index || !constant(add.right, 16))
         return;
     const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
-    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1, repeatFunc })?.expression;
+    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1, repeatFunc, vectorCopyFunc })?.expression;
 }

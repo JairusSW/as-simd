@@ -59,17 +59,34 @@ for (const gap of [16, 17, 31, 4095, 4096, 16383, 16384, 20001]) {
     }
   }
 }
+// Cross the vector-copy size threshold and exercise each partial group.
+const streamSeed = Uint8Array.from({ length: 600000 }, (_, i) => i * 89 ^ (i >>> 7));
+const streams = variants.map(({ api }) => ({ api, base: api.__pin(api.__new(streamSeed.length, 1)) }));
+for (const blocks of [16383, 16384, 16385, 16387, 16391]) {
+  for (const [dst, src] of [[3, 300019], [300019, 3], [3, 4], [9, 16], [17, 17], [34, 17]]) {
+    const expected = streamSeed.slice();
+    for (let i = 0; i < blocks * 16; i += 16) expected.copyWithin(dst + i, src + i, src + i + 16);
+    for (const { api, base } of streams) {
+      const bytes = new Uint8Array(api.memory.buffer, base, streamSeed.length);
+      bytes.set(streamSeed);
+      assert.equal(api.copyCursor(base + dst, base + src, blocks), -1);
+      assert.deepEqual(bytes, expected, `large copy dst=${dst} src=${src} blocks=${blocks}`);
+    }
+  }
+}
 // Reserve a boundary page separate from the allocations above. The call
 // must retain the stock loop's visible writes before the first trap.
 for (const { api } of variants) api.memory.grow(1);
-for (const gap of [15, 16, 31, 1024]) {
-  const results = variants.map(({ api }) => {
-    const end = api.memory.buffer.byteLength;
-    const start = end - seed.length;
-    new Uint8Array(api.memory.buffer, start, seed.length).set(seed);
-    assert.throws(() => api.copyCursor(end - 65, end - 65 - gap, 257), WebAssembly.RuntimeError);
-    return new Uint8Array(api.memory.buffer, start, seed.length).slice();
-  });
-  for (const bytes of results.slice(1)) assert.deepEqual(bytes, results[0], "partial writes at gap " + gap);
+for (const blocks of [257, 16387]) {
+  for (const gap of [-17, 15, 16, 31, 1024]) {
+    const results = variants.map(({ api }) => {
+      const end = api.memory.buffer.byteLength;
+      const start = end - seed.length;
+      new Uint8Array(api.memory.buffer, start, seed.length).set(seed);
+      assert.throws(() => api.copyCursor(end - 65, end - 65 - gap, blocks), WebAssembly.RuntimeError);
+      return new Uint8Array(api.memory.buffer, start, seed.length).slice();
+    });
+    for (const bytes of results.slice(1)) assert.deepEqual(bytes, results[0], `partial writes at gap ${gap}, ${blocks} blocks`);
+  }
 }
 console.log("Forward bulk loops match the vector-by-vector oracle for overlaps, tails, and traps.");

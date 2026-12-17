@@ -14,9 +14,10 @@ export declare function bulkVectorMemory(m: b.Module, body: number[], strides: M
     func?: number;
     saved: number;
     repeatFunc?: number;
+    vectorCopyFunc?: number;
 }): {
     expression: number;
     replacesLoop: boolean;
 } | undefined;
-export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number): number | undefined;
+export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number, vectorCopyFunc?: number): number | undefined;
 export {};

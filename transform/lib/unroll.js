@@ -743,6 +743,7 @@ export class VectorLoopUnroller {
             return expr;
         const patternFunc = this.forwardPatterns ? func : undefined;
         const repeatFunc = this.repeatCopy ? func : undefined;
+        const vectorCopyFunc = this.speedBuild && (this.module.getFeatures() & b.Features.SIMD128) ? func : undefined;
         if (!tail && (this.reverseBulk || this.reversePatterns)) {
             const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, this.reversePatterns ? func : undefined);
             if (reverse !== expr)
@@ -767,7 +768,7 @@ export class VectorLoopUnroller {
             range = node(guard.condition, b.BinaryId);
             if (range?.op === b.GeUInt32 && process.env["AS_SIMD_BYTE_INDEX_BULK"] === "1" &&
                 process.env["AS_SIMD_BULK_MEMORY"] !== "0")
-                return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc, repeatFunc) ?? expr;
+                return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc, repeatFunc, vectorCopyFunc) ?? expr;
             if (!range ||
                 ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op) &&
                     !(strictDot && range.op === b.GeUInt32))
@@ -1548,7 +1549,7 @@ export class VectorLoopUnroller {
             }
         }
         const bulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0"
-            ? bulkVectorMemory(m, body, strides, counterIndex, expr, range, false, { func: patternFunc, saved: savedIndex, repeatFunc })
+            ? bulkVectorMemory(m, body, strides, counterIndex, expr, range, false, { func: patternFunc, saved: savedIndex, repeatFunc, vectorCopyFunc })
             : undefined;
         if (bulk?.replacesLoop)
             return bulk.expression;

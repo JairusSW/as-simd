@@ -6,6 +6,7 @@ import { preserveFunctions } from "./no-inline.js";
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 type Address = () => number;
 type RepeatCopySlots = { label: string; written: number; chunk: number; tile?: number };
+const vectorCopyMinimum = 262144;
 
 function copyFitsOrder(m: b.Module, dst: Address, src: Address, bytes: Address, repeat: boolean): number {
   return m.i32.or(m.i32.le_u(dst(), src()),
@@ -22,8 +23,8 @@ function repeatCopySlots(func: number, label: string): RepeatCopySlots {
 }
 
 // Call only for an in-bounds copy whose forward order has already been checked.
-function copySpan(m: b.Module, dst: Address, src: Address, bytes: Address, repeat?: RepeatCopySlots): number {
-  const direct = m.memory.copy(dst(), src(), bytes());
+function copySpan(m: b.Module, dst: Address, src: Address, bytes: Address, repeat?: RepeatCopySlots,
+  direct = m.memory.copy(dst(), src(), bytes())): number {
   if (!repeat) return direct;
   const { label, written, chunk, tile } = repeat;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -52,6 +53,32 @@ function copySpan(m: b.Module, dst: Address, src: Address, bytes: Address, repea
     m.if(m.i32.ge_u(bytes(), m.i32.const(repeatCopyTileMinimum)), expand(tile, label + "-tile"), expand(undefined, label)) :
     expand(tile, label);
   return m.if(copyFitsOrder(m, dst, src, bytes, false), direct, propagate);
+}
+
+// The span guard has already checked both buffers and their forward order.
+// Stage one group of loads before issuing its stores, keeping a single offset
+// live for both streams. Use bulk memory to finish the final partial group.
+function vectorCopy(m: b.Module, func: number, label: string, dst: Address, src: Address, bytes: Address,
+  width: 4 | 8): number {
+  const step = width * 16;
+  const offset = raw._BinaryenFunctionAddVar(func, b.i32);
+  const position = () => m.local.get(offset, b.i32);
+  const dstAt = () => m.i32.add(dst(), position());
+  const srcAt = () => m.i32.add(src(), position());
+  const stop = () => m.i32.and(bytes(), m.i32.const(-step));
+  const vectors = Array.from({ length: width }, () => raw._BinaryenFunctionAddVar(func, b.v128));
+  const copy = m.block(null, [
+    m.local.set(offset, m.i32.const(0)),
+    m.loop(label, m.block(null, [
+      ...vectors.map((vector, index) => m.local.set(vector, m.v128.load(index * 16, 1, srcAt()))),
+      ...vectors.map((vector, index) => m.v128.store(index * 16, 1, dstAt(), m.local.get(vector, b.v128))),
+      m.local.set(offset, m.i32.add(position(), m.i32.const(step))),
+      m.br(label, m.i32.lt_u(position(), stop())),
+    ])),
+    m.memory.copy(dstAt(), srcAt(), m.i32.sub(bytes(), position())),
+  ]);
+  return m.if(m.i32.ge_u(bytes(), m.i32.const(vectorCopyMinimum)),
+    m.if(m.i32.ne(dst(), src()), copy), m.memory.copy(dst(), src(), bytes()));
 }
 
 function localIndex(expr: number): number | undefined {
@@ -366,7 +393,7 @@ export function bulkVectorMemory(
   originalLoop: number,
   range?: Pick<b.BinaryInfo, "op" | "left" | "right">,
   byteIndex = false,
-  pattern?: { func?: number; saved: number; repeatFunc?: number },
+  pattern?: { func?: number; saved: number; repeatFunc?: number; vectorCopyFunc?: number },
 ): { expression: number; replacesLoop: boolean } | undefined {
   if (
     body.length !== 1 ||
@@ -452,9 +479,13 @@ export function bulkVectorMemory(
         copyFitsOrder(m, dst, src, length, func !== undefined),
       ),
     );
-    const repeat = func === undefined ? undefined : repeatCopySlots(func,
-      (b.getExpressionInfo(originalLoop) as b.LoopInfo).name);
-    operation = copySpan(m, dst, src, length, repeat);
+    const label = (b.getExpressionInfo(originalLoop) as b.LoopInfo).name;
+    const repeat = func === undefined ? undefined : repeatCopySlots(func, label);
+    const width = process.env["AS_SIMD_NATIVE_COPY"];
+    const vector = pattern?.vectorCopyFunc !== undefined && (width === "4" || width === "8")
+      ? vectorCopy(m, pattern.vectorCopyFunc, label + "-as-simd-vector-copy", dst, src, length, width === "4" ? 4 : 8)
+      : undefined;
+    operation = copySpan(m, dst, src, length, repeat, vector);
   } else {
     if (strides.size !== 1) return undefined;
     const writes = new Set([...strides.keys(), counter, pattern?.saved ?? -1]);
@@ -511,6 +542,7 @@ export function bulkVectorMemory(
 // wraps the subtraction. Retain the original loop on that path.
 export function bulkRemainingBytes(
   m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number, repeatFunc?: number,
+  vectorCopyFunc?: number,
 ): number | undefined {
   const distance = binary(guard.left, b.SubInt32);
   if (!distance || !constant(guard.right, 16)) return;
@@ -527,5 +559,5 @@ export function bulkRemainingBytes(
   if (!add || local(add.left) !== index || !constant(add.right, 16)) return;
   const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
   return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true,
-    { func: patternFunc, saved: -1, repeatFunc })?.expression;
+    { func: patternFunc, saved: -1, repeatFunc, vectorCopyFunc })?.expression;
 }
