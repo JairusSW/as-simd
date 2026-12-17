@@ -15,7 +15,8 @@ import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { copyNeutralRuns, groupVectorStores, resumeFixedPoint, uniformOutputPrefix } from "./grouped-stores.js";
 import { uniformMaskRuns } from "./uniform-mask-stream.js";
-import { nativeBinaryWindowSchedule, nativeBoxSumSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
+import { nativeBinaryWindowSchedule, nativeBoxSumSchedule, nativeRuntimeMorphology, nativeWindowSchedule,
+  reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 import { floatSignSchedule, scheduleFloatSigns } from "./float-sign-stream.js";
@@ -1265,6 +1266,12 @@ export class VectorLoopUnroller {
       }
       const fast = ordinary();
       if (fast) return fast;
+    }
+    const runtimeMorphology = header && reuseWindows && !tail && nativeRuntimeMorphology(this.speedBuild);
+    if (runtimeMorphology) {
+      const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name,
+        runtimeMorphology.schedule, runtimeMorphology);
+      if (fast) return this.module.block(null, [fast, expr]);
     }
     const binaryWindows = header && reuseWindows && !tail && nativeBinaryWindowSchedule(this.speedBuild);
     if (binaryWindows) {

@@ -81,7 +81,7 @@ function binaryWindow(m, expr, outer, runtime, wide) {
         predicate.op === b.GtSVecI8x16 || predicate.op === b.GeSVecI8x16;
     return { ...predicate, combine: increasing === (extrema.op === max) ? b.OrVec128 : b.AndVec128 };
 }
-export function nativeBinaryWindowSchedule(speedBuild) {
+export function nativeBinaryWindowSchedule(speedBuild, override) {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const native = process.env["AS_SIMD_NATIVE_WINDOWS"] !== "0";
@@ -90,7 +90,7 @@ export function nativeBinaryWindowSchedule(speedBuild) {
     const preset = x64Extrema ? "tree4" : !tuned ? "" : engine === "wago" ? "roll4" :
         engine === "v8" || engine === "jsc" ? "stream4" : "";
     const option = process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"];
-    const setting = option ?? preset;
+    const setting = override ?? option ?? preset;
     if (!speedBuild || !/^(?:(?:roll|stream|mask|packed)(?:2|4|8)|tree(?:2|4))$/.test(setting))
         return;
     const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
@@ -98,7 +98,16 @@ export function nativeBinaryWindowSchedule(speedBuild) {
         ? { layout: "tree4", taps: 4, minimum: 8 } : undefined;
     return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide,
         laneWindows: undefined, stridedEngine: undefined, rowLayouts: [], rowMinimum: 8,
-        binaryExtremaOnly: option === undefined && x64Extrema, rectangularGradientRows: 5 };
+        binaryExtremaOnly: override === undefined && option === undefined && x64Extrema, rectangularGradientRows: 5 };
+}
+export function nativeRuntimeMorphology(speedBuild) {
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (!speedBuild || simdTarget() !== "x64" || (engine !== "v8" && engine !== "jsc" && engine !== "wago") ||
+        process.env["AS_SIMD_NATIVE_WINDOWS"] === "0" || process.env["AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY"] === "0" ||
+        process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] !== undefined)
+        return;
+    const schedule = nativeBinaryWindowSchedule(speedBuild, "tree4");
+    return schedule && { schedule, packedWide: engine === "jsc" };
 }
 export function nativeBoxSumSchedule(speedBuild) {
     const width = speedBuild && boxSumWidth();
@@ -298,7 +307,7 @@ function separableGradient(m, slot, combine, extrema, subtract, rows, load, dest
         }
     return { seed, steps, needed: width + halo };
 }
-export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
+export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule, runtimeOnly) {
     for (const layout of schedule.rowLayouts) {
         const wideGradient = layout === "horizontal-gradient-tree4" || layout === "rows-gradient-tree4";
         const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout, minimum: wideGradient ? 4096 : schedule.rowMinimum,
@@ -309,8 +318,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     }
     const rows = schedule.layout.startsWith("rows-");
     const binary = schedule.layout.startsWith("binary-");
-    const packedMask = schedule.layout.startsWith("binary-packed");
-    const runtimeMask = packedMask || process.env["AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY"] === "1";
+    let packedMask = schedule.layout.startsWith("binary-packed");
+    const runtimeMask = !!runtimeOnly || packedMask || process.env["AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY"] === "1";
     const wideMask = packedMask || runtimeMask && schedule.layout.startsWith("binary-tree");
     const sum = schedule.layout.startsWith("rows-sum");
     const rectangularGradient = schedule.layout === "rows-gradient-tree4";
@@ -335,6 +344,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return 0;
     const mask = binary ? binaryWindow(m, store.value, outer, runtimeMask, wideMask) : undefined;
     if (binary && (!mask || (schedule.binaryExtremaOnly && mask.leaves)))
+        return 0;
+    if (runtimeOnly && (!mask || "literal" in mask.bound))
         return 0;
     const extrema = gradient ? gradientOps.get(outer.op)?.find(([maximum, minimum]) => as(outer.left, b.BinaryId)?.op === maximum &&
         as(outer.right, b.BinaryId)?.op === minimum) : undefined;
@@ -414,6 +425,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     for (const row of offsets.values())
         row.sort((a, d) => a - d);
     const taps = rectangular ? firstRow.length : rows ? 3 : inputs.length;
+    if (runtimeOnly?.packedWide && taps === 9) {
+        packedMask = true;
+        layout = "packed4";
+    }
     const tapStride = firstRow[1] - firstRow[0];
     const tapBytes = tapStride * (taps - 1);
     const widthOfLane = sumResult?.bytes ?? extremaWidth.get(operation);
