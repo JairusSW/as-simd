@@ -159,11 +159,20 @@ function signedDigits(value: bigint) {
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
 
-/** Lower wrapping qword scaling after the loop scheduler has assigned GP
- * work. Each SIMD rewrite evaluates its input exactly once. */
+/** Lower wrapping qword scaling. Each SIMD rewrite evaluates its input
+ * exactly once. */
 export class QwordConstantProducts extends ExpressionRewriter {
   constructor(m: b.Module, private readonly schedule: "sparse" | "narrow" | "auto") {
     super(m);
+  }
+
+  runLoop(expr: number, func: number): number {
+    this.currentFunction = func;
+    try {
+      return this.visit(expr);
+    } finally {
+      this.currentFunction = 0;
+    }
   }
 
   protected rewrite(expr: number): number {

@@ -7,14 +7,14 @@ import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
-import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
+import { affineComparisonsEnabled, divisionComparisonsEnabled, extendedNarrowMasksEnabled, floatRangeMode, integerFloatComparisonsMode, integerOperandPairsEnabled, integerProductFactoring, laneEqualityMode, laneIntervalMode, nativeFloatPairMode, qwordConstantSchedule, roundComparisonsMode, sampledEqualityEnabled, simdTarget, sqrtComparisonsEnabled, targetScheduleEnabled, weightedSumsEnabled, type IntegerProductFactoring, type LaneIntervalMode } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fuseMaskedAverage, fusePackedArithmetic, fusePackedTags, type BoxAverageInputs } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
-import { factorWeightedSum, fuseIntegerAffine } from "./native-integer-affine.js";
+import { factorWeightedSum, fuseIntegerAffine, QwordConstantProducts } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp, type FloatPackSchedule } from "./float-clamp.js";
 import { FloatComparisons } from "./float-compare.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
@@ -105,6 +105,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly sampledEquality: boolean;
   private readonly integerAffine = targetScheduleEnabled(process.env["AS_SIMD_INTEGER_AFFINE"], true);
   private readonly factorProducts: IntegerProductFactoring | undefined;
+  private readonly earlyQwordConstants?: QwordConstantProducts;
   private readonly weightedSums: boolean;
   private readonly floatComparisons?: FloatComparisons;
   private readonly floatRanges: boolean | "scalar";
@@ -133,6 +134,10 @@ export class VectorOptimizer extends ExpressionRewriter {
       squareRoots: false, integerConversions: true, integerOperandPairs: true,
     });
     this.factorProducts = integerProductFactoring(speedBuild);
+    const qwordOrder = process.env["AS_SIMD_QWORD_CONSTANTS_ORDER"];
+    const qwordConstants = speedBuild && qwordConstantSchedule();
+    if (qwordConstants && (qwordOrder === "early-all" || qwordOrder === "early" && qwordConstants !== "narrow"))
+      this.earlyQwordConstants = new QwordConstantProducts(module, qwordOrder === "early" ? "sparse" : qwordConstants);
     this.weightedSums = weightedSumsEnabled(speedBuild);
     const squareRoots = sqrtComparisonsEnabled(speedBuild);
     const divisions = divisionComparisonsEnabled(speedBuild);
@@ -929,6 +934,9 @@ export class VectorOptimizer extends ExpressionRewriter {
           if (rewritten !== expr) this.asciiFunctions.add(b.getFunctionInfo(this.currentFunction).name);
         }
         if (rewritten === expr && this.unroll) {
+          // The children have already been factored. Expose cheap SIMD
+          // products before the loop scheduler commits to mixed arithmetic.
+          if (this.earlyQwordConstants) expr = rewritten = this.earlyQwordConstants.runLoop(expr, this.currentFunction);
           if (this.foldedMagnitude.has(this.currentFunction) && !this.scheduled.has(this.currentFunction))
             this.deferredMagnitude.add(this.currentFunction);
           else rewritten = this.loops.rewrite(expr, this.currentFunction);

@@ -39,6 +39,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly sampledEquality;
     private readonly integerAffine;
     private readonly factorProducts;
+    private readonly earlyQwordConstants?;
     private readonly weightedSums;
     private readonly floatComparisons?;
     private readonly floatRanges;

@@ -141,6 +141,15 @@ export class QwordConstantProducts extends ExpressionRewriter {
         super(m);
         this.schedule = schedule;
     }
+    runLoop(expr, func) {
+        this.currentFunction = func;
+        try {
+            return this.visit(expr);
+        }
+        finally {
+            this.currentFunction = 0;
+        }
+    }
     rewrite(expr) {
         const m = this.module;
         if (b.getExpressionId(expr) !== b.BinaryId ||
