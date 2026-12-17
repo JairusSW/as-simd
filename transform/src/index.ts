@@ -763,11 +763,15 @@ export default class AsSimdTransform extends Transform {
     if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
-        const cursorMap = process.env["AS_SIMD_CURSOR_MAP_FUSION"];
+        const cursorSetting = process.env["AS_SIMD_CURSOR_MAP_FUSION"];
+        const target = simdTarget();
+        const tunedCursorMaps = cursorSetting === undefined && process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" &&
+          (target === "x64" || target === "arm64") && (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago");
+        const cursorMap = cursorSetting ?? (tunedCursorMaps ? "staged4" : "");
         if (speedBuild && cursorMap && /^(?:[124]|staged4)$/.test(cursorMap) &&
             !(module.getFeatures() & (binaryen.Features.SharedEverything | binaryen.Features.CustomPageSizes))) {
           const maps = new CursorMapFusion(module, cursorMap === "staged4" ? 4 : Number(cursorMap), cursorMap === "staged4",
-            simdTarget() === "arm64" && roundEngine === "wago");
+            target === "arm64" && roundEngine === "wago", tunedCursorMaps);
           maps.run();
           mapsFused += maps.rewrites;
           if (debug && maps.rewrites) console.error(`[as-simd] fused ${maps.rewrites} cursor map pairs`);

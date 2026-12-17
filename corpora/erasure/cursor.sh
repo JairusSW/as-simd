@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, check, or measure}
+action=${1:?build, check, verify, or measure}
 arch=${2:?arm64 or x64}
 out=build/erasure-cursor/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -64,6 +64,17 @@ JS
     done
     node corpora/erasure/check-cursor-live.mjs "$dir"/live-*.wasm
     node corpora/erasure/check.mjs "$dir"/gf16-*.wasm
+    ;;
+  verify)
+    unset AS_SIMD_CURSOR_MAP_FUSION
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform --use AS_SIMD_GF256=1 -o "$dir/default.wasm"
+      cmp "$dir/staged4.wasm" "$dir/default.wasm"
+      node corpora/erasure/check.mjs --bytes "$dir/plain.wasm" "$dir/default.wasm"
+    done
     ;;
   measure)
     AS_SIMD_PAIRED_OUTPUT_SPANS=2 sh corpora/measure-paired-streams.sh "$out" erasure-cursor "$revision" one two four staged4

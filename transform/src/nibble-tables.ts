@@ -245,12 +245,17 @@ export function nibbleTableRegisterMap(m: b.Module, func: number, expr: number):
   return synthesize(m, func, expr, false, "register-table");
 }
 
+export function hasNibbleTableRegisterMap(m: b.Module, expr: number): boolean {
+  return synthesize(m, 0, expr, false, "register-table", true) !== 0;
+}
+
 function synthesize(
   m: b.Module,
   func: number,
   root: number,
   scalar: boolean,
   mode: "table" | "block" | "word" | "register-table",
+  probe = false,
 ): number {
   const block = mode === "block";
   const xor = scalar ? b.XorInt64 : b.XorVec128;
@@ -426,6 +431,7 @@ function synthesize(
     if (!t) return 0;
     saved.push({ index, t });
   }
+  if (probe) return 1;
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(f: number, type: number): number;
   };

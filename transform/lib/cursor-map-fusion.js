@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, decrementingCounter, local } from "./byte-loop.js";
-import { nibbleTableRegisterMap } from "./nibble-tables.js";
+import { hasNibbleTableRegisterMap, nibbleTableRegisterMap } from "./nibble-tables.js";
 import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -136,12 +136,14 @@ export class CursorMapFusion extends ExpressionRewriter {
     width;
     stage;
     compactGuard;
+    tuned;
     rewrites = 0;
-    constructor(m, width, stage, compactGuard) {
+    constructor(m, width, stage, compactGuard, tuned) {
         super(m);
         this.width = width;
         this.stage = stage;
         this.compactGuard = compactGuard;
+        this.tuned = tuned;
     }
     rewrite(expr) {
         const block = node(expr, b.BlockId);
@@ -180,6 +182,11 @@ export class CursorMapFusion extends ExpressionRewriter {
                 const same = [...first.reads].find(candidate => root(candidate) === root(src));
                 if (same !== undefined)
                     common.set(src, same);
+            }
+            if (this.tuned && (first.reads.size !== 2 || next.reads.size !== 2 || common.size !== 1 ||
+                !binary(next.store.value, b.XorVec128) || !hasNibbleTableRegisterMap(this.module, first.store.value))) {
+                children.push(block.children[i]);
+                continue;
             }
             children.push(this.fuse(first, next, reset.value, common, block.children.slice(i, i + 3)));
             ++this.rewrites;

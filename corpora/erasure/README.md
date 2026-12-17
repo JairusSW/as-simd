@@ -1,5 +1,67 @@
 # Packed-byte maps in erasure recovery
 
+## Forwarding across output passes
+
+The native optimizer fuses eligible consecutive cursor loops. In the
+GF(256) decoder, it computes four blocks of the first missing shard,
+keeps those results and the P parity vectors in registers, and uses
+them to produce the second shard. It still writes both outputs.
+The packed field multiplies lower to two nibble lookups per block.
+
+The fast path checks the full read and write spans, including the
+equality of the shared input cursors. The original loops handle overlap,
+short calls, address wrap, and memory traps. The ARM64 Wago schedule uses
+an address-distance check to limit GP register pressure. The default
+requires a compatible byte map, an XOR consumer, and a reusable input.
+`AS_SIMD_CURSOR_MAP_FUSION=0` disables the rewrite.
+
+At 1 MiB, across aligned and one-byte-offset buffers:
+
+| Host and runtime | Input MiB/s | vs. stock SIMD | vs. previous as-simd | vs. handwritten fused SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen 5950X V8 | 7,855–8,285 | 2.39–2.74× | 1.45–1.54× | 1.33–1.34× |
+| Ryzen 5950X JavaScriptCore | 12,701–17,556 | 5.00–6.77× | 1.36–1.62× | 1.31–1.58× |
+| Ryzen 5950X Wago | 7,730–9,402 | 2.54–2.60× | 1.64–1.65× | 1.24–1.28× |
+| M4 Max V8 | 15,170–16,427 | 3.17–3.22× | 1.48–1.51× | 1.52× |
+| M4 Max JavaScriptCore | 20,690–26,660 | 3.99–4.70× | 1.31–1.61× | 1.08–1.57× |
+| M4 Max Wago | 12,950–13,312 | 2.86–2.87× | 1.52× | 1.41–1.44× |
+
+The rate column comes from the pair with the previous optimizer. The
+stock and handwritten ratios come from their own pairs. The handwritten
+source uses the same nibble lookup technique in a single fused loop.
+The [capture](cursor-maps-capture.tar.gz) includes the raw measurements
+for four loop schedules, both buffer sizes and placements, exact Wasm
+modules, inputs, reports, hashes, and toolchain revisions.
+
+To build, check and measure on either host, set `arch=arm64` for the Mac
+or `arch=x64` for the Ryzen:
+
+```sh
+out=build/erasure-cursor/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/erasure/cursor.sh build "$arch"
+atock -t test -- sh corpora/erasure/cursor.sh check "$arch"
+atock -t test -- sh corpora/erasure/cursor.sh verify "$arch"
+atock -t bench -d 'as-simd: erasure pass fusion' -e 6m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE=$phase AS_SIMD_PAIRED_RESULTS="$2/phase-$phase" \
+      sh corpora/erasure/cursor.sh measure "$1"
+  done
+' sh "$arch" "$out"
+```
+
+To regenerate a report from the checked-in capture:
+
+```sh
+out=build/erasure-cursor-replay
+mkdir -p "$out"
+tar -C "$out" -xzf corpora/erasure/cursor-maps-capture.tar.gz
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+node corpora/erasure/cursor-report.mjs "$out/x64/phase-0" "$out/x64" 0
+```
+
+## Packed-word affine synthesis
+
 The [decoder](index.ts) recovers two missing shards from P and Q parity.
 The [packed-word version](swar.ts) operates on eight bytes per register.
 It originally computed multiplication by 14 as three dependent field
@@ -63,10 +125,10 @@ against revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Run measurements
 under the shared host lock.
 
 ```sh
-npm run build:transform
-sh corpora/erasure/word-affine.sh build
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/erasure/word-affine.sh build
 arch=arm64
-python3 ~/benchmark-lock.py --wait --owner as-simd-byte-maps -- \
+atock -t bench -d 'as-simd: packed erasure byte maps' -e 5m -- \
   sh corpora/erasure/word-affine.sh measure "build/word-affine/$arch" \
   build/twitter.min.json "$WAGO_RUNNER"
 node corpora/erasure/report-word-affine.mjs "$arch" build/twitter.min.json "build/word-affine/$arch"

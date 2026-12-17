@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, decrementingCounter, local } from "./byte-loop.js";
-import { nibbleTableRegisterMap } from "./nibble-tables.js";
+import { hasNibbleTableRegisterMap, nibbleTableRegisterMap } from "./nibble-tables.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
@@ -133,7 +133,7 @@ export class CursorMapFusion extends ExpressionRewriter {
   rewrites = 0;
 
   constructor(m: b.Module, private readonly width: number, private readonly stage: boolean,
-    private readonly compactGuard: boolean) {
+    private readonly compactGuard: boolean, private readonly tuned: boolean) {
     super(m);
   }
 
@@ -173,6 +173,13 @@ export class CursorMapFusion extends ExpressionRewriter {
       for (const src of otherReads) {
         const same = [...first.reads].find(candidate => root(candidate) === root(src));
         if (same !== undefined) common.set(src, same);
+      }
+      // The measured shape has two live outputs, a byte map, and a common
+      // input that can be forwarded to the second pass without reloading it.
+      if (this.tuned && (first.reads.size !== 2 || next.reads.size !== 2 || common.size !== 1 ||
+          !binary(next.store.value, b.XorVec128) || !hasNibbleTableRegisterMap(this.module, first.store.value))) {
+        children.push(block.children[i]);
+        continue;
       }
       children.push(this.fuse(first, next, reset.value, common, block.children.slice(i, i + 3)));
       ++this.rewrites;

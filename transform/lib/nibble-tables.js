@@ -223,7 +223,10 @@ export function nibbleTableBlock(m, func, expr) {
 export function nibbleTableRegisterMap(m, func, expr) {
     return synthesize(m, func, expr, false, "register-table");
 }
-function synthesize(m, func, root, scalar, mode) {
+export function hasNibbleTableRegisterMap(m, expr) {
+    return synthesize(m, 0, expr, false, "register-table", true) !== 0;
+}
+function synthesize(m, func, root, scalar, mode, probe = false) {
     const block = mode === "block";
     const xor = scalar ? b.XorInt64 : b.XorVec128;
     const and = scalar ? b.AndInt64 : b.AndVec128;
@@ -404,6 +407,8 @@ function synthesize(m, func, root, scalar, mode) {
             return 0;
         saved.push({ index, t });
     }
+    if (probe)
+        return 1;
     const raw = b;
     if (mode === "word") {
         const plan = packedBytePlan(output);
