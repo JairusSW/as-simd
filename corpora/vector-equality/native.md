@@ -397,8 +397,8 @@ throughput and ratios to paired stock SIMD.
 | ID and type | 22,438 (1.33×) | 18,600 (0.98×) | 19,935 (1.48×) |
 
 For ID and type, the mixed schedule beat `words8` by 33–61% at
-1 MiB across the three engines. The two layouts use different schedules
-on ARM64, and the AMD64 comparisons remain experimental.
+1 MiB across the three engines. The default schedule depends on the
+target, runtime, and selected fields.
 [Ryzen Wasm, fixtures, and raw samples](sparse-fields-ryzen.tar.gz).
 
 ### Loading only the compared bytes
@@ -451,6 +451,12 @@ Its status-flags comparison reached **31,866 MiB/s (1.42× the prior
 default)** with `trim32`.
 [Ryzen paired results against the prior defaults](sparse-fields-candidates-ryzen.tar.gz).
 
+The AMD64 defaults at 1 MiB reached 29,666 MiB/s for the combined field
+on V8 and 32,165 MiB/s on JavaScriptCore, respectively 1.12× and 1.28×
+the prior defaults in separate pairs. The selected Wago status-flags
+schedule reached 30,853 MiB/s, or 1.42× its prior default.
+[Ryzen default comparisons and repro fixtures](sparse-fields-selected-ryzen.tar.gz).
+
 The Wago ARM64 default now uses narrow GP loads when a mask selects
 two whole subwords of different widths. For the combined field, the
 selected schedule achieved 22,107 MiB/s at 16 KiB, 30,020 MiB/s at
@@ -486,3 +492,8 @@ At 64 KiB, JavaScriptCore's ID and status flags improved by 3% and
 5%. The combined field lost 9–10% on both JavaScript engines, so
 the schedule remains opt-in.
 [Wasm, inputs, and paired M4 measurements](sparse-fields-packed-mixed-arm64.tar.gz).
+
+On Ryzen at 1 MiB, this experiment reached 1.00×, 1.00×, and
+0.96× the current default for status flags on V8, JavaScriptCore,
+and Wago. The combined field reached 0.85×, 1.02×, and 0.94×.
+[Paired Ryzen measurements](sparse-fields-packed-mixed-ryzen.tar.gz).

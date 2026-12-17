@@ -11,6 +11,26 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Ryzen V8 and JavaScriptCore refresh at `34fd3619`
+
+AssemblyScript 0.28.21 rebuilt and checked all nine profiles against
+the full 24-program oracle. The Ryzen 9 5950X ran the changed V8 and
+JavaScriptCore profiles on logical CPU 2. The native 1 MiB results are
+geometric means in MiB/s of input.
+
+| Runtime | Placement | as-simd MiB/s | vs. stock SIMD | vs. handwritten | ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Aligned | 36,562 | 2.05× | 1.76× | 14/24 |
+| V8 | Offset 1 | 31,413 | 2.06× | 1.72× | 15/24 |
+| JavaScriptCore | Aligned | 34,754 | 1.94× | 1.18× | 11/24 |
+| JavaScriptCore | Offset 1 | 32,610 | 1.92× | 1.17× | 11/24 |
+
+In the separate aligned SIMD-free pairs at 1 MiB, optimized SWAR
+reached 6,406 MiB/s on V8 and 6,970 MiB/s on JavaScriptCore. It ran
+95.71× and 81.84× as fast as the direct polyfill and reached 0.41×
+and 0.43× the stock SIMD throughput measured in those pairs.
+[Raw timings and module hashes](results/deployment/ryzen-js-34fd3619/x64).
+
 ## ARM deployment refresh at `1d3b0e0d`
 
 The refresh rebuilt and checked all nine profiles against the previous
