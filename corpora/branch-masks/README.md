@@ -279,6 +279,12 @@ Set `AS_SIMD_CHANNEL_DEFAULT_CAPTURE=1` with the channel-bias corpus
 to compare the engine-selected candidate directly with the shipping
 profile. [M4 Max raw measurements](results/channel-bias/arm64.tar.gz).
 
+The direct M4 Max comparison against the shipping transform covered
+both placements and both buffer sizes. The selected candidate reached
+0.89–1.31× on V8, 0.98–1.35× on JavaScriptCore, and 1.00–1.07× on
+Wago. The largest V8 variation came from tint. The candidate remains
+opt-in. [Direct comparison samples](results/channel-bias/default-arm64.tar.gz).
+
 ### Masks after clipping
 
 When a clipped result is used only for a comparison, the input cutoff
@@ -293,6 +299,21 @@ Use `AS_SIMD_CHANNEL_THRESHOLDS=1` to enable the native rule. Set
 detectors in `stream.sh`, and use `channel-threshold` as the corpus
 argument to the reporter. The transform test verifies both operand
 orders, strict and inclusive comparisons, and traps.
+
+The M4 Max run measured the four ordered comparison kernels at 64 KiB
+and 1 MiB, with aligned and one-byte-shifted buffers. The control build
+exposes the channel constants and runs the existing optimizer. All
+rates count one input stream.
+
+| Runtime | Versus stock SIMD | Versus exposed-constant control | Optimized MiB/s at 1 MiB |
+| --- | ---: | ---: | ---: |
+| V8 | 1.80–3.17× | 0.96–1.41× | 40,502–59,670 |
+| JavaScriptCore | 0.99–2.12× | 0.97–1.78× | 51,990–57,365 |
+| Wago | 1.37–2.20× | 0.97–1.55× | 37,865–54,531 |
+
+These captures cover ordered comparisons. The equality rule below was
+added after the modules for this run were built.
+[Raw samples and module hashes](results/channel-threshold/arm64.tar.gz).
 
 Channel equality and inequality use the same analysis. When the clipped
 label is reached at only one input value, the transform adjusts the
