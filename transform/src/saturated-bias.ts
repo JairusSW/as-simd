@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { immutableConstantInput, integerSplat } from "./integer-splat.js";
+import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 type Lane = { bits: 8 | 16; signed: boolean; add: number; sub: number };
@@ -102,8 +103,21 @@ const channelLanes = lanes.map(lane => ({
     lane.signed ? b.MaxSVecI16x8 : b.MaxUVecI16x8,
 }));
 
+type ChannelBiasMode = "all" | "byte-translation" | "clamp";
+
+export function channelBiasMode(): ChannelBiasMode | undefined {
+  const setting = process.env["AS_SIMD_CHANNEL_BIAS"];
+  if (setting === "1") return "all";
+  if (setting !== "measured") return;
+  if (simdTarget() !== "arm64") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (engine === "v8") return "byte-translation";
+  if (engine === "jsc" || engine === "wago") return "clamp";
+  return;
+}
+
 /** Expose constants assembled by inlined color and audio helpers. */
-export function exposeChannelBiasInputs(m: b.Module): void {
+export function exposeChannelBiasInputs(m: b.Module, mode: ChannelBiasMode): void {
   class ChannelInputs extends ExpressionRewriter {
     private translations = 0;
     private clamps = 0;
@@ -112,15 +126,20 @@ export function exposeChannelBiasInputs(m: b.Module): void {
       this.translations = 0;
       this.clamps = 0;
       super.runFunction(func);
-      if (this.translations && this.translations + this.clamps > 1)
+      const candidate = mode === "clamp" ? this.translations > 0 && this.clamps > 0 :
+        this.translations > 0 && this.translations + this.clamps > 1;
+      if (candidate)
         this.module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
     }
 
     protected rewrite(expr: number): number {
       if (b.getExpressionId(expr) !== b.BinaryId) return expr;
       const { op } = b.getExpressionInfo(expr) as b.BinaryInfo;
-      if (saturating.has(op)) this.translations++;
-      else if (channelLanes.some(lane => op === lane.min || op === lane.max)) this.clamps++;
+      const translation = saturating.get(op);
+      if (translation && (mode !== "byte-translation" || translation.bits === 8 && !translation.signed))
+        this.translations++;
+      else if (mode !== "byte-translation" && channelLanes.some(lane => op === lane.min || op === lane.max))
+        this.clamps++;
       return expr;
     }
   }
@@ -189,15 +208,18 @@ export function channelBiasChain(m: b.Module, expr: number, format?: Pick<Lane, 
     }
     return { lower, upper, delta };
   });
-  return { lane, base, channels, min, max, perChannel, length: stages.length };
+  const hasClamp = stages.some(stage => stage.op === lane.min || stage.op === lane.max);
+  return { lane, base, channels, min, max, perChannel, hasClamp, length: stages.length };
 }
 
 /** Compose per-channel saturation and clipping without splitting the vector. */
-export function foldChannelClippedBias(m: b.Module, expr: number): number {
+export function foldChannelClippedBias(m: b.Module, expr: number, mode: ChannelBiasMode = "all"): number {
   const chain = channelBiasChain(m, expr);
   if (!chain || !chain.perChannel || chain.length < 2) return expr;
   let { base } = chain;
   const { lane, channels, min, max } = chain;
+  if (mode === "clamp" && !chain.hasClamp ||
+      mode === "byte-translation" && (chain.hasClamp || lane.bits !== 8 || lane.signed)) return expr;
   const clip = (value: number) => Math.min(max, Math.max(min, value));
   const vector = (values: number[]) => channelConstant(m, lane.bits, values);
   if (channels.every(({ lower, upper }) => lower === upper))
@@ -215,6 +237,7 @@ export function foldChannelClippedBias(m: b.Module, expr: number): number {
     }
   }
 
+  if (mode === "byte-translation") return expr;
   // Move the clip into the input domain. The following wrapping add
   // gives the exact bits even when the combined translation is too wide.
   const lower = channels.map(ch => ch.lower === ch.upper ? min : Math.max(min, ch.lower - ch.delta));

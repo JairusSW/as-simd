@@ -23,6 +23,10 @@ if [ "${AS_SIMD_SHIPPED_COMPARE:-0}" = 1 ]; then
   profiles="plain shipped auto"
   pairs="shipped:auto plain:auto"
 fi
+if [ "${AS_SIMD_CHANNEL_DEFAULT_CAPTURE:-0}" = 1 ]; then
+  test "$fixture" = channel-bias
+  suite=channel-bias-default
+fi
 root="build/$suite/$arch"
 source="corpora/branch-masks/$fixture.ts"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -54,9 +58,14 @@ case "$action" in
           case "$profile" in control) select=1 ;; auto|native) delta=1 ;; esac
         elif [ "$fixture" = channel-bias ] || [ "$fixture" = channel-threshold ]; then
           case "$profile" in
-            native-control) bias=control ;;
+            native-control)
+              if [ "${AS_SIMD_CHANNEL_DEFAULT_CAPTURE:-0}" != 1 ]; then bias=control; fi
+              ;;
             native)
-              if [ "$fixture" = channel-threshold ]; then thresholds=1; else bias=1; fi
+              if [ "$fixture" = channel-threshold ]; then thresholds=1
+              elif [ "${AS_SIMD_CHANNEL_DEFAULT_CAPTURE:-0}" = 1 ]; then bias=measured
+              else bias=1
+              fi
               ;;
             hand) entry="$source"; set -- --use HAND_CHANNEL_BIAS=1 "$@" ;;
           esac
@@ -78,7 +87,7 @@ case "$action" in
         fi
       done
       if [ "$fixture" = channel-bias ] || [ "$fixture" = channel-threshold ]; then
-        node corpora/branch-masks/channel-bias-check.mjs "$dir" "$fixture"
+        node corpora/branch-masks/channel-bias-check.mjs "$dir" "$fixture" "$suite"
         node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/native.wasm" "$dir/hand.wasm"
         continue
       fi
@@ -141,7 +150,9 @@ case "$action" in
                 > "$out/$engine-$baseline-$candidate-$order-$size.jsonl"
             done
           done
-          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" \
+          driver_suite=$suite
+          if [ "$suite" = channel-bias-default ]; then driver_suite=channel-bias; fi
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" "$revision" "$driver_suite" \
             > "$out/wago-$order-$size.jsonl"
         done
       done

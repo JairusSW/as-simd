@@ -31,7 +31,7 @@ import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { foldChannelThreshold, foldSaturatedThreshold } from "./saturated-threshold.js";
 import { foldExtremaThreshold, foldSelectedLabelThreshold } from "./extrema-threshold.js";
-import { foldChannelClippedBias, foldSaturatedBias } from "./saturated-bias.js";
+import { channelBiasMode, foldChannelClippedBias, foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -419,6 +419,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
   private readonly selectedLabelThreshold = process.env["AS_SIMD_SELECTED_LABEL_THRESHOLD"] !== "0";
   private readonly saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
+  private readonly channelBias = channelBiasMode();
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly nativeFloatPairs = nativeFloatPairMode();
   private readonly narrowMasks = process.env["AS_SIMD_NARROW_MASKS"] !== "0";
@@ -525,8 +526,8 @@ export class VectorOptimizer extends ExpressionRewriter {
       const channelThreshold = threshold === expr && this.speedBuild && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1"
         ? foldChannelThreshold(this.module, expr) : threshold;
       let folded = channelThreshold === expr ? foldSaturatedBias(this.module, expr) : channelThreshold;
-      if (folded === expr && this.speedBuild && process.env["AS_SIMD_CHANNEL_BIAS"] === "1")
-        folded = foldChannelClippedBias(this.module, expr);
+      if (folded === expr && this.speedBuild && this.channelBias)
+        folded = foldChannelClippedBias(this.module, expr, this.channelBias);
       if (folded !== expr) {
         this.rewrites++;
         return super.visit(folded);

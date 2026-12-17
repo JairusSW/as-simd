@@ -39,7 +39,7 @@ import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
-import { exposeChannelBiasInputs } from "./saturated-bias.js";
+import { channelBiasMode, exposeChannelBiasInputs } from "./saturated-bias.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { byteFloatBlendEnabled, floatBlendSchedule } from "./float-blend.js";
@@ -673,9 +673,10 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] fused ${copiesFused} copies with checksums`);
         }
         if (speedBuild && (module.getFeatures() & binaryen.Features.SIMD128)) {
-            const channelBias = process.env["AS_SIMD_CHANNEL_BIAS"];
-            if (channelBias === "1" || channelBias === "control" || process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1")
-                exposeChannelBiasInputs(module);
+            const biasMode = process.env["AS_SIMD_CHANNEL_BIAS"] === "control" || process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1"
+                ? "all" : channelBiasMode();
+            if (biasMode)
+                exposeChannelBiasInputs(module, biasMode);
             const divisors = process.env["AS_SIMD_FLOAT_RECIPROCAL"] !== "0";
             const byteBlends = process.env["AS_SIMD_BYTE_FLOAT_BLEND"] === "expose" ||
                 (byteFloatBlendEnabled() && floatBlendSchedule() !== undefined);
