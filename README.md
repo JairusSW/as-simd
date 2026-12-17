@@ -701,6 +701,8 @@ The ARM64 and x64 V8 and JavaScriptCore profiles tune eligible `i64x2.mul` buffe
 
 The ARM64 and AMD64 speed profiles also factor equal wrapping `i64x2` scales across two independent inputs. V8 on ARM64 and JavaScriptCore on AMD64 use mixed GP and SIMD arithmetic for eligible two-input loops. With SIMD disabled, the transform keeps eligible literal coefficients and input locals in GP words through the factored product. [Factored SIMD, allocation-free SWAR, and handwritten comparisons](corpora/affine-products/README.md).
 
+The tuned speed profiles lower sparse `i64x2` coefficients to shifts and arithmetic and can specialize 32-bit coefficients with widened partial products. This runs after loop scheduling and can shorten the SIMD work in mixed GP and SIMD loops. [Benchmarks and replay commands](corpora/qword-constants/README.md).
+
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
 Scalar builds also specialize generic memory helpers for `v128`. For example, `load<T>`, `store<T>`, `sizeof<T>()` and `alignof<T>()` use vector layout when called with a vector alias from another module. Generic `isVector`, `isManaged` and `isReference` predicates classify the fallback as a native vector, including when the compiler infers the type from a value. SIMD code in AssemblyScript packages imported from `node_modules` uses the same fallback as application source.
