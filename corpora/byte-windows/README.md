@@ -57,6 +57,49 @@ against the first build. The
 [Ryzen archive](runtime-morphology-ryzen.tar.gz) includes exact
 modules and raw samples at 64 KiB and 1 MiB.
 
+### Runtime thresholds without SIMD
+
+The SIMD-free pass accepts the matching lane intrinsics and generic
+`v128` builtins. It biases signed byte order and broadcasts the cutoff's
+low-bit adjustment once per call. Each 64-bit load produces eight
+threshold flags, which the loop gathers into eight adjacent bits.
+The paired schedule reuses the same reduced window for two output
+words and expands their masks at the stores. The single-word
+schedule reduces one output word at a time. As with the native
+schedule, the transform proves the readable span, halo, destination
+bounds, and overlap behavior before entering the loop.
+
+The AMD64 speed builds select pairs on V8 and JavaScriptCore and
+single words on Wago. AMD64 Wago uses a scalar tail. The packed tail
+in the initial experiment disagreed with the native oracle on the
+pinned Wago build. The final schedules passed Wago's native oracle
+at both benchmark cutoffs, sizes, and alignments, plus cutoffs 0,
+128, and 255.
+
+These results cover nine-tap dilation on 1 MiB buffers aligned to
+64 bytes at cutoff 95. MiB/s is paired with stock SIMD. The polyfill
+ratios come from their own paired runs.
+
+| Runtime | Optimized SWAR MiB/s | vs. stock SIMD | vs. direct polyfill |
+| --- | ---: | ---: | ---: |
+| V8 | 3,853 | 0.66× | 327.19× |
+| JavaScriptCore | 3,952 | 0.47× | 303.76× |
+| Wago | 2,648 | 0.81× | 306.03× |
+
+Across three kernels, both alignments, and both cutoffs at 1 MiB,
+the paired schedule was 1.12–1.27× the single-word variant on V8
+and 1.16–1.42× on JavaScriptCore. The single-word variant was faster
+for nine taps on Wago. Use `AS_SIMD_WORD_RUNTIME_MORPHOLOGY=0` to
+disable the pass or `packed` and `pairs` to select a layout.
+
+Set `AS_SIMD_MORPHOLOGY_SWAR=1` and a fresh
+`AS_SIMD_RUNTIME_MORPHOLOGY_DIR` before running the build, runner,
+measure, and report commands above. Run `qualify-swar` with the same
+output directory to verify the defaults byte for byte and check the
+generic `v128` spelling. The
+[Ryzen SIMD-free archive](runtime-morphology-swar-ryzen.tar.gz)
+contains the exact modules, fixture checksum, and raw paired samples.
+
 ## Rectangular extrema without SIMD
 
 The [5×5 fixtures](rectangular-words.ts) use ordinary AssemblyScript SIMD

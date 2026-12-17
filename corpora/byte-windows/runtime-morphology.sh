@@ -183,12 +183,18 @@ JS
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
 const [build, results, input, phase, threshold, baselineList, candidate, round, ...sizes] = process.argv.slice(2);
 const baselines = baselineList.split(" ");
-reportStreams(results, {
+const options = {
   build, input, bufferPhase: Number(phase), byteThreshold: Number(threshold), sizes: sizes.map(Number),
   jsRoundBytes: Number(round), wagoRoundBytes: Number(round),
   baselines, candidates: [candidate], profiles: [...baselines, candidate],
   kernels: ["dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"],
-});
+};
+reportStreams(results, options);
+if (candidate === "pairs") {
+  console.log("\nWago selected SWAR schedule\n");
+  reportStreams(results, { ...options, engines: ["wago"], candidates: ["words"],
+    baselines: ["plain", "polyfill", "control"] });
+}
 JS
         fi
       done
