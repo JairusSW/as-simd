@@ -785,6 +785,11 @@ vector. Against stock SIMD, these four kernels reached 0.52–0.75× on V8,
 schedules remain experimental.
 [Exact modules, paired samples, and reports](results/amd64-streams-capture.tar.gz).
 
+The full 24-program output oracle passed on both targets. Against
+`da385ac5`, all nine ARM64 modules and all six AMD64 native, handwritten,
+and direct-polyfill profiles were byte-identical. The three optimized
+AMD64 SWAR modules changed only the exported gain and bias bodies.
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte
