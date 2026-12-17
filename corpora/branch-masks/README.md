@@ -380,6 +380,22 @@ also lowers the ordered tail, so overlap and boundary cases avoid vector
 allocation. The check requires both packed kernels to compile without
 function calls. The historical capture above predates this streaming pass.
 
+The follow-up M4 Max capture uses named clipping stages in both kernels
+and a separate handwritten SIMD file. Packed throughput across both
+sizes and placements was:
+
+| Runtime | RGBA MiB/s | PCM MiB/s | Optimized packed vs. stock SIMD, both kernels |
+| --- | ---: | ---: | ---: |
+| V8 | 10,920–11,636 | 10,886–11,928 | 0.49–0.78× |
+| JavaScriptCore | 11,954–12,592 | 10,572–10,674 | 0.23–0.26× |
+| Wago | 6,297–6,473 | 6,752–7,279 | 0.27–0.33× |
+
+The rates use the matched packed-control pair. The ratios use the
+separate stock-SIMD pair. The allocating packed control reached
+approximately 50–79 MiB/s. The earlier capture used a different source
+shape, so the two archived runs are independent comparisons.
+[Streaming samples and module hashes](results/channel-label/arm64-streams.tar.gz).
+
 ```sh
 export AS_SIMD_CHANNEL_LABEL_CORPUS=1
 arch=arm64
