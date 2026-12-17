@@ -112,6 +112,32 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 packed classification
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/classify classify
 ```
 
+## A packed path for two-byte UTF-8
+
+`AS_SIMD_UTF8_SWAR_VALIDATION=two-byte` groups four GP words. If any
+of the current bytes or the final three bytes of the preceding word
+has a three- or four-byte lead prefix, the group uses the general
+checks. Otherwise it checks continuation obligations with a packed
+XOR and rejects C0/C1. The ASCII path, exact span guard, and original
+tail also apply to this schedule.
+
+The comparison builds include native SIMD and the default SWAR
+profile for each engine. The inputs include ordinary JSON payloads,
+mixed and dense text, and Russian, Chinese, Japanese, and Korean HTML.
+
+```sh
+arch=arm64
+out=build/utf-two-byte
+atock -t test -- sh -ec 'npm run build:transform
+  sh corpora/utf-as/packed-words/two-byte.sh "$1" build
+  sh corpora/json-as/digit-runs/build-wago.sh "$2/wago" corpora/utf-as/validator/wago.go
+' sh "$arch" "$out"
+atock -t bench -d 'as-simd: packed two-byte UTF-8' -e 2m -- \
+  sh corpora/utf-as/packed-words/two-byte.sh "$arch" measure "$out/wago/wago"
+AS_SIMD_UTF8_FIXED_DOCS="$out/documents" node corpora/utf-as/packed-words/report.mjs \
+  "$out" "$out/json/assembly/__benches__/payloads" "$out/results-$arch" two-byte
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20, the [pinned validator sources](../validator), and

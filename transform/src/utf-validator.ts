@@ -26,7 +26,7 @@ function asciiPrefix(): string {
 `;
 }
 
-export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify"] as const;
+export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify", "two-byte"] as const;
 export type UtfWordSchedule = typeof utfWordSchedules[number];
 
 export function utfWordSchedule(
@@ -91,13 +91,43 @@ function shortScan(mode: "short" | "resume" | "carry" | "adaptive-short"): strin
 
 
 const pairChecks = (mode: UtfWordSchedule) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short" ||
-  mode === "lookback2" || mode === "lookback3" || mode === "upper-pair" || mode === "classify";
+  mode === "lookback2" || mode === "lookback3" || mode === "upper-pair" || mode === "classify" || mode === "two-byte";
+
+function twoByteWordGroup(): string {
+  return `
+@inline function __asSimdUtfTwoByteWord(current: u64, lead: u64, precedingLead: u64): u64 {
+  // On the short path, high-bit lanes are either continuations or
+  // two-byte leads. Check the continuation and its obligation together.
+  const required = (lead << 8) | (precedingLead >> 56);
+  const wrongShape = (current ^ lead ^ required) & 0x8080808080808080;
+  const illegal = __asSimdUtfWordEq(current & 0xfefefefefefefefe, 0xc0c0c0c0c0c0c0c0);
+  return wrongShape | illegal;
+}
+
+@inline function __asSimdUtfTwoByteGroup(a: u64, b: u64, c: u64, d: u64, preceding: u64): u64 {
+  const previousLead = preceding & (preceding << 1);
+  const aLead = a & (a << 1), bLead = b & (b << 1), cLead = c & (c << 1), dLead = d & (d << 1);
+  // The 111 prefix requires the general checks. The last three lanes
+  // of the preceding word can still have obligations in this group.
+  const incomingWide = previousLead & (preceding << 2) & 0x8080800000000000;
+  const currentWide = ((aLead & (a << 2)) | (bLead & (b << 2)) |
+    (cLead & (c << 2)) | (dLead & (d << 2))) & 0x8080808080808080;
+  if ((incomingWide | currentWide) != 0) {
+    return (__asSimdUtfWordError(a, preceding) | __asSimdUtfWordError(b, a)) |
+      (__asSimdUtfWordError(c, b) | __asSimdUtfWordError(d, c));
+  }
+  return (__asSimdUtfTwoByteWord(a, aLead, previousLead) | __asSimdUtfTwoByteWord(b, bLead, aLead)) |
+    (__asSimdUtfTwoByteWord(c, cLead, bLead) | __asSimdUtfTwoByteWord(d, dLead, cLead));
+}
+`;
+}
 
 function words(mode: UtfWordSchedule, foldPrefixPair: boolean): string {
   const lookback = mode === "lookback2" || mode === "lookback3";
   const combineUpper = mode === "upper-pair";
   const classify = mode === "classify";
-  const adaptive = mode === "adaptive" || combineUpper || lookback || classify;
+  const twoByte = mode === "two-byte";
+  const adaptive = mode === "adaptive" || combineUpper || lookback || classify || twoByte;
   const letters = "abcdefgh";
   // The first word of each block uses the register lookback, including on
   // the very first block, where bytes before the input may be inaccessible.
@@ -190,7 +220,7 @@ ${classify ? `@inline function __asSimdUtfWordFlags(word: u64): u64 {
   const errors = misplaced | illegalShort | illegalLong | special${combineUpper ? " | upperError" : ""};
   return ${mode === "carry" ? "next | (state & 0x0101010101010101) | (errors >> 7)" : "errors"};
 }
-
+${twoByte ? twoByteWordGroup() : ""}
 function __asSimdUtfWords(buf: usize, len: i32): bool {
   const top: u64 = 0x8080808080808080;
   let pos = 0;
@@ -218,7 +248,8 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
       continue;` : ""}
     } else {
       ${classify ? `${classifiedPairs}
-      previousFlags = hFlags;` : `const first = (${error("a", "previous")} | ${error("b", "a", 8)}) | (${error("c", "b", 16)} | ${error("d", "c", 24)});
+      previousFlags = hFlags;` : twoByte ? `bad |= __asSimdUtfTwoByteGroup(a, b, c, d, previous) |
+        __asSimdUtfTwoByteGroup(e, f, g, h, d);` : `const first = (${error("a", "previous")} | ${error("b", "a", 8)}) | (${error("c", "b", 16)} | ${error("d", "c", 24)});
       const second = (${error("e", "d", 32)} | ${error("f", "e", 40)}) | (${error("g", "f", 48)} | ${error("h", "g", 56)});
       bad |= first | second;`}
     }
@@ -606,7 +637,7 @@ export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, fo
       stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
         !(fn.body.statements[4] instanceof WhileStatement)) continue;
-    const helpers = mode === "classify" ? 4 : 3;
+    const helpers = mode === "two-byte" ? 5 : mode === "classify" ? 4 : 3;
     const declarations = parseValidatorFunctions(parser, owner, words(mode, foldPrefixPair), helpers + 1);
     const entry = declarations[helpers]?.body;
     if (!(entry instanceof BlockStatement)) continue;

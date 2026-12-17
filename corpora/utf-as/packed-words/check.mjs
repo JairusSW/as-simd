@@ -89,7 +89,7 @@ for (const len of [63, 64, 65, 66, 79, 80, 81, 95, 127, 128, 129, 191, 192, 193]
 }
 // Each of the final three bytes can leave a different continuation mask
 // for the next word. An otherwise clean block must still reject that mask.
-for (const boundary of [8, 16, 64, 128]) {
+for (const boundary of [8, 16, 32, 64, 128]) {
   for (const sequence of [[0xc2, 0xa2], [0xe2, 0x82, 0xac], [0xf0, 0x90, 0x80, 0x80]]) {
     for (let pending = 1; pending < sequence.length; pending++) {
       const start = boundary - sequence.length + pending;

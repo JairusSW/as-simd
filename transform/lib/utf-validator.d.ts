@@ -1,5 +1,5 @@
 import { Parser, Source } from "assemblyscript/dist/assemblyscript.js";
-export declare const utfWordSchedules: readonly ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify"];
+export declare const utfWordSchedules: readonly ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify", "two-byte"];
 export type UtfWordSchedule = typeof utfWordSchedules[number];
 export declare function utfWordSchedule(requested: string | undefined, arch: string | undefined, engine: string | undefined, tuneDirty: boolean): UtfWordSchedule;
 export declare function matchedValidators(parser: Parser): Iterable<Source>;
