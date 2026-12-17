@@ -58,6 +58,49 @@ node corpora/box-sums/report.mjs "$out/phase-1" "$out" 1
 Use `AS_SIMD_NATIVE_BOX_SUM=0` to disable the optimization or
 `1`, `2`, `4`, and `4-index` to set a schedule explicitly.
 
+## Sparse integer stencils
+
+The [sparse stencil corpus](grouped.ts) includes a 3×3 Laplacian, a
+3×5 ridge detector, and a 4×5 emboss filter. The transform groups rows
+with the same relative tap positions and proportional coefficients.
+Each group reuses its own vertical columns across outputs, then the
+loop adds the horizontal group results in wrapping lane arithmetic.
+Each input row has its own bounds and overlap check because the rows
+can begin and end at different taps.
+
+The corpus includes direct and handwritten rolling SIMD implementations.
+The scalar oracle checks all three builds against unaligned, aliased, and
+overlapping rows and verifies the memory written before a trap. Throughput
+counts one row of input. Each runtime measures both comparison orders.
+
+The M4 Max capture used AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0,
+and Wago `227dfd64`. These are the medians at 1 MiB per input row.
+JavaScript comparisons against handwritten SIMD ran in separate pairs.
+[Raw samples and Wasm modules](results/grouped-arm64-samples.tar.gz).
+
+| Runtime | Filter | Optimized MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Laplacian | 24,012 | 1.37× | 1.06× |
+| V8 | Ridge | 13,377 | 1.39× | 1.07× |
+| V8 | Emboss | 15,059 | 2.29× | 1.00× |
+| JavaScriptCore | Laplacian | 27,253 | 1.45× | 1.08× |
+| JavaScriptCore | Ridge | 13,351 | 1.27× | 0.95× |
+| JavaScriptCore | Emboss | 13,750 | 2.05× | 0.95× |
+| Wago | Laplacian | 18,043 | 1.56× | 1.34× |
+| Wago | Ridge | 12,892 | 1.94× | 1.19× |
+| Wago | Emboss | 13,248 | 2.88× | 1.30× |
+
+```sh
+arch=x64
+out=build/grouped-box-sums/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/run.sh build-grouped "$arch"
+atock -t bench -d 'as-simd: sparse integer stencils' -- sh corpora/box-sums/run.sh measure-grouped "$arch"
+node corpora/box-sums/report.mjs "$out/results" "$out" 0 grouped
+```
+
+Set `AS_SIMD_NATIVE_GROUPED_BOX=0` at build time to disable this rewrite.
+
 ## Box sums across wider halos
 
 The scheduler carries horizontal partial sums across vector boundaries through 17 taps and a 64-byte halo. It combines complete vectors directly when a partial sum starts on a vector boundary. Otherwise it shuffles the two vectors that contain the partial sum. The span guard checks the full halo, aliasing, and pointer wraparound before reordering loads. The original loop still handles short, overlapping, and potentially trapping spans.

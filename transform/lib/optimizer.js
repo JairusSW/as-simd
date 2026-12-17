@@ -358,8 +358,12 @@ export class VectorOptimizer extends ExpressionRewriter {
         while (this.module.getFunction(probe))
             probe += ".";
         for (const func of this.unscheduled) {
-            const boxSumCandidate = (this.boxSumOps?.get(func) ?? 0) >= 5 &&
-                [...(this.boxSumRows?.get(func)?.values() ?? [])].filter(loads => loads >= 3).length >= 2;
+            const boxOperations = this.boxSumOps?.get(func) ?? 0;
+            const rowLoads = [...(this.boxSumRows?.get(func)?.values() ?? [])];
+            const denseRows = rowLoads.filter(loads => loads >= 3).length;
+            const boxSumCandidate = boxOperations >= 5 && denseRows >= 2 ||
+                boxOperations >= 4 && rowLoads.length >= 3 && denseRows >= 1 &&
+                    process.env["AS_SIMD_NATIVE_GROUPED_BOX"] !== "0";
             const lateCount = this.inlineExits.has(func) || this.conditionalCounts.has(func);
             const general = this.deferredMagnitude.has(func) || (this.packedLoads.has(func) && lateCount);
             if (this.scheduled.has(func) ||

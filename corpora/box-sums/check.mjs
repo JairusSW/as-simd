@@ -4,6 +4,7 @@ import b from "assemblyscript/binaryen";
 
 const wide = process.argv[2] === "--wide";
 const weighted = process.argv[2] === "--weighted";
+const grouped = process.argv[2] === "--grouped";
 const portable = process.argv[2] === "--portable";
 const separable = portable || process.argv[2] === "--separable";
 if (separable) {
@@ -15,7 +16,19 @@ if (separable) {
   assert.deepEqual(factorBoxWeights([[1, 30000], [2, -5536]], normalize),
     { vertical: [1, 2], horizontal: [1, 30000] });
 }
-const maps = separable ? [
+const maps = grouped ? [
+  { name: "laplacianHalfwords3x3", bytes: 2, stencil: [
+    [[2, 1]], [[0, 1], [2, -4], [4, 1]], [[2, 1]], [],
+  ] },
+  { name: "ridgeHalfwords3x5", bytes: 2, stencil: [
+    [[2, -1], [4, -2], [6, -1]], [[0, -1], [2, -2], [4, 14], [6, -2], [8, -1]],
+    [[2, -1], [4, -2], [6, -1]], [],
+  ] },
+  { name: "embossHalfwords4x5", bytes: 2, stencil: [
+    [[0, -1], [4, -1], [8, -1]], [[0, -1], [2, 1], [4, 3], [6, 1], [8, -1]],
+    [[0, -1], [2, 1], [4, 3], [6, 1], [8, -1]], [[0, -1], [4, -1], [8, -1]],
+  ] },
+] : separable ? [
   { name: "smoothHalfwords4x5", taps: 5, bytes: 2, weights: [1, 3, 3, 1], horizontal: [1, 4, 6, 4, 1], bias: 64, shift: 7 },
   { name: "gradientHalfwords4x5", taps: 5, bytes: 2, weights: [1, 2, 2, 1], horizontal: [-1, -1, 0, 1, 1] },
   { name: "tentWords4x5", taps: 5, bytes: 4, weights: [1, 3, 3, 1], horizontal: [1, 2, 3, 2, 1] },
@@ -33,7 +46,7 @@ const maps = separable ? [
   { name: "sumHalfwords4x7", taps: 7, bytes: 2 },
   { name: "sumWords4x3", taps: 3, bytes: 4 },
 ];
-const profiles = await Promise.all(process.argv.slice(wide || weighted || separable ? 3 : 2).map(async file => {
+const profiles = await Promise.all(process.argv.slice(wide || weighted || separable || grouped ? 3 : 2).map(async file => {
   const wasm = readFileSync(file);
   if (/\/(?:[124](?:-index)?|auto)\.wasm$/.test(file)) {
     const module = b.readBinary(wasm);
@@ -65,16 +78,27 @@ const input = Uint8Array.from({ length: 65536 }, () => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
   return seed >>> 24;
 });
-for (const { name, taps, bytes, bias = 0, shift = 0, weights = [1, 1, 1, 1], horizontal = Array(taps).fill(1) } of maps) {
-  const halo = (taps - 1) * bytes, bits = bytes * 8;
+for (const { name, taps = 0, bytes, bias = 0, shift = 0, weights = [1, 1, 1, 1], horizontal = Array(taps).fill(1), stencil } of maps) {
+  const rowsTaps = stencil ?? weights.map(weight => horizontal.map((coefficient, tap) => [tap * bytes, weight * coefficient]));
+  const halos = rowsTaps.map(row => row.at(-1)?.[0]);
+  const lastRow = halos.findLastIndex(halo => halo !== undefined);
+  const bits = bytes * 8;
   const modulus = 2 ** bits;
   for (const blocks of wide ? [0, 1, 4, 5, 6, 7, 63, 64, 65, 66, 67, 68, 69, 128, 129] :
     [0, 1, 4, 63, 64, 65, 67, 128, 129]) {
     const normal = [37, 4121, 8247, 12387];
     const cases = [17003, 36, 37, 38, 4136].map(dst => ({ dst, rows: normal }));
     cases.push({ dst: 17003, rows: normal.map(() => normal[0]) });
+    if (grouped) {
+      for (const row of normal) cases.push({ dst: row, rows: normal }, { dst: row + 1, rows: normal });
+    }
+    const boundaryRows = grouped ? halos.flatMap((halo, row) => halo === undefined ? [] : [row]) : [lastRow];
     for (const delta of [0, 1]) {
-      cases.push({ dst: 17003, rows: [...normal.slice(0, 3), input.length - blocks * 16 - halo + delta] });
+      for (const row of boundaryRows) {
+        const rows = normal.slice();
+        rows[row] = input.length - blocks * 16 - halos[row] + delta;
+        cases.push({ dst: 17003, rows });
+      }
       cases.push({ dst: input.length - blocks * 16 + delta, rows: normal });
     }
     for (const { dst, rows } of cases) {
@@ -83,7 +107,8 @@ for (const { name, taps, bytes, bias = 0, shift = 0, weights = [1, 1, 1, 1], hor
       let trap = false;
       for (let i = 0; i < blocks; i++) {
         const pos = i * 16;
-        if (rows.some(row => row + pos + 16 + halo > expected.length) || dst + pos + 16 > expected.length) {
+        if (rows.some((row, index) => halos[index] !== undefined && row + pos + 16 + halos[index] > expected.length) ||
+            dst + pos + 16 > expected.length) {
           trap = true;
           break;
         }
@@ -91,8 +116,8 @@ for (const { name, taps, bytes, bias = 0, shift = 0, weights = [1, 1, 1, 1], hor
         for (let lane = 0; lane < 16; lane += bytes) {
           let sum = bias;
           for (const [index, row] of rows.entries())
-            for (let tap = 0; tap < taps; tap++)
-              sum += weights[index] * horizontal[tap] * view["getUint" + bits](row + pos + lane + tap * bytes, true);
+            for (const [offset, coefficient] of rowsTaps[index])
+              sum += coefficient * view["getUint" + bits](row + pos + lane + offset, true);
           result.push(((sum % modulus + modulus) % modulus) >>> shift);
         }
         for (const [lane, value] of result.entries()) view["setUint" + bits](dst + pos + lane * bytes, value, true);

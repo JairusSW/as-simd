@@ -23,12 +23,37 @@ export function isBoxSumArithmetic(op: number): boolean {
   return lanes.some(lane => lane.add === op || lane.sub === op);
 }
 
+function gcd(a: number, b: number): number {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+
+type BoxTap = { offset: number; weight: number };
+type BoxTerm = { value: number; weight: number };
+type BoxGroup = { rows: { source: number; weight: number }[]; horizontal: BoxTap[] };
+
+/** Rows with the same sparse horizontal kernel can share one vertical column.
+ * Each row is already relative to its first real load. */
+export function groupBoxRows(rows: readonly { source: number; taps: readonly BoxTap[] }[], laneBytes: number) {
+  const groups = new Map<string, BoxGroup>();
+  for (const { source, taps } of rows) {
+    if (!taps.length || taps.length > 9 || taps[taps.length - 1].offset > 32 ||
+        taps.some(tap => tap.offset % laneBytes !== 0)) return;
+    const magnitude = taps.reduce((common, tap) => gcd(common, Math.abs(tap.weight)), 0);
+    if (!magnitude) return;
+    const weight = taps[0].weight < 0 ? -magnitude : magnitude;
+    const horizontal = taps.map(tap => ({ offset: tap.offset, weight: tap.weight / weight }));
+    const key = horizontal.map(tap => [tap.offset, tap.weight].join(":")).join(",");
+    const group = groups.get(key) ?? { rows: [], horizontal };
+    group.rows.push({ source, weight });
+    groups.set(key, group);
+  }
+  if (groups.size < 2 || groups.size > 3) return;
+  return [...groups.values()];
+}
+
 /** Factor a rectangular tap matrix over the wrapping lane arithmetic. */
 export function factorBoxWeights(rows: readonly (readonly number[])[], normalize: (n: number) => number) {
-  function gcd(a: number, b: number): number {
-    while (b) [a, b] = [b, a % b];
-    return a;
-  }
   const divisor = rows[0].reduce((common, weight) => gcd(common, Math.abs(weight)), 0);
   if (!divisor) return;
   const horizontal = rows[0].map(weight => weight / divisor);
@@ -89,7 +114,7 @@ export function boxSumResult(m: b.Module, expr: number) {
       if (weight) return [[right === undefined ? op.right : op.left, normalize(weight)]];
       return undefined;
     },
-    column(values: readonly { value: number; weight: number }[]): number {
+    column(values: readonly BoxTerm[]): number {
       const positive: number[] = [], negative: number[] = [];
       for (const { value, weight } of values) {
         const magnitude = Math.abs(weight);
@@ -109,7 +134,7 @@ export function boxSumResult(m: b.Module, expr: number) {
       };
       return negative.length ? ops.sub(sum(positive), sum(negative)) : sum(positive);
     },
-    horizontal(values: readonly { value: number; weight: number }[]): number {
+    horizontal(values: readonly BoxTerm[]): number {
       const groups = new Map<number, number>();
       for (const { value, weight } of values) {
         const previous = groups.get(weight);
@@ -129,27 +154,56 @@ export function boxSumResult(m: b.Module, expr: number) {
 /** Retain the vertical columns needed by the next group. Each horizontal
  * tap selects a byte window from these columns before scaling its lanes. */
 export function scheduleSeparableBox(m: b.Module, width: number,
-  taps: readonly { offset: number; weight: number }[], slot: () => number,
-  column: (offset: number) => number, horizontal: (values: readonly { value: number; weight: number }[]) => number,
+  taps: readonly BoxTap[], slot: () => number,
+  column: (offset: number) => number, horizontal: (values: readonly BoxTerm[]) => number,
   store: (offset: number, value: number) => number) {
+  const plan = planBoxTaps(m, width, taps, slot, column, horizontal);
+  return { steps: [...plan.prepare, ...plan.outputs.map((value, i) => store(i * 16, value)), ...plan.advance],
+    seed: plan.seed, needed: plan.needed };
+}
+
+function planBoxTaps(m: b.Module, width: number, taps: readonly BoxTap[], slot: () => number,
+  column: (offset: number) => number, horizontal: (values: readonly BoxTerm[]) => number) {
   const carry = Math.ceil(taps[taps.length - 1].offset / 16);
   const needed = width + carry;
   const locals = Array.from({ length: needed }, slot);
   const get = (i: number) => m.local.get(locals[i], b.v128);
   const load = (i: number) => m.local.set(locals[i], column(i * 16));
   const seed = locals.slice(0, carry).map((_, i) => load(i));
-  const steps = locals.slice(carry).map((_, i) => load(i + carry));
-  for (let vector = 0; vector < width; vector++) {
+  const prepare = locals.slice(carry).map((_, i) => load(i + carry));
+  const outputs = Array.from({ length: width }, (_, vector) => {
     const values = taps.map(({ offset, weight }) => {
       const i = vector + (offset >> 4), shift = offset & 15;
       const value = shift ? m.i8x16.shuffle(get(i), get(i + 1),
         Array.from({ length: 16 }, (_, j) => shift + j)) : get(i);
       return { value, weight };
     });
-    steps.push(store(vector * 16, horizontal(values)));
-  }
-  for (let i = 0; i < carry; i++) steps.push(m.local.set(locals[i], get(width + i)));
-  return { seed, steps, needed };
+    return horizontal(values);
+  });
+  const advance = locals.slice(0, carry).map((dst, i) => m.local.set(dst, get(width + i)));
+  return { seed, prepare, outputs, advance, needed };
+}
+
+export function scheduleGroupedBox(m: b.Module, width: number, groups: readonly BoxGroup[], slot: () => number,
+  load: (source: number, offset: number) => number,
+  sum: (values: readonly BoxTerm[]) => number, horizontal: (values: readonly BoxTerm[]) => number,
+  store: (offset: number, value: number) => number) {
+  const plans = groups.map(group => {
+    // Defer an all-negative group's sign to the final sum, where it
+    // can turn an add into a subtract without negating a column.
+    const sign = group.rows.every(row => row.weight < 0) ? -1 : 1;
+    const plan = planBoxTaps(m, width, group.horizontal, slot,
+      offset => sum(group.rows.map(({ source, weight }) => ({ value: load(source, offset), weight: sign * weight }))),
+      horizontal);
+    return { ...plan, sign };
+  });
+  const stores = Array.from({ length: width }, (_, i) =>
+    store(i * 16, sum(plans.map(plan => ({ value: plan.outputs[i], weight: plan.sign })))));
+  return {
+    seed: plans.flatMap(plan => plan.seed),
+    steps: [...plans.flatMap(plan => plan.prepare), ...stores, ...plans.flatMap(plan => plan.advance)],
+    needed: Math.max(...plans.map(plan => plan.needed)),
+  };
 }
 
 /** Each stage assembles two disjoint intervals. Keep partial sums from

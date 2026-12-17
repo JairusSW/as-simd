@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { boxSumResult, boxSumWidth, factorBoxWeights, scheduleBoxSum, scheduleSeparableBox } from "./box-sums.js";
+import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
@@ -152,6 +152,7 @@ export function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nat
 
 function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum: boolean) {
   const rowAliases = new Map<number, WindowLoad>();
+  const tapConstants = new Map<number, number>();
   const usedSources = new Set<number>();
   const vectors = new Map<number, WindowLoad>();
   function readLoad(expr: number): WindowLoad | undefined {
@@ -167,7 +168,17 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum
       // The fast-path span check also proves these pointer steps do not wrap.
       const advance = as<b.BinaryInfo>(ptr, b.BinaryId);
       if (advance?.op === b.AddInt32 || advance?.op === b.SubInt32) {
-        const immediate = as<b.ConstInfo>(advance.right, b.ConstId)?.value;
+        // Inlined row helpers can share a tap offset through an i32 tee.
+        const scratch = as<b.LocalSetInfo>(advance.right, b.LocalSetId);
+        const ref = local(advance.right);
+        let immediate = as<b.ConstInfo>(advance.right, b.ConstId)?.value ??
+          (ref === undefined ? undefined : tapConstants.get(ref));
+        if (scratch?.isTee) {
+          immediate = as<b.ConstInfo>(scratch.value, b.ConstId)?.value;
+          if (typeof immediate !== "number" || reserved.has(scratch.index) ||
+              usedSources.has(scratch.index) || rowAliases.has(scratch.index) || tapConstants.has(scratch.index)) return;
+          tapConstants.set(scratch.index, immediate);
+        }
         if (typeof immediate !== "number") return;
         displacement = advance.op === b.SubInt32 ? -immediate : immediate;
         if (displacement < 0 || displacement > 64) return;
@@ -177,7 +188,7 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum
     let source = local(ptr);
     if (tee?.isTee) {
       if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
-          usedSources.has(tee.index) || tee.index === source || reserved.has(tee.index)) return;
+          usedSources.has(tee.index) || tapConstants.has(tee.index) || tee.index === source || reserved.has(tee.index)) return;
       // The original tail executes at least once and refreshes these scratch locals.
       rowAliases.set(tee.index, { source, offset: displacement });
     } else if (source !== undefined) {
@@ -187,7 +198,7 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum
         displacement += alias.offset;
       }
     }
-    if (source === undefined) return;
+    if (source === undefined || tapConstants.has(source)) return;
     usedSources.add(source);
     const value = { source, offset: (load.offset >>> 0) + displacement };
     if (teeVector?.isTee) {
@@ -196,7 +207,7 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum
     }
     return value;
   }
-  return { readLoad, rowAliases };
+  return { readLoad, rowAliases, tapConstants };
 }
 
 export function nativeWindowSchedule(speedBuild: boolean) {
@@ -411,7 +422,7 @@ export function reuseNativeWindows(
 
   const maxTaps = sum ? 85 : rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
     gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
-  const { readLoad, rowAliases } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
+  const { readLoad, rowAliases, tapConstants } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
   const tapWeights = new Map<number, Map<number, number>>();
   let sumBias = 0;
   function read(expr: number, kind: number, depth: number, inputs: WindowLoad[], weight = 1): boolean {
@@ -486,20 +497,28 @@ export function reuseNativeWindows(
   const regular = [...offsets.values()].every(row => row.length === taps &&
     row.every((x, i) => x === row[0] + i * tapStride));
   let horizontal: { offset: number; weight: number }[] | undefined;
+  let grouped: ReturnType<typeof groupBoxRows>;
   let rowWeights: number[] = [];
   if (sumResult) {
     const weights = sources.map(source => offsets.get(source)!.map(offset => tapWeights.get(source)!.get(offset)!));
     rowWeights = weights.map(row => row[0]);
     if (!regular || weights.some(row => row.some(weight => weight !== row[0]))) {
-      if (process.env["AS_SIMD_NATIVE_SEPARABLE_BOX"] === "0" || taps > 9 ||
-          [...offsets.values()].some(row => row.length !== taps ||
-            row.some((offset, i) => offset - row[0] !== firstRow[i] - firstRow[0] ||
-              (offset - row[0]) % sumResult.bytes))) return 0;
-      const factors = factorBoxWeights(weights, sumResult.normalize);
-      if (!factors) return 0;
-      rowWeights = factors.vertical;
-      horizontal = factors.horizontal.map((weight, i) => ({ offset: firstRow[i] - firstRow[0], weight }));
+      const separable = process.env["AS_SIMD_NATIVE_SEPARABLE_BOX"] !== "0" && taps <= 9 &&
+        [...offsets.values()].every(row => row.length === taps &&
+          row.every((offset, i) => offset - row[0] === firstRow[i] - firstRow[0] &&
+            (offset - row[0]) % sumResult.bytes === 0));
+      const factors = separable ? factorBoxWeights(weights, sumResult.normalize) : undefined;
+      if (factors) {
+        rowWeights = factors.vertical;
+        horizontal = factors.horizontal.map((weight, i) => ({ offset: firstRow[i] - firstRow[0], weight }));
+      } else if (process.env["AS_SIMD_NATIVE_GROUPED_BOX"] !== "0" && inputs.length >= sources.length + 2) {
+        grouped = groupBoxRows(sources.map((source, row) => ({
+          source, taps: offsets.get(source)!.map((offset, i, offsets) => ({ offset: offset - offsets[0], weight: weights[row][i] })),
+        })), sumResult.bytes);
+      }
+      if (!horizontal && !grouped) return 0;
     }
+    if (tapConstants.size && !grouped) return 0;
   }
   const widthOfLane = sumResult?.bytes ?? extremaWidth.get(operation);
   const tunedStrided = schedule.stridedEngine && !rows && !binary && !gradient && sources.length === 1 &&
@@ -543,12 +562,12 @@ export function reuseNativeWindows(
   // Interleaved channels widen the distance between taps without changing
   // the vector lane width. Box sums can reuse columns across a larger halo.
   const strided = tapStride !== laneBytes;
-  if (strided && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
+  if (strided && !grouped && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
       (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
       tapStride <= 0 || tapStride % laneBytes || (!sum && tapBytes > 16))) return 0;
-  if ((rectangular && (taps < (horizontal ? 2 : sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
+  if ((rectangular && !grouped && (taps < (horizontal ? 2 : sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
       (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
-      (!horizontal && !regular)) return 0;
+      (!horizontal && !grouped && !regular)) return 0;
   const src = sources[0];
 
   const cursors = new Set<number>();
@@ -565,7 +584,8 @@ export function reuseNativeWindows(
     cursors.add(set.index);
   }
   if (!cursors.has(dst) || sources.some(source => !cursors.has(source)) ||
-      [...rowAliases.keys()].some(alias => cursors.has(alias))) return 0;
+      [...rowAliases.keys()].some(alias => cursors.has(alias)) ||
+      tapConstants.has(saved) || [...tapConstants.keys()].some(scratch => cursors.has(scratch))) return 0;
   const runtimeBound = mask && "local" in mask.bound ? mask.bound.local : undefined;
   if (runtimeBound !== undefined && (runtimeBound === count || runtimeBound === saved || cursors.has(runtimeBound)))
     return 0;
@@ -610,7 +630,7 @@ export function reuseNativeWindows(
   const fits = (p: number, extra: number) => m.i64.le_u(end(p, extra), m.local.get(limit, b.i64));
   // An overlapping store writes two provisional bytes. Leave them behind the
   // next load or require the whole output to start after the input.
-  const halo = (source: number) => offsetOf(source) + tapBytes;
+  const halo = (source: number) => grouped ? offsets.get(source)!.at(-1)! : offsetOf(source) + tapBytes;
   const nonInterfering = (source: number) => {
     const first = offsetOf(source);
     const extendedSource = () => m.i64.extend_u(at(source));
@@ -695,7 +715,10 @@ export function reuseNativeWindows(
   if (sumResult) {
     const storeSum = (offset: number, value: number) =>
       m.v128.store(offset, store.align, address(dst), sumResult.finish(value, sumBias));
-    const { steps, seed, needed } = horizontal
+    const { steps, seed, needed } = grouped
+      ? scheduleGroupedBox(m, width, grouped, () => slot(b.v128), loadAt,
+        values => sumResult.column(values), values => sumResult.horizontal(values), storeSum)
+      : horizontal
       ? scheduleSeparableBox(m, width, horizontal, () => slot(b.v128), column,
         values => sumResult.horizontal(values), storeSum)
       : scheduleBoxSum(m, width, taps, tapStride, () => slot(b.v128), column, combine, storeSum);

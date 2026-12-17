@@ -1,6 +1,25 @@
 import b from "assemblyscript/binaryen";
 export declare function boxSumWidth(): string | undefined;
 export declare function isBoxSumArithmetic(op: number): boolean;
+type BoxTap = {
+    offset: number;
+    weight: number;
+};
+type BoxTerm = {
+    value: number;
+    weight: number;
+};
+type BoxGroup = {
+    rows: {
+        source: number;
+        weight: number;
+    }[];
+    horizontal: BoxTap[];
+};
+export declare function groupBoxRows(rows: readonly {
+    source: number;
+    taps: readonly BoxTap[];
+}[], laneBytes: number): BoxGroup[] | undefined;
 export declare function factorBoxWeights(rows: readonly (readonly number[])[], normalize: (n: number) => number): {
     vertical: number[];
     horizontal: number[];
@@ -13,23 +32,16 @@ export declare function boxSumResult(m: b.Module, expr: number): {
     readonly add: b.Operations;
     readonly normalize: (weight: number) => number;
     readonly terms: (expr: number) => [value: number, weight: number][] | undefined;
-    readonly column: (values: readonly {
-        value: number;
-        weight: number;
-    }[]) => number;
-    readonly horizontal: (values: readonly {
-        value: number;
-        weight: number;
-    }[]) => number;
+    readonly column: (values: readonly BoxTerm[]) => number;
+    readonly horizontal: (values: readonly BoxTerm[]) => number;
     readonly finish: (value: number, bias: number) => number;
 } | undefined;
-export declare function scheduleSeparableBox(m: b.Module, width: number, taps: readonly {
-    offset: number;
-    weight: number;
-}[], slot: () => number, column: (offset: number) => number, horizontal: (values: readonly {
-    value: number;
-    weight: number;
-}[]) => number, store: (offset: number, value: number) => number): {
+export declare function scheduleSeparableBox(m: b.Module, width: number, taps: readonly BoxTap[], slot: () => number, column: (offset: number) => number, horizontal: (values: readonly BoxTerm[]) => number, store: (offset: number, value: number) => number): {
+    steps: number[];
+    seed: number[];
+    needed: number;
+};
+export declare function scheduleGroupedBox(m: b.Module, width: number, groups: readonly BoxGroup[], slot: () => number, load: (source: number, offset: number) => number, sum: (values: readonly BoxTerm[]) => number, horizontal: (values: readonly BoxTerm[]) => number, store: (offset: number, value: number) => number): {
     seed: number[];
     steps: number[];
     needed: number;
@@ -39,3 +51,4 @@ export declare function scheduleBoxSum(m: b.Module, width: number, taps: number,
     steps: number[];
     needed: number;
 };
+export {};
