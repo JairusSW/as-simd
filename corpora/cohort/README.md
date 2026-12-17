@@ -11,6 +11,34 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Ryzen SIMD-free refresh at `52343dff`
+
+AssemblyScript 0.28.21 rebuilt the nine profiles and validated all
+24 outputs, including tails, unaligned addresses, and overlapping spans.
+The direct polyfill and three tuned SWAR builds also validated with
+SIMD and relaxed SIMD disabled. The Ryzen 9 5950X ran both module
+orders on logical CPU 2 with Node 26.4.0, Bun 1.4.0, and Wago
+`227dfd64`.
+
+The rates are geometric means for the aligned 1 MiB inputs, in
+MiB/s. The SWAR and polyfill columns come from their head-to-head
+pairs. The ratios against stock and handwritten SIMD use their own
+pairs, which have different rates.
+
+| Runtime | Direct polyfill | Optimized SWAR | SWAR vs. polyfill | SWAR vs. stock SIMD | SWAR vs. handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 74 | 6,033 | 78.65× | 0.43× | 0.36× |
+| JavaScriptCore | 86 | 6,748 | 78.15× | 0.45× | 0.30× |
+| Wago | 34 | 3,725 | 109.20× | 0.60× | 0.53× |
+
+Wrapping halfword residual reached 0.54×, 0.58×, and 0.93× stock
+SIMD on V8, JavaScriptCore, and Wago respectively. Signed PCM mix
+reached 0.22×, 0.23×, and 0.65×. The
+[verified direct capture](results/deployment/ryzen-swar-52343dff/x64)
+includes 64 KiB results, all 24 kernels, module hashes, and raw
+samples. Set `AS_SIMD_COHORT_NATIVE_ENGINES=` to reproduce the
+direct sweep alone.
+
 ## Ryzen V8 and JavaScriptCore refresh at `34fd3619`
 
 AssemblyScript 0.28.21 rebuilt and checked all nine profiles against
