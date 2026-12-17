@@ -299,6 +299,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
     const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
     const engine = process.env["AS_SIMD_ENGINE"];
+    const stageFloatUnary = process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] === "staged";
+    const stageFloatBinary = process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] === "staged";
     const cursorHalfwordDifference = wordWidth !== 0 && cursorSetting === undefined &&
         simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
     const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
@@ -310,11 +312,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const multiWidth = stageMulti ? Math.min(packedWidth, 2) : packedWidth;
     const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
     const loops = wordWidth || floatWidth || hasShuffle || clampWidth || channelLabels
-        ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth || !!channelLabels) : [];
+        ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth || !!channelLabels || floatWidth !== 0) : [];
     if (clampWidth)
         loops.push(...wordStreamLoops(fn, 1, true));
     if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps || predicateStreams || equalRuns)
-        loops.push(...wordStreamLoops(fn, 3, !!predicateStreams));
+        loops.push(...wordStreamLoops(fn, 3, !!predicateStreams || binaryWidth !== 0));
     if (wide || cursorBulk || predicateStreams || cursorArithmetic && (cursorAll || specializeEqual))
         loops.push(...wordStreamLoops(fn, 4, !!predicateStreams));
     if (wide)
@@ -351,7 +353,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const clamp = clampSchedule && !shuffle
             ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected, clampSchedule.perChannelOnly) : undefined;
         const predicateOnly = !regularResolve || !!aliases?.size || !!forLoop && indexed === "predicate";
-        if (!shuffle && !clamp && !labels && (predicateOnly && !predicateStreams || forLoop && !indexed ||
+        const floatAliases = !!regularResolve && !!aliases?.size && (floatWidth !== 0 || binaryWidth !== 0);
+        if (!shuffle && !clamp && !labels && (predicateOnly && !predicateStreams && !floatAliases || forLoop && !indexed ||
             "cursors" in stream && stream.cursors.length === 1))
             continue;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
@@ -388,7 +391,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate || multiCandidate.hasPredicate ||
                 multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
                 new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
-        if (!multi && predicateOnly && !shuffle && !clamp && !labels)
+        if (!multi && predicateOnly && !shuffle && !clamp && !labels && !floatAliases)
             continue;
         const method = forLoop ? lane(expr) : undefined;
         if (forLoop && indexed !== "all" && !multi && !shuffle && !clamp && !labels) {
@@ -401,7 +404,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         }
         const binary = !shuffle && !clamp && !labels && !multi && binaryWidth && (forLoop ? indexed === "all" && !named :
             "cursors" in stream && stream.cursors.length !== 2)
-            ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer) : undefined;
+            ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer, resolve) : undefined;
         const single = !multi && !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
         if (binary && binaryPreset) {
             const ops = binary.operations;
@@ -412,7 +415,8 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         }
         const float = !shuffle && !clamp && !labels && single && floatWidth
             ? floatMap(expr, vector, lane, pointer, resolve, scaleSchedule === "sample") : undefined;
-        const unary = shuffle ?? clamp ?? labels ?? float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
+        const unary = shuffle ?? clamp ?? labels ?? float ??
+            (single && wordWidth && !predicateOnly ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
         const sources = multi?.sources ?? binary?.sources ?? (unary ? [unary.src] : []);
         if (!sources.length || sources.some(src => (!multi && !clamp && src === stream.dst) ||
             "cursors" in stream && !stream.cursors.includes(src)))
@@ -464,7 +468,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const inPlaceBitwise = multi !== undefined && multi.bitwiseOnly && sources.length === 3 && sources.includes(stream.dst);
         const preferredLayout = multi && (halfwordDifference || scheduledMap) ? "relative" : undefined;
         const layout = wordCursorLayout(pairedFloat || inPlaceBitwise) ?? preferredLayout;
-        function emit(inputs, dst, bytes, backwards) {
+        function emit(inputs, dst, bytes, backwards, start = 0) {
             if (shuffle?.schedule.endsWith("-serial") && !backwards)
                 return Array.from({ length: bytes / 8 }, (_, i) => {
                     const offset = i * 8;
@@ -491,7 +495,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             const computes = [];
             const stores = [];
             const apply = (args, temp) => multi ? multi.emit(args) : binary ? binary.emit(args, temp, computes) : unary.apply(args[0]);
-            for (let offset = 0; offset < bytes; offset += packed || sign ? 8 : stride) {
+            for (let offset = start; offset < start + bytes; offset += packed || sign ? 8 : stride) {
                 const lane = `${name}Lane${offset}`;
                 if (sign) {
                     computes.push(`const ${lane} = ${applySign(`load<u64>(${inputs[0]}, ${offset})`, type, sign)};`);
@@ -525,7 +529,13 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
         }
         const cursors = [...params, "dst"];
-        const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => emit(addresses.slice(0, -1), addresses.at(-1), width * 16, false));
+        const stagedFloat = binary ? stageFloatBinary : float && stageFloatUnary;
+        const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => {
+            const inputs = addresses.slice(0, -1), dst = addresses.at(-1);
+            return stagedFloat
+                ? Array.from({ length: width }, (_, i) => emit(inputs, dst, 16, false, i * 16)).join("\n")
+                : emit(inputs, dst, width * 16, false);
+        });
         const scan = equalRun && multi && scheduledMap
             ? `if (done >= 4096 && ${name}Scan(dst, src, mix, usize(done) << 4)) return done;` : "";
         if (scan) {

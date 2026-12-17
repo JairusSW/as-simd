@@ -733,6 +733,34 @@ Set `AS_SIMD_WORD_FLOAT_STREAM=0` to disable the floating-point
 rule. Use `AS_SIMD_WORD_FLOAT_STREAM_MEMORY=direct` or `words` to
 override the FP32 memory schedule.
 
+### AMD64 scalar FP and packed unary maps
+
+The [AMD64 source](amd64-streams.ts) reuses gain, bias, brightness, magnitude,
+and thresholding from the application cohort. It adds two-input FP32
+difference and a mixer whose multiply rounds before its subsequent add.
+The staged schedule uses typed scalar memory and retires each 16-byte
+result before starting the next one. The packed variant loads and stores
+adjacent FP32 lanes in a 64-bit word and performs arithmetic in scalar
+FP registers. The benchmark covers both buffer placements and compares both
+with stock SIMD and the previous SIMD-free path.
+
+```sh
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/cohort/amd64-streams.sh build
+atock -t bench -d 'as-simd: AMD64 scalar FP and packed unary streams' -e 5m -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE=$phase AS_SIMD_PAIRED_RESULTS="build/amd64-streams/phase-$phase" \
+      sh corpora/cohort/amd64-streams.sh measure
+  done
+'
+node corpora/cohort/report-amd64-streams.mjs build/amd64-streams/phase-0
+node corpora/cohort/report-amd64-streams.mjs build/amd64-streams/phase-1 build/amd64-streams 1
+```
+
+The build produces a Linux AMD64 Wago runner. When assembling the modules on
+the Mac, stage `build/amd64-streams` and the runner scripts on the AMD64 host
+before measuring.
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte

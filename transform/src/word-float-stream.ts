@@ -28,7 +28,8 @@ const pseudoOp = /^(pmin|pmax)<(f32|f64)>$/;
 /** Match an ordered lane expression fed by exactly two sequential input cursors. */
 export function floatStreamMap(expr: CallExpression, prefix: string,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
-  resolveHelper: (call: CallExpression) => WordHelper | undefined, pointer = wordStreamName) {
+  resolveHelper: (call: CallExpression) => WordHelper | undefined, pointer = wordStreamName,
+  resolve = (expr: Expression) => expr) {
   const sources: string[] = [];
   const steps: LaneValue[] = [];
   const operations: string[] = [];
@@ -38,6 +39,7 @@ export function floatStreamMap(expr: CallExpression, prefix: string,
   function read(value: Expression, bindings?: ReadonlyMap<string, LaneValue>,
     locals?: ReadonlySet<string>): LaneValue | undefined {
     if (--budget < 0) return;
+    if (!bindings) value = resolve(value);
     if (value instanceof IdentifierExpression) return bindings?.get(value.text);
     if (value instanceof ParenthesizedExpression) return read(value.expression, bindings, locals);
     if (!(value instanceof CallExpression)) return;

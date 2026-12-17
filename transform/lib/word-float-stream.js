@@ -19,7 +19,7 @@ export function floatStreamLiteral(literal, type) {
     return `${type}(${Object.is(number, -0) ? "-0.0" : number})`;
 }
 const pseudoOp = /^(pmin|pmax)<(f32|f64)>$/;
-export function floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer = wordStreamName) {
+export function floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer = wordStreamName, resolve = (expr) => expr) {
     const sources = [];
     const steps = [];
     const operations = [];
@@ -28,6 +28,8 @@ export function floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointe
     function read(value, bindings, locals) {
         if (--budget < 0)
             return;
+        if (!bindings)
+            value = resolve(value);
         if (value instanceof IdentifierExpression)
             return bindings?.get(value.text);
         if (value instanceof ParenthesizedExpression)
