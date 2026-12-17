@@ -244,3 +244,32 @@ build uses `AS_SIMD_CHANNEL_BIAS_CORPUS=1` with `stream.sh` and
 `out=build/channel-bias`. Pass `channel-bias` after the payload to
 `stream-report.mjs`. Run the transform test directly with
 `node transform/__tests__/channel-bias.test.mjs`.
+
+At 1 MiB on M4 Max, the gains over stock SIMD included:
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Color knee | 1.56–1.92× | 1.02–1.16× | 1.46–1.53× |
+| Stereo offset | 1.58–1.62× | 1.03–1.11× | 1.41–2.15× |
+
+The two figures cover aligned and one-byte-shifted input and output.
+In the comparison that isolated the fold by exposing constants in
+both builds, some placements slowed down. The rule remains opt-in.
+Set `AS_SIMD_CHANNEL_DEFAULT_CAPTURE=1` with the channel-bias corpus
+to compare the engine-selected candidate directly with the shipping
+profile. [M4 Max raw measurements](results/channel-bias/arm64.tar.gz).
+
+### Masks after clipping
+
+When a clipped result is used only for a comparison, the input cutoff
+can absorb the channel bias. Channels that never cross their cutoff
+produce a constant mask. This removes the arithmetic and clamp from
+the comparison, with one final bitwise operation when needed to set
+constant lanes. Even a fully constant mask still evaluates the source
+load.
+
+Use `AS_SIMD_CHANNEL_THRESHOLDS=1` to enable the native rule. Set
+`AS_SIMD_CHANNEL_THRESHOLD_CORPUS=1` for the RGBA highlights and PCM
+detectors in `stream.sh`, and use `channel-threshold` as the corpus
+argument to the reporter. The transform test verifies both operand
+orders, strict and inclusive comparisons, and traps.
