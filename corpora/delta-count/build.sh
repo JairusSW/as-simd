@@ -1,12 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-root=build/delta-count
+root=${AS_SIMD_DELTA_DIR:-build/delta-count}
+arch=${AS_SIMD_DELTA_TARGET:-arm64}
 for engine in ${AS_SIMD_DELTA_ENGINES:-v8 jsc wago}; do
   out="$root/$engine"
   mkdir -p "$out"
   profiles="plain control hand ordered staged shared"
-  if [ "${AS_SIMD_DELTA_MIXED:-0}" = 1 ]; then
+  if [ "${AS_SIMD_DELTA_PACKED:-0}" = 1 ]; then
+    profiles="$profiles staged8 narrow narrow8 narrow-gp8"
+  elif [ "${AS_SIMD_DELTA_MIXED:-0}" = 1 ]; then
     profiles="$profiles staged8 mixed mixed8 extract"
   elif [ "${AS_SIMD_DELTA_VERIFY_DEFAULT:-0}" = 1 ] && [ "$engine" = v8 ]; then
     profiles="$profiles extract"
@@ -18,21 +21,21 @@ for engine in ${AS_SIMD_DELTA_ENGINES:-v8 jsc wago}; do
     case "$profile" in
       control) set -- --transform ./transform ;;
       hand) source=corpora/delta-count/hand.ts ;;
-      ordered|staged|staged8|mixed|mixed8|extract) schedule=$profile; set -- --transform ./transform ;;
+      ordered|staged|staged8|mixed|mixed8|extract|narrow|narrow8|narrow-gp8) schedule=$profile; set -- --transform ./transform ;;
       shared) schedule=ordered; set -- --transform ./transform --enable threads --sharedMemory --maximumMemory 128 ;;
     esac
-    AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_DELTA_COUNT=$schedule \
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_DELTA_COUNT=$schedule \
       node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime "$@" \
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
     wasm-tools validate "$out/$profile.wasm"
     case "$profile" in
-      ordered|staged|staged8|mixed|mixed8|extract)
+      ordered|staged|staged8|mixed|mixed8|extract|narrow|narrow8|narrow-gp8)
         test "$(rg -c 'loop .*as-simd-delta-count' "$out/$profile.wat")" = 2 ;;
       *) if rg -q 'loop .*as-simd-delta-count' "$out/$profile.wat"; then exit 1; fi ;;
     esac
   done
   if [ "${AS_SIMD_DELTA_VERIFY_DEFAULT:-0}" = 1 ]; then
-    env -u AS_SIMD_DELTA_COUNT AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+    env -u AS_SIMD_DELTA_COUNT AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc corpora/delta-count/index.ts --config none -O3 --enable simd --exportRuntime \
       --transform ./transform -o "$out/default.wasm"
     expected=staged

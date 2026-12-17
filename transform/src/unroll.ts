@@ -578,7 +578,8 @@ export class VectorLoopUnroller {
     const armDeltaCount = engine === "v8" ? "extract" : "staged";
     const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
     if (deltaCount === "ordered" || deltaCount === "staged" || deltaCount === "staged8" ||
-        deltaCount === "mixed" || deltaCount === "mixed8" || deltaCount === "extract") this.deltaCount = deltaCount;
+        deltaCount === "mixed" || deltaCount === "mixed8" || deltaCount === "extract" ||
+        deltaCount === "narrow" || deltaCount === "narrow8" || deltaCount === "narrow-gp8") this.deltaCount = deltaCount;
     this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
       !!(module.getFeatures() & b.Features.SIMD128);
     const tunedReverse = speedBuild && arm64 &&

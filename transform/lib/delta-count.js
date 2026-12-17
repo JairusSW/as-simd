@@ -67,7 +67,9 @@ export function batchDeltaCount(m, func, body, counter, saved, label, schedule) 
     const mixed = schedule === "mixed" || schedule === "mixed8";
     const extract = schedule === "extract";
     const split = mixed || extract;
-    const width = schedule === "staged8" || schedule === "mixed8" ? 8 : 4;
+    const narrow = schedule === "narrow" || schedule === "narrow8" || schedule === "narrow-gp8";
+    const popcount = schedule === "narrow-gp8";
+    const width = schedule.endsWith("8") ? 8 : 4;
     const targetOffset = store.offset >>> 0;
     const sources = [left, right];
     if ([targetOffset, ...sources.map(source => source.load.offset >>> 0)].some(offset => offset > 0xffffffff - width * 16))
@@ -82,6 +84,7 @@ export function batchDeltaCount(m, func, body, counter, saved, label, schedule) 
     const stores = [];
     const masks = [];
     const wordCounts = [];
+    const narrowedInputs = [];
     function countWordPair(low, high) {
         const any = m.i64.or(low, high);
         wordCounts.push(equal ? m.i64.eqz(any) : m.i64.ne(any, m.i64.const(0)));
@@ -112,6 +115,9 @@ export function batchDeltaCount(m, func, body, counter, saved, label, schedule) 
             if (extract && wordRecord) {
                 countWordPair(m.i64x2.extract_lane(vec(slot), 0), m.i64x2.extract_lane(vec(slot), 1));
             }
+            else if (narrow) {
+                narrowedInputs.push(vec(slot));
+            }
             else {
                 masks.push(split ? m.i64x2.eq(vec(slot), zero(m)) : m.i32x4.eq(vec(slot), zero(m)));
             }
@@ -123,10 +129,24 @@ export function batchDeltaCount(m, func, body, counter, saved, label, schedule) 
     }
     const group = split ? 2 : 4;
     const accumulation = [];
+    for (let i = 0; i < narrowedInputs.length; i += 4) {
+        const a = m.i16x8.narrow_i32x4_s(narrowedInputs[i], narrowedInputs[i + 1]);
+        const c = m.i16x8.narrow_i32x4_s(narrowedInputs[i + 2], narrowedInputs[i + 3]);
+        const packed = m.i8x16.narrow_i16x8_s(a, c);
+        const compare = equal ? m.i32x4.eq : m.i32x4.ne;
+        masks.push(compare(packed, zero(m)));
+    }
+    if (popcount) {
+        const low = m.i32x4.bitmask(masks[0]), high = m.i32x4.bitmask(masks[1]);
+        const flags = m.i32.or(low, m.i32.shl(high, m.i32.const(4)));
+        accumulation.push(m.local.set(count.update.index, m.i32.add(get(count.update.index), m.i32.popcnt(flags))));
+        masks.length = 0;
+    }
     for (let i = 0; i < masks.length; i += group) {
-        const [records] = packRecordMasks(m, masks.slice(i, i + group), !split, equal);
         const lane = split ? m.i64x2 : m.i32x4;
-        accumulation.push(m.local.set(total, lane.sub(vec(total), records)));
+        const records = narrow ? masks.slice(i, i + group) : packRecordMasks(m, masks.slice(i, i + group), !split, equal);
+        for (const record of records)
+            accumulation.push(m.local.set(total, lane.sub(vec(total), record)));
     }
     if (wordTotal !== undefined)
         accumulation.push(m.local.set(wordTotal, m.i32.add(get(wordTotal), wordCounts.reduce((a, c) => m.i32.add(a, c)))));
@@ -143,14 +163,14 @@ export function batchDeltaCount(m, func, body, counter, saved, label, schedule) 
         }
     const reduced = split ? m.i32.wrap(m.i64.add(m.i64x2.extract_lane(vec(total), 0), m.i64x2.extract_lane(vec(total), 1))) : m.i32.add(m.i32.add(m.i32x4.extract_lane(vec(total), 0), m.i32x4.extract_lane(vec(total), 1)), m.i32.add(m.i32x4.extract_lane(vec(total), 2), m.i32x4.extract_lane(vec(total), 3)));
     return m.if(m.if(enough(), checks.reduce((a, c) => m.i32.and(a, c)), m.i32.const(0)), m.block(null, [
-        m.local.set(total, zero(m)),
+        ...(popcount ? [] : [m.local.set(total, zero(m))]),
         ...(wordTotal === undefined ? [] : [m.local.set(wordTotal, m.i32.const(0))]),
         m.loop(label, m.block(null, [...loads, ...stores, ...accumulation,
             ...[...cursors].map(cursor => m.local.set(cursor, m.i32.add(get(cursor), m.i32.const(width * 16)))),
             m.local.set(counter, m.i32.sub(get(counter), m.i32.const(width))),
             m.br(label, enough()),
         ])),
-        m.local.set(count.update.index, m.i32.add(get(count.update.index), wordTotal === undefined ? reduced : m.i32.add(reduced, get(wordTotal)))),
+        ...(popcount ? [] : [m.local.set(count.update.index, m.i32.add(get(count.update.index), wordTotal === undefined ? reduced : m.i32.add(reduced, get(wordTotal))))]),
     ]));
 }
 const raw = b;

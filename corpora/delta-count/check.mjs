@@ -6,6 +6,7 @@ const directory = process.argv[2] ?? "build/delta-count/v8";
 const variants = [];
 const profiles = ["plain", "control", "hand", "ordered", "staged"];
 if (process.env.AS_SIMD_DELTA_MIXED === "1") profiles.push("staged8", "mixed", "mixed8", "extract");
+if (process.env.AS_SIMD_DELTA_PACKED === "1") profiles.push("staged8", "narrow", "narrow8", "narrow-gp8");
 for (const name of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(
     readFileSync(join(directory, name + ".wasm")), { env: { abort() { throw Error("AssemblyScript abort"); } } });
@@ -50,6 +51,19 @@ for (const [dst, left, right] of [
         else assert.equal(call(), want, context);
         assert.deepEqual(bytes, expected, context + " writes");
       }
+    }
+  }
+}
+// A sign bit and a low bit are both nonzero after signed narrowing.
+// Exercise every bit position in every slot of the eight-record group.
+for (let bit = 0; bit < 8 * 128; ++bit) {
+  const left = 1, right = 257, dst = 513;
+  for (const { name, api, base, bytes } of variants) {
+    for (const [kernel, expected] of [["deltaMatched", 7], ["deltaChanged", 1]]) {
+      bytes.fill(0, 0, dst + 128);
+      bytes[right + (bit >> 3)] = 1 << (bit & 7);
+      assert.equal(api[kernel](base + dst, base + left, base + right, 8), expected, `${name}/${kernel}/${bit}`);
+      assert.deepEqual(bytes.subarray(dst, dst + 128), bytes.subarray(right, right + 128));
     }
   }
 }

@@ -4,11 +4,12 @@ import { readFileSync } from "node:fs";
 
 const profiles = ["ordered", "staged"];
 if (process.env.AS_SIMD_DELTA_MIXED === "1") profiles.push("staged8", "mixed", "mixed8", "extract");
+if (process.env.AS_SIMD_DELTA_PACKED === "1") profiles.push("staged8", "narrow", "narrow8", "narrow-gp8");
 for (const mode of profiles) {
   const wasm = "build/delta-count/live-" + mode + ".wasm";
   execFileSync("node_modules/.bin/asc", ["corpora/delta-count/live.ts", "--config", "none", "-O3", "--enable", "simd",
     "--transform", "./transform", "-o", wasm, "-t", wasm + ".wat"], {
-    env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_DELTA_COUNT: mode },
+    env: { ...process.env, AS_SIMD_TARGET: process.env.AS_SIMD_DELTA_TARGET ?? "arm64", AS_SIMD_DELTA_COUNT: mode },
   });
   assert.match(readFileSync(wasm + ".wat", "utf8"), /loop .*as-simd-delta-count/);
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(wasm));

@@ -5,7 +5,7 @@ out=${2:?results directory}
 size=${3:?input length}
 wago=${4:?Wago runner}
 rev=${5:?Wago revision}
-root=build/delta-count
+root=${AS_SIMD_DELTA_DIR:-build/delta-count}
 mkdir -p "$out"
 pairs="plain:ordered control:ordered hand:ordered plain:staged control:staged hand:staged"
 suite=delta-count
@@ -13,10 +13,14 @@ if [ "${AS_SIMD_DELTA_MIXED:-0}" = 1 ]; then
   pairs="staged:staged8 staged:mixed staged:mixed8 staged8:mixed8 staged:extract"
   suite=delta-count-mixed
 fi
+if [ "${AS_SIMD_DELTA_PACKED:-0}" = 1 ]; then
+  pairs="plain:narrow control:narrow hand:narrow staged:narrow staged8:narrow8 narrow8:narrow-gp8 plain:narrow8 plain:narrow-gp8 hand:narrow8 hand:narrow-gp8"
+  suite=delta-count-packed
+fi
 for order in forward reverse; do
   for engine in v8 jsc; do
     runtime=node
-    if [ "$engine" = jsc ]; then runtime=bun; fi
+    if [ "$engine" = jsc ]; then runtime=${AS_SIMD_BUN:-bun}; fi
     for pair in $pairs; do
       base=${pair%:*}
       profile=${pair#*:}

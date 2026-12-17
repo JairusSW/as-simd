@@ -16,19 +16,27 @@ const median = samples => {
 };
 const gmean = pair => Math.sqrt(pair[0] * pair[1]);
 const mixed = process.env.AS_SIMD_DELTA_MIXED === "1";
-const profiles = mixed ? ["staged", "staged8", "mixed", "mixed8", "extract"] :
+const packed = process.env.AS_SIMD_DELTA_PACKED === "1";
+const arch = process.env.AS_SIMD_DELTA_TARGET ?? "arm64";
+const build = process.env.AS_SIMD_DELTA_DIR ?? "build/delta-count";
+const bufferPhase = process.env.AS_SIMD_BUFFER_PHASE;
+const profiles = packed ? ["plain", "control", "hand", "staged", "staged8", "narrow", "narrow8", "narrow-gp8"] :
+  mixed ? ["staged", "staged8", "mixed", "mixed8", "extract"] :
   ["plain", "control", "hand", "ordered", "staged"];
-const pairs = mixed ? [
+const pairs = packed ? [
+  ["plain", "narrow"], ["control", "narrow"], ["hand", "narrow"], ["staged", "narrow"], ["staged8", "narrow8"], ["narrow8", "narrow-gp8"],
+  ["plain", "narrow8"], ["plain", "narrow-gp8"], ["hand", "narrow8"], ["hand", "narrow-gp8"],
+] : mixed ? [
   ["staged", "staged8"], ["staged", "mixed"], ["staged", "mixed8"], ["staged8", "mixed8"], ["staged", "extract"],
 ] : ["ordered", "staged"].flatMap(variant => ["plain", "control", "hand"].map(base => [base, variant]));
 const kernels = ["deltaChanged", "deltaMatched"];
 for (const engine of ["v8", "jsc", "wago"]) {
-  const hashes = Object.fromEntries(profiles.map(name => [name, digest("build/delta-count/" + engine + "/" + name + ".wasm")]));
+  const hashes = Object.fromEntries(profiles.map(name => [name, digest(join(build, engine, name + ".wasm"))]));
   const wago = engine === "wago" && ["forward", "reverse"].map(order => {
     const records = read("wago-" + order);
     assert.equal(records.length, profiles.length * kernels.length);
     for (const row of records) {
-      assert.equal(row.arch, "arm64");
+      assert.equal(row.arch, arch);
       assert.equal(row.wagoRevision, revision);
       assert.equal(row.order, order);
       assert.equal(row.calls, calls);
@@ -36,6 +44,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
       assert.equal(row.inputSha256, inputSha256);
       assert.equal(row.sha256, hashes[row.name]);
       assert.equal(row.medianNS, median(row.samplesNS));
+      if (bufferPhase !== undefined) assert.equal(row.bufferPhase, Number(bufferPhase));
     }
     return records;
   });
@@ -44,11 +53,12 @@ for (const engine of ["v8", "jsc", "wago"]) {
       const records = read([engine, base, variant, order].join("-"));
       assert.deepEqual(records.map(row => row.name), kernels);
       for (const row of records) {
-        assert.equal(row.arch, "arm64");
+        assert.equal(row.arch, arch);
         assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
         assert.equal(row.length, size);
         assert.equal(row.callsPerRound, calls);
         assert.equal(row.inputSha256, inputSha256);
+        if (bufferPhase !== undefined) assert.deepEqual(row.bufferPhases, [Number(bufferPhase), Number(bufferPhase)]);
         assert.deepEqual(row.moduleSha256, i ? [hashes[variant], hashes[base]] : [hashes[base], hashes[variant]]);
       }
       return records;
