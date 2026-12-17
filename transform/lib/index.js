@@ -30,7 +30,7 @@ import { QwordConstantProducts } from "./native-integer-affine.js";
 import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-count.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, qwordConstantSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeProductInputs } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
@@ -780,8 +780,8 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] fused ${wordScans} packed-word scan groups`);
         }
         const loops = vectors.scheduleInlinedLoops();
-        const qwordConstants = process.env["AS_SIMD_QWORD_CONSTANTS"];
-        if (nativeSimd && speedBuild && (qwordConstants === "sparse" || qwordConstants === "narrow" || qwordConstants === "auto")) {
+        const qwordConstants = nativeSimd && speedBuild && qwordConstantSchedule();
+        if (qwordConstants) {
             new QwordConstantProducts(module, qwordConstants).run();
         }
         if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "local") {

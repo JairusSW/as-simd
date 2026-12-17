@@ -147,6 +147,18 @@ export function i64ProductProfile(speedBuild: boolean): I64ProductSchedule | "co
   return undefined;
 }
 
+export function qwordConstantSchedule(): "sparse" | "narrow" | "auto" | undefined {
+  const setting = process.env["AS_SIMD_QWORD_CONSTANTS"];
+  if (setting !== undefined) return setting === "sparse" || setting === "narrow" || setting === "auto" ? setting : undefined;
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (target !== "arm64" && target !== "x64") return;
+  if (engine === "wago") return "sparse";
+  if (engine === "v8") return target === "arm64" ? "sparse" : "auto";
+  if (engine === "jsc") return target === "arm64" ? "auto" : "narrow";
+  return undefined;
+}
+
 export function tunedI64ProductSchedule(loads: number, combinedInputs: boolean): "gp" | "mixed" | undefined {
   const engine = process.env["AS_SIMD_ENGINE"];
   const target = simdTarget();

@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 arch=${1:?target architecture}
-action=${2:?build, runner or measure}
+action=${2:?build, qualify, runner or measure}
 out=build/qword-constants/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
@@ -31,6 +31,21 @@ case "$action" in
     done
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  qualify)
+    unset AS_SIMD_QWORD_CONSTANTS
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      expected=sparse
+      case "$arch/$engine" in
+        arm64/jsc|x64/v8) expected=auto ;;
+        x64/jsc) expected=narrow ;;
+      esac
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/qword-constants/index.ts --config none --enable simd --disable relaxed-simd \
+          -O3 --exportRuntime --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+    done
+    ;;
   measure) sh corpora/measure-paired-streams.sh "$out" qword-constants "$revision" sparse narrow auto ;;
   *) exit 2 ;;
 esac

@@ -168,6 +168,8 @@ export class QwordConstantProducts extends ExpressionRewriter {
 
   protected rewrite(expr: number): number {
     const m = this.module;
+    if (b.getExpressionId(expr) !== b.BinaryId ||
+        (b.getExpressionInfo(expr) as b.BinaryInfo).op !== b.MulVecI64x2) return expr;
     const product = stage(m, expr);
     if (product?.op !== "mul" || product.width !== 64) return expr;
     const [lo, hi] = product.constants.map(value => BigInt.asUintN(64, value));

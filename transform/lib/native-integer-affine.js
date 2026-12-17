@@ -143,6 +143,9 @@ export class QwordConstantProducts extends ExpressionRewriter {
     }
     rewrite(expr) {
         const m = this.module;
+        if (b.getExpressionId(expr) !== b.BinaryId ||
+            b.getExpressionInfo(expr).op !== b.MulVecI64x2)
+            return expr;
         const product = stage(m, expr);
         if (product?.op !== "mul" || product.width !== 64)
             return expr;
