@@ -181,9 +181,8 @@ function firstRoundedTrue(format: Format, threshold: bigint, operation: number, 
 }
 
 function rangeComparison(m: b.Module, ref: number) {
-  const node = b.getExpressionInfo(ref);
-  if (node.id !== b.BinaryId) return;
-  const { op, left, right } = node as b.BinaryInfo;
+  if (!ref || b.getExpressionId(ref) !== b.BinaryId) return;
+  const { op, left, right } = b.getExpressionInfo(ref) as b.BinaryInfo;
   const match = comparisons.get(op);
   if (!match || match.predicate >= 4) return;
   const { family } = match;
@@ -196,11 +195,11 @@ function rangeComparison(m: b.Module, ref: number) {
 
 function sharedRangeInput(first: number, second: number): boolean {
   // Only the first predicate may evaluate an input or write its local.
+  const id = b.getExpressionId(first);
+  if (b.getExpressionId(second) !== b.LocalGetId || (id !== b.LocalGetId && id !== b.LocalSetId)) return false;
   const other = b.getExpressionInfo(second) as b.LocalGetInfo;
-  if (other.id !== b.LocalGetId) return false;
-  const value = b.getExpressionInfo(first);
-  return (value.id === b.LocalGetId || (value.id === b.LocalSetId && (value as b.LocalSetInfo).isTee)) &&
-    (value as b.LocalGetInfo | b.LocalSetInfo).index === other.index;
+  const value = b.getExpressionInfo(first) as b.LocalGetInfo | b.LocalSetInfo;
+  return (value.id === b.LocalGetId || (value as b.LocalSetInfo).isTee) && value.index === other.index;
 }
 
 type RangeBound = NonNullable<ReturnType<typeof rangeComparison>>;
@@ -216,11 +215,11 @@ function lowerFloatRange(m: b.Module, expr: number, func: number, scalarOnly: bo
   } else if (node.id === b.IfId || node.id === b.SelectId) {
     const { condition, ifTrue, ifFalse } = node as b.IfInfo | b.SelectInfo;
     if (!ifFalse) return expr;
-    const fallback = b.getExpressionInfo(ifFalse) as b.ConstInfo;
-    if (node.id === b.IfId) {
+    const fallbackId = b.getExpressionId(ifFalse);
+    if (node.id === b.IfId && fallbackId === b.LocalGetId && b.getExpressionId(condition) === b.LocalSetId) {
       const write = b.getExpressionInfo(condition) as b.LocalSetInfo;
       const get = b.getExpressionInfo(ifFalse) as b.LocalGetInfo;
-      if (write.id === b.LocalSetId && write.isTee && get.id === b.LocalGetId && write.index === get.index) {
+      if (write.isTee && write.index === get.index) {
         const a = rangeComparison(m, write.value), c = rangeComparison(m, ifTrue);
         if (!a || !c || !sharedRangeInput(a.input, c.input)) return expr;
         if (func && new FlagRead(m, write.index, ifFalse).isExclusive(b.getFunctionInfo(func).body))
@@ -231,7 +230,7 @@ function lowerFloatRange(m: b.Module, expr: number, func: number, scalarOnly: bo
         return range === undefined ? expr : m.block(null, [m.drop(condition), range], b.i32);
       }
     }
-    if (fallback.id !== b.ConstId || fallback.value !== 0) return expr;
+    if (fallbackId !== b.ConstId || (b.getExpressionInfo(ifFalse) as b.ConstInfo).value !== 0) return expr;
     first = condition;
     second = ifTrue;
   } else return expr;

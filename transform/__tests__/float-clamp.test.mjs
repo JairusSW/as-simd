@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { fuseFloatNarrow, lowerFloatClamp } from "../lib/float-clamp.js";
+import { FloatComparisons } from "../lib/float-compare.js";
 import { eliminateFloatRounding } from "../lib/float-rounding.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
 m.setMemory(1, 1, "memory");
+const opaqueRange = m.if(m.local.get(0, b.i32), m.nop(), m.unreachable());
+const opaqueFunction = m.addFunction("opaqueRange", b.i32, b.none, [], opaqueRange);
+new FloatComparisons(m, { ranges: true }).runFunction(opaqueFunction);
+assert.equal(b.getFunctionInfo(opaqueFunction).body, opaqueRange);
 const input = () => m.v128.load(0, 1, m.i32.const(0));
 const broadcast = value => m.f32x4.splat(m.f32.const(value));
 

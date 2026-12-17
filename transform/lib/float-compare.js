@@ -171,10 +171,9 @@ function firstRoundedTrue(format, threshold, operation, strict) {
     return low;
 }
 function rangeComparison(m, ref) {
-    const node = b.getExpressionInfo(ref);
-    if (node.id !== b.BinaryId)
+    if (!ref || b.getExpressionId(ref) !== b.BinaryId)
         return;
-    const { op, left, right } = node;
+    const { op, left, right } = b.getExpressionInfo(ref);
     const match = comparisons.get(op);
     if (!match || match.predicate >= 4)
         return;
@@ -187,12 +186,12 @@ function rangeComparison(m, ref) {
     return { family, input: rightBound ? left : right, bound, lower: predicate >= 2, strict: predicate === 0 || predicate === 2 };
 }
 function sharedRangeInput(first, second) {
-    const other = b.getExpressionInfo(second);
-    if (other.id !== b.LocalGetId)
+    const id = b.getExpressionId(first);
+    if (b.getExpressionId(second) !== b.LocalGetId || (id !== b.LocalGetId && id !== b.LocalSetId))
         return false;
+    const other = b.getExpressionInfo(second);
     const value = b.getExpressionInfo(first);
-    return (value.id === b.LocalGetId || (value.id === b.LocalSetId && value.isTee)) &&
-        value.index === other.index;
+    return (value.id === b.LocalGetId || value.isTee) && value.index === other.index;
 }
 function lowerFloatRange(m, expr, func, scalarOnly) {
     const node = b.getExpressionInfo(expr);
@@ -208,11 +207,11 @@ function lowerFloatRange(m, expr, func, scalarOnly) {
         const { condition, ifTrue, ifFalse } = node;
         if (!ifFalse)
             return expr;
-        const fallback = b.getExpressionInfo(ifFalse);
-        if (node.id === b.IfId) {
+        const fallbackId = b.getExpressionId(ifFalse);
+        if (node.id === b.IfId && fallbackId === b.LocalGetId && b.getExpressionId(condition) === b.LocalSetId) {
             const write = b.getExpressionInfo(condition);
             const get = b.getExpressionInfo(ifFalse);
-            if (write.id === b.LocalSetId && write.isTee && get.id === b.LocalGetId && write.index === get.index) {
+            if (write.isTee && write.index === get.index) {
                 const a = rangeComparison(m, write.value), c = rangeComparison(m, ifTrue);
                 if (!a || !c || !sharedRangeInput(a.input, c.input))
                     return expr;
@@ -222,7 +221,7 @@ function lowerFloatRange(m, expr, func, scalarOnly) {
                 return range === undefined ? expr : m.block(null, [m.drop(condition), range], b.i32);
             }
         }
-        if (fallback.id !== b.ConstId || fallback.value !== 0)
+        if (fallbackId !== b.ConstId || b.getExpressionInfo(ifFalse).value !== 0)
             return expr;
         first = condition;
         second = ifTrue;
