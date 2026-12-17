@@ -162,6 +162,7 @@ V8 reached 1.21× native SIMD on Russian HTML and 1.76× on dense two-byte
 text. The probe stays opt-in because the synthetic ASCII input lost
 4.5% on V8, Chinese HTML lost 6.8% on JavaScriptCore, and Canada JSON
 lost 7.5% on Wago.
+[Entry-probe timings and verified module hashes](two-byte-results/arm64-entry.tar.gz).
 
 ```sh
 arch=arm64
