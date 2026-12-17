@@ -68,6 +68,43 @@ atock -t bench -d 'as-simd: unequal map bounds' -e 3m -- \
 node corpora/map-fusion/prefix.mjs report "build/map-prefix/$arch"
 ```
 
+#### One Wasm build for both hosts
+
+Speed builds with no target or runtime configured use the four-vector
+schedule. Setting only `AS_SIMD_TARGET=portable` selects the same
+schedule. The five portable Wasm modules had identical SHA-256 hashes
+on both hosts. The table shows grouped schedule ratios across luma,
+PCM and gain/bias at 1 MiB, with both module orders sampled.
+
+| Host | Runtime | Aligned vs. stock | Unaligned vs. stock | Unaligned vs. handwritten |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.72–1.97× | 1.31–1.54× | 0.79–0.82× |
+| M4 Max | JavaScriptCore | 1.72–2.00× | 1.62–1.70× | 0.95–1.02× |
+| M4 Max | Wago | 2.21–2.28× | 1.93–2.04× | 1.18–1.34× |
+| Ryzen 5950X | V8 | 1.66–1.72× | 1.56–1.61× | 0.99–1.14× |
+| Ryzen 5950X | JavaScriptCore | 1.48–1.73× | 1.36–1.70× | 0.98–1.04× |
+| Ryzen 5950X | Wago | 2.31–3.02× | 1.81–2.00× | 1.07–1.23× |
+
+In the aligned run, the shorter pass ends 17 vectors early. In the
+unaligned run, buffers start one byte after a 64-byte boundary and
+the shorter pass ends 16,384 vectors early, leaving a quarter of the
+longer pass outside the fusion. The ordered schedule was faster on M4
+V8 with this placement (1.53–1.84× stock), and remains the default for
+that named profile. The grouped schedule had a higher minimum speedup
+across the six host and runtime combinations. Both archives include
+ordered and grouped samples at each placement and tuned builds for
+the unaligned case.
+[M4 portable and unaligned capture](prefix-portable-arm64.tar.gz) ·
+[Ryzen portable and unaligned capture](prefix-portable-ryzen.tar.gz).
+
+```sh
+capture=$(mktemp -d)
+tar -xzf corpora/map-fusion/prefix-portable-arm64.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+node corpora/map-fusion/prefix.mjs report "$capture/portable" "$capture/portable/results" 17 0 65536 1048576
+node corpora/map-fusion/prefix.mjs report "$capture/portable" "$capture/portable/unaligned" 16384 1 1048576
+```
+
 ## Three- and four-pass pipelines
 
 The chain suite fuses PCM mixing, attenuation and clipping, luma
