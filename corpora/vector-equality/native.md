@@ -433,3 +433,12 @@ For the combined ID-and-type field on M4 Wago, `trim32` reached
 1.03× and 1.12× in its own pairs. At 1 MiB on V8 and JavaScriptCore,
 `trim32` delivered 0.76× and 0.65× the prior default on this field.
 [Paired results against the prior defaults](sparse-fields-candidates-arm64.tar.gz).
+
+On Ryzen at 1 MiB, the mixed schedule reached **30,422 MiB/s**
+on V8 and **31,828 MiB/s** on JavaScriptCore for the combined field,
+or **1.13×** and **1.26×** the prior defaults in direct pairs.
+For status flags it reached 33,675 and 31,902 MiB/s, or 1.61× and
+1.26×. Ryzen Wago favored its prior default for the combined field.
+Its status-flags comparison reached **31,866 MiB/s (1.42× the prior
+default)** with `trim32`.
+[Ryzen paired results against the prior defaults](sparse-fields-candidates-ryzen.tar.gz).

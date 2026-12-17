@@ -208,3 +208,10 @@ automatically. V8 uses this rule only when the expression contains a
 literal mask. Disable it with `AS_SIMD_LOGIC_LITERAL_MASKS=0`.
 The `literal` variant's `verify-default` action checks emitted Wasm
 against the measured profiles on both target architectures.
+
+On Ryzen at 1 MiB, the literal-mask variants reached **21,910–23,258
+MiB/s on V8**, or **1.76–1.93× stock SIMD** in direct pairs. Their rates
+against the existing tuned control were 0.99–1.00×. JavaScriptCore
+and Wago also stayed close to their controls, so the literal-mask
+rule remains opt-in on AMD64.
+[Ryzen Wasm and paired timing samples](results/literal-masks-ryzen.tar.gz).
