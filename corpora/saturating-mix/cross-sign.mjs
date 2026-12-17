@@ -10,12 +10,22 @@ const kernels = {
   subtractCenteredLuma:   [8, false, true, true, -1],
   addLumaClipped:          [8, false, false, true, 1],
   clampLumaAboveFloor:    [8, true, false, false, -1],
+  applyLumaOffset:        [8, false, true, false, 1],
+  removeLumaOffset:       [8, false, true, false, -1],
+  combineLumaResiduals:   [8, true, true, false, 1],
+  mixOffsetPcm:           [16, false, true, false, 1],
+  removePcmBias:          [16, false, true, false, -1],
+  combinePcmResiduals:    [16, true, true, false, 1],
 };
 const profiles = ["plain", "control", "hand", "auto", "polyfill", "swar-control", "swar"];
 const [action, dir] = process.argv.slice(2);
+const plain = new WebAssembly.Module(readFileSync(`${dir}/${action === "report" ? "v8/" : ""}plain.wasm`));
+const names = WebAssembly.Module.exports(plain).filter(entry => entry.kind === "function" &&
+  !entry.name.startsWith("__")).map(entry => entry.name);
+assert.ok(names.length && names.every(name => Object.hasOwn(kernels, name)));
 if (action === "report") {
   const [results = `${dir}/results`] = process.argv.slice(4);
-  const options = { build: dir, kernels: Object.keys(kernels), profiles };
+  const options = { build: dir, kernels: names, profiles };
   reportStreams(results + "/native", { ...options, baselines: ["plain", "control", "hand"], candidates: ["auto"] });
   const first = JSON.parse(readFileSync(results + "/swar/v8-65536-polyfill-swar-forward.jsonl", "utf8").split("\n", 1)[0]);
   const bufferPhase = first.bufferPhases === undefined ? null : 0;
@@ -39,7 +49,8 @@ for (const profile of profiles) {
   const left = api.memory.grow(4) * 65536 + 1;
   const right = left + length + 5, dest = right + length + 3;
   const memory = new DataView(api.memory.buffer);
-  for (const [name, [bits, signedA, signedB, signedOut, direction]] of Object.entries(kernels)) {
+  for (const name of names) {
+    const [bits, signedA, signedB, signedOut, direction] = kernels[name];
     const width = bits / 8, top = 1 << (bits - 1), full = top * 2 - 1;
     const readSigned = (value, signed) => signed && value >= top ? value - top * 2 : value;
     const edge = [0, 1, top - 2, top - 1, top, top + 1, full - 1, full];
@@ -73,10 +84,11 @@ const wasmBody = (profile, name) => {
   assert.ok(body, `${profile}/${name}`);
   return body;
 };
-for (const name of Object.keys(kernels)) {
+for (const name of names) {
   assert.match(wasmBody("control", name), /\.extend_(?:high|low)_/);
   assert.doesNotMatch(wasmBody("auto", name), /\.extend_(?:high|low)_|\.narrow_/);
   assert.match(wasmBody("auto", name), /\.(?:add|sub)_sat_[su]/);
+  assert.doesNotMatch(wasmBody("swar", name), /\bcall [^\n]*(?:__new|V128Fallback)/);
 }
 assert.notDeepEqual(readFileSync(`${dir}/swar.wasm`), readFileSync(`${dir}/swar-control.wasm`));
 console.log("Cross-sign saturation matched every byte pair and signed and unsigned halfword boundaries.");

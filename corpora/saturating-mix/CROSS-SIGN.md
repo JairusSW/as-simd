@@ -73,3 +73,18 @@ atock -t bench -d 'as-simd: cross-sign saturation' -e 5m -- \
   env "PATH=$PATH" AS_SIMD_BUN="$(command -v bun)" sh corpora/saturating-mix/cross-sign.sh "$arch" measure
 node corpora/saturating-mix/cross-sign.mjs report "build/cross-sign/$arch"
 ```
+
+## Unsigned output clamps
+
+`unsigned-clamps.ts` applies and removes signed offsets from unsigned
+luma and offset-binary PCM, and clips the sum of two signed residuals
+into an unsigned output. Flipping the sign bit of the unsigned input
+moves the first two operations into signed saturating arithmetic. For
+two signed residuals, subtracting the complemented biased right operand
+from the biased left operand gives the sum plus one. Two unsigned
+saturating subtractions produce the clipped result, with no wider lanes.
+
+Set `AS_SIMD_UNSIGNED_CLAMP_CORPUS=1` for both the build and
+measurement commands. Report with
+`node corpora/saturating-mix/cross-sign.mjs report "build/unsigned-clamps/$arch"`.
+The automatic experiment sets `AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP=1`.

@@ -3,7 +3,14 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
 action=${2:?build, qualify, runner or measure}
-out=${AS_SIMD_CROSS_SIGN_DIR:-build/cross-sign/$arch}
+corpus=cross-sign
+suite=cross-sign-saturation
+clamp=${AS_SIMD_UNSIGNED_CLAMP_CORPUS:-0}
+if [ "$clamp" = 1 ]; then
+  corpus=unsigned-clamps
+  suite=unsigned-clamps
+fi
+out=${AS_SIMD_CROSS_SIGN_DIR:-build/$corpus/$arch}
 driver=corpora/stream-order/wago.go
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
@@ -18,18 +25,20 @@ case "$action" in
         simd=--enable
         optimize=1
         cross=0
-        source=corpora/saturating-mix/cross-sign.ts
+        unsigned=0
+        source="corpora/saturating-mix/$corpus.ts"
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          hand) source=corpora/saturating-mix/cross-sign-hand.ts; set -- ;;
-          auto) cross=1 ;;
+          hand) source="corpora/saturating-mix/$corpus-hand.ts"; set -- ;;
+          auto) cross=1; unsigned=$clamp ;;
           polyfill) simd=--disable; optimize=0 ;;
           swar-control) simd=--disable ;;
-          swar) simd=--disable; cross=1 ;;
+          swar) simd=--disable; cross=1; unsigned=$clamp ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
           AS_SIMD_CROSS_SIGN_SATURATION="$cross" AS_SIMD_WORD_WIDENED_SATURATION=1 \
+          AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP="$unsigned" \
           node_modules/.bin/asc "$source" --config none "$simd" simd \
             -O3 --exportRuntime "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$simd" = --disable ]; then
@@ -48,10 +57,10 @@ case "$action" in
       dir="$out/$engine"
       native=control
       word=swar-control
-      if [ "$arch" = arm64 ]; then
+      if [ "$clamp" = 0 ] && [ "$arch" = arm64 ]; then
         word=swar
         if [ "$engine" != v8 ]; then native=auto; fi
-      elif [ "$arch" = x64 ]; then
+      elif [ "$clamp" = 0 ] && [ "$arch" = x64 ]; then
         native=auto
         word=swar
       fi
@@ -59,9 +68,9 @@ case "$action" in
         profile=$native
         if [ "$simd" = disable ]; then profile=$word; fi
         (
-          unset AS_SIMD_CROSS_SIGN_SATURATION AS_SIMD_WORD_WIDENED_SATURATION
+          unset AS_SIMD_CROSS_SIGN_SATURATION AS_SIMD_WORD_WIDENED_SATURATION AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE=1 node_modules/.bin/asc \
-            corpora/saturating-mix/cross-sign.ts --config none "--$simd" simd -O3 --exportRuntime \
+            "corpora/saturating-mix/$corpus.ts" --config none "--$simd" simd -O3 --exportRuntime \
             --transform ./transform -o "$dir/default-$simd.wasm"
         )
         cmp "$dir/$profile.wasm" "$dir/default-$simd.wasm"
@@ -72,7 +81,7 @@ case "$action" in
   measure)
     export AS_SIMD_BUFFER_PHASE=0
     AS_SIMD_PAIRED_RESULTS="$out/results/native" \
-      sh corpora/measure-paired-streams.sh "$out" cross-sign-saturation "$revision" auto
+      sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" auto
     swar="$out/results/swar"
     mkdir -p "$swar"
     for size in 65536 1048576; do
