@@ -96,8 +96,7 @@ export function wordStreamLoops(fn, count, allowAliases = false) {
     }
     return result;
 }
-export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statement, complete = false) {
-    const cursors = [...new Set([dst, ...sources])];
+export function wordStreamSetup({ loop, dst, blocks, cursors }, sources, helper, statement, complete = false) {
     const done = helper + "Done";
     const advances = cursors.map(cursor => `${cursor} += usize(${done}) << 4;`);
     const advance = statement(`{

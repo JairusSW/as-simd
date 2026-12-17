@@ -10,13 +10,14 @@ profiles="native control hand stream"
 asc=node_modules/.bin/asc
 case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
+  *-ordered) root=build/word-window-ordered; profiles="native control hand pairs ordered shift" ;;
   *-cutoff) root=build/word-window-cutoff ;;
   *-indexed) root=build/word-window-indexed; wago_round_bytes=16777216 ;;
   *-indexed-tail) root=build/word-window-indexed-tail; wago_round_bytes=16777216; profiles="native stream ordered" ;;
 esac
 
 case "$action" in
-  build|build-pairs|build-indexed|build-indexed-tail)
+  build|build-pairs|build-ordered|build-indexed|build-indexed-tail)
     suites="three wide live"
     lowering="control hand stream"
     if [ "$action" = build-pairs ]; then
@@ -24,6 +25,7 @@ case "$action" in
       lowering="$lowering pairs"
     fi
     case "$action" in
+      build-ordered) suites="three live"; lowering="control hand pairs ordered shift" ;;
       build-indexed) suites=wide ;;
       build-indexed-tail) suites=wide; lowering="stream ordered" ;;
     esac
@@ -44,20 +46,34 @@ case "$action" in
           schedule=0
           indexed=0
           ordered=0
+          borrow=${AS_SIMD_WORD_EXTREMA_BORROW-}
           case "$profile:$suite" in
             hand:live) continue ;;
             hand:*) input=$hand ;;
             stream:*) schedule=stream ;;
             pairs:*) schedule=pairs ;;
-            ordered:*) schedule=stream; ordered=1 ;;
+            ordered:*)
+              if [ "$action" = build-ordered ]; then schedule=ordered-pairs; else schedule=stream; ordered=1; fi ;;
+            shift:*) schedule=ordered-pairs; borrow=shift ;;
           esac
           case "$action:$profile" in build-indexed*:stream|build-indexed-tail:ordered) indexed=1 ;; esac
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
-            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" AS_SIMD_WORD_INDEXED_WINDOW_TAIL="$ordered" \
+          set --
+          if [ -n "$borrow" ]; then set -- "AS_SIMD_WORD_EXTREMA_BORROW=$borrow"; fi
+          env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
+            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" AS_SIMD_WORD_INDEXED_WINDOW_TAIL="$ordered" "$@" \
             "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
               --exportRuntime --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         done
+        if [ "$action" = build-ordered ]; then
+          awk '/__as_simd_wordsWindow[0-9]+/ { stream = 1 } /i64.load offset=10/ { exact = 1 }
+               END { exit !(stream && exact) }' "$dir/ordered.wat"
+          for bounds in --bands --large; do
+            node corpora/byte-windows/check-native.mjs "$bounds" "$dir/native.wasm" "$dir/control.wasm" \
+              "$dir/pairs.wasm" "$dir/ordered.wasm" "$dir/shift.wasm"
+          done
+          continue
+        fi
         rg -q '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat"
         if [ "$action" = build-indexed ]; then
           test "$(rg -o '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat" | sort -u | wc -l)" -eq 3
@@ -162,7 +178,7 @@ case "$action" in
       done
     done
     ;;
-  check|measure|check-pairs|measure-pairs|check-indexed|measure-indexed|check-indexed-tail|measure-indexed-tail)
+  check|measure|check-pairs|measure-pairs|check-ordered|measure-ordered|check-indexed|measure-indexed|check-indexed-tail|measure-indexed-tail)
     input=${3:?payload}
     wago=${4:?Wago window runner}
     suites="three wide"
@@ -171,6 +187,7 @@ case "$action" in
     sizes="65536 1048576"
     case "$action" in
       *-pairs) suites=three; trial=pairs; controls="$controls stream" ;;
+      *-ordered) suites=three; trial=ordered; controls="$controls pairs"; sizes="1024 65536 1048576" ;;
       *-indexed) suites=wide ;;
       *-indexed-tail) suites=wide; trial=ordered; controls="native stream"; sizes="112 1008 1048576" ;;
     esac
@@ -179,7 +196,7 @@ case "$action" in
       mkdir -p "$out"
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
-        case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
+        case "$engine" in v8) runtime=node ;; jsc) runtime=${AS_SIMD_BUN:-bun} ;; esac
         if [ "${action#check}" != "$action" ]; then
           if [ "$engine" = wago ]; then
             AS_SIMD_WINDOW_SUITE="$suite" "$wago" "$dir" "$input" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles
@@ -193,10 +210,14 @@ case "$action" in
                 "$wago" "$dir" "$input" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles \
                 > "$out/$arch-$engine-$order-$size.jsonl"
             else
-              for base in $controls; do
-                if [ "$order" = forward ]; then set -- "$base" "$trial"; else set -- "$trial" "$base"; fi
-                "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" "$round_bytes" \
-                  > "$out/$arch-$engine-$base-to-$trial-$order-$size.jsonl"
+              variants=$trial
+              if [ "$action" = measure-ordered ]; then variants="$variants shift"; fi
+              for variant in $variants; do
+                for base in $controls; do
+                  if [ "$order" = forward ]; then set -- "$base" "$variant"; else set -- "$variant" "$base"; fi
+                  "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" "$round_bytes" \
+                    > "$out/$arch-$engine-$base-to-$variant-$order-$size.jsonl"
+                done
               done
             fi
           done

@@ -740,7 +740,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
         (engine === "v8" || engine === "jsc") ? engine : undefined;
     const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
-    const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
+    const orderedPairs = windowMode === "ordered-pairs";
+    const pairedWindows = windowMode === "pairs" || orderedPairs ? "all" : largePairs;
     const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
     const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
     const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
@@ -1696,6 +1697,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
                     return;
                 const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer, stridedWindowSetting === "1" || defaultStridedWindows);
+                if (orderedPairs)
+                    return window && qualifiedPairedWindow(window) ? window : undefined;
                 if (defaultStridedWindows && window && window.tapStride !== window.laneBytes)
                     return (window.taps === 3 || window.taps === 5) && (engine !== "jsc" || window.laneBytes !== 2) ? window : undefined;
                 if (!ordinaryWindows)
@@ -1703,7 +1706,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
             };
-            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined));
+            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined, orderedPairs));
             if (indexedWindows)
                 streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);

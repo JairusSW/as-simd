@@ -237,7 +237,8 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
   `;
 }
 
-function orderedWindowBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined): string {
+function orderedWindowBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined,
+  counted = false): string {
   const { tapStride, start, taps } = window;
   const end = 16 + (taps - 1) * tapStride;
   // Anchor the final word at the exact end of the original reads. Lanes
@@ -251,7 +252,7 @@ function orderedWindowBody(window: WordWindow, helper: string, prefix: string, b
   });
   // Read both halves before write checks the high destination word first.
   return `
-    function ${helper}Ordered(dst: usize, src: usize, blocks: u32): void {
+    function ${helper}Ordered(dst: usize, src: usize, blocks: u32): ${counted ? "u32" : "void"} {
       let done = ${helper}(dst, src, blocks);
       const advance = usize(done) << 4;
       src += advance;
@@ -263,6 +264,7 @@ function orderedWindowBody(window: WordWindow, helper: string, prefix: string, b
         src += 16;
         dst += 16;
       }
+      ${counted ? "return blocks;" : ""}
     }
   `;
 }
@@ -270,16 +272,19 @@ function orderedWindowBody(window: WordWindow, helper: string, prefix: string, b
 /** Carry intermediate extrema between pairs of output words. */
 export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression) => WordWindow | undefined, definitions: string[],
-  statement: (text: string) => Statement, paired?: PairSchedule, tunedHalfRange = false,
+  statement: (text: string) => Statement, paired?: PairSchedule, tunedHalfRange = false, ordered = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
-  for (const stream of wordStreamLoops(fn, 2)) {
+  const streams = wordStreamLoops(fn, 2);
+  if (ordered) streams.push(...wordStreamLoops(fn, 3));
+  for (const stream of streams) {
     const window = match(stream.call);
     if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
         Math.floor(window.taps / 2) * window.tapStride > 8) continue;
     const helper = `${prefix}Window${definitions.length}`;
     definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
-    result.push(wordStreamSetup(stream, [window.source], helper, statement));
+    if (ordered) definitions.push(orderedWindowBody(window, helper, prefix, borrow, true));
+    result.push(wordStreamSetup(stream, [window.source], ordered ? helper + "Ordered" : helper, statement, ordered));
   }
   return result;
 }

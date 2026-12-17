@@ -1051,6 +1051,29 @@ the next iteration. It uses the existing full-span guard and ordered
 tail. The build checks unsigned byte filters, signed byte and halfword
 filters, and a shifted 32-bit minimum with live cursors.
 
+The `ordered-pairs` schedule covers three contiguous unsigned-byte taps
+starting at offset zero. The transform keeps the paired loop for
+forward-safe spans. It uses exact-width packed reads for short spans,
+tails, and overlap that requires the original iteration order. An
+auxiliary cursor can advance with the two buffers. The build checks
+live cursors, the postdecrement count, and partial writes before a trap.
+The `shift` comparison expands SWAR comparison flags with shifts and
+a subtraction.
+
+```sh
+arch=x64
+out=build/word-window-ordered
+atock -t build -- env PATH="$PATH" GOPATH="$(go env GOPATH)" \
+  GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" sh -ec '
+  npm run build:transform
+  sh corpora/byte-windows/stream-swar.sh "$1" build-ordered
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner" corpora/byte-windows/wago.go
+' sh "$arch" "$out"
+atock -t bench -d 'as-simd: packed three-tap byte windows' -e 3m -- \
+  env PATH="$PATH" sh corpora/byte-windows/stream-swar.sh "$arch" measure-ordered build/twitter.min.json "$out/runner/wago"
+node corpora/byte-windows/report-native.mjs "$out/three" build/twitter.min.json "$out/three/results" wide-swar-ordered
+```
+
 At 1 MiB on M4 Max, rates are input MiB/s from each runtime's previous
 SIMD-free schedule to the paired loop. JavaScript rates use the matched
 comparison for that runtime. Wago rotated all profiles together.

@@ -203,7 +203,7 @@ function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = fal
     }
   `;
 }
-function orderedWindowBody(window, helper, prefix, borrow) {
+function orderedWindowBody(window, helper, prefix, borrow, counted = false) {
     const { tapStride, start, taps } = window;
     const end = 16 + (taps - 1) * tapStride;
     const { seed, loop, lo, hi } = rollingSteps(window, wordExtremum(window, prefix, borrow), word => {
@@ -215,7 +215,7 @@ function orderedWindowBody(window, helper, prefix, borrow) {
         return at === offset ? load : `${load} >> ${(at - offset) * 8}`;
     });
     return `
-    function ${helper}Ordered(dst: usize, src: usize, blocks: u32): void {
+    function ${helper}Ordered(dst: usize, src: usize, blocks: u32): ${counted ? "u32" : "void"} {
       let done = ${helper}(dst, src, blocks);
       const advance = usize(done) << 4;
       src += advance;
@@ -227,19 +227,25 @@ function orderedWindowBody(window, helper, prefix, borrow) {
         src += 16;
         dst += 16;
       }
+      ${counted ? "return blocks;" : ""}
     }
   `;
 }
-export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired, tunedHalfRange = false) {
+export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired, tunedHalfRange = false, ordered = false) {
     const result = [];
-    for (const stream of wordStreamLoops(fn, 2)) {
+    const streams = wordStreamLoops(fn, 2);
+    if (ordered)
+        streams.push(...wordStreamLoops(fn, 3));
+    for (const stream of streams) {
         const window = match(stream.call);
         if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
             Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
-        result.push(wordStreamSetup(stream, [window.source], helper, statement));
+        if (ordered)
+            definitions.push(orderedWindowBody(window, helper, prefix, borrow, true));
+        result.push(wordStreamSetup(stream, [window.source], ordered ? helper + "Ordered" : helper, statement, ordered));
     }
     return result;
 }

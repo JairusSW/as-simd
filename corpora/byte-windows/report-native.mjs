@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "wide-swar-ordered", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -65,6 +65,7 @@ for (const file of captures) {
       "wide-swar-indexed": ["native", "control", "hand", "stream"],
       "wide-swar-indexed-tail": ["native", "stream", "ordered"],
       "wide-swar-pairs": ["native", "control", "hand", "stream", "pairs"],
+      "wide-swar-ordered": ["native", "control", "hand", "pairs", "ordered", "shift"],
       "binary-morphology": ["native", "control", "hand", "one", "two", "four"],
       "native-binary-morphology": ["native", "control", "hand", "roll4", "stream4", "stream8", "mask4"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],
