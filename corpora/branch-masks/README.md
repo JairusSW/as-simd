@@ -82,3 +82,56 @@ node corpora/branch-masks/report-packed.mjs arm64 "$payload" "$out" v8-tiers
 
 Extract the results archive into the output directory to replay the reported
 rates. The reporter verifies the input and module hashes and the Wago revision.
+## Streaming comparison masks
+
+[The AssemblyScript fixture](stream.ts) covers conditional luma blending,
+signed PCM envelopes, unsigned depth clipping, and counter differences.
+In a SIMD-free build, a guarded packed loop reads each input once per
+word and computes the lane comparison and output without vector scratch
+storage. When the mask picks one of the compared inputs, the optimizer
+reduces the expression to an extremum. A borrow entering a lane can
+change the choice only on a tie, where either input gives the same result.
+
+In a native SIMD build, a conditional rounded average becomes an average
+with the nearer minimum or maximum. At equality the mean equals the
+unmodified pixel. The selected instruction sequence matches the
+[handwritten blend](stream-hand.ts).
+
+At 1 MiB on M4 Max, the ranges below cover both address placements. The
+first two columns compare SIMD-free builds with the previous optimizer.
+The right column compares the native blend with stock SIMD.
+
+| Runtime | PCM envelope, MiB/s | Depth clipping, MiB/s | Native luma blend, MiB/s |
+| --- | ---: | ---: | ---: |
+| V8 | 13,364–14,154 (1.60–1.67×) | 13,043–14,179 (1.39–1.45×) | 36,038–37,848 (0.94–1.00×) |
+| JavaScriptCore | 14,092–14,174 (1.65–1.84×) | 13,520–14,304 (1.34–1.37×) | 34,362–42,138 (1.00–1.07×) |
+| Wago | 11,100–11,377 (1.65–1.73×) | 10,298–11,102 (1.34–1.42×) | 24,304–26,477 (1.30–1.36×) |
+
+All three ARM64 engine profiles select the SIMD-free halfword extrema.
+Wago selects the native byte blend. Both placements and sizes favored
+those choices relative to the previous profiles. The other packed
+comparison maps remain opt-in through `AS_SIMD_WORD_PREDICATE_STREAM=1`.
+Use `AS_SIMD_MASKED_AVERAGE=1` to try the native blend rule on additional
+profiles and halfword lanes. Either option accepts `0` to disable its rule.
+
+```sh
+arch=arm64
+out=build/word-predicate-maps
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+atock -t build -- env GOTOOLCHAIN=go1.27.4 sh -ec '
+  npm run build:transform
+  sh corpora/branch-masks/stream.sh "$1" build
+  sh corpora/json-as/digit-runs/build-wago.sh "$2/runner"
+' sh "$arch" "$out"
+atock -t bench -d 'as-simd: conditional blends' -- \
+  sh corpora/branch-masks/stream.sh "$arch" measure build/twitter.min.json "$out/runner/wago"
+node corpora/branch-masks/stream-report.mjs "$out/$arch" build/twitter.min.json
+atock -t test -- sh corpora/branch-masks/stream.sh "$arch" verify-default
+```
+
+The build checks stock SIMD, the direct polyfill, optimized SWAR, and
+handwritten and automatic SIMD against the same inputs. The trap tests
+check overlap, tails, and preceding writes. The timing report checks
+input and module hashes, both execution orders, and all samples before
+computing rates. [M4 Max measurements](results/streams/arm64.tar.gz).
