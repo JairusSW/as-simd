@@ -17,6 +17,7 @@ const shiftedBinary = process.env.AS_SIMD_BINARY_SHIFTED_STREAM;
 const peeledBinary = process.env.AS_SIMD_BINARY_PEEL;
 const forwardOverlap = process.env.AS_SIMD_GROUPED_FORWARD_OVERLAP;
 const parityStream = process.env.AS_SIMD_TERNARY_PARITY_STREAM;
+const sparseRecords = process.env.AS_SIMD_SPARSE_RECORD_COUNT;
 const laneEquality = process.env.AS_SIMD_LANE_EQUALITY;
 const integerAffine = process.env.AS_SIMD_INTEGER_AFFINE;
 const productFactoring = process.env.AS_SIMD_FACTOR_INTEGER_PRODUCTS;
@@ -55,6 +56,7 @@ for (const profile of profiles) {
     ...(peeledBinary === undefined ? {} : { AS_SIMD_BINARY_PEEL: peeledBinary }),
     ...(forwardOverlap === undefined ? {} : { AS_SIMD_GROUPED_FORWARD_OVERLAP: forwardOverlap }),
     ...(parityStream === undefined ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: parityStream }),
+    ...(sparseRecords === undefined ? {} : { AS_SIMD_SPARSE_RECORD_COUNT: sparseRecords }),
     ...(laneEquality === undefined ? {} : { AS_SIMD_LANE_EQUALITY: laneEquality }),
     ...(integerAffine === undefined ? {} : { AS_SIMD_INTEGER_AFFINE: integerAffine }),
     ...(productFactoring === undefined ? {} : { AS_SIMD_FACTOR_INTEGER_PRODUCTS: productFactoring }),

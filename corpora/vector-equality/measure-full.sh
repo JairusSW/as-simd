@@ -5,7 +5,7 @@ fixture=${2:?record fixture}
 out=${3:?result directory}
 length=${4:-65536}
 profile_set=${5:-full}
-root=build/corpora/vector-equality
+root=${AS_SIMD_EQUALITY_MODULES:-build/corpora/vector-equality}
 mkdir -p "$out"
 controls="plain direct control hand"
 candidate=auto
@@ -55,7 +55,7 @@ if [ "$profile_set" = sparse-fields-candidates ]; then
   suite=sampled-equality-sparse-candidates
 fi
 for order in forward reverse; do
-  for engine in v8 jsc; do
+  for engine in ${AS_SIMD_EQUALITY_JS_ENGINES-v8 jsc}; do
     runner=node
     if [ "$engine" = jsc ]; then runner=${AS_SIMD_BUN:-bun}; fi
     modules="$root/$profile_set-$target-$engine"

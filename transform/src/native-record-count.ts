@@ -3,16 +3,22 @@ import { simdTarget } from "./target.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
 
-type SparseRecordSchedule = "field-words8" | "field-mixed8";
+type SparseRecordSchedule = "field-words8" | "field-mixed8" | "x64-field-mixed8" | "x64-field-trim32";
 export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" |
   "trim8" | "trim32" | "shuffle4" | SparseRecordSchedule;
 
 export function sparseRecordSchedule(speedBuild: boolean): SparseRecordSchedule | undefined {
-  if (!speedBuild || simdTarget() !== "arm64" || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
+  if (!speedBuild || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
       process.env["AS_SIMD_SPARSE_RECORD_COUNT"] === "0") return;
+  const target = simdTarget();
   const engine = process.env["AS_SIMD_ENGINE"];
-  if (engine === "wago") return "field-words8";
-  if (engine === "v8" || engine === "jsc") return "field-mixed8";
+  if (target === "arm64") {
+    if (engine === "wago") return "field-words8";
+    if (engine === "v8" || engine === "jsc") return "field-mixed8";
+  } else if (target === "x64") {
+    if (engine === "wago") return "x64-field-trim32";
+    if (engine === "v8" || engine === "jsc") return "x64-field-mixed8";
+  }
   return undefined;
 }
 
@@ -104,7 +110,7 @@ export function batchNativeRecordCount(
   if (changing.size !== 3 + cursors.length || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
 
-  const width = schedule.endsWith("8") || schedule === "trim32" ? 8 : 4;
+  const width = schedule.endsWith("8") || schedule === "trim32" || schedule === "x64-field-trim32" ? 8 : 4;
   const get = (i: number) => m.local.get(i, b.i32);
   const maxOffsets = new Map<number, number>();
   function streamLoad(expr: number) {
@@ -136,11 +142,13 @@ export function batchNativeRecordCount(
     return a && c ? combine(a, c) : 0;
   }
 
-  const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
-  const mixed = schedule === "mixed8" || schedule === "field-mixed8";
-  const trimmed = schedule === "trim8" || schedule === "trim32";
+  const x64Mixed = schedule === "x64-field-mixed8";
+  const x64Trimmed = schedule === "x64-field-trim32";
+  const fieldSchedule = schedule === "field-words8" || schedule === "field-mixed8" || x64Mixed || x64Trimmed;
+  const mixed = schedule === "mixed8" || schedule === "field-mixed8" || x64Mixed;
+  let trimmed = schedule === "trim8" || schedule === "trim32" || x64Trimmed;
   const wordsOnly = schedule === "words8" || schedule === "field-words8" || trimmed;
-  if ((singleHalf || trimmed) && sampled === undefined) return 0;
+  if ((fieldSchedule || trimmed) && sampled === undefined) return 0;
   const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
   const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
   if ((mixed || wordsOnly) && (!wordA || !wordB)) return 0;
@@ -163,9 +171,20 @@ export function batchNativeRecordCount(
     }
     lowMask = maskWord(maskBytes, 0);
     highMask = maskWord(maskBytes, 8);
-    if (singleHalf ? (lowMask === 0n) === (highMask === 0n) : range && lowMask !== highMask) return 0;
-    // The JS engines already handle whole selected bytes well in SIMD.
-    if (schedule === "field-mixed8" && !maskBytes.some(byte => (byte & 255) !== 0 && (byte & 255) !== 255)) return 0;
+    if (fieldSchedule) {
+      const low = narrowField(lowMask), high = narrowField(highMask);
+      if (!low && !high) return 0;
+      if ((x64Mixed || x64Trimmed) && ((low?.bytes ?? 0) > 4 || (high?.bytes ?? 0) > 4)) return 0;
+      if (low && high) {
+        // Unequal whole subwords can be compared directly without masks.
+        if ((schedule !== "field-words8" && !x64Mixed) || low.bytes > 4 || high.bytes > 4 ||
+            low.bytes === high.bytes || low.mask !== -1n || high.mask !== -1n) return 0;
+        if (schedule === "field-words8") trimmed = true;
+      }
+      // ARM64 JS and AMD64 Wago already handle whole selected bytes well in SIMD.
+      if ((schedule === "field-mixed8" || x64Trimmed) &&
+          !maskBytes.some(byte => (byte & 255) !== 0 && (byte & 255) !== 255)) return 0;
+    } else if (range && lowMask !== highMask) return 0;
   }
   const addVar = (type: number) => (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
     ._BinaryenFunctionAddVar(func, type);
@@ -174,7 +193,7 @@ export function batchNativeRecordCount(
   const masks: number[] = [];
   const wordTests: number[] = [];
   const fields = trimmed ? [narrowField(lowMask), narrowField(highMask)] : [];
-  const narrowCompare = schedule === "trim32" && fields.every(field => field?.bytes !== 8);
+  const narrowCompare = trimmed && schedule !== "trim8" && fields.every(field => field?.bytes !== 8);
   const fieldOps = narrowCompare ? m.i32 : m.i64;
   const fieldConst = (value: bigint) => narrowCompare ? m.i32.const(Number(value) | 0) : m.i64.const(value);
   for (let i = 0; i < width; ++i) {

@@ -358,8 +358,16 @@ contains both sizes, the fixtures, the Wasm binaries, and raw samples
 from both process orders.
 
 For ARM64 speed builds, Wago selects the all-GP schedule when a mask
-uses only one half of a record. V8 and JavaScriptCore take the mixed
-schedule for single-half masks that select partial bits within a byte.
+uses only one half of a record. It uses narrow GP loads when the two halves
+select different widths of whole subwords. V8 and JavaScriptCore take
+the mixed schedule for single-half masks that select partial bits within
+a byte.
+
+On AMD64, V8 and JavaScriptCore mix GP and SIMD for fields within one
+32-bit word or two whole subwords of different widths. Wago uses narrow
+GP loads for single-half masks with partial bits in a field that fits
+within a 32-bit word.
+
 The bulk path starts at 4,096 records (64 KiB), retaining the existing
 loop for shorter or potentially trapping inputs. Set
 `AS_SIMD_SPARSE_RECORD_COUNT=0` to compare with the shipping schedules

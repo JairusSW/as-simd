@@ -58,7 +58,9 @@ const provenance = (engine, row, arch, length, count) => {
   assert.equal(count, calls);
 };
 const moduleRoot = process.env.AS_SIMD_EQUALITY_MODULES ?? "build/corpora/vector-equality";
-for (const engine of ["v8", "jsc", "wago"]) {
+const engines = (process.env.AS_SIMD_EQUALITY_ENGINES ?? "v8 jsc wago").trim().split(/\s+/);
+assert.ok(engines.every(engine => ["v8", "jsc", "wago"].includes(engine)));
+for (const engine of engines) {
   const modules = join(moduleRoot, `${profileSet}-${target}-${engine}`);
   const hashes = Object.fromEntries(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
   const wago = engine === "wago" ? orders.map(order => {
