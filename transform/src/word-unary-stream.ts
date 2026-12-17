@@ -234,7 +234,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
   definitions: string[], statement: (text: string) => Statement,
   shuffleStreams: ShuffleSchedule, injected: readonly string[],
-  saturationSchedule?: (sat: Saturation) => SaturationSchedule): WordStreamSetup[] {
+  saturationSchedule?: (sat: Saturation) => SaturationSchedule | undefined): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
   const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];

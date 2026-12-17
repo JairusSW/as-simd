@@ -8,21 +8,27 @@ export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive
   "split-pair", "split-staged", "split-wide", "split-word"] as const;
 export type SaturationSchedule = typeof saturationSchedules[number];
 export type IndexedSaturationSchedule = "bound" | "staged" | "ordered";
-type Schedule = SaturationSchedule;
+export type UnsignedSaturationSchedule = "unsigned-word" | "unsigned-pair";
+type Schedule = SaturationSchedule | UnsignedSaturationSchedule;
 type LoopSchedule = Exclude<Schedule, "adaptive" | "wago-adaptive">;
-export type Saturation = { a: string; b: string; subtract: boolean; bits: number };
+export type Saturation = { a: string; b: string; subtract: boolean; bits: number; unsigned: boolean };
 
 export function matchWordSaturation(value: Expression, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
   resolve: (expr: Expression) => Expression,
 ): Saturation | undefined {
   if (!(value instanceof CallExpression) || value.args.length !== 2) return;
-  const method = /^(add|sub)_sat<i(8|16)>$/.exec(lane(value) ?? "");
+  const method = /^(add|sub)_sat<([iu])(8|16)>$/.exec(lane(value) ?? "");
   if (!method) return;
   const [a, b] = value.args.map(resolve).map(expr => expr instanceof CallExpression && vector(expr) === "load" &&
     !expr.typeArguments?.length && expr.args.length === 1 ? pointer(expr.args[0]) : undefined);
   return a !== undefined && b !== undefined && a !== b
-    ? { a, b, subtract: method[1] === "sub", bits: Number(method[2]) } : undefined;
+    ? { a, b, subtract: method[1] === "sub", bits: Number(method[3]), unsigned: method[2] === "u" } : undefined;
+}
+
+function saturationWord({ bits, subtract, unsigned }: Saturation, prefix: string): string {
+  if (unsigned) return `${prefix}.saturating${subtract ? "Subtract" : "Add"}Word<u${bits}>`;
+  return `${prefix}.splitSignedSaturationWord<i${bits}, ${subtract ? "bool" : "i32"}>`;
 }
 
 function rawWord(a: string, b: string, subtract: boolean): string {
@@ -49,20 +55,21 @@ function stagedSplitSaturation(bits: number, subtract: boolean, prefix: string, 
   }).join("\n");
 }
 
-function saturationLoop(bits: number, subtract: boolean, prefix: string, width: number, schedule: LoopSchedule, stageWords: boolean) {
+function saturationLoop(sat: Saturation, prefix: string, width: number, schedule: LoopSchedule, stageWords: boolean) {
+  const { bits, subtract, unsigned } = sat;
   return emitWordCursorLoop(["dst", "src", "mix"], width, wordCursorLayout(bits === 16 && !subtract), ([dst, src, mix]) => {
     if (schedule === "split-staged") return stagedSplitSaturation(bits, subtract, prefix, width, dst, src, mix);
-    if (schedule.startsWith("split-")) {
-      const type = `i${bits}, ${subtract ? "bool" : "i32"}`;
+    if (unsigned || schedule.startsWith("split-")) {
+      const operation = saturationWord(sat, prefix);
       const results = Array.from({ length: width * 2 }, (_, word) => {
         const offset = word * 8;
-        const value = `${prefix}.splitSignedSaturationWord<${type}>(load<u64>(${src}, ${offset}), load<u64>(${mix}, ${offset}))`;
+        const value = `${operation}(load<u64>(${src}, ${offset}), load<u64>(${mix}, ${offset}))`;
         return {
           compute: `const value${word} = ${value};`,
           store: `store<u64>(${dst}, value${word}, ${offset});`,
         };
       });
-      return (schedule === "split-word" || stageWords
+      return (schedule === "split-word" || schedule === "unsigned-word" || stageWords
         ? results.flatMap(({ compute, store }) => [compute, store])
         : [...results.map(({ compute }) => compute), ...results.map(({ store }) => store)]).join("\n");
     }
@@ -141,7 +148,7 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
   const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
   const wago = schedule === "wago-adaptive";
   let loop: string;
-  if ((schedule === "adaptive" || wago) && bits === 16) {
+  if (!saturation.unsigned && (schedule === "adaptive" || wago) && bits === 16) {
     const overflow = (a: string, b: string) =>
       `(${a} ^ (${rawWord(a, b, subtract)})) & ${subtract ? "" : "~"}(${a} ^ ${b}) & top`;
     // Both paths compute the same clamped samples. The probe only selects
@@ -158,13 +165,13 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
         clipped += u32(((${overflow("a0", "b0")}) | (${overflow("a1", "b1")})) != 0);
       }
       if (${wago && subtract ? "clipped != 0" : "clipped >= 3"}) {
-        ${saturationLoop(bits, subtract, prefix, width, wago && !subtract ? "bound" : "always", stageWords)}
+        ${saturationLoop(saturation, prefix, width, wago && !subtract ? "bound" : "always", stageWords)}
       } else {
-        ${saturationLoop(bits, subtract, prefix, width, wago && subtract ? "vector" : "pair", stageWords)}
+        ${saturationLoop(saturation, prefix, width, wago && subtract ? "vector" : "pair", stageWords)}
       }
       return done;`;
   } else {
-    loop = `${saturationLoop(bits, subtract, prefix, width, schedule === "adaptive" || wago ? "always" : schedule, stageWords)}
+    loop = `${saturationLoop(saturation, prefix, width, schedule === "adaptive" || wago ? "always" : schedule, stageWords)}
       return done;`;
   }
   return `
@@ -186,16 +193,16 @@ export function wordSaturationBody(saturation: Saturation, helper: string, prefi
   `;
 }
 
-function orderedSaturationLoop({ bits, subtract }: Saturation, prefix: string): string {
-  const type = `i${bits}, ${subtract ? "bool" : "i32"}`;
+function orderedSaturationLoop(sat: Saturation, prefix: string): string {
+  const word = saturationWord(sat, prefix);
   return `
     while (blocks--) {
       const a0 = load<u64>(src), a1 = load<u64>(src, 8);
       const b0 = load<u64>(mix), b1 = load<u64>(mix, 8);
       // Check the high half before writing either half when the store
       // straddles the end of linear memory.
-      store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a1, b1), 8);
-      store<u64>(dst, ${prefix}.splitSignedSaturationWord<${type}>(a0, b0));
+      store<u64>(dst, ${word}(a1, b1), 8);
+      store<u64>(dst, ${word}(a0, b0));
       dst += 16;
       src += 16;
       mix += 16;
@@ -251,7 +258,7 @@ export function streamWordSaturation(fn: FunctionDeclaration, prefix: string, sc
 /** Use the same grouped saturation on counted indexed loops. The ordered
  * continuation captures both loads before any store, including on overlap. */
 export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: string,
-  select: (sat: Saturation) => IndexedSaturationSchedule | undefined,
+  select: (sat: Saturation) => IndexedSaturationSchedule | UnsignedSaturationSchedule | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
@@ -266,7 +273,8 @@ export function streamIndexedWordSaturation(fn: FunctionDeclaration, prefix: str
     const helper = `${prefix}IndexedSatStream${definitions.length}`;
     const ordered = `${helper}Ordered`;
     const grouped = schedule !== "ordered";
-    if (grouped) definitions.push(wordSaturationBody(sat, helper, prefix, "bound", schedule === "staged"));
+    if (grouped) definitions.push(wordSaturationBody(sat, helper, prefix,
+      schedule === "unsigned-word" || schedule === "unsigned-pair" ? schedule : "bound", schedule === "staged"));
     definitions.push(`
       function ${ordered}(dst: usize, src: usize, mix: usize, blocks: u32): void {
         ${grouped ? groupedSaturationPrefix(helper) : ""}

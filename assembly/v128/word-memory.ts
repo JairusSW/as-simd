@@ -480,7 +480,7 @@ export namespace FloatOps {
   );
 }
 
-@inline function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
+@inline export function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const difference = (a | top) - (b & ~top);
   // The guard bit in difference is set when the low bits need no borrow.
@@ -896,7 +896,7 @@ export namespace FloatOps {
   return (loOutside | hiOutside) == 0;
 }
 
-@inline function saturatingAddWord<T>(a: u64, b: u64): u64 {
+@inline export function saturatingAddWord<T>(a: u64, b: u64): u64 {
   const top: u64 = sizeof<T>() == 1 ? 0x8080808080808080 : 0x8000800080008000;
   const shift = sizeof<T>() * 8 - 1;
   const sum = (a & ~top) + (b & ~top);

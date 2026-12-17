@@ -61,7 +61,7 @@ import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-c
 import { addByteMove, factorCrossWordShuffle, fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamIndexedWordWindows, streamRowWordWindows, streamWordWindows,
   type RowWordWindow, type WordWindow } from "./word-window-stream.js";
-import { saturationSchedules, streamIndexedWordSaturation, streamWordSaturation } from "./word-saturation-stream.js";
+import { saturationSchedules, streamIndexedWordSaturation, streamWordSaturation, type Saturation } from "./word-saturation-stream.js";
 import { foldWordExtremaThresholds, foldWordSaturatedThresholds, foldWordSelectedLabelThresholds, wordBiasLiteral } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
@@ -837,6 +837,9 @@ export function lowerWordExpressions(
   const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
   const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
+  const unsignedSaturation = process.env["AS_SIMD_WORD_UNSIGNED_SAT_STREAM"];
+  const unsignedSchedule = unsignedSaturation === "word" ? "unsigned-word" :
+    unsignedSaturation === "pair" ? "unsigned-pair" : undefined;
   const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
   const saturationDefault = saturationMode === undefined && (streamArm || x64Saturation) &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
@@ -878,6 +881,8 @@ export function lowerWordExpressions(
     ![...morphologyNames, ...injected].some(name => globalAliases?.has(name));
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
+  let streamUnsignedSaturation = allowStream && unsignedSchedule !== undefined &&
+    !Array.from(morphologyNames).some(name => globalAliases?.has(name));
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
   const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
@@ -999,11 +1004,14 @@ export function lowerWordExpressions(
         binaryMorphology = false;
         streamByteMap = false;
       }
-      if (streamMorphology && (
+      if ((streamMorphology || streamUnsignedSaturation) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && morphologyNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (morphologyNames.has(node.namespaceName?.text ?? "") ||
           node.declarations?.some(decl => morphologyNames.has(decl.name.text))))
-      )) streamMorphology = false;
+      )) {
+        streamMorphology = false;
+        streamUnsignedSaturation = false;
+      }
       if ((streamFloatUnary || streamFloatBinary) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
@@ -1762,19 +1770,24 @@ export function lowerWordExpressions(
       return window;
     }, definitions, statement));
     const adaptiveSaturation = streamArm && process.env["AS_SIMD_WORD_SAT_ADAPTIVE"] !== "0";
-    const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
-      saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ? engine === "wago" ? "wago-adaptive" : "adaptive" :
-        engine === "wago" && subtract ? "always" : "pair");
-    const chooseStreamSaturation = (sat: { bits: number; subtract: boolean }) => {
+    const chooseSaturation = ({ bits, subtract, unsigned }: Saturation) =>
+      unsigned ? undefined : saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ?
+        engine === "wago" ? "wago-adaptive" : "adaptive" : engine === "wago" && subtract ? "always" : "pair");
+    const chooseStreamSaturation = (sat: Saturation) => {
+      if (sat.unsigned) return streamUnsignedSaturation ? unsignedSchedule : undefined;
+      if (!streamSaturation) return;
       if (saturationSchedule || !x64Saturation) return chooseSaturation(sat);
       // JSC benefited consistently only for signed byte subtraction.
       return engine !== "jsc" || (sat.bits === 8 && sat.subtract) ? "bound" : undefined;
     };
-    if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation,
+    if ((streamSaturation || streamUnsignedSaturation) && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseStreamSaturation, operation,
       call => laneOperation(call, injected)?.[0], definitions, statement));
-    if (streamSaturation && statement && x64IndexedSaturation && !globalAliases?.has("usize")) {
-      streamLoops.push(...streamIndexedWordSaturation(fn, prefix, () => x64IndexedSaturation, operation,
-        call => laneOperation(call, injected)?.[0], definitions, statement));
+    if (((streamSaturation && x64IndexedSaturation) || streamUnsignedSaturation) && statement &&
+      indexedOption !== "0" && !globalAliases?.has("usize")) {
+      streamLoops.push(...streamIndexedWordSaturation(fn, prefix,
+        sat => sat.unsigned ? streamUnsignedSaturation ? unsignedSchedule : undefined :
+          streamSaturation ? x64IndexedSaturation : undefined,
+        operation, call => laneOperation(call, injected)?.[0], definitions, statement));
     }
     if (extremaMode && extremaHelpers && statement)
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
