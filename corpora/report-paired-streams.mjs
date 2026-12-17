@@ -88,7 +88,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               assert.equal(row.length, length);
               assert.equal(row.callsPerRound, calls);
               assert.equal(row.samples.length, 9);
-              assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
+              assert.deepEqual(row.bufferPhases, bufferPhase === null ? undefined : [bufferPhase, bufferPhase]);
               assert.equal(row.forwardOverlap, forwardOverlap);
               if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
               if (warmup !== undefined) assert.equal(row.warmup ?? 2, warmup);

@@ -17,9 +17,13 @@ if (action === "report") {
   const [results = `${dir}/results`] = process.argv.slice(4);
   const options = { build: dir, kernels: Object.keys(kernels), profiles };
   reportStreams(results + "/native", { ...options, baselines: ["plain", "control", "hand"], candidates: ["auto"] });
+  const first = JSON.parse(readFileSync(results + "/swar/v8-65536-polyfill-swar-forward.jsonl", "utf8").split("\n", 1)[0]);
+  const bufferPhase = first.bufferPhases === undefined ? null : 0;
+  console.log(bufferPhase === null ? "\nJavaScript SWAR, allocator-selected placement\n" : "\nJavaScript SWAR, phase zero\n");
   reportStreams(results + "/swar", {
-    ...options, baselines: ["polyfill", "swar-control", "plain", "hand"], candidates: ["swar"], engines: ["v8", "jsc"],
+    ...options, baselines: ["polyfill", "swar-control", "plain", "hand"], candidates: ["swar"], engines: ["v8", "jsc"], bufferPhase,
   });
+  console.log("\nWago SWAR, phase zero\n");
   reportStreams(results + "/native", {
     ...options, baselines: ["polyfill", "swar-control", "plain", "hand"], candidates: ["swar"], engines: ["wago"],
   });

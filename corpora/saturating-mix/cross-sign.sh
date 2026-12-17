@@ -45,6 +45,7 @@ case "$action" in
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" "$driver" "$revision" ;;
   measure)
+    export AS_SIMD_BUFFER_PHASE=0
     AS_SIMD_PAIRED_RESULTS="$out/results/native" \
       sh corpora/measure-paired-streams.sh "$out" cross-sign-saturation "$revision" auto
     swar="$out/results/swar"
