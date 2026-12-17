@@ -122,6 +122,12 @@ ARM64 to reproduce the selected schedule. The archive also includes the
 late x64 experiment. `verify-parity-native` checks that the normal optimizer
 build emits the measured binary.
 
+AssemblyScript 0.28.21 rebuilt the [24-program application cohort](../cohort)
+with the new defaults. All nine Wasm profiles on each architecture matched
+the pre-erasure revision `fb4dec30` byte for byte. The output oracle
+passed for both builds, and all SIMD-free profiles validated with SIMD
+and relaxed SIMD disabled.
+
 ## Forwarding across output passes
 
 The native optimizer fuses eligible consecutive cursor loops. In the
