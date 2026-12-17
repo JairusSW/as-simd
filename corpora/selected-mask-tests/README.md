@@ -1,0 +1,51 @@
+# Selected lane mask tests
+
+The transform recognizes a native SIMD bitmask whose only purpose is to compare a fixed subset of sign bits with a constant. It checks those bits using `v128.any_true` after applying the selection and expected bits in SIMD. This avoids extracting a packed mask into a general-purpose register. It evaluates the original vector once and preserves the memory load width and traps.
+
+[streams.ts](streams.ts) covers RGBA alpha, stereo PCM, 32-bit status patterns, and 64-bit metadata. The automatic ARM64 rule runs in the V8, JavaScriptCore, and Wago speed profiles. JavaScriptCore keeps its previous schedule for 64-bit lanes. The AMD64 speed profiles use the rule for selected 16-bit zero tests. Set `AS_SIMD_SELECTED_MASK_TESTS=0` to disable the rule or `1` to force it for experiments.
+
+## M4 Max at 1 MiB
+
+Rates are MiB/s of input, using the geometric mean of the median rates in the two process orders. V8 and JavaScriptCore pair the candidate with each baseline separately. Wago measures all four variants in each run. The scalar oracle checks counts independently before timing, including unaligned input, and tests a vector load that crosses the Wasm memory boundary.
+
+| Runtime | Kernel | Stock SIMD → optimized | vs. stock SIMD | vs. transform with rule off | vs. handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | RGBA alpha | 26,883 → 46,650 | 1.74× | 1.47× | 1.25× |
+| V8 | Stereo PCM | 31,513 → 53,262 | 1.69× | 1.38× | 1.41× |
+| V8 | Status pattern | 22,472 → 47,105 | 2.10× | 2.00× | 1.48× |
+| V8 | Metadata sign | 30,201 → 47,004 | 1.56× | 1.57× | 1.33× |
+| JavaScriptCore | RGBA alpha | 23,655 → 46,932 | 1.98× | 1.75× | 1.19× |
+| JavaScriptCore | Stereo PCM | 21,888 → 58,362 | 2.67× | 2.28× | 1.45× |
+| JavaScriptCore | Status pattern | 27,057 → 46,991 | 1.74× | 1.46× | 1.18× |
+| JavaScriptCore | Metadata sign | 40,886 → 48,003 | 1.17× | 0.96× | 1.15× |
+| Wago | RGBA alpha | 19,483 → 37,203 | 1.91× | 1.75× | 1.40× |
+| Wago | Stereo PCM | 19,359 → 39,056 | 2.02× | 1.80× | 1.47× |
+| Wago | Status pattern | 23,900 → 37,901 | 1.59× | 1.43× | 1.41× |
+| Wago | Metadata sign | 24,003 → 37,323 | 1.55× | 1.14× | 1.39× |
+
+The table forces the rule in the optimized module to show the JavaScriptCore metadata regression. The default-build checks confirm its metadata code matches the control and the three other kernels match the optimized module. The handwritten SIMD variant spells out the vector test in AssemblyScript and builds without the transform.
+
+## Ryzen 9 5950X at 1 MiB
+
+Pinned to logical CPU 2, the stereo PCM kernel gained on all three runtimes. The other gathers had mixed results when forced, so the default retains their existing schedules.
+
+| Runtime | Stock SIMD → optimized (MiB/s) | vs. stock SIMD | vs. transform with rule off | vs. handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 20,836 → 39,990 | 1.92× | 1.35× | 2.36× |
+| JavaScriptCore | 20,949 → 38,952 | 1.86× | 1.36× | 1.76× |
+| Wago | 15,591 → 34,811 | 2.23× | 1.69× | 2.30× |
+
+[Raw samples and module hashes for both hosts](m4-ryzen.tar.gz) include all four kernels at 64 KiB and 1 MiB.
+
+## Reproduce
+
+Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
+
+```sh
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/selected-mask-tests/run.sh build "$arch"
+atock -t build -- sh corpora/selected-mask-tests/run.sh runner
+atock -t test -- sh corpora/selected-mask-tests/run.sh check "$arch"
+atock -t bench -d "as-simd: selected lane mask tests" -- \
+  sh corpora/selected-mask-tests/run.sh measure
+```

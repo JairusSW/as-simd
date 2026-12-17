@@ -61,7 +61,7 @@ import { lowerUtfValidatorWords, matchedValidators, mergeUtfValidatorChunks, sha
   specializeUtfValidatorTiles, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
-import { FullMaskTests, SignTests } from "./threshold-reduction.js";
+import { FullMaskTests, SelectedMaskTests, SignTests } from "./threshold-reduction.js";
 import { RecordEqualityBatches } from "./unroll.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import {
@@ -985,6 +985,18 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_ENGINE"] === "wago";
       if (fullMaskMode === "1" || tuneFullMasks) {
         const masks = new FullMaskTests(module, tuneFullMasks);
+        masks.run();
+        signRewrites += masks.rewrites;
+      }
+      const selectedMaskMode = process.env["AS_SIMD_SELECTED_MASK_TESTS"];
+      const engine = process.env["AS_SIMD_ENGINE"];
+      const target = simdTarget();
+      const tuneMasks = selectedMaskMode === undefined && speedBuild &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+      if (selectedMaskMode === "1" || tuneMasks && (target === "arm64" || target === "x64")) {
+        const tunedX64 = tuneMasks && target === "x64";
+        const laneWidths = tunedX64 ? 2 : tuneMasks && engine === "jsc" ? 1 | 2 | 4 : 1 | 2 | 4 | 8;
+        const masks = new SelectedMaskTests(module, laneWidths, tunedX64);
         masks.run();
         signRewrites += masks.rewrites;
       }

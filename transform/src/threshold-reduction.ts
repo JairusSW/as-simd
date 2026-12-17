@@ -174,6 +174,63 @@ function signMask(expr: number) {
   return width ? { node, width } : undefined;
 }
 
+function i32Literal(expr: number): number | undefined {
+  const value = b.getExpressionInfo(expr);
+  return value.id === b.ConstId && value.type === b.i32 ? (value as b.ConstInfo).value as number : undefined;
+}
+
+/** Compare selected sign bits without constructing their packed i32 mask. */
+export class SelectedMaskTests extends ExpressionRewriter {
+  rewrites = 0;
+
+  constructor(m: b.Module, private readonly laneWidths = 15, private readonly zeroOnly = false) {
+    super(m);
+  }
+
+  protected rewrite(expr: number): number {
+    const test = b.getExpressionInfo(expr);
+    let value: number;
+    let expected: number;
+    let equal: boolean;
+    if (test.id === b.UnaryId && (test as b.UnaryInfo).op === b.EqZInt32) {
+      value = (test as b.UnaryInfo).value;
+      expected = 0;
+      equal = true;
+    } else if (test.id === b.BinaryId) {
+      const { op, left, right } = test as b.BinaryInfo;
+      if (op !== b.EqInt32 && op !== b.NeInt32) return expr;
+      const literal = i32Literal(right);
+      const comparison = literal ?? i32Literal(left);
+      if (comparison === undefined) return expr;
+      expected = comparison;
+      value = literal === undefined ? right : left;
+      equal = op === b.EqInt32;
+    } else return expr;
+
+    const selection = b.getExpressionInfo(value) as b.BinaryInfo;
+    if (selection.id !== b.BinaryId || selection.op !== b.AndInt32) return expr;
+    const right = i32Literal(selection.right);
+    const bits = right ?? i32Literal(selection.left);
+    const mask = signMask(right === undefined ? selection.right : selection.left);
+    if (bits === undefined || !mask || (mask.width & this.laneWidths) === 0 ||
+        (this.zeroOnly && expected !== 0)) return expr;
+    const full = (1 << (16 / mask.width)) - 1;
+    const selected = bits & full;
+    if (!selected || (expected & selected) !== expected) return expr;
+
+    const v = this.module.v128;
+    const signBits = (lanes: number) => v.const(Array.from({ length: 16 }, (_, i) =>
+      (i + 1) % mask.width === 0 && (lanes & (1 << Math.floor(i / mask.width))) !== 0 ? 128 : 0));
+    const vector = mask.node.value;
+    const keep = signBits(selected);
+    const difference = expected === selected ? v.andnot(keep, vector)
+      : v.and(expected === 0 ? vector : v.xor(vector, signBits(expected)), keep);
+    const any = v.any_true(difference);
+    this.rewrites++;
+    return equal ? this.module.i32.eqz(any) : any;
+  }
+}
+
 /** Contract a full-lane mask comparison without gathering the sign bits. */
 export class FullMaskTests extends ExpressionRewriter {
   rewrites = 0;
