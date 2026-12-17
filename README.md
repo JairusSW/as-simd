@@ -767,6 +767,8 @@ With Wasm SIMD disabled, the ARM64 speed profiles reuse partial extrema across i
 
 The ARM64 SIMD-free speed profiles also group signed saturating audio operations across two vectors. At 1 MiB, 16-bit tone mixing gained 34–40% on JavaScriptCore and V8 and 10% on Wago over the prior SWAR schedule. Set `AS_SIMD_WORD_SAT_STREAM=0` to isolate the rule. [Audio fixtures, comparisons, and timing samples](corpora/saturating-mix/packed#grouping-packed-saturation-across-iterations).
 
+The x64 SIMD-free speed profiles schedule unsigned byte and halfword saturation in eligible cursor and indexed loops. At 1 MiB, the geometric-mean gain across four kernels ranged from 13% to 55% over the prior SWAR lowering, depending on the runtime and alignment. Set `AS_SIMD_WORD_UNSIGNED_SAT_STREAM=0` to isolate the rule. [Fixtures, raw samples, and build commands](corpora/saturating-mix/packed#unsigned-byte-and-halfword-streams).
+
 SIMD and SIMD-free builds can fold constant saturating offsets into an ordered
 comparison. Wago's four image and PCM mask kernels reached 1.59–1.63× plain SIMD
 at 1 MiB on ARM64. [Threshold fixtures and timing samples](corpora/lane-clamp/saturated-threshold.md).

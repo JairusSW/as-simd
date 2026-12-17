@@ -577,18 +577,39 @@ be selected individually with `AS_SIMD_WORD_SAT_STREAM`.
 
 ### Unsigned byte and halfword streams
 
-Unsigned saturating add and subtract can use the existing packed-word
-carry and borrow logic directly inside the same checked stream loops as
-signed saturation. `AS_SIMD_WORD_UNSIGNED_SAT_STREAM=word` writes each
-64-bit result as it is ready. `pair` computes the two vectors in a tile
-before storing either. Both schedules check the complete spans and reject
-forward overlap before moving any loads. The original per-vector order
-handles the fallback, including stores that cross the end of memory.
+Unsigned saturating add and subtract use the existing packed-word carry
+and borrow logic directly inside the checked stream loops. The x64 V8,
+JavaScriptCore, and Wago SWAR profiles write each 64-bit result as it is
+ready. `AS_SIMD_WORD_UNSIGNED_SAT_STREAM=word` enables this schedule on
+other profiles, `pair` computes both vectors in a tile before storing
+either, and `0` disables the rule. Both schedules check the complete spans
+and reject forward overlap before moving any loads. The original per-vector
+order handles the fallback, including stores that cross the end of memory.
 
 The [AssemblyScript fixtures](unsigned.ts) cover byte and halfword add and
 subtract through advancing pointers and counted indexed loops. The
 correctness check covers all 65,536 unsigned byte pairs, at least 128,000
 halfword pairs, and compares output and preceding writes on boundary traps.
+
+At 1 MiB on the Ryzen 9 5950X, geometric means across four kernels showed
+these gains with immediate stores. The two measurements cover 64-byte
+alignment and a one-byte shift. The throughput columns use the SWAR pairs.
+V8 and JavaScriptCore use separate pairs for the stock SIMD shares.
+
+| Runtime | Previous SWAR MiB/s | Immediate stores MiB/s | Speedup vs. previous SWAR | Share of stock SIMD throughput |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 4,310 / 3,409 | 6,305 / 5,283 | 1.47× / 1.55× | 29% / 25% |
+| JavaScriptCore | 5,870 / 5,167 | 7,129 / 5,740 | 1.22× / 1.13× | 32% / 26% |
+| Wago | 4,033 / 3,528 | 4,854 / 4,593 | 1.20× / 1.30× | 32% / 40% |
+
+At 64 KiB, the aligned Wago halfword mix rose from 2,830 to 5,376 MiB/s,
+a paired gain of 1.93×. The paired-store profile lost 21% on the aligned
+Wago byte mix, while immediate stores improved every kernel and layout
+against the previous SWAR lowering. The capture used Node 26.4.0, Bun
+1.4.0, and Wago `227dfd64` built with Go 1.27.4, on logical CPU 2.
+[Aligned results](stream-results/unsigned/x64-phase-0.md) ·
+[Shifted results](stream-results/unsigned/x64-phase-1.md) ·
+[Raw samples and hashes](stream-results/unsigned).
 
 ```sh
 arch=x64
@@ -597,4 +618,5 @@ atock -t build -- env GOTOOLCHAIN=go1.27.4 \
 atock -t bench -d 'as-simd: unsigned saturation on V8, JSC, and Wago' -e 90s -- \
   sh corpora/saturating-mix/packed/unsigned.sh "$arch" measure
 sh corpora/div-compare/archive.sh "$arch" packed-saturation-unsigned
+atock -t test -- sh corpora/saturating-mix/packed/unsigned.sh "$arch" verify
 ```

@@ -5,7 +5,7 @@ arch=${1:?arm64 or x64}
 case "$arch" in arm64|x64) ;; *) exit 2 ;; esac
 out="build/packed-saturation-unsigned/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
-action=${2:?build, modules, or measure}
+action=${2:?build, modules, measure, or verify}
 case "$action" in
   build|modules)
     for engine in v8 jsc wago; do
@@ -53,6 +53,19 @@ JS
     for phase in 0 1; do
       AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$out/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain control" \
         sh corpora/measure-paired-streams.sh "$out" packed-saturation-unsigned "$revision" word pair
+    done
+    ;;
+  verify)
+    unset AS_SIMD_WORD_UNSIGNED_SAT_STREAM
+    expected=control
+    if [ "$arch" = x64 ]; then expected=word; fi
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/saturating-mix/packed/unsigned.ts --config none --disable simd --transform ./transform \
+          -O3 --exportRuntime -o "$dir/default.wasm"
+      cmp "$dir/$expected.wasm" "$dir/default.wasm"
+      echo "$arch/$engine default matches $expected byte for byte"
     done
     ;;
   *) exit 2 ;;

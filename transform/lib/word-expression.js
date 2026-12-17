@@ -39,7 +39,7 @@ import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from ".
 import { globalWordSplats } from "./word-global-splats.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
-const morphologyNames = new Set([...streamMemoryNames, "i8", "u8", "i16", "u16", "i32", "ASC_FEATURE_THREADS"]);
+const streamLaneNames = new Set([...streamMemoryNames, "i8", "u8", "i16", "u16", "i32", "ASC_FEATURE_THREADS"]);
 const floatDotNames = new Set(["f32", "f64", "ASC_FEATURE_THREADS"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
@@ -743,10 +743,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
     const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
     const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
-    const unsignedSaturation = process.env["AS_SIMD_WORD_UNSIGNED_SAT_STREAM"];
+    const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
+    const unsignedSaturation = process.env["AS_SIMD_WORD_UNSIGNED_SAT_STREAM"] ?? (x64Saturation ? "word" : undefined);
     const unsignedSchedule = unsignedSaturation === "word" ? "unsigned-word" :
         unsignedSaturation === "pair" ? "unsigned-pair" : undefined;
-    const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
     const saturationDefault = saturationMode === undefined && (streamArm || x64Saturation) &&
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
@@ -784,11 +784,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedMorphology ? target === "x64" && engine === "wago" ? "wide" : "direct" : "");
     let streamMorphology = allowStream &&
         (morphologySchedule === "rolling" || morphologySchedule === "direct" || morphologySchedule === "wide") &&
-        ![...morphologyNames, ...injected].some(name => globalAliases?.has(name));
+        ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
     let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
     let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
     let streamUnsignedSaturation = allowStream && unsignedSchedule !== undefined &&
-        !Array.from(morphologyNames).some(name => globalAliases?.has(name));
+        !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
     const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
     const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
@@ -903,9 +903,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 binaryMorphology = false;
                 streamByteMap = false;
             }
-            if ((streamMorphology || streamUnsignedSaturation) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && morphologyNames.has(node.name.text)) ||
-                (node instanceof ImportStatement && (morphologyNames.has(node.namespaceName?.text ?? "") ||
-                    node.declarations?.some(decl => morphologyNames.has(decl.name.text)))))) {
+            if ((streamMorphology || streamUnsignedSaturation) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
+                (node instanceof ImportStatement && (streamLaneNames.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => streamLaneNames.has(decl.name.text)))))) {
                 streamMorphology = false;
                 streamUnsignedSaturation = false;
             }
