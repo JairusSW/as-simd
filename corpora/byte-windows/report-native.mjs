@@ -10,6 +10,9 @@ assert.ok(mode === undefined ||
     "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads", "rows-gradient-horizontal-wide"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
+const requestedPhase = process.env.AS_SIMD_BUFFER_PHASE;
+const phase = requestedPhase === undefined ? undefined : Number(requestedPhase);
+if (phase !== undefined) assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
 const binaryMorphology = mode === "binary-morphology" || mode === "native-binary-morphology";
 const shortRounds = binaryMorphology || mode?.startsWith("wide-swar") || mode === "rows-wide-swar";
 const digest = path => hash(join(dir, path + ".wasm"));
@@ -107,6 +110,7 @@ for (const file of captures) {
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.arch, arm64 ? "arm64" : "amd64");
         assert.equal(row.order, order);
+        if (phase !== undefined) assert.equal(row.bufferPhase, phase);
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
@@ -143,6 +147,7 @@ for (const file of captures) {
       assert.equal(row.inputSha256, inputDigest);
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
+      if (phase !== undefined) assert.deepEqual(row.bufferPhases, [phase, phase]);
       assert.equal(row.length, Number(size));
       const bytes = shortRounds ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :

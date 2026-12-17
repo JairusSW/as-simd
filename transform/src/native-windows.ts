@@ -156,7 +156,8 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     "horizontal-gradient-tree4",
     "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout)) return;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
-  const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
+  const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ||
+    layout === "horizontal-gradient-tree4" && requested === 4096 ? requested : undefined;
   const laneMinimum = minimumOverride ?? 4096;
   const laneWindows = speedBuild && setting === undefined && target === "arm64" && laneSetting !== "0"
     ? engine === "wago" || engine === "v8"
@@ -186,6 +187,9 @@ export function nativeWindowSchedule(speedBuild: boolean) {
     if (armWago && speedBuild) rowLayouts.push("horizontal-gradient4");
     if (target === "arm64" && engine === "v8" && speedBuild) rowLayouts.push("horizontal-gradient-preload4");
   }
+  if (setting === undefined && speedBuild &&
+      (target === "x64" && engine === "v8" || (target === "x64" || target === "arm64") && engine === "wago"))
+    rowLayouts.unshift("horizontal-gradient-tree4");
   return {
     layout, minimum: minimumOverride ?? cutoff,
     adaptive, wide, laneWindows, stridedEngine,
@@ -294,7 +298,8 @@ export function reuseNativeWindows(
 ): number {
   for (const layout of schedule.rowLayouts) {
     const fast = reuseNativeWindows(m, func, body, count, saved, loopName,
-      { ...schedule, layout, minimum: schedule.rowMinimum, rowLayouts: [], adaptive: false, wide: undefined,
+      { ...schedule, layout, minimum: layout === "horizontal-gradient-tree4" ? 4096 : schedule.rowMinimum,
+        rowLayouts: [], adaptive: false, wide: undefined,
         laneWindows: undefined, stridedEngine: undefined });
     if (fast) return fast;
   }

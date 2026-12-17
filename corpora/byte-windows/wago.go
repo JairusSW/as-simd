@@ -233,6 +233,15 @@ func main() {
 	if rows && length < (rowWidth-1)*256 {
 		panic("row-window measurements require enough input for the row halo")
 	}
+	phase := -1
+	if raw := os.Getenv("AS_SIMD_BUFFER_PHASE"); raw != "" {
+		var err error
+		phase, err = strconv.Atoi(raw)
+		must(err)
+		if phase < 0 || phase >= 64 {
+			panic("buffer phase must be between 0 and 63")
+		}
+	}
 	input := make([]byte, 2*length+16)
 	for i := range input {
 		input[i] = payload[i%len(payload)]
@@ -253,11 +262,18 @@ func main() {
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
-		ptr, err := instance.Invoke("__new", uint64(5*length), 1)
+		size := 5 * length
+		if phase >= 0 {
+			size += 63
+		}
+		ptr, err := instance.Invoke("__new", uint64(size), 1)
 		must(err)
 		pin, err := instance.Invoke("__pin", ptr[0])
 		must(err)
 		base := pin[0]
+		if phase >= 0 {
+			base += (uint64(phase) - base) & 63
+		}
 		if !instance.Write(uint32(base), input) {
 			panic("cannot write input")
 		}
@@ -365,12 +381,16 @@ func main() {
 		for i, v := range variants {
 			sorted := slices.Clone(samples[i])
 			slices.Sort(sorted)
-			must(out.Encode(map[string]any{
+			receipt := map[string]any{
 				"kernel": kernel, "name": v.name, "size": length, "calls": calls,
 				"samplesNS": samples[i], "medianNS": sorted[4], "sha256": v.hash,
 				"wagoRevision": revision, "order": order, "arch": runtime.GOARCH, "go": runtime.Version(),
 				"inputSha256": fmt.Sprintf("%x", sha256.Sum256(payload)),
-			}))
+			}
+			if phase >= 0 {
+				receipt["bufferPhase"] = phase
+			}
+			must(out.Encode(receipt))
 		}
 	}
 	if order == "check" {

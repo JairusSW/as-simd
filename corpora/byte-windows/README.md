@@ -349,6 +349,65 @@ the reporter mode. The build checks that the shipped V8 and Wago
 profiles emit the same Wasm as their measured schedules.
 [Raw samples and module hashes](horizontal-gradient-load-results).
 
+### Wide horizontal gradients
+
+The [wide gradients](wide-gradient.ts) find the range in up to nine
+neighboring pixels. The transform shares three overlapping loads between
+the minimum and maximum, combines overlapping subwindows, and carries
+the right edge of each subwindow into the next group. The output span
+and source halo are checked before the loop. The original loop finishes
+the tail and handles possible traps and interfering overlaps.
+
+On Ryzen 5950X, the automatic schedule produced these 1 MiB results
+against same-source stock SIMD. JavaScriptCore's geometric mean across
+the four kernels was 0.98× stock SIMD and 0.88× its current transform.
+
+| Gradient | V8 MiB/s | V8 speedup | Wago MiB/s | Wago speedup |
+|---|---:|---:|---:|---:|
+| Nine-pixel grayscale | 16,845 | 1.68× | 8,697 | 1.68× |
+| Seven-sample signed | 16,858 | 1.28× | 8,597 | 1.41× |
+| Five-pixel depth | 21,729 | 1.23× | 11,329 | 1.39× |
+| Five-pixel RGBA | 22,564 | 1.25× | 11,336 | 1.37× |
+
+The [Ryzen capture](wide-gradient-results/x64.tar.gz) contains module
+and input hashes, forward and reverse samples, and comparisons with
+the previous transform and a handwritten balanced reduction.
+
+At 1 MiB, the [one-byte-offset Ryzen capture](wide-gradient-results/x64-phase1.tar.gz)
+averaged 1.31× the previous transform on V8 and 1.21× on Wago.
+On M4 Max the [original-placement capture](wide-gradient-results/arm64.tar.gz)
+averaged 1.10× the previous transform on V8, 1.10× on JavaScriptCore,
+and 1.88× on Wago. M4 Wago's nine-pixel gradient reached 11,889 MiB/s,
+2.42× the previous transform.
+
+The default uses the new loop from 64 KiB on x64 V8 and on ARM64
+and x64 Wago. It keeps the earlier schedule for smaller spans and
+the remaining profiles. The explicit `horizontal-gradient-tree4`
+profile can test the schedule on those engines.
+
+```sh
+arch=x64
+root=build/wide-gradient
+export AS_SIMD_ROWS_SUITE=rows-gradient-horizontal-wide
+atock -t build -- env PATH="$PATH" GOTOOLCHAIN=go1.27.4 sh -ec '
+  npm run build:transform
+  sh corpora/byte-windows/build-rows.sh "$1-v8" "$1-jsc" "$1-wago"
+  sh corpora/json-as/digit-runs/build-wago.sh "$2/runner-build" corpora/byte-windows/wago.go
+' sh "$arch" "$root"
+atock -t bench -d 'as-simd: wide horizontal gradients' -e 2m -- env PATH="$PATH" sh -ec '
+  for engine in v8 jsc wago; do
+    sh corpora/byte-windows/measure-rows.sh "$1" "$engine" corpora/applications/buffers.ts \
+      "$2/results-$1" "$2/runner-build/wago" 65536 1048576
+  done
+' sh "$arch" "$root"
+node corpora/byte-windows/report-native.mjs "$root" corpora/applications/buffers.ts \
+  "$root/results-$arch" "$AS_SIMD_ROWS_SUITE"
+```
+
+For the one-byte-offset capture, export `AS_SIMD_BUFFER_PHASE=1`
+before the measurement and report commands, and use a separate
+results directory.
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
