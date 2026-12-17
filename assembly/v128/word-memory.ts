@@ -131,11 +131,16 @@ export { v64 as packedWord } from "../v64/value";
   write(second, oddFirst ? evenLo : oddLo, secondHi);
 }
 
-@inline function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
+@inline export function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
   const even: u64 = 0x0000ffff0000ffff;
   // A 16-bit product plus a 16-bit bias still fits one 32-bit slot.
   return ((((word & even) * factor) + (bias & even)) & even) |
     ((((word & ~even) * factor) + (bias & ~even)) & ~even);
+}
+
+@inline export function broadcastProduct32(word: u64, factor: u64): u64 {
+  const high: u64 = 0xffffffff00000000;
+  return ((word * factor) & ~high) | (((word & high) * factor) & high);
 }
 
 @inline export function multiplyBroadcast(

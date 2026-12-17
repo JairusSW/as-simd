@@ -1,0 +1,192 @@
+import { CallExpression, IntegerLiteralExpression, ParenthesizedExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { factorBoxWeights } from "./box-sums.js";
+import { resolveWordLocals, wordStreamLoops, wordStreamName, wordStreamSetup } from "./word-stream-loop.js";
+function literal(expr) {
+    if (expr instanceof IntegerLiteralExpression) {
+        const value = i64_to_f64(expr.value);
+        return Number.isSafeInteger(value) ? value : undefined;
+    }
+    if (expr instanceof UnaryPrefixExpression && expr.operator === 82 &&
+        expr.operand instanceof IntegerLiteralExpression) {
+        const value = literal(expr.operand);
+        if (value !== undefined)
+            return -value;
+    }
+    return undefined;
+}
+function matchBox(expr, aliases, vector, lane) {
+    const locals = resolveWordLocals(expr, aliases, true);
+    if (!locals)
+        return;
+    const peel = (value) => {
+        for (let i = 0; i < 24; i++) {
+            const next = value instanceof ParenthesizedExpression ? value.expression : locals(value);
+            if (next === value)
+                return value;
+            value = next;
+        }
+        return value;
+    };
+    let root = peel(expr);
+    if (!(root instanceof CallExpression))
+        return;
+    const shiftOp = /^shr<([iu])(16|32)>$/.exec(lane(root) ?? "");
+    let shift;
+    if (shiftOp) {
+        const amount = literal(root.args[1]);
+        if (amount === undefined)
+            return;
+        shift = { amount: amount & (Number(shiftOp[2]) - 1), type: shiftOp[1] + shiftOp[2] };
+        root = peel(root.args[0]);
+    }
+    if (!(root instanceof CallExpression))
+        return;
+    const head = /^(?:add|sub)<i(16|32)>$/.exec(lane(root) ?? "");
+    if (!head || (shiftOp && shiftOp[2] !== head[1]))
+        return;
+    const bits = Number(head[1]), mask = 2 ** (bits - 1);
+    const normalize = (n) => bits === 16 ? n << 16 >> 16 : n | 0;
+    const rows = new Map();
+    let bias = 0, budget = 160;
+    const splat = (input) => {
+        const expr = peel(input);
+        return expr instanceof CallExpression && lane(expr) === `splat<i${bits}>` && expr.args.length === 1
+            ? literal(expr.args[0]) : undefined;
+    };
+    function read(input, weight) {
+        const expr = peel(input);
+        if (!weight || --budget < 0 || !(expr instanceof CallExpression))
+            return false;
+        const op = lane(expr);
+        if (vector(expr) === "load" && !expr.typeArguments?.length && (expr.args.length === 1 || expr.args.length === 2)) {
+            const row = wordStreamName(expr.args[0]);
+            const offset = expr.args.length === 1 ? 0 : literal(expr.args[1]);
+            if (!row || offset === undefined || offset < 0 || offset > 64)
+                return false;
+            const taps = rows.get(row) ?? new Map();
+            if (taps.has(offset))
+                return false;
+            taps.set(offset, weight);
+            rows.set(row, taps);
+            return true;
+        }
+        if (expr.args.length === 2) {
+            const [a, b] = expr.args;
+            if (op === `add<i${bits}>` || op === `sub<i${bits}>`)
+                return read(a, weight) && read(b, op.startsWith("sub") ? normalize(-weight) : weight);
+            if (op === `mul<i${bits}>`) {
+                const right = splat(b);
+                const factor = right ?? splat(a);
+                if (factor !== undefined)
+                    return read(right === undefined ? b : a, normalize(Math.imul(weight, factor)));
+            }
+            if (op === `shl<i${bits}>`) {
+                const amount = literal(b);
+                if (amount !== undefined)
+                    return read(a, normalize(weight << (amount & (bits - 1))));
+            }
+        }
+        const constant = splat(expr);
+        if (constant === undefined)
+            return false;
+        bias = normalize(bias + Math.imul(weight, constant));
+        return true;
+    }
+    if (!read(root, 1) || rows.size < 2 || rows.size > 5)
+        return;
+    const taps = [...rows.values()].map(row => [...row].sort(([a], [b]) => a - b));
+    const starts = taps.map(row => row[0][0]);
+    const offsets = taps[0].map(([offset]) => offset - starts[0]);
+    if (offsets.length < 3 || offsets.length > 9 ||
+        taps.some((row, i) => row.length !== offsets.length ||
+            row.some(([offset], j) => offset !== starts[i] + offsets[j] || offsets[j] % (bits / 8))))
+        return;
+    const factors = factorBoxWeights(taps.map(row => row.map(([, weight]) => weight)), normalize);
+    if (!factors)
+        return;
+    return { rows: [...rows.keys()], starts, bits, bias: bias < 0 ? bias + 2 * mask : bias, shift,
+        vertical: factors.vertical, horizontal: offsets.map((offset, i) => ({ offset, weight: factors.horizontal[i] })) };
+}
+function boxBody(box, helper, prefix, vectors) {
+    const { bits, starts, horizontal, vertical, bias, shift } = box;
+    const row = box.rows.map((_, i) => `row${i}`);
+    const word = `${prefix}.packedWord`;
+    const laneAdd = (a, b) => `${word}.add<u${bits}>(${a}, ${b})`;
+    function scale(value, weight) {
+        if (weight === 1)
+            return value;
+        const amount = Math.log2(weight);
+        if (Number.isInteger(amount))
+            return `${word}.shl<u${bits}>(${value}, ${amount})`;
+        if (bits === 16)
+            return `${prefix}.broadcastProduct(${value}, ${weight}, 0)`;
+        return `${prefix}.broadcastProduct32(${value}, ${weight})`;
+    }
+    function combine(values) {
+        const groups = new Map();
+        for (const { value, weight } of values) {
+            const prior = groups.get(weight);
+            groups.set(weight, prior === undefined ? value : laneAdd(prior, value));
+        }
+        const positive = [], negative = [];
+        for (const [weight, value] of groups)
+            (weight > 0 ? positive : negative).push(scale(value, Math.abs(weight)));
+        const sum = (terms) => terms.length ? terms.reduce(laneAdd) : "u64(0)";
+        return negative.length ? `${word}.sub<u${bits}>(${sum(positive)}, ${sum(negative)})` : sum(positive);
+    }
+    const halo = horizontal[horizontal.length - 1].offset;
+    const carry = Math.ceil(halo / 8);
+    const columns = Array.from({ length: carry + 2 * vectors }, (_, i) => `column${i}`);
+    function load(index, seed) {
+        const inputs = row.map((name, i) => `load<u64>(${name}, ${starts[i] + index * 8})`);
+        return `${seed ? "let" : "const"} ${columns[index]} = ${combine(inputs.map((value, i) => ({ value, weight: vertical[i] })))};`;
+    }
+    function filter(index) {
+        let value = combine(horizontal.map(({ offset, weight }) => {
+            const first = index + (offset >> 3), distance = (offset & 7) * 8;
+            return { value: distance ? `((${columns[first]} >> ${distance}) | (${columns[first + 1]} << ${64 - distance}))` : columns[first], weight };
+        }));
+        const replicated = BigInt(bias) * (0xffffffffffffffffn / ((1n << BigInt(bits)) - 1n));
+        if (bias)
+            value = laneAdd(value, `u64(0x${replicated.toString(16)})`);
+        if (shift?.amount)
+            value = `${word}.shr<${shift.type}>(${value}, ${shift.amount})`;
+        return `store<u64>(dst, ${value}, ${index * 8});`;
+    }
+    const tail = Math.max(1, Math.ceil(carry / 2));
+    const bytes = 16 * vectors;
+    return `function ${helper}(dst: usize, ${row.map(name => `${name}: usize`).join(", ")}, blocks: u32): u32 {
+    if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 32 || blocks >= 0x10000000) return 0;
+    const span = u64(blocks) << 4;
+    const limit = u64(memory.size()) << 16;
+    if (u64(dst) + span > limit) return 0;
+    ${row.map((name, i) => `const end${i} = u64(${name}) + span + ${starts[i] + halo};
+      if (end${i} > limit || (u64(dst) > u64(${name}) + ${starts[i]} && u64(dst) < end${i})) return 0;`).join("\n")}
+    const done = (blocks - ${tail}) & ${-vectors};
+    const stop = dst + (usize(done) << 4);
+    ${columns.slice(0, carry).map((_, i) => load(i, true)).join("\n")}
+    while (dst != stop) {
+      ${columns.slice(carry).map((_, i) => load(i + carry, false)).join("\n")}
+      ${Array.from({ length: 2 * vectors }, (_, i) => filter(i)).join("\n")}
+      ${columns.slice(0, carry).map((name, i) => `${name} = ${columns[i + 2 * vectors]};`).join("\n")}
+      ${[...row, "dst"].map(name => `${name} += ${bytes};`).join("\n")}
+    }
+    return done;
+  }`;
+}
+export function streamWordBoxes(fn, prefix, vectors, vector, lane, definitions, statement) {
+    const result = [];
+    for (const count of [2, 3, 4, 5])
+        for (const stream of wordStreamLoops(fn, count + 1, true)) {
+            if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
+                continue;
+            const box = matchBox(stream.call.args[1], stream.aliases, vector, lane);
+            if (!box || box.rows.length !== count || box.rows.includes(stream.dst) ||
+                !box.rows.every(row => stream.cursors.includes(row)))
+                continue;
+            const helper = prefix + "BoxStream" + definitions.length;
+            definitions.push(boxBody(box, helper, prefix, vectors));
+            result.push(wordStreamSetup(stream, box.rows, helper, statement));
+        }
+    return result;
+}

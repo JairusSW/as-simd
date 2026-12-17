@@ -4,7 +4,8 @@ import b from "assemblyscript/binaryen";
 
 const wide = process.argv[2] === "--wide";
 const weighted = process.argv[2] === "--weighted";
-const separable = process.argv[2] === "--separable";
+const portable = process.argv[2] === "--portable";
+const separable = portable || process.argv[2] === "--separable";
 if (separable) {
   const { factorBoxWeights } = await import("../../transform/lib/box-sums.js");
   const normalize = x => x << 16 >> 16;
@@ -39,11 +40,21 @@ const profiles = await Promise.all(process.argv.slice(wide || weighted || separa
     for (const { name } of maps) {
       const { value } = b.getExportInfo(module.getExport(name));
       const body = b.emitText(b.getFunctionInfo(module.getFunction(value)).body);
-      assert.ok(body.includes("(memory.size") && body.includes("(i8x16.shuffle"), `${file}: ${name} has a checked vector sum loop`);
+      const called = portable ? [...body.matchAll(/\(call \$([^\s)]+)/g)].map(([, target]) =>
+        b.emitText(b.getFunctionInfo(module.getFunction(target)).body)) : [];
+      const required = portable ? "(i64.store" : "(i8x16.shuffle";
+      assert.ok([body, ...called].some(text => text.includes("(memory.size") && text.includes(required)),
+        `${file}: ${name} has a checked ${portable ? "packed word" : "vector"} sum loop`);
     }
     module.dispose();
   }
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
+  // The generic polyfill can allocate intermediate vectors. Leave heap
+  // space ahead of the final page while keeping its far edge trappable.
+  if (portable) {
+    api.memory.grow(16);
+    api.__pin(api.__new(1, 1));
+  }
   const base = api.memory.grow(1) * 65536;
   return { api, base, file };
 }));
@@ -87,6 +98,7 @@ for (const { name, taps, bytes, bias = 0, shift = 0, weights = [1, 1, 1, 1], hor
         for (const [lane, value] of result.entries()) view["setUint" + bits](dst + pos + lane * bytes, value, true);
       }
       for (const { api, base, file } of profiles) {
+        if (portable) api.__collect();
         const memory = new Uint8Array(api.memory.buffer, base);
         memory.set(input);
         const description = `${file} ${name} ${blocks} vectors at ${dst} from ${rows}`;

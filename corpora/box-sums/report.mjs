@@ -1,10 +1,11 @@
 import { reportStreams } from "../report-paired-streams.mjs";
 
 const [dir, build, phase = "0", mode] = process.argv.slice(2);
-const baselines = ["plain", "hand"];
+const portable = mode === "portable";
+const baselines = portable ? ["plain", "native", "polyfill", "prior"] : ["plain", "hand"];
 const wide = mode === "wide";
 const weighted = mode === "weighted";
-const separable = mode === "separable";
+const separable = portable || mode === "separable";
 const candidates = weighted || separable ? ["auto"] : wide ? ["auto", "1", "2"] : ["1", "2", "4", "4-index"];
 reportStreams(dir, {
   baselines,

@@ -35,6 +35,7 @@ import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology, streamRuntimeWordMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordRoundedMasks } from "./word-rounded-mask.js";
+import { streamWordBoxes } from "./word-box-stream.js";
 import { streamWordUnary } from "./word-unary-stream.js";
 import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
@@ -854,6 +855,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const indexedSaturation = process.env["AS_SIMD_WORD_INDEXED_SATURATION"];
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+    const boxWidths = process.env["AS_SIMD_WORD_BOX_SUM"] ??
+        (target === undefined || target === "portable" || target === "x64" || target === "arm64" ? "2" : "0");
+    let streamBoxes = allowStream && scalarMemory && /^[124]$/.test(boxWidths) &&
+        ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
     const foldChannelLabels = speedBuild && !observableScratch && process.env["AS_SIMD_CHANNEL_THRESHOLDS"] === "1";
     let packedLabelStreams = allowStream && foldChannelLabels &&
         ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
@@ -1041,7 +1046,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 binaryMorphology = false;
                 streamByteMap = false;
             }
-            if ((streamMorphology || streamUnsignedSaturation || streamClamp || streamGradient || cursorMaps || packedLabelStreams) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
+            if ((streamMorphology || streamUnsignedSaturation || streamClamp || streamGradient || streamBoxes || cursorMaps || packedLabelStreams) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (streamLaneNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => streamLaneNames.has(decl.name.text)))))) {
                 streamMorphology = false;
@@ -1049,6 +1054,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 streamClamp = false;
                 packedLabelStreams = false;
                 streamGradient = false;
+                streamBoxes = false;
                 cursorMaps = undefined;
             }
             if (streamRoundedMasks && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && roundedMaskNames.has(node.name.text)) ||
@@ -1945,6 +1951,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             }, definitions, statement));
         if (streamGradient && statement)
             streamLoops.push(...streamWordGradients(fn, prefix, gradientWords, (call, aliases) => operation(call) === "store" && !call.typeArguments?.length ? wordGradient(call.args[1], injected, aliases) : undefined, definitions, statement));
+        if (statement && streamBoxes && ["v128", "i16x8", "i32x4"].every(name => !seen.has(name))) {
+            streamLoops.push(...streamWordBoxes(fn, prefix, Number(boxWidths), operation, call => laneOperation(call, injected)?.[0] ?? wordShift(call, injected), definitions, statement));
+        }
         const adaptiveSaturation = streamArm && process.env["AS_SIMD_WORD_SAT_ADAPTIVE"] !== "0";
         const chooseSaturation = ({ bits, subtract, unsigned }) => unsigned ? undefined : saturationSchedule ?? (bits === 8 ? "always" : adaptiveSaturation ?
             engine === "wago" ? "wago-adaptive" : "adaptive" : engine === "wago" && subtract ? "always" : "pair");

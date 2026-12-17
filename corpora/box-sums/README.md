@@ -211,3 +211,28 @@ atock -t build -- sh corpora/box-sums/run.sh build-separable "$arch"
 atock -t bench -d 'as-simd: separable filters' -- sh corpora/box-sums/run.sh measure-separable "$arch"
 node corpora/box-sums/report.mjs "$out/results" "$out" 0 separable
 ```
+
+## SIMD-free separable filters
+
+The portable matcher recognizes the same separable coefficient matrices
+in [ordinary AssemblyScript SIMD loops](portable.ts). The generated
+helper computes each weighted row reduction in 64-bit words. It carries
+the columns needed by the next tile and assembles shifted horizontal
+taps with two neighboring words. Taps with equal weight share the
+scaling operation. The halfword smoother adds its rounding bias and
+shifts only after the full sum, preserving wrapping at the lane width.
+
+The checked helper only advances through in-bounds spans without
+forward interference. At least one original iteration stays at the
+end to publish the usual fallback scratch state. Short buffers,
+unsafe overlaps and trapping input spans take the original loop.
+Set `AS_SIMD_WORD_BOX_SUM=0` to isolate the packed filter schedule.
+
+```sh
+arch=x64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/box-sums/portable.sh build "$arch"
+atock -t test -- sh corpora/box-sums/portable.sh verify "$arch"
+atock -t bench -d 'as-simd: SIMD-free separable filters' -- sh corpora/box-sums/portable.sh measure "$arch"
+sh corpora/box-sums/portable.sh report "$arch"
+```
