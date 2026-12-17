@@ -369,3 +369,17 @@ Build the paired default and shipping modules with
 `sh corpora/vector-equality/build.sh --sparse-fields-selected ENGINE`
 and pass `sparse-fields-selected` to the existing timing and reporting
 scripts. The 65,504-byte case is two records short of the bulk cutoff.
+
+On Ryzen 5950X at 1 MiB, `words8` achieved the following input
+throughput and ratios to paired stock SIMD.
+
+| Program | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Record ID | 31,260 (1.84×) | 30,577 (1.62×) | 26,906 (2.11×) |
+| Status flags | 31,145 (1.77×) | 30,480 (1.61×) | 29,114 (2.16×) |
+| ID and type | 22,438 (1.33×) | 18,600 (0.98×) | 19,935 (1.48×) |
+
+For ID and type, the mixed schedule beat `words8` by 33–61% at
+1 MiB across the three engines. The two layouts use different schedules
+on ARM64, and the AMD64 comparisons remain experimental.
+[Ryzen Wasm, fixtures, and raw samples](sparse-fields-ryzen.tar.gz).
