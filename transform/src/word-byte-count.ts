@@ -7,6 +7,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { rotatedByteSet } from "./byte-range.js";
+import { simdTarget } from "./target.js";
 
 const boolean = new Map<number, (a: number, b: number) => number>([
   [Token.Ampersand, (a, b) => a & b], [Token.Bar, (a, b) => a | b], [Token.Caret, (a, b) => a ^ b],
@@ -48,11 +49,16 @@ const allBytes = Array.from({ length: 256 }, (_, i) => i);
 /** Lower pure popcounts of standard byte masks into one test per packed word. */
 export function lowerWordByteCounts(
   source: Source, prefix: string, injected: readonly string[], mode: string, statementAt?: (text: string) => Statement,
+  speedBuild = false,
 ): string[] {
   if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128")) return [];
   const direct = mode !== "1";
   const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
-  const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const tunedGate = speedBuild && simdTarget() === "x64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"] ??
+    (tunedGate ? engine === "jsc" ? "adaptive-block" : "adaptive-word" : undefined);
   const wrappers = new Map<string, Wrapper>();
   const global = new Set<string>();
   for (const stmt of source.statements) {

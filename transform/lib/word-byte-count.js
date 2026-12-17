@@ -1,6 +1,7 @@
 import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { rotatedByteSet } from "./byte-range.js";
+import { simdTarget } from "./target.js";
 const boolean = new Map([
     [92, (a, b) => a & b], [93, (a, b) => a | b], [94, (a, b) => a ^ b],
 ]);
@@ -37,12 +38,16 @@ function literal(expr) {
     return undefined;
 }
 const allBytes = Array.from({ length: 256 }, (_, i) => i);
-export function lowerWordByteCounts(source, prefix, injected, mode, statementAt) {
+export function lowerWordByteCounts(source, prefix, injected, mode, statementAt, speedBuild = false) {
     if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128"))
         return [];
     const direct = mode !== "1";
     const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
-    const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"];
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedGate = speedBuild && simdTarget() === "x64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"] ??
+        (tunedGate ? engine === "jsc" ? "adaptive-block" : "adaptive-word" : undefined);
     const wrappers = new Map();
     const global = new Set();
     for (const stmt of source.statements) {
