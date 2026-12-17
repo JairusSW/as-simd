@@ -834,7 +834,9 @@ export function lowerWordExpressions(
   const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
     (engine === "v8" || engine === "jsc") ? engine : undefined;
   const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
-  const orderedPairs = windowMode === "ordered-pairs";
+  const orderedPairs = windowMode === "ordered-pairs" ||
+    windowMode === undefined && target === "x64" && (engine === "v8" || engine === "jsc") &&
+      process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
   const pairedWindows = windowMode === "pairs" || orderedPairs ? "all" : largePairs;
   const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
@@ -1756,7 +1758,8 @@ export function lowerWordExpressions(
         if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2) return;
         const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer,
           stridedWindowSetting === "1" || defaultStridedWindows);
-        if (orderedPairs) return window && qualifiedPairedWindow(window) ? window : undefined;
+        if (orderedPairs && window && qualifiedPairedWindow(window)) return window;
+        if (windowMode === "ordered-pairs") return;
         if (defaultStridedWindows && window && window.tapStride !== window.laneBytes)
           return (window.taps === 3 || window.taps === 5) && (engine !== "jsc" || window.laneBytes !== 2) ? window : undefined;
         if (!ordinaryWindows) return;

@@ -1078,6 +1078,12 @@ V8 and 9–10% in JavaScriptCore across aligned and one-byte-offset
 buffers, compared with prior SWAR. Those whole-cohort comparisons
 were 1.007–1.009× and 1.003–1.004× respectively.
 
+The x64 V8 and JavaScriptCore SIMD-free speed profiles now select the
+ordered schedule. Their standalone filter and application modules
+match the measured builds byte for byte. Both targets passed the
+24-program correctness check and SIMD-free validation. Set
+`AS_SIMD_WORD_WINDOWS=0` to disable the schedule.
+
 The paired capture used transform revision `b4e87dce5671e64f672f3084456cd50afb8ee68d`,
 Node 26.4.0, Bun 1.4.0, and the pinned Wago runner on CPU 2.
 [Window and cohort receipts, rates, and module hashes](stream-swar-results/ordered-pairs-x64/).

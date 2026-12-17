@@ -241,11 +241,14 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
         if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
             Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
+        const complete = ordered && qualifiedPairedWindow(window);
+        if (stream.cursors.length === 3 && !complete)
+            continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
-        if (ordered)
+        if (complete)
             definitions.push(orderedWindowBody(window, helper, prefix, borrow, true));
-        result.push(wordStreamSetup(stream, [window.source], ordered ? helper + "Ordered" : helper, statement, ordered));
+        result.push(wordStreamSetup(stream, [window.source], complete ? helper + "Ordered" : helper, statement, complete));
     }
     return result;
 }
