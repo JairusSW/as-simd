@@ -126,6 +126,41 @@ PAYLOAD SIZE 8388608`, with Bun for JavaScriptCore and
 reverse order. Set `AS_SIMD_WORD_CURSOR_ARITHMETIC=0` to disable the
 new default.
 
+### AMD64 packed cursor maps
+
+`AS_SIMD_WORD_CURSOR_MAPS=word` groups four vectors and stores each 64-bit
+result as it is ready. `tile` computes two vectors before committing the
+stores. Both use one advancing destination cursor and fixed source
+displacements. They check all spans and keep the original vector order
+for short inputs, potential traps, and overlap with a later input read.
+
+The build checks all 24 application kernels and verifies code changes
+in PCM residual, luma blend, bitmap difference, and RAID parity. The
+manifest also records other changes in emitted bodies, including scratch
+global renumbering after cleanup. The timing run compares all 24 kernels
+each schedule with stock SIMD, handwritten SIMD, and the previous SWAR
+build at 64 KiB and 1 MiB, with aligned and one-byte-shifted buffers.
+
+```sh
+arch=x64
+out=build/word-cursor-maps/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+atock -t build -- sh -ec '
+  npm run build:transform
+  node corpora/cohort/build-word-cursors.mjs "$1" build maps
+  cp ../json-as/assembly/__benches__/payloads/twitter.min.json "$2/input.bin"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner" corpora/stream-order/wago.go "$3"
+' sh "$arch" "$out" "$revision"
+atock -t bench -d 'as-simd: 24-program packed cursor maps' -e 3m -- sh -ec '
+  export AS_SIMD_WORD_CURSOR_SWEEP=maps AS_SIMD_COHORT_ROUND_BYTES=4194304
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$1/phase-$phase" AS_SIMD_PAIRED_BASELINES="plain hand control" \
+      sh corpora/measure-paired-streams.sh "$1" word-cursor-layout "$2" word tile
+  done
+' sh "$out" "$revision"
+sh corpora/div-compare/archive.sh "$arch" word-cursor-maps
+```
+
 ## Compact end-relative pipeline
 
 `AS_SIMD_END_PIPELINE_LAYOUT=compact` shares the grouped loop body with

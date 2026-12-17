@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { reportStreams } from "../report-paired-streams.mjs";
 
 const [results, build, phase = "0", corpus = "div-compare"] = process.argv.slice(2);
-const kernels = {
+const cursorMaps = corpus === "word-cursor-maps";
+const kernels = cursorMaps ? WebAssembly.Module.exports(new WebAssembly.Module(readFileSync(build + "/v8/plain.wasm")))
+  .filter(({ kind, name }) => kind === "function" && !name.startsWith("__")).map(({ name }) => name) : {
   "div-compare": ["audioGate", "sensorGate", "distanceGate64"],
   "affine-compare": ["calibratedMagnitude", "calibratedSensor", "calibratedDistance64"],
   "float-range": ["validatedGain", "symmetricLimit", "depthWindow", "blockGain"],
@@ -22,7 +25,7 @@ if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
 const unsignedSaturation = corpus === "packed-saturation-unsigned";
 const twoControls = unsignedSaturation || ["captured-shifts", "repaired-compare", "packed-limits", "float-limits", "float-pairs"].includes(corpus);
 const baselines = twoControls ? ["plain", "control"] : ["plain", "control", "hand"];
-const candidates = unsignedSaturation ? ["word", "pair"] : ["auto"];
+const candidates = cursorMaps ? ["word", "tile"] : unsignedSaturation ? ["word", "pair"] : ["auto"];
 reportStreams(results, {
   baselines,
   candidates,

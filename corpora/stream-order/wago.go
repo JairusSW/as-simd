@@ -1411,6 +1411,9 @@ func main() {
 			}
 			if suite == "word-cursor-layout" {
 				profiles = []string{"plain", "hand", "control", "forward", "end", "relative"}
+				if os.Getenv("AS_SIMD_WORD_CURSOR_SWEEP") == "maps" {
+					profiles = []string{"plain", "hand", "control", "word", "tile"}
+				}
 			}
 			if suite == "word-unary-stream" {
 				profiles = []string{"plain", "hand", "control", "auto"}

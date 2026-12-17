@@ -219,7 +219,7 @@ function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule) {
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps) {
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
     const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
@@ -240,7 +240,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const multiWidth = stageMulti ? Math.min(wordWidth, 2) : wordWidth;
     const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
     const loops = wordWidth || floatWidth || hasShuffle ? wordStreamLoops(fn, 2, hasShuffle) : [];
-    if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference)
+    if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps)
         loops.push(...wordStreamLoops(fn, 3));
     if (wide || cursorBulk || cursorArithmetic && (cursorAll || specializeEqual))
         loops.push(...wordStreamLoops(fn, 4));
@@ -271,12 +271,17 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
         const halfwordDifference = cursorHalfwordDifference && !forLoop && lane(expr) === "sub<i16>" &&
             expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
-        const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference;
-        const multiCandidate = !shuffle && wordWidth && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
-            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll, specializeEqual, mayUseWide) : undefined;
+        const cursorMap = !forLoop && cursorMaps;
+        const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap;
+        const multiCandidate = !shuffle && (wordWidth || cursorMap) && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
+            ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide) : undefined;
         const wideCandidate = multiCandidate?.sources.length === 4;
+        const mapOperation = cursorMap ? lane(expr) : undefined;
+        const scheduledMap = cursorMap && multiCandidate && (multiCandidate.bitwiseOnly ||
+            /^(?:sub<[iu]16>|avgr<u(?:8|16)>)$/.test(mapOperation ?? "") &&
+                expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load"));
         const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
-            (cursorArithmetic || halfwordDifference || wideCandidate ||
+            (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate ||
                 multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
                 new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
         const method = forLoop ? lane(expr) : undefined;
@@ -308,7 +313,9 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             continue;
         const sat = multi && saturationSchedule && matchWordSaturation(expr, vector, lane, pointer, resolve);
         const schedule = sat && saturationSchedule ? saturationSchedule(sat) : undefined;
-        const width = shuffle ? Number(shuffle.schedule.split("-")[0]) : multi ? multiWidth : binary ? binaryWidth : float ? floatWidth : wordWidth;
+        const scheduledWidth = scheduledMap ? cursorMap === "word" ? 4 : 2 : multiWidth;
+        const width = shuffle ? Number(shuffle.schedule.split("-")[0]) : multi ? scheduledWidth :
+            binary ? binaryWidth : float ? floatWidth : wordWidth;
         const type = binary?.type ?? float?.type ?? "u64";
         const stride = type === "f32" ? 4 : 8;
         const name = `${prefix}${shuffle?.kind ?? (multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary")}Stream${definitions.length}`;
@@ -349,7 +356,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             expr.args.map(resolve).every(arg => arg instanceof CallExpression &&
                 (vector(arg) === "load" || lane(arg) === "splat<f32>"));
         const inPlaceBitwise = multi !== undefined && multi.bitwiseOnly && sources.length === 3 && sources.includes(stream.dst);
-        const preferredLayout = halfwordDifference && multi ? "relative" : undefined;
+        const preferredLayout = multi && (halfwordDifference || scheduledMap) ? "relative" : undefined;
         const layout = wordCursorLayout(pairedFloat || inPlaceBitwise) ?? preferredLayout;
         function emit(inputs, dst, bytes, backwards) {
             if (shuffle?.schedule.endsWith("-serial") && !backwards)
@@ -360,7 +367,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
                     const word = `${name}Word${offset}`;
                     return `const ${word} = load<u64>(${inputs[0]}, ${offset}); store<u64>(${dst}, ${shuffle.apply(word, offset)}, ${offset});`;
                 }).join("\n");
-            if (multi && stageMulti) {
+            if (multi && (scheduledMap ? cursorMap === "word" || backwards : stageMulti)) {
                 if (!backwards)
                     return Array.from({ length: bytes / 8 }, (_, i) => {
                         const offset = i * 8;

@@ -70,7 +70,7 @@ import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
-import { streamWordUnary } from "./word-unary-stream.js";
+import { streamWordUnary, type CursorMapSchedule } from "./word-unary-stream.js";
 import { fuseWordByteMaps } from "./word-byte-map-chain.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 import { globalWordSplats } from "./word-global-splats.js";
@@ -885,6 +885,9 @@ export function lowerWordExpressions(
     !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
+  const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"];
+  let cursorMaps: CursorMapSchedule | undefined = allowStream && (cursorMapMode === "word" || cursorMapMode === "tile") &&
+    ![...streamLaneNames].some(name => globalAliases?.has(name)) ? cursorMapMode : undefined;
   const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];
   let reverseStream = !allowStream ? undefined :
     reverseStreamOption === undefined && streamArm && (engine === "v8" || engine === "jsc") ? "8-32" :
@@ -1004,13 +1007,14 @@ export function lowerWordExpressions(
         binaryMorphology = false;
         streamByteMap = false;
       }
-      if ((streamMorphology || streamUnsignedSaturation) && (
+      if ((streamMorphology || streamUnsignedSaturation || cursorMaps) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && streamLaneNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (streamLaneNames.has(node.namespaceName?.text ?? "") ||
           node.declarations?.some(decl => streamLaneNames.has(decl.name.text))))
       )) {
         streamMorphology = false;
         streamUnsignedSaturation = false;
+        cursorMaps = undefined;
       }
       if ((streamFloatUnary || streamFloatBinary) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
@@ -1794,7 +1798,7 @@ export function lowerWordExpressions(
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement,
         x64ThresholdWindows));
-    if ((streamUnary || reverseStream || permutationStream || streamFloatUnary || streamFloatBinary) && statement)
+    if ((streamUnary || cursorMaps || reverseStream || permutationStream || streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
         pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
         !globalAliases?.has("usize") && indexedStreams, equalWordInputs, operation,
@@ -1803,7 +1807,7 @@ export function lowerWordExpressions(
           indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected,
         streamSaturation && (streamArm || saturationSchedule !== undefined) &&
           (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
-          ? chooseSaturation : undefined));
+          ? chooseSaturation : undefined, cursorMaps));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
       if (count.lanes && !seen.has("popcnt")) mapCounts.set(loop, count);
