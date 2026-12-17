@@ -16,6 +16,7 @@ if (phase !== undefined) assert.ok(Number.isInteger(phase) && phase >= 0 && phas
 const binaryMorphology = mode === "binary-morphology" || mode === "native-binary-morphology";
 const shortRounds = binaryMorphology || mode?.startsWith("wide-swar") || mode === "rows-wide-swar";
 const wordGradients = mode === "rows-gradient-rectangular-words";
+const gradientKernels = ["gradientGray5x5", "gradientSigned7x3", "gradientDepth5x3", "gradientRGBA5x3"];
 const digest = path => hash(join(dir, path + ".wasm"));
 const parse = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -27,6 +28,19 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 const captures = new Set(readdirSync(receipts));
+if (wordGradients) {
+  const arch = /^(arm64|x64)-/.exec([...captures].find(name => /^(arm64|x64)-/.test(name)) ?? "")?.[1];
+  assert.ok(arch, "missing packed gradient captures");
+  const engines = (process.env.AS_SIMD_GRADIENT_ENGINES ?? "v8 jsc wago").trim().split(/\s+/);
+  const names = engines.flatMap(engine => {
+    assert.ok(["v8", "jsc", "wago"].includes(engine), `unknown engine ${engine}`);
+    return engine === "wago" ? [engine] : ["plain", "control", "words2"].map(profile => `${engine}-${profile}-to-words4`);
+  });
+  for (const size of [65536, 1048576]) for (const order of ["forward", "reverse"]) for (const name of names) {
+    const file = `${arch}-${name}-${order}-${size}.jsonl`;
+    assert.ok(captures.has(file) || captures.has(file + ".gz"), `missing capture ${file}`);
+  }
+}
 if (mode === "rows-wide-swar") {
   const arch = captures.has("arm64-wago-forward-65536.jsonl") ? "arm64" : "x64";
   for (const size of [65536, 1048576]) for (const order of ["forward", "reverse"]) {
@@ -102,6 +116,10 @@ for (const file of captures) {
     const kernels = wordGradients || suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
       binaryMorphology ? 2 : suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
     assert.equal(rows.length, kernels * expected[suite].length);
+    if (wordGradients) {
+      assert.deepEqual(new Set(rows.map(row => `${row.name}:${row.kernel}`)),
+        new Set(expected[suite].flatMap(profile => gradientKernels.map(kernel => `${profile}:${kernel}`))));
+    }
     for (const a of rows) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
@@ -144,6 +162,7 @@ for (const file of captures) {
   const hashes = modules.map(digest);
   assert.equal(rows.length, wordGradients || suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
     binaryMorphology ? 2 : suite === "cohort" || pairCohort ? 24 : 3);
+  if (wordGradients) assert.deepEqual(new Set(rows.map(row => row.name)), new Set(gradientKernels));
   for (const a of rows) {
     const r = reverse.find(row => row.name === a.name);
     for (const row of [a, r]) {
