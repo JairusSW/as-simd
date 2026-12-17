@@ -1093,10 +1093,13 @@ export class VectorLoopUnroller {
                 return this.module.block(null, [fast, peeled || fallback()]);
             }
         }
-        const resultPipeline = this.resultPipeline;
-        if (this.speedBuild && header && grouped && !tail && body.length && target === "arm64" &&
-            groupOption === undefined && resultPipeline && !this.resultPipelineFallbacks.has(expr)) {
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-binary-result-pipeline", Number(resultPipeline[2]), resultPipeline[1] ? "end-pipeline" : "end-result-pipeline", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096);
+        const resultPipeline = target === "arm64" ? this.resultPipeline : undefined;
+        const lookahead = target === "x64" ? process.env["AS_SIMD_STREAM_LOOKAHEAD"] : undefined;
+        const lookaheadKind = lookahead === "late2" || lookahead === "late4" ? "end-late-loads" :
+            lookahead === "all4" ? "end-quad-loads" : undefined;
+        if (this.speedBuild && header && grouped && !tail && body.length &&
+            groupOption === undefined && (resultPipeline || lookaheadKind) && !this.resultPipelineFallbacks.has(expr)) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + (lookaheadKind ? "-as-simd-lookahead" : "-as-simd-binary-result-pipeline"), resultPipeline ? Number(resultPipeline[2]) : lookahead === "late2" ? 4 : 8, lookaheadKind ?? (resultPipeline?.[1] ? "end-pipeline" : "end-result-pipeline"), (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), lookaheadKind ? undefined : "paired-binary", undefined, lookaheadKind ? 1024 : 4096);
             if (fast) {
                 this.resultPipelineFallbacks.add(expr);
                 try {

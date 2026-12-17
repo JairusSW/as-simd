@@ -11,19 +11,23 @@ export class HoistVectorLoads extends ExpressionRewriter {
     func;
     stage;
     inputSlots;
+    firstOnly;
     loads = [];
     roots = [];
-    constructor(module, func, stage, inputSlots) {
+    constructor(module, func, stage, inputSlots, firstOnly = false) {
         super(module);
         this.func = func;
         this.stage = stage;
         this.inputSlots = inputSlots;
+        this.firstOnly = firstOnly;
     }
     schedule(expr) {
         return this.visit(expr);
     }
     rewrite(expr) {
         const node = b.getExpressionInfo(expr);
+        if (this.firstOnly && node.id === b.LoadId && this.loads.length)
+            return expr;
         const schedule = node.id === b.LoadId && node.type === b.v128 ? this.loads :
             node.id === b.UnaryId && this.stage?.(node.op) ? this.roots : undefined;
         if (!schedule)
@@ -336,7 +340,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
     }
     const resultPipeline = kind === "end-result-pipeline";
-    const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline" || resultPipeline;
+    const lateLoads = kind === "end-late-loads";
+    const quadLoads = kind === "end-quad-loads";
+    const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline" || resultPipeline || lateLoads || quadLoads;
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline || endPipeline;
     const reverse = kind === "reverse-tiles";
@@ -361,6 +367,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         for (const input of interleaveInputs)
             reads.set(input, 0);
     else if (!independent(fixed?.input ?? store.value))
+        return 0;
+    if ((lateLoads || quadLoads) && [...reads.values()].some(offset => offset !== 0))
         return 0;
     if (selection === "cursor-parity" && (reads.size !== 3 || !reads.has(dst) || bitwiseLoads(store.value, true) !== 3 ||
         [...reads.values()].some(offset => offset !== 0)))
@@ -421,7 +429,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     const staticOffsets = stageLocals || ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
         process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
-    const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
+    const tileWidth = lateLoads ? width / 2 : quadLoads ? 4 : 2;
+    const lastLoad = (endPipeline ? width + tileWidth - 1 : width - 1) * 16;
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
         return 0;
     const compactOrder = process.env["AS_SIMD_ORDERED_COMPACT"];
@@ -508,7 +517,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (endIndexed)
         valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
     const forwardOverlap = overlapOnly || process.env["AS_SIMD_GROUPED_FORWARD_OVERLAP"] === "1" && !skipUnchanged && !wideStore;
-    const readAhead = width + (pipelined ? 2 : 0);
+    const readAhead = width + (pipelined ? tileWidth : 0);
     const overlappingInputs = [];
     for (const [src, offset] of reads) {
         valid = m.i32.and(valid, inside(src, offset));
@@ -704,7 +713,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
         const value = copy.value;
         if (groupLoads) {
-            const schedule = new HoistVectorLoads(m, func, stage, pairInputs?.[i & 1]);
+            const schedule = new HoistVectorLoads(m, func, stage, pairInputs?.[i & 1], lateLoads);
             const expression = schedule.schedule(value);
             if (foldBitwise) {
                 const { op, left, right } = b.getExpressionInfo(expression);
@@ -778,9 +787,23 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             }
         }
     }
+    else if (lateLoads) {
+        for (let i = 0; i < tileWidth; i++)
+            prefix.push(iterationLoads[i][0]);
+        for (let start = 0; start < width; start += tileWidth) {
+            const next = start + tileWidth;
+            if (next < width) {
+                for (let i = next; i < next + tileWidth; i++)
+                    bodySchedule.push(iterationLoads[i][0]);
+                bodySchedule.push(...stores.slice(start, next));
+            }
+            else
+                lastPair = stores.slice(start, next);
+        }
+    }
     else if (tiled || paired) {
-        const pair = 2;
-        const order = descending ? [1, 0] : [0, 1];
+        const pair = tileWidth;
+        const order = Array.from({ length: pair }, (_, i) => descending ? pair - i - 1 : i);
         for (let start = 0; start < width; start += pair) {
             const before = pipelined && start === 0 ? prefix : bodySchedule;
             for (let input = 0; input < loadCount; ++input)
