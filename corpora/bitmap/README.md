@@ -683,6 +683,23 @@ union with stock SIMD, the current optimizer, and its prefix-only neutral
 scan. The checks cover the 64 KiB admission cutoff, dense input before
 silence, live cursors, aliasing, and writes before memory traps.
 
+On Ryzen at 1 MiB, the in-place all-SIMD scan delivered these geometric
+mean speedups over the previous optimizer across the four maps.
+
+| Update input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Dense prefix, then silence | 1.73× | 1.74× | 1.75× |
+| Two separated active regions | 1.77× | 1.71× | 1.67× |
+| Silent | 2.41× | 2.33× | 1.64× |
+| Dense | 1.00× | 0.98× | 0.99× |
+
+The mixed SIMD/GP scan was slower than the all-SIMD scan for every
+sparse pattern at 1 MiB. With a separate output, the all-SIMD scan
+took longer than the prior optimizer on silent input, where the bulk
+copy became the costly part of the loop. The paired rates include
+both buffer sizes and comparisons with stock SIMD and the prefix-only
+scan. [Ryzen samples and verified rates](results/neutral-resume-x64/).
+
 ```sh
 arch=x64
 root="build/neutral-copy-resume/$arch"
