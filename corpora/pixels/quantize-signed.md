@@ -48,3 +48,63 @@ fixture against stock SIMD before timing the finite fixtures. The byte
 paths consume groups of four vectors, and PCM16 consumes groups of two.
 The [raw ARM64 capture](quantize-signed-arm64.tar.gz) includes the Wasm
 modules and paired results at 64 KiB and 1 MiB.
+
+## Packing signed mantissas
+
+For nearest-even quantization, adding `1.5 × 2²³` puts every in-range
+result in the unit-spaced part of binary32. The bias is even and its
+low 16 bits are zero. After rounding, the low bits encode the signed
+sample in two's complement. A shuffle gathers the bytes or halfwords
+without a float-to-integer conversion.
+
+The integer-clamp variant adds the bias before clipping. Both clipping
+rails have positive FP32 encodings, so a signed integer comparison
+orders them correctly against all finite values and infinities. An
+ordered self-comparison clears the output bits for NaNs. The other
+standard-SIMD variant clips in floating point before adding the bias.
+The Relaxed SIMD variant clips and clears NaNs before converting, so
+its conversion always receives a finite value within range.
+
+AMD64 Wago selects integer-clamp packing for nearest-even byte output.
+These results cover both input fixtures and both alignments at 1 MiB.
+The MiB/s column uses the aligned normalized fixture, paired with stock
+SIMD.
+
+| Kernel | MiB/s | vs. stock SIMD | vs. prior transform | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| Signed image bytes | 19,926 | 3.16–3.23× | 1.22–1.25× | 1.23–1.27× |
+| PCM8 | 22,876 | 3.27–3.45× | 1.24–1.31× | 1.25–1.34× |
+
+Wago keeps the prior PCM16 schedule. Ryzen JavaScriptCore's
+integer-clamp PCM16 experiment reached 1.03–1.07× the prior transform
+across sizes and fixtures. It remains opt-in. The ARM64 candidates
+trailed the prior transform across the measured kernels and placements.
+The [signed packing capture](quantize-signed-pack-results.tar.gz)
+contains the exact modules, input hashes, and raw paired samples for
+Ryzen 5950X and M4 Max. All eight reports replay against the saved
+hashes.
+
+Set `AS_SIMD_SIGNED_FLOAT_PACK` to `bits`, `int-clamp`, or `relaxed`
+to select a layout, or `0` to keep the previous profile. The default
+profile check compares each exported function with its measured code
+and verifies the selection with Relaxed SIMD disabled.
+
+```sh
+arch=x64
+export AS_SIMD_QUANTIZE_PACK_SIGNED=1
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/pixels/quantize-pack.sh build "$arch"
+atock -t test -- sh corpora/pixels/quantize-pack.sh verify-profile "$arch"
+atock -t test -- sh corpora/pixels/quantize-pack.sh check-signed-pseudo "$arch"
+atock -t bench -d 'as-simd: signed PCM and image quantization' -- \
+  sh corpora/pixels/quantize-pack.sh measure "$arch"
+node corpora/pixels/quantize-pack-report.mjs "build/quantize-signed-pack/$arch" normalized 0
+```
+
+On Ryzen, the benchmark ran on logical CPU 2. Use `arm64` on the Mac.
+To replay a saved report, extract the archive and copy `normalized.bin`,
+`audio.bin`, and `special.bin` from a local build into the capture
+directory. Verify `INPUT-SHA256SUMS`, then pass that directory to the
+report command. The pseudo-clamp test covers NaNs mapped to the lower
+byte rail or upper PCM16 rail and checks neighboring values at signed
+half-integer boundaries.
