@@ -10,7 +10,7 @@ import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkEqualInputLoop, bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
-import { repeatCopyEnabled } from "./pattern-fill.js";
+import { repeatCopyMode } from "./pattern-fill.js";
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { copyNeutralRuns, groupVectorStores, uniformOutputPrefix } from "./grouped-stores.js";
@@ -594,7 +594,7 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_PATTERN_FILL"] ?? (tunedReverse ? "reverse" : "0");
     this.forwardPatterns = patterns === "1";
     this.reversePatterns = this.forwardPatterns || patterns === "reverse";
-    this.repeatCopy = speedBuild && repeatCopyEnabled();
+    this.repeatCopy = speedBuild && repeatCopyMode() !== undefined;
   }
 
   rewrite(expr: number, func: number): number {

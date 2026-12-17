@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
-import { fillPattern, invariantPattern, patternFillMinimum, repeatCopyTileBytes, repeatCopyTiled, uniformByte } from "./pattern-fill.js";
+import { fillPattern, invariantPattern, patternFillMinimum, repeatCopyMode, repeatCopyTileBytes, repeatCopyTileMinimum, uniformByte } from "./pattern-fill.js";
 import { preserveFunctions } from "./no-inline.js";
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
@@ -17,7 +17,7 @@ function repeatCopySlots(func: number, label: string): RepeatCopySlots {
     label: label + "-as-simd-repeat-copy",
     written: raw._BinaryenFunctionAddVar(func, b.i32),
     chunk: raw._BinaryenFunctionAddVar(func, b.i32),
-    tile: repeatCopyTiled() ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined,
+    tile: repeatCopyMode() !== "growth" ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined,
   };
 }
 
@@ -29,24 +29,29 @@ function copySpan(m: b.Module, dst: Address, src: Address, bytes: Address, repea
   const get = (index: number) => m.local.get(index, b.i32);
   const gap = () => m.i32.sub(dst(), src());
   const ready = () => m.i32.add(gap(), get(written));
-  const available = () => tile === undefined ? ready()
-    : m.select(m.i32.lt_u(ready(), get(tile)), ready(), get(tile));
   const remaining = () => m.i32.sub(bytes(), get(written));
   // For a gap of at least 16, the initialized prefix covers each original
   // vector load, including loads at an unaligned distance.
-  const expand = m.block(null, [
-    // CLZ finds the smallest number of doublings that reaches the tile size.
-    ...(tile === undefined ? [] : [m.local.set(tile, m.select(m.i32.lt_u(gap(), m.i32.const(repeatCopyTileBytes)),
-      m.i32.shl(gap(), m.i32.sub(m.i32.clz(gap()), m.i32.const(Math.clz32(repeatCopyTileBytes)))), gap()))]),
-    m.local.set(written, m.i32.const(0)),
-    m.loop(label, m.block(null, [
-      m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
-      m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
-      m.local.set(written, m.i32.add(get(written), get(chunk))),
-      m.br(label, m.i32.lt_u(get(written), bytes())),
-    ])),
-  ]);
-  return m.if(copyFitsOrder(m, dst, src, bytes, false), direct, expand);
+  const expand = (cap: number | undefined, name: string) => {
+    const available = () => cap === undefined ? ready()
+      : m.select(m.i32.lt_u(ready(), get(cap)), ready(), get(cap));
+    return m.block(null, [
+      // CLZ finds the smallest number of doublings that reaches the tile size.
+      ...(cap === undefined ? [] : [m.local.set(cap, m.select(m.i32.lt_u(gap(), m.i32.const(repeatCopyTileBytes)),
+        m.i32.shl(gap(), m.i32.sub(m.i32.clz(gap()), m.i32.const(Math.clz32(repeatCopyTileBytes)))), gap()))]),
+      m.local.set(written, m.i32.const(0)),
+      m.loop(name, m.block(null, [
+        m.local.set(chunk, m.select(m.i32.lt_u(available(), remaining()), available(), remaining())),
+        m.memory.copy(m.i32.add(dst(), get(written)), src(), get(chunk)),
+        m.local.set(written, m.i32.add(get(written), get(chunk))),
+        m.br(name, m.i32.lt_u(get(written), bytes())),
+      ])),
+    ]);
+  };
+  const propagate = repeatCopyMode() === "adaptive" ?
+    m.if(m.i32.ge_u(bytes(), m.i32.const(repeatCopyTileMinimum)), expand(tile, label + "-tile"), expand(undefined, label)) :
+    expand(tile, label);
+  return m.if(copyFitsOrder(m, dst, src, bytes, false), direct, propagate);
 }
 
 function localIndex(expr: number): number | undefined {
@@ -154,7 +159,7 @@ function equalInputBulkHelper(m: b.Module, kind: EqualInputBulkKind, helpers: Eq
   const checked = kind === "copy" ? m.i32.and(inBounds, copyFitsOrder(m, dst, src, bytes, repeatCopy)) : inBounds;
   const repeat = kind === "copy" && repeatCopy ? {
     label: name + "-as-simd-repeat-copy", written: 3, chunk: 4,
-    tile: repeatCopyTiled() ? 5 : undefined,
+    tile: repeatCopyMode() !== "growth" ? 5 : undefined,
   } : undefined;
   const bulk = kind === "copy" ? m.if(m.i32.ne(dst(), src()), copySpan(m, dst, src, bytes, repeat))
     : m.memory.fill(dst(), get(3), bytes());

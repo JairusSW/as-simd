@@ -1,7 +1,7 @@
 import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, ForStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPostfixExpression, TryStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
-import { forwardCopySource, patternFillMinimum, repeatCopyEnabled } from "./pattern-fill.js";
+import { forwardCopySource, patternFillMinimum, repeatCopyMode } from "./pattern-fill.js";
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
 const name = (expr) => expr instanceof IdentifierExpression ? expr.text : undefined;
 const literal = (expr, value) => expr instanceof IntegerLiteralExpression && i64_to_f64(expr.value) === value;
@@ -208,7 +208,7 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
     if (!injected.includes("v128") || (!modes.forward && !source.text.includes("--") && !source.text.includes("for")))
         return false;
     const checksum = modes.checksum === true && !modes.forward;
-    const repeatCopy = repeatCopyEnabled();
+    const repeatCopy = repeatCopyMode() !== undefined;
     const reserved = (symbol) => builtins.has(symbol) || checksum && symbol === "store";
     let shadowed = [...(globalAliases ?? [])].some(reserved);
     walk(source, node => {

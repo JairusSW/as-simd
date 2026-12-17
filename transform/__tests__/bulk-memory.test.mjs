@@ -37,6 +37,7 @@ compile("plain", []);
 const flags = ["--transform", "./transform"];
 const repeatEnv = { AS_SIMD_REPEAT_COPY: "1" };
 const tileEnv = { AS_SIMD_REPEAT_COPY: "tile" };
+const adaptiveEnv = { AS_SIMD_REPEAT_COPY: "adaptive" };
 const maskFixture = "corpora/bulk-memory/equal-bitwise.ts";
 compile("mask-plain", [], maskFixture);
 const wordMaskEnv = {
@@ -107,10 +108,17 @@ const nativeTile = compile("forward-native-tile", allocatedFlags, forwardFixture
   true, false, false, "branch", "0", tileEnv);
 const wordTile = compile("forward-word-tile", allocatedFlags, forwardFixture, false,
   true, true, false, "branch", "0", tileEnv);
+const nativeAdaptive = compile("forward-native-adaptive", allocatedFlags, forwardFixture, true,
+  true, false, false, "branch", "0", adaptiveEnv);
+const wordAdaptive = compile("forward-word-adaptive", allocatedFlags, forwardFixture, false,
+  true, true, false, "branch", "0", adaptiveEnv);
 assert.match(nativeRepeat, /loop \$[^\n]*as-simd-repeat-copy/);
 assert.equal(wordRepeat.match(/memory\.copy/g)?.length, 6);
 assert.match(nativeTile, /i32\.clz/);
 assert.match(wordTile, /i32\.const 16384/);
+assert.match(nativeAdaptive, /loop \$[^\n]*as-simd-repeat-copy-tile/);
+assert.match(nativeAdaptive, /i32\.const 262144/);
+assert.match(wordAdaptive, /i32\.const 262144/);
 assert.equal(forwardAuto.match(/memory\.copy/g)?.length, 3);
 assert.equal(forwardAuto.match(/memory\.fill/g)?.length, (forwardControl.match(/memory\.fill/g)?.length ?? 0) + 1);
 for (const [name, extra] of [
@@ -126,6 +134,7 @@ execFileSync(process.execPath, [
   out + "/forward-control.wasm", out + "/forward-auto.wasm",
   out + "/forward-native-repeat.wasm", out + "/forward-word-repeat.wasm",
   out + "/forward-native-tile.wasm", out + "/forward-word-tile.wasm",
+  out + "/forward-native-adaptive.wasm", out + "/forward-word-adaptive.wasm",
 ], { stdio: "inherit" });
 const reverseFixture = "corpora/bulk-memory/reverse.ts";
 const reverseOptions = ["--use", "HAND=0"];

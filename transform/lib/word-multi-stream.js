@@ -1,5 +1,5 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
-import { forwardCopySource, repeatCopyEnabled } from "./pattern-fill.js";
+import { forwardCopySource, repeatCopyMode } from "./pattern-fill.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
 function equalWordInputs(value, count) {
     const alternatives = [];
@@ -107,7 +107,7 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     return { sources, emit: value.emit, alternatives, bitwiseOnly };
 }
 export function equalWordInputBody(alternatives, params, prefix) {
-    const repeat = repeatCopyEnabled();
+    const repeat = repeatCopyMode() !== undefined;
     return alternatives.map(({ left, right, result }) => {
         const same = `${params[left]} == ${params[right]}`;
         if ("byte" in result)

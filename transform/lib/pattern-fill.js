@@ -6,12 +6,14 @@ const splats = new Set([
 const raw = b;
 export const patternFillMinimum = 4096;
 export const repeatCopyTileBytes = 16384;
-export function repeatCopyEnabled() {
+export const repeatCopyTileMinimum = 262144;
+export function repeatCopyMode() {
     const mode = process.env["AS_SIMD_REPEAT_COPY"];
-    return mode === "1" || mode === "tile";
-}
-export function repeatCopyTiled() {
-    return process.env["AS_SIMD_REPEAT_COPY"] === "tile";
+    if (mode === "1")
+        return "growth";
+    if (mode === "tile" || mode === "adaptive")
+        return mode;
+    return undefined;
 }
 export function forwardCopySource(dst, src, bytes, prefix, repeat) {
     const direct = `memory.copy(${dst}, ${src}, ${bytes});`;
@@ -20,17 +22,14 @@ export function forwardCopySource(dst, src, bytes, prefix, repeat) {
     const written = prefix + "Written", left = prefix + "Left";
     const available = prefix + "Available", chunk = prefix + "Chunk";
     const gap = prefix + "Gap", tile = prefix + "Tile", ready = prefix + "Ready";
-    const tiled = repeatCopyTiled();
-    const setup = tiled ? `const ${gap} = ${dst} - ${src};
+    const expand = (tiled) => {
+        const setup = tiled ? `const ${gap} = ${dst} - ${src};
       let ${tile} = ${gap};
       while (${tile} < ${repeatCopyTileBytes}) ${tile} <<= 1;` : "";
-    const cap = tiled ? `const ${ready} = ${gap} + ${written};
+        const cap = tiled ? `const ${ready} = ${gap} + ${written};
         const ${available} = ${ready} < ${tile} ? ${ready} : ${tile};`
-        : `const ${available} = ${dst} - ${src} + ${written};`;
-    return `if (${dst} <= ${src} || ${dst} - ${src} >= ${bytes}) {
-      ${direct}
-    } else {
-      ${setup}
+            : `const ${available} = ${dst} - ${src} + ${written};`;
+        return `${setup}
       let ${written}: usize = 0;
       while (${written} < ${bytes}) {
         const ${left} = ${bytes} - ${written};
@@ -38,8 +37,13 @@ export function forwardCopySource(dst, src, bytes, prefix, repeat) {
         const ${chunk} = ${left} < ${available} ? ${left} : ${available};
         memory.copy(${dst} + ${written}, ${src}, ${chunk});
         ${written} += ${chunk};
-      }
-    }`;
+      }`;
+    };
+    const mode = repeatCopyMode();
+    const propagate = mode === "adaptive" ?
+        `if (${bytes} >= ${repeatCopyTileMinimum}) { ${expand(true)} } else { ${expand(false)} }` :
+        expand(mode === "tile");
+    return `if (${dst} <= ${src} || ${dst} - ${src} >= ${bytes}) { ${direct} } else { ${propagate} }`;
 }
 export function uniformByte(m, expr, writes) {
     const value = b.getExpressionInfo(expr);

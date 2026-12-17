@@ -44,10 +44,10 @@ for (const { api, start } of variants) {
   assert.equal(api.copyIndexed(start, start, 100, 7), 100);
   assert.equal(api.copyRemaining(start, start, 100, 7), 100);
 }
-const largeSeed = Uint8Array.from({ length: 131072 }, (_, i) => i * 197 ^ (i >>> 5));
+const largeSeed = Uint8Array.from({ length: 327680 }, (_, i) => i * 197 ^ (i >>> 5));
 const large = variants.map(({ api }) => ({ api, base: api.__pin(api.__new(largeSeed.length, 1)) }));
 for (const gap of [16, 17, 31, 4095, 4096, 16383, 16384, 20001]) {
-  for (const blocks of [4095, 4096, 4097]) {
+  for (const blocks of [4095, 4096, 4097, 16383, 16384, 16385]) {
     const expected = largeSeed.slice();
     for (let i = 0; i < blocks * 16; i += 16) expected.copyWithin(gap + i, i, i + 16);
     for (const { api, base } of large) {

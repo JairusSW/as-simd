@@ -7,6 +7,7 @@ sweep=${AS_SIMD_REPEAT_COPY_SWEEP:-growth}
 case "$sweep" in
   growth) directory=repeat-copy; baseline=0; candidate=1 ;;
   tile) directory=repeat-copy-tile; baseline=1; candidate=tile ;;
+  adaptive) directory=repeat-copy-adaptive; baseline=tile; candidate=adaptive ;;
   *) exit 2 ;;
 esac
 out="${AS_SIMD_REPEAT_RESULTS:-build/$directory/$arch}"
@@ -43,6 +44,16 @@ case "$action" in
         done
       done
     done
+    if [ "$sweep" = adaptive ]; then
+      cohort=corpora/applications/index.ts
+      node_modules/.bin/asc "$cohort" --config none --enable simd -O3 --exportRuntime -o "$out/cohort-plain.wasm"
+      for mode in enable disable; do
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_REPEAT_COPY=adaptive \
+          AS_SIMD_FORWARD_WORD_BULK=1 node_modules/.bin/asc "$cohort" --config none "--$mode" simd \
+          -O3 --exportRuntime --transform ./transform -o "$out/cohort-$mode.wasm"
+      done
+      node corpora/check.mjs "$out/cohort-plain.wasm" "$out/cohort-enable.wasm" "$out/cohort-disable.wasm"
+    fi
     ;;
   measure)
     for layout in ${AS_SIMD_REPEAT_LAYOUTS:-disjoint 15 17 4096}; do

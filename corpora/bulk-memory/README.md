@@ -161,6 +161,13 @@ This capture uses transform revision
 runtime versions as above.
 [Paired rates, archive, and module hashes](results/repeat-copy-tile-x64/).
 
+The experimental `AS_SIMD_REPEAT_COPY=adaptive` schedule uses
+uncapped doubling below 256 KiB and caps the prefix for larger
+copies. The threshold lies between the measured 64 KiB and 1 MiB
+sizes. Set `AS_SIMD_REPEAT_COPY_SWEEP=adaptive` and
+`out=build/repeat-copy-adaptive/$arch` to compare that size-based
+choice with the always-capped schedule.
+
 ```sh
 arch=x64
 out=build/repeat-copy/$arch
