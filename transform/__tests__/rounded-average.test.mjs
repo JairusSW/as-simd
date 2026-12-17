@@ -5,6 +5,29 @@ import { fuseMaskedAverage, fusePackedArithmetic } from "../lib/packed-arithmeti
 const m = new b.Module();
 const get = (index) => m.local.get(index, b.v128);
 const tee = (index, value) => m.local.tee(index, value, b.v128);
+{
+  const setting = process.env.AS_SIMD_CROSS_SIGN_SATURATION;
+  try {
+    process.env.AS_SIMD_CROSS_SIGN_SATURATION = "1";
+    const lane = m.i16x8;
+    const wide = m.i32x4;
+    const build = (lowB, highA) => lane.narrow_i32x4_s(
+      wide.add(wide.extend_low_i16x8_s(get(0)), wide.extend_low_i16x8_u(lowB)),
+      wide.add(wide.extend_high_i16x8_u(get(1)), highA),
+    );
+    const high = () => wide.extend_high_i16x8_s(get(0));
+    const good = build(get(1), high());
+    assert.notEqual(fusePackedArithmetic(m, good, 0, true), good);
+    for (const invalid of [
+      build(get(1), wide.extend_high_i16x8_u(get(0))),
+      build(tee(1, tee(0, get(2))), high()),
+      build(get(1), wide.extend_low_i16x8_s(get(0))),
+    ]) assert.equal(fusePackedArithmetic(m, invalid, 0, true), invalid);
+  } finally {
+    if (setting === undefined) delete process.env.AS_SIMD_CROSS_SIGN_SATURATION;
+    else process.env.AS_SIMD_CROSS_SIGN_SATURATION = setting;
+  }
+}
 for (const [lane, min, max, averager] of [
   [m.i8x16, b.MinUVecI8x16, b.MaxUVecI8x16, b.AvgrUVecI8x16],
   [m.i16x8, b.MinUVecI16x8, b.MaxUVecI16x8, b.AvgrUVecI16x8],
