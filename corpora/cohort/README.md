@@ -137,9 +137,18 @@ for short inputs, potential traps, and overlap with a later input read.
 The build checks all 24 application kernels and verifies code changes
 in PCM residual, luma blend, bitmap difference, and RAID parity. The
 manifest also records other changes in emitted bodies, including scratch
-global renumbering after cleanup. The timing run compares all 24 kernels
-each schedule with stock SIMD, handwritten SIMD, and the previous SWAR
+global renumbering after cleanup. The timing run compares both schedules
+across all 24 kernels with stock SIMD, handwritten SIMD, and the previous SWAR
 build at 64 KiB and 1 MiB, with aligned and one-byte-shifted buffers.
+
+On Ryzen 5950X, the `word` schedule improved throughput over the previous
+SWAR build by 3.3% on V8, 3.3% on JavaScriptCore, and 5.7% on Wago
+(geometric mean across the cohort, both sizes, and both alignments).
+Bitmap difference, PCM residual, and RAID parity improved in every
+configuration. Luma blend delivered 65–90% of the prior SWAR throughput,
+so the general schedule remains opt-in. The
+[archived results](results/word-cursor-maps/) include MiB/s for each
+kernel and the stock and handwritten SIMD comparisons.
 
 ```sh
 arch=x64

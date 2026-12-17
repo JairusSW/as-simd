@@ -1,0 +1,130 @@
+{
+  "arch": "x64",
+  "engines": {
+    "v8": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "41a93d5965860b24bdf1b4f1737d7809fe7786be892f24f23db0788492497862",
+        "word": "40d389a40f9595728806962ed84fe552daffe402d0cfb6b0eb47fcbc7a63dbfd",
+        "tile": "23b73d0fab9e9e701252c89b6e530b198aa7da6ce7015e9cd91960eaf7c4764a"
+      },
+      "changed": {
+        "word": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ],
+        "tile": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "jsc": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "27e59e27c0811b27d360cb8b47881a44eee3654a7288624714689e55eb2b9ab1",
+        "word": "fcde335452fef962dbe25b3468cb601d831de6cceb63b8918007ce3b97367b0c",
+        "tile": "baab6539f7590f7114f93982d2acec8332e991076fc652c68e98ec686f46f747"
+      },
+      "changed": {
+        "word": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ],
+        "tile": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ]
+      }
+    },
+    "wago": {
+      "sha256": {
+        "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+        "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+        "control": "41a93d5965860b24bdf1b4f1737d7809fe7786be892f24f23db0788492497862",
+        "word": "40d389a40f9595728806962ed84fe552daffe402d0cfb6b0eb47fcbc7a63dbfd",
+        "tile": "23b73d0fab9e9e701252c89b6e530b198aa7da6ce7015e9cd91960eaf7c4764a"
+      },
+      "changed": {
+        "word": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ],
+        "tile": [
+          "pcmMix",
+          "pcmResidual",
+          "pcmMagnitude",
+          "lumaBrightness",
+          "lumaBlend",
+          "thresholdImage",
+          "morphologyHorizontalMax",
+          "bitmapDifference",
+          "raidParity",
+          "vectorGain",
+          "vectorBias",
+          "complexConjugate",
+          "packedByteSwap"
+        ]
+      }
+    }
+  },
+  "asc": "Version 0.28.20",
+  "commit": "24346bcae2421892ec60b961970e4f10d4588a7c"
+}
