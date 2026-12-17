@@ -370,6 +370,15 @@ Build the paired default and shipping modules with
 and pass `sparse-fields-selected` to the existing timing and reporting
 scripts. The 65,504-byte case is two records short of the bulk cutoff.
 
+The selected status-flags schedule measured **2.09–2.58× stock SIMD**
+at 64 KiB and **1.74–2.32× stock SIMD** at 1 MiB across the three
+M4 runtimes. At 1 MiB it delivered 50,685 MiB/s on V8, 53,487 MiB/s
+on JavaScriptCore, and 52,924 MiB/s on Wago. In separate paired rounds,
+that was 1.57×, 1.27×, and 1.75× the previous defaults. At 65,504 bytes,
+the status-flags program was 1.13–1.33× the previous defaults.
+The 24 application binaries matched the previous tuned builds byte
+for byte. [Default-selection captures and Wasm](sparse-fields-selected-arm64.tar.gz).
+
 On Ryzen 5950X at 1 MiB, `words8` achieved the following input
 throughput and ratios to paired stock SIMD.
 
