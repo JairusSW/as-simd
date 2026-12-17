@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { boxSumResult, boxSumWidth, scheduleBoxSum } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
+import { windowShifts } from "./window-intervals.js";
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -225,18 +226,12 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   };
 }
 
-function separableShifts(taps: number, tapStride: number, seedTaps: number): number[] {
-  const sizes = [taps];
-  while (sizes[0] > seedTaps) sizes.unshift(Math.max(seedTaps, Math.ceil(sizes[0] / 2)));
-  return sizes.slice(1).map((size, i) => (size - sizes[i]) * tapStride);
-}
-
 /** Double the covered interval at each level, retaining the halo between groups. */
 function separableExtrema(
   m: b.Module, slot: () => number, combine: (a: number, d: number) => number,
   column: (offset: number) => number, destination: () => number, width: number, taps: number, tapStride: number, seeded: boolean,
 ) {
-  const shifts = separableShifts(taps, tapStride, seeded ? 2 : 1);
+  const shifts = windowShifts(taps, tapStride, seeded ? 2 : 1);
   const halo = shifts.length;
   const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, slot));
   const vector = (level: number, i: number) => m.local.get(slots[level][i], b.v128);
@@ -279,7 +274,7 @@ function separableGradient(
   // One vertical column already costs a load per row. Share its two
   // extrema before joining horizontal subwindows.
   const seedTaps = rows.length === 1 ? 3 : 1;
-  const shifts = separableShifts(taps, tapStride, seedTaps);
+  const shifts = windowShifts(taps, tapStride, seedTaps);
   const halo = shifts.length;
   const masks = shifts.map(shift => Array.from({ length: 16 }, (_, lane) => lane + shift));
   const slots = shifts.map((_, level) =>
@@ -619,7 +614,7 @@ export function reuseNativeWindows(
       if (packedMask) {
         // Grow the covered neighborhood by combining intervals already
         // reduced by the previous stage.
-        for (const shift of separableShifts(taps, 1, 1))
+        for (const shift of windowShifts(taps, 1, 1))
           steps.push(m.local.set(packed, join(at(packed), m.i32.shr_u(at(packed), c(shift)))));
       } else {
         for (let shift = 1; shift < taps; ++shift)

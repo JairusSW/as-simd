@@ -62,22 +62,24 @@ for (const [name, taps, signed] of kernels) {
       const nearEnd = fixture.length - full + missing;
       const dst = limit === "output" ? nearEnd : 0;
       const src = limit === "input" ? nearEnd : 0;
-      const outcomes = apis.map(api => {
-        const base = api.memory.buffer.byteLength - fixture.length;
-        const view = new Uint8Array(api.memory.buffer, base, fixture.length);
-        view.set(fixture);
-        let trapped = false;
-        try {
-          api[name](base + dst, base + src, 193, blocks);
-        } catch (error) {
-          assert.ok(error instanceof WebAssembly.RuntimeError);
-          trapped = true;
-        }
-        return { trapped, bytes: view.slice() };
-      });
-      assert.equal(outcomes[0].trapped, missing !== 0);
-      for (const result of outcomes.slice(1))
-        assert.deepEqual(result, outcomes[0], `${name}/${limit}/${missing}`);
+      for (const cutoff of signed ? [193, 128] : [193]) {
+        const outcomes = apis.map(api => {
+          const base = api.memory.buffer.byteLength - fixture.length;
+          const view = new Uint8Array(api.memory.buffer, base, fixture.length);
+          view.set(fixture);
+          let trapped = false;
+          try {
+            api[name](base + dst, base + src, cutoff, blocks);
+          } catch (error) {
+            assert.ok(error instanceof WebAssembly.RuntimeError);
+            trapped = true;
+          }
+          return { trapped, bytes: view.slice() };
+        });
+        assert.equal(outcomes[0].trapped, missing !== 0);
+        for (const result of outcomes.slice(1))
+          assert.deepEqual(result, outcomes[0], `${name}/${limit}/${missing}/${cutoff}`);
+      }
     }
   }
 }

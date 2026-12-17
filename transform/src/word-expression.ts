@@ -68,7 +68,7 @@ import { fuseWordBiasMaps } from "./word-bias-map.js";
 import { resolveWordLocals, wordStreamName, type WordStreamSetup } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
-import { streamBinaryMorphology } from "./word-binary-morphology.js";
+import { streamBinaryMorphology, streamRuntimeWordMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordUnary, type CursorMapSchedule } from "./word-unary-stream.js";
 import type { WordPredicateMode } from "./word-multi-stream.js";
@@ -909,6 +909,9 @@ export function lowerWordExpressions(
   const binaryWindow = Number(binaryWindowSetting ??
     (streamArm ? engine === "wago" ? "2" : "4" : x64ThresholdWindows ? "4" : "0"));
   let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
+  const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"];
+  const runtimeWordMorphology = allowStream && injected.includes("i8x16") && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+    (runtimeWordLayout === "packed" || runtimeWordLayout === "lanes") ? runtimeWordLayout : undefined;
   const tunedMorphology = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
     (target === "arm64" || target === "x64") && streamEngine !== undefined;
   const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"] ??
@@ -1869,6 +1872,9 @@ export function lowerWordExpressions(
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement,
         x64ThresholdWindows));
+    if (runtimeWordMorphology && statement && !seen.has("i8x16") && !seen.has("v128") &&
+        !globalAliases?.has("i8x16") && !globalAliases?.has("v128"))
+      streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, definitions, statement));
     const streamLabels = packedLabelStreams &&
       ((name: string) => injected.includes(name) && !seen.has(name));
     if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||

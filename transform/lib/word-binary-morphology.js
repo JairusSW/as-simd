@@ -1,5 +1,7 @@
-import { CallExpression, IntegerLiteralExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
-import { wordStreamLoops, wordStreamName as name, wordStreamSetup } from "./word-stream-loop.js";
+import { AssertionExpression, CallExpression, IntegerLiteralExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { resolveWordLocals, wordStreamLoops, wordStreamName as name, wordStreamSetup } from "./word-stream-loop.js";
+import { simpleType } from "./source-tree.js";
+import { windowShifts } from "./window-intervals.js";
 function call(expr, ns, op) {
     return expr instanceof CallExpression && expr.expression instanceof PropertyAccessExpression &&
         name(expr.expression.expression) === ns && expr.expression.property.text === op &&
@@ -174,6 +176,216 @@ export function streamBinaryMorphology(fn, prefix, width, definitions, parse, ex
         const helper = `${prefix}BinaryMorphology${definitions.length}`;
         definitions.push(streamBody(helper, prefix, form, width));
         result.push(wordStreamSetup(stream, [form.src], helper, parse, form.signed !== undefined));
+    }
+    return result;
+}
+function runtimePredicate(expr, resolve) {
+    if (!(expr instanceof CallExpression) || !(expr.expression instanceof PropertyAccessExpression) ||
+        name(expr.expression.expression) !== "i8x16" || expr.typeArguments?.length || expr.args.length !== 2)
+        return;
+    const operation = /^(gt|ge|lt|le)_([su])$/.exec(expr.expression.property.text);
+    if (!operation)
+        return;
+    const reversed = { gt: "lt", ge: "le", lt: "gt", le: "ge" };
+    for (const side of [1, 0]) {
+        const splat = call(resolve(expr.args[side]), "i8x16", "splat");
+        if (splat?.args.length !== 1)
+            continue;
+        const arg = splat.args[0];
+        const value = arg instanceof AssertionExpression &&
+            (simpleType(arg.toType ?? undefined, "i8") || simpleType(arg.toType ?? undefined, "u8")) ? arg.expression : arg;
+        const bound = name(value);
+        if (!bound)
+            continue;
+        const relation = side ? operation[1] : reversed[operation[1]];
+        return { input: resolve(expr.args[1 - side]), bound, signed: operation[2] === "s",
+            previous: relation === "ge" || relation === "lt", invert: relation === "lt" || relation === "le" };
+    }
+    return undefined;
+}
+function runtimeWindow(expr, resolve) {
+    const root = resolve(expr);
+    let source;
+    const offsets = [];
+    function read(input) {
+        const load = call(resolve(input), "v128", "load");
+        if (!load || load.args.length < 1 || load.args.length > 2 || offsets.length >= 9)
+            return false;
+        const ptr = name(load.args[0]);
+        const offset = load.args.length === 1 ? 0 : integer(load.args[1]);
+        if (!ptr || offset === undefined || source !== undefined && source !== ptr)
+            return false;
+        source = ptr;
+        offsets.push(offset);
+        return true;
+    }
+    function flatten(input, ns, operation, leaf, depth = 0) {
+        if (depth > 8)
+            return false;
+        const expr = resolve(input);
+        const pair = call(expr, ns, operation);
+        return pair?.args.length === 2
+            ? flatten(pair.args[0], ns, operation, leaf, depth + 1) && flatten(pair.args[1], ns, operation, leaf, depth + 1)
+            : leaf(expr);
+    }
+    const result = (predicate, combine) => {
+        if (!source || offsets.length < 3 || !offsets.sort((a, b) => a - b).every((offset, index) => offset === index))
+            return;
+        const { bound, signed, previous, invert } = predicate;
+        return { src: source, bound, combine, signed, previous, invert, taps: offsets.length };
+    };
+    let predicate = runtimePredicate(root, resolve);
+    if (predicate) {
+        const suffix = predicate.signed ? "s" : "u";
+        for (const [op, combine] of [["max", "|"], ["min", "&"]]) {
+            if (flatten(predicate.input, "i8x16", op + "_" + suffix, read)) {
+                const candidate = result(predicate, combine);
+                if (candidate)
+                    return candidate;
+            }
+            offsets.length = 0;
+            source = undefined;
+        }
+        return;
+    }
+    for (const op of ["or", "and"]) {
+        predicate = undefined;
+        const readPredicate = (term) => {
+            const next = runtimePredicate(term, resolve);
+            if (!next || predicate && (next.bound !== predicate.bound || next.signed !== predicate.signed ||
+                next.previous !== predicate.previous || next.invert !== predicate.invert))
+                return false;
+            predicate = next;
+            return read(next.input);
+        };
+        if (flatten(root, "v128", op, readPredicate) && predicate) {
+            const matched = predicate;
+            const candidate = result(matched, (op === "or") !== matched.invert ? "|" : "&");
+            if (candidate)
+                return candidate;
+        }
+        offsets.length = 0;
+        source = undefined;
+    }
+    return undefined;
+}
+function runtimeFlags(prefix, signed, offset, low) {
+    const load = `load<u64>(src, ${offset})`;
+    const data = signed ? `(${load} ^ 0x8080808080808080)` : load;
+    return `${prefix}.greaterByteFlags<${low ? "bool" : "i32"}>(${data}, bias)`;
+}
+function runtimeStreamBody(helper, prefix, window, layout) {
+    const { combine, taps, signed, previous, invert } = window;
+    const width = 2;
+    const packed = layout === "packed";
+    function body(low) {
+        const flags = (offset) => {
+            const value = runtimeFlags(prefix, signed, offset, low);
+            return packed ? `u32(((${value} >> 7) * 0x0102040810204080) >> 56)` : value;
+        };
+        const steps = [];
+        for (let i = 0; i < width * 2; i++) {
+            const next = `next${i}`, result = `mask${i}`;
+            steps.push(`const ${next} = ${flags((i + 1) * 8)};`);
+            if (packed) {
+                steps.push(`let ${result} = carried | (${next} << 8);`);
+                for (const shift of windowShifts(taps, 1, 1))
+                    steps.push(`${result} ${combine}= ${result} >> ${shift};`);
+                steps.push(`const bits${i} = u64(${result} & 255);
+          const lanes${i} = ((bits${i} & 127) * 0x0002040810204081 & 0x0101010101010101)
+            | ((bits${i} & 128) << 49);
+          store<u64>(dst, ${invert ? "~" : ""}(lanes${i} * 255), ${i * 8});`);
+            }
+            else {
+                const shifted = Array.from({ length: taps - 1 }, (_, index) => {
+                    const shift = 8 * (index + 1);
+                    return shift === 64 ? next : `((carried >> ${shift}) | (${next} << ${64 - shift}))`;
+                });
+                steps.push(`const ${result} = ${["carried", ...shifted].join(" " + combine + " ")};
+          store<u64>(dst, ${invert ? "~" : ""}((${result} << 1) - (${result} >> 7)), ${i * 8});`);
+            }
+            steps.push(`carried = ${next};`);
+        }
+        return `
+      let carried = ${flags(0)};
+      while (dst != stop) {
+        ${steps.join("\n")}
+        src += ${width * 16};
+        dst += ${width * 16};
+      }
+    `;
+    }
+    return `
+    function ${helper}(dst: usize, src: usize, cutoff: u32, blocks: u32): u32 {
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks <= ${width} || blocks >= 0x10000000) return 0;
+      const span = u64(blocks) << 4, extent = u64(memory.size()) << 16;
+      const end = u64(src) + span + ${taps - 1};
+      if (end > extent || u64(dst) + span > extent || (dst > src && u64(dst) < end)) return 0;
+      const ordered = (cutoff & 255) ${signed ? "^ 128" : ""};
+      ${previous ? `if (ordered == 0) { memory.fill(dst, ${invert ? 0 : 255}, usize(span)); return blocks; }` : ""}
+      const bound = ordered ${previous ? "- 1" : ""};
+      const bias = u64(127 - (bound & 127)) * 0x0101010101010101;
+      const done = (blocks - 1) & ${~(width - 1)};
+      const stop = dst + (usize(done) << 4);
+      if (bound < 128) { ${body(true)} } else { ${body(false)} }
+      return done;
+    }
+  `;
+}
+function runtimeOrderedBody(helper, fast, prefix, window) {
+    const { combine, taps, signed, previous, invert } = window;
+    const flags = (offset, low) => Array.from({ length: taps }, (_, tap) => runtimeFlags(prefix, signed, offset + tap, low)).join(` ${combine} `);
+    const expand = (word) => `${invert ? "~" : ""}((${word} << 1) - (${word} >> 7))`;
+    const output = (low) => `
+    const lo = ${flags(0, low)}, hi = ${flags(8, low)};
+    ${prefix}.write(dst, ${expand("lo")}, ${expand("hi")});
+  `;
+    const advance = "src += 16; dst += 16;";
+    const fill = invert ? "u64(0)" : "u64.MAX_VALUE";
+    return `
+    function ${helper}(dst: usize, src: usize, cutoff: u32, blocks: u32): u32 {
+      let done = ${fast}(dst, src, cutoff, blocks);
+      const offset = usize(done) << 4;
+      dst += offset;
+      src += offset;
+      const ordered = (cutoff & 255) ${signed ? "^ 128" : ""};
+      ${previous ? `if (ordered == 0) {
+        const limit = u64(memory.size()) << 16;
+        for (; done < blocks; ++done) {
+          if (u64(src) + ${16 + taps - 1} > limit) unreachable();
+          ${prefix}.write(dst, ${fill}, ${fill});
+          ${advance}
+        }
+        return blocks;
+      }` : ""}
+      const bound = ordered ${previous ? "- 1" : ""};
+      const bias = u64(127 - (bound & 127)) * 0x0101010101010101;
+      // Read both halves before any overlapping write. The first
+      // store checks the destination's highest addressed byte.
+      for (; done < blocks; ++done) {
+        if (bound < 128) { ${output(true)} } else { ${output(false)} }
+        ${advance}
+      }
+      return blocks;
+    }
+  `;
+}
+export function streamRuntimeWordMorphology(fn, prefix, layout, definitions, parse) {
+    const result = [];
+    const bounds = new Set(fn.signature.parameters.filter(param => ["i8", "u8", "i16", "u16", "i32", "u32"].some(type => simpleType(param.type, type))).map(param => param.name.text));
+    for (const stream of wordStreamLoops(fn, 2, true)) {
+        if (!call(stream.call, "v128", "store"))
+            continue;
+        const resolve = resolveWordLocals(stream.call.args[1], stream.aliases, true);
+        const window = resolve && runtimeWindow(stream.call.args[1], resolve);
+        if (!window || !bounds.has(window.bound) || window.bound === stream.blocks ||
+            stream.cursors.includes(window.bound) || window.src === stream.dst || !stream.cursors.includes(window.src))
+            continue;
+        const helper = `${prefix}RuntimeMorphology${definitions.length}`;
+        const ordered = helper + "Ordered";
+        definitions.push(runtimeStreamBody(helper, prefix, window, layout));
+        definitions.push(runtimeOrderedBody(ordered, helper, prefix, window));
+        result.push(wordStreamSetup(stream, [window.src, window.bound], ordered, parse, true));
     }
     return result;
 }

@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { boxSumResult, boxSumWidth, scheduleBoxSum } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
+import { windowShifts } from "./window-intervals.js";
 function as(expr, id) {
     return b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -228,14 +229,8 @@ export function nativeWindowSchedule(speedBuild) {
         rectangularGradientRows: setting === undefined && target === "x64" && engine === "wago" ? 3 : 5,
     };
 }
-function separableShifts(taps, tapStride, seedTaps) {
-    const sizes = [taps];
-    while (sizes[0] > seedTaps)
-        sizes.unshift(Math.max(seedTaps, Math.ceil(sizes[0] / 2)));
-    return sizes.slice(1).map((size, i) => (size - sizes[i]) * tapStride);
-}
 function separableExtrema(m, slot, combine, column, destination, width, taps, tapStride, seeded) {
-    const shifts = separableShifts(taps, tapStride, seeded ? 2 : 1);
+    const shifts = windowShifts(taps, tapStride, seeded ? 2 : 1);
     const halo = shifts.length;
     const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, slot));
     const vector = (level, i) => m.local.get(slots[level][i], b.v128);
@@ -270,7 +265,7 @@ function separableExtrema(m, slot, combine, column, destination, width, taps, ta
 }
 function separableGradient(m, slot, combine, extrema, subtract, rows, load, destination, width, taps, tapStride) {
     const seedTaps = rows.length === 1 ? 3 : 1;
-    const shifts = separableShifts(taps, tapStride, seedTaps);
+    const shifts = windowShifts(taps, tapStride, seedTaps);
     const halo = shifts.length;
     const masks = shifts.map(shift => Array.from({ length: 16 }, (_, lane) => lane + shift));
     const slots = shifts.map((_, level) => Array.from({ length: width + halo - level }, () => [slot(), slot()]));
@@ -597,7 +592,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             steps.push(m.local.set(packed, m.i32.or(at(flags[i]), m.i32.shl(at(flags[i + 1]), c(16)))));
             let merged = at(packed);
             if (packedMask) {
-                for (const shift of separableShifts(taps, 1, 1))
+                for (const shift of windowShifts(taps, 1, 1))
                     steps.push(m.local.set(packed, join(at(packed), m.i32.shr_u(at(packed), c(shift)))));
             }
             else {

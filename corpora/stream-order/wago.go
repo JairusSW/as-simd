@@ -265,10 +265,12 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "runtime-morphology", "runtime-morphology-default":
+		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar":
 			profiles = []string{"plain", "control", "hand", "tree", "packed"}
 			if suite == "runtime-morphology-default" {
 				profiles = []string{"plain", "hand", "default"}
+			} else if suite == "runtime-morphology-swar" {
+				profiles = []string{"plain", "hand", "polyfill", "control", "lanes", "words"}
 			}
 			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			var err error
@@ -1700,6 +1702,9 @@ func main() {
 	}
 	if uniformMasks || byteThreshold >= 0 || packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-capped-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "float-formats-nan-locals" || os.Args[5] == "clamp-stream") {
 		calls = max(1, 4194304/length)
+	}
+	if len(os.Args) == 6 && os.Args[5] == "runtime-morphology-swar" {
+		calls = max(1, 1048576/length)
 	}
 	if fixedRuns || (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||
 		(stableAverage && os.Getenv("AS_SIMD_STABLE_AVERAGE_SINGLE_PASS") == "1") {

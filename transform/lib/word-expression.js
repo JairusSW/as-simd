@@ -31,7 +31,7 @@ import { fuseWordBiasMaps } from "./word-bias-map.js";
 import { resolveWordLocals, wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
-import { streamBinaryMorphology } from "./word-binary-morphology.js";
+import { streamBinaryMorphology, streamRuntimeWordMorphology } from "./word-binary-morphology.js";
 import { streamWordMorphologyStages } from "./word-morphology-stages.js";
 import { streamWordUnary } from "./word-unary-stream.js";
 import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
@@ -817,6 +817,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const binaryWindow = Number(binaryWindowSetting ??
         (streamArm ? engine === "wago" ? "2" : "4" : x64ThresholdWindows ? "4" : "0"));
     let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
+    const runtimeWordLayout = process.env["AS_SIMD_WORD_RUNTIME_MORPHOLOGY"];
+    const runtimeWordMorphology = allowStream && injected.includes("i8x16") && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+        (runtimeWordLayout === "packed" || runtimeWordLayout === "lanes") ? runtimeWordLayout : undefined;
     const tunedMorphology = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" &&
         (target === "arm64" || target === "x64") && streamEngine !== undefined;
     const morphologySchedule = process.env["AS_SIMD_WORD_MORPHOLOGY_STAGES"] ??
@@ -1812,6 +1815,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
         if (binaryMorphology && statement)
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement, x64ThresholdWindows));
+        if (runtimeWordMorphology && statement && !seen.has("i8x16") && !seen.has("v128") &&
+            !globalAliases?.has("i8x16") && !globalAliases?.has("v128"))
+            streamLoops.push(...streamRuntimeWordMorphology(fn, prefix, runtimeWordMorphology, definitions, statement));
         const streamLabels = packedLabelStreams &&
             ((name) => injected.includes(name) && !seen.has(name));
         if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||

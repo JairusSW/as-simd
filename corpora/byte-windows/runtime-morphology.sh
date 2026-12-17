@@ -11,10 +11,18 @@ thresholds=${AS_SIMD_MORPHOLOGY_THRESHOLDS:-95 183}
 baselines="plain control hand tree"
 candidate=packed
 suite=runtime-morphology
+round=4194304
+swar=${AS_SIMD_MORPHOLOGY_SWAR:-0}
 if [ "${AS_SIMD_MORPHOLOGY_DEFAULT:-0}" = 1 ]; then
   baselines="plain hand"
   candidate=default
   suite=runtime-morphology-default
+fi
+if [ "$swar" = 1 ]; then
+  baselines="plain hand polyfill control lanes"
+  candidate=words
+  suite=runtime-morphology-swar
+  round=1048576
 fi
 
 compile() (
@@ -25,12 +33,23 @@ compile() (
   schedule=0
   runtime=0
   hand=0
+  simd=--enable
+  source=runtime-morphology
+  layout=0
+  optimize=1
+  if [ "$swar" = 1 ] && [ "$profile" != hand ]; then
+    source=runtime-morphology-swar
+    if [ "$profile" != plain ]; then simd=--disable; fi
+  fi
   case "$profile" in
     plain) ;;
     hand) hand=1 ;;
     tree) schedule=tree4; runtime=1; set -- --transform ./transform "$@" ;;
     packed) schedule=packed4; set -- --transform ./transform "$@" ;;
     control) set -- --transform ./transform "$@" ;;
+    polyfill) optimize=0; set -- --transform ./transform "$@" ;;
+    lanes) layout=lanes; set -- --transform ./transform "$@" ;;
+    words) layout=packed; set -- --transform ./transform "$@" ;;
     default)
       unset AS_SIMD_NATIVE_BINARY_MORPHOLOGY AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/byte-windows/runtime-morphology.ts \
@@ -41,9 +60,13 @@ compile() (
     *) exit 2 ;;
   esac
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_BINARY_MORPHOLOGY="$schedule" \
-    AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY="$runtime" node_modules/.bin/asc corpora/byte-windows/runtime-morphology.ts \
-    --config none --enable simd --exportRuntime --use HAND="$hand" -O3 "$@" \
+    AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY="$runtime" AS_SIMD_WORD_RUNTIME_MORPHOLOGY="$layout" AS_SIMD_OPTIMIZE="$optimize" \
+    node_modules/.bin/asc "corpora/byte-windows/$source.ts" \
+    --config none "$simd" simd --exportRuntime --use HAND="$hand" -O3 "$@" \
     -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+  if [ "$simd" = --disable ]; then
+    wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+  fi
 )
 
 case "$action" in
@@ -54,24 +77,33 @@ case "$action" in
       set --
       for profile in $baselines "$candidate"; do
         compile "$profile" "$dir" "$engine"
-        set -- "$@" "$dir/$profile.wasm"
+        case "$swar/$profile" in
+          1/polyfill|1/control) ;; # These profiles may allocate from the Wasm heap.
+          *) set -- "$@" "$dir/$profile.wasm" ;;
+        esac
       done
-      schedules="tree packed"
-      if [ "$candidate" = default ]; then schedules=default; fi
-      for profile in $schedules; do
-        test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
-      done
-      if [ "$candidate" = packed ] || [ "$engine" = jsc ]; then
-        test "$(rg -c 'i8x16.bitmask' "$dir/$candidate.wat")" -gt 0
+      if [ "$swar" = 1 ]; then
+        for profile in lanes words; do
+          test "$(rg -o 'RuntimeMorphology[0-9]+' "$dir/$profile.wat" | sort -u | wc -l | tr -d ' ')" = 3
+        done
+      else
+        schedules="tree packed"
+        if [ "$candidate" = default ]; then schedules=default; fi
+        for profile in $schedules; do
+          test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
+        done
+        if [ "$candidate" = packed ] || [ "$engine" = jsc ]; then
+          test "$(rg -c 'i8x16.bitmask' "$dir/$candidate.wat")" -gt 0
+        fi
       fi
       node corpora/byte-windows/check-runtime-morphology.mjs "$@"
     done
     dir="$out/shared"
     mkdir -p "$dir"
-    for profile in control packed; do
+    for profile in control "$candidate"; do
       compile "$profile" "$dir" v8 --enable threads --sharedMemory --maximumMemory 64
     done
-    cmp "$dir/control.wasm" "$dir/packed.wasm"
+    cmp "$dir/control.wasm" "$dir/$candidate.wasm"
     node --input-type=module - "$input" <<'JS'
 import { writeFileSync } from "node:fs";
 const image = new Uint8Array(1048576);
@@ -117,15 +149,17 @@ JS
         if [ "$action" = measure ]; then
           AS_SIMD_BYTE_THRESHOLD="$threshold" AS_SIMD_PAIRED_INPUT="$input" AS_SIMD_PAIRED_RESULTS="$results" \
             AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_SIZES="$sizes" AS_SIMD_PAIRED_BASELINES="$baselines" \
+            AS_SIMD_PAIRED_JS_ROUND_BYTES="$round" \
             sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" "$candidate"
         else
           printf '\n### Cutoff %s, phase %s\n\n' "$threshold" "$phase"
-          node --input-type=module - "$out" "$results" "$input" "$phase" "$threshold" "$baselines" "$candidate" $sizes <<'JS'
+          node --input-type=module - "$out" "$results" "$input" "$phase" "$threshold" "$baselines" "$candidate" "$round" $sizes <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase, threshold, baselineList, candidate, ...sizes] = process.argv.slice(2);
+const [build, results, input, phase, threshold, baselineList, candidate, round, ...sizes] = process.argv.slice(2);
 const baselines = baselineList.split(" ");
 reportStreams(results, {
   build, input, bufferPhase: Number(phase), byteThreshold: Number(threshold), sizes: sizes.map(Number),
+  jsRoundBytes: Number(round), wagoRoundBytes: Number(round),
   baselines, candidates: [candidate], profiles: [...baselines, candidate],
   kernels: ["dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"],
 });
