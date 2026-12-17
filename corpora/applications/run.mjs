@@ -132,7 +132,9 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   });
   assert.deepEqual(outputs[0], outputs[1], name);
   const samples = [];
-  for (let round = -2; round < 9; round++) {
+  const warmup = Number(process.env.AS_SIMD_BENCH_WARMUP ?? 2);
+  assert.ok(Number.isInteger(warmup) && warmup >= 0 && warmup <= 256);
+  for (let round = -warmup; round < 9; round++) {
     const elapsed = [];
     for (const i of round % 2 ? [1, 0] : [0, 1]) {
       variants[i].resetInput();
@@ -149,6 +151,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       arch: process.arch,
       length,
       callsPerRound,
+      ...(warmup === 2 ? {} : { warmup }),
       ...provenance,
       median: ratios[4],
       samples,

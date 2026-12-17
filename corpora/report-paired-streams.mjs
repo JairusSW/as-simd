@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"],
   build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, forwardOverlap, outputAlias,
   sizes = [65536, 1048576], wagoBaselines = baselines, wagoRoundBytes = 4 * 1024 * 1024,
-  jsRoundBytes = 4 * 1024 * 1024 }) {
+  jsRoundBytes = 4 * 1024 * 1024, warmup }) {
   const orders = ["forward", "reverse"];
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const inputHash = build && hash(input);
@@ -67,6 +67,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
                   assert.equal(row.bufferPhase, bufferPhase);
                   assert.equal(row.forwardOverlap, forwardOverlap);
                   if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
+                  if (warmup !== undefined) assert.equal(row.warmup ?? 2, warmup);
                   assert.equal(row.size, length);
                   assert.equal(row.calls, calls);
                   assert.equal(row.samplesNS.length, 9);
@@ -90,6 +91,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               assert.deepEqual(row.bufferPhases, [bufferPhase, bufferPhase]);
               assert.equal(row.forwardOverlap, forwardOverlap);
               if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
+              if (warmup !== undefined) assert.equal(row.warmup ?? 2, warmup);
               if (inputSpans !== undefined) assert.equal(row.inputSpans, inputSpans);
               if (moduleHashes) {
                 const order = index ? [candidate, baseline] : [baseline, candidate];

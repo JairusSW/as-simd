@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?arm64 or x64}
 action=${2:?build or measure}
-root="build/fixed-runs/$arch"
+root=${AS_SIMD_FIXED_RUN_DIR:-build/fixed-runs/$arch}
 if [ "$action" = build ]; then
   for engine in v8 jsc wago; do
     dir="$root/$engine"
@@ -25,6 +25,7 @@ fi
 test "$action" = measure
 unset AS_SIMD_INPUT_ALIAS AS_SIMD_INPUT_SPANS AS_SIMD_OUTPUT_SKEW AS_SIMD_FORWARD_OVERLAP
 export AS_SIMD_OUTPUT_ALIAS=first-input AS_SIMD_PAIRED_BASELINES="plain control"
+export AS_SIMD_BENCH_WARMUP=${AS_SIMD_BENCH_WARMUP:-32}
 mkdir -p "$root/input"
 for bytes in 65536 1048576; do
   for kernel in pcmMagnitude lumaBrightness thresholdImage depthClamp pixelMask floatEnvelope; do

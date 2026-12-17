@@ -757,6 +757,11 @@ values. The dense fixture forces each lane to change. Both are checked
 against an independent scalar oracle, including tails, unaligned
 buffers, overlapping writes and traps.
 
+The fixed-point benchmark warms each variant for 32 calls per kernel,
+with a fresh copy of the input before each call. Set
+`AS_SIMD_BENCH_WARMUP` to override that count and pass the same count as
+the last argument to the reporter.
+
 ```sh
 arch=x64
 root="build/fixed-runs/$arch"

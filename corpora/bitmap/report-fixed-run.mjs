@@ -1,6 +1,6 @@
 import { reportStreams } from "../report-paired-streams.mjs";
 
-const [build, bytes, kernel, layout, phase] = process.argv.slice(2);
+const [build, bytes, kernel, layout, phase, warmup = "32"] = process.argv.slice(2);
 const size = Number(bytes);
 reportStreams(`${build}/results/${bytes}/${kernel}/${layout}/${phase}`, {
   build,
@@ -8,6 +8,7 @@ reportStreams(`${build}/results/${bytes}/${kernel}/${layout}/${phase}`, {
   sizes: [size],
   jsRoundBytes: size,
   wagoRoundBytes: size,
+  warmup: Number(warmup),
   outputAlias: "first-input",
   bufferPhase: Number(phase),
   baselines: ["plain", "control"],

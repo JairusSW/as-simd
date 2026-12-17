@@ -1894,8 +1894,17 @@ func main() {
 			}
 			continue
 		}
+		warmup := 2
+		if value := os.Getenv("AS_SIMD_BENCH_WARMUP"); fixedRuns && value != "" {
+			var err error
+			warmup, err = strconv.Atoi(value)
+			must(err)
+			if warmup < 0 || warmup > 256 {
+				panic("AS_SIMD_BENCH_WARMUP must be between 0 and 256")
+			}
+		}
 		samples := make([][]int64, len(variants))
-		for round := 0; round < 11; round++ {
+		for round := 0; round < warmup+9; round++ {
 			for i := range variants {
 				index := (i + round) % len(variants)
 				v := variants[index]
@@ -1906,7 +1915,7 @@ func main() {
 					_, err := v.instance.Invoke(kernel, args...)
 					must(err)
 				}
-				if round >= 2 {
+				if round >= warmup {
 					samples[index] = append(samples[index], time.Since(start).Nanoseconds())
 				}
 			}
@@ -1919,6 +1928,9 @@ func main() {
 				"samplesNS": samples[i], "medianNS": sorted[4], "sha256": v.hash,
 				"wagoRevision": revision, "order": order, "arch": runtime.GOARCH, "go": runtime.Version(),
 				"inputSha256": fmt.Sprintf("%x", sha256.Sum256(payload)),
+			}
+			if warmup != 2 {
+				receipt["warmup"] = warmup
 			}
 			if outputAlias != "" {
 				receipt["outputAlias"] = outputAlias
