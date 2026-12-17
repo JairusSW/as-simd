@@ -168,6 +168,13 @@ sizes. Set `AS_SIMD_REPEAT_COPY_SWEEP=adaptive` and
 `out=build/repeat-copy-adaptive/$arch` to compare that size-based
 choice with the always-capped schedule.
 
+In the [Ryzen adaptive capture](results/repeat-copy-adaptive-x64/),
+the adaptive schedule at 1 MiB and a 17-byte gap reached 12.53–13.78×
+plain SIMD and 0.98–1.00× the always-capped schedule across V8,
+JavaScriptCore, and Wago. The capture spans four buffer layouts and
+two payload sizes. The adaptive rule showed no consistent advantage
+over always capping.
+
 ```sh
 arch=x64
 out=build/repeat-copy/$arch
