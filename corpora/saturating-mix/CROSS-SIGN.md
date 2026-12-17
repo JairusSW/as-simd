@@ -54,6 +54,11 @@ for Wago. The paired speedups over the previous fallback were
 the SIMD-free pairs. The native and Wago pairs used phase zero.
 [Paired timings, input, and Wasm](cross-sign-ryzen.tar.gz).
 
+At `8ee956b3`, the default build for each target and runtime emitted
+the same Wasm as its selected benchmark profile. The 24-program
+deployment rebuild also matched the archived Wasm for all 18 runtime,
+placement, and SIMD or SWAR configurations.
+
 ```sh
 arch=arm64
 input=build/twitter.min.json
