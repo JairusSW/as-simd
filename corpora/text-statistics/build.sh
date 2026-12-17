@@ -33,6 +33,12 @@ for target in "$@"; do
       exit 1
     fi
   fi
+  if [ "${AS_SIMD_TEXT_GP_BATCH:-0}" = 1 ]; then
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION=batch-gp \
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
+      --transform ./transform -o "$dir/batch-gp.wasm" -t "$dir/batch-gp.wat"
+    rg -q 'loop \$[^ ]*fused-scan-batch-gp' "$dir/batch-gp.wat"
+  fi
   if cmp -s "$dir/fused.wasm" "$dir/control.wasm" || cmp -s "$dir/mixed.wasm" "$dir/fused.wasm" ||
       cmp -s "$dir/batch.wasm" "$dir/fused.wasm"; then
     echo "Expected distinct fused schedules for $target" >&2
@@ -121,3 +127,11 @@ if [ "${AS_SIMD_TEXT_GROUP_SUMS:-0}" = 1 ]; then
     --transform ./transform -o "$out/live-sum4.wasm"
 fi
 node corpora/text-statistics/check.mjs "$out"/live-*.wasm
+if [ "${AS_SIMD_TEXT_GP_BATCH:-0}" = 1 ]; then
+  for prefix in 0 64 128 192; do
+    AS_SIMD_SCAN_FUSION=batch-gp "$asc" corpora/text-statistics/prefix.ts --config none --enable simd -O3 \
+      --use "PREFIX=$prefix" --transform ./transform -o "$out/prefix-$prefix.wasm" -t "$out/prefix-$prefix.wat"
+    rg -q 'loop \$[^ ]*fused-scan-batch-gp' "$out/prefix-$prefix.wat"
+  done
+  node corpora/text-statistics/check.mjs "$out"/prefix-*.wasm
+fi

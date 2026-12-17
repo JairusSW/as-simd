@@ -27,6 +27,7 @@ const wagoProfiles = suite === "structural-mask" ? ["plain", "control", "hand", 
     suite === "table" ? ["plain", "hand-batch", "default", "table", "table-mixed"] :
       suite === "banks" ? ["plain", "hand-batch", "default", "banks2", "banks4", "short", "short-banks2"] :
       suite === "groups" ? ["plain", "hand-batch", "default", "sum2", "sum4"] :
+      suite === "gp" ? ["plain", "hand-batch", "default", "batch-gp"] :
       ["plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"];
 
 let count = 0;
@@ -69,7 +70,7 @@ for (const file of readdirSync(receipts)) {
   const hashes = suite === "structural-mask" ? profile.split("-to-").map(name => wasmHash(target, name)) :
     shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
     profile === "batch-hand" ? [wasmHash(target, "hand-batch"), wasmHash(target, "batch")] :
-    [wasmHash(target, suite === "table" || suite === "banks" || suite === "groups" ? "default" : suite === "words" ? "direct" :
+    [wasmHash(target, ["table", "banks", "groups", "gp"].includes(suite) ? "default" : suite === "words" ? "direct" :
       suite?.startsWith("word-") ? "hand-words" : "plain"),
       wasmHash(target, profile)];
   for (const batch of [forward, reverse]) {

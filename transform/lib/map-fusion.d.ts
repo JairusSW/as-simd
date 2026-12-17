@@ -8,6 +8,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     scanRewrites: number;
     private readonly scanSchedule;
     private readonly scanTable;
+    private readonly scanGpBatch;
     private readonly scanBanks;
     private readonly scanGroupSum;
     private readonly scanShortBatch;

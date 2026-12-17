@@ -320,11 +320,22 @@ function splatByte(expr: number): number | undefined {
 }
 
 function isContinuationMask(scan: ScanLoop): boolean {
-  if (scan.scratch !== undefined) return false;
+  return highBytePrefix(scan) === 128;
+}
+
+function highBytePrefix(scan: ScanLoop): number | undefined {
+  if (scan.scratch !== undefined) return;
   const eq = binary(scan.mask.value, b.EqVecI8x16);
-  if (!eq || splatByte(eq.right) !== 128) return false;
-  const masked = binary(eq.left, b.AndVec128);
-  return !!masked && b.getExpressionId(masked.left) === b.LoadId && splatByte(masked.right) === 192;
+  if (!eq) return;
+  const right = splatByte(eq.right);
+  const prefix = right ?? splatByte(eq.left);
+  if (prefix === undefined || (prefix & 63) !== 0) return;
+  const masked = binary(right === undefined ? eq.right : eq.left, b.AndVec128);
+  if (!masked) return;
+  const rhs = splatByte(masked.right);
+  if ((rhs ?? splatByte(masked.left)) !== 192 ||
+      b.getExpressionId(rhs === undefined ? masked.right : masked.left) !== b.LoadId) return;
+  return prefix;
 }
 
 function scanBytes(scan: ScanLoop): Set<number> | undefined {
@@ -939,6 +950,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   scanRewrites = 0;
   private readonly scanSchedule: string | undefined;
   private readonly scanTable: boolean;
+  private readonly scanGpBatch: boolean;
   private readonly scanBanks: number;
   private readonly scanGroupSum: number;
   private readonly scanShortBatch: boolean;
@@ -1097,11 +1109,12 @@ export class VectorMapFusion extends ExpressionRewriter {
     const requestedScan = process.env["AS_SIMD_SCAN_FUSION"];
     this.scanSchedule = requestedScan ?? schedule;
     this.scanTable = this.scanSchedule === "batch-table" || this.scanSchedule === "batch-table-mixed";
+    this.scanGpBatch = this.scanSchedule === "batch-gp";
     const scanBanks = Number(process.env["AS_SIMD_SCAN_BANKS"]);
     this.scanBanks = scanBanks === 2 || scanBanks === 4 ? scanBanks : 1;
     const groupSum = Number(process.env["AS_SIMD_SCAN_GROUP_SUM"]);
     this.scanGroupSum = groupSum === 2 || groupSum === 4 ? groupSum : 1;
-    const shortBatch = speedBuild && requestedScan === undefined && target === "arm64" &&
+    const shortBatch = speedBuild && (requestedScan === undefined || this.scanGpBatch) && target === "arm64" &&
       (engine === "v8" || engine === "jsc");
     this.scanShortBatch = (process.env["AS_SIMD_SCAN_SHORT_BATCH"] ?? (shortBatch ? "1" : "0")) === "1";
     const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
@@ -1199,7 +1212,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       }
       if (!first || !invariantBases([first])) {
         if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
-            this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable) {
+            this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable || this.scanGpBatch) {
           const scans = scanGroup(children, i);
           if (scans.length > 1) {
             merged.push(this.fuseScans(scans));
@@ -1888,7 +1901,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     ])));
     const otherIndices = new Set(scans.map(scan => scan.index));
     otherIndices.delete(first.index);
-    const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable) &&
+    const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable || this.scanGpBatch) &&
       scans.every(scan => isLaneMask(scan.mask.value))
       ? this.batchScans(scans, shared, address, substitute, label, slot) : [];
     return m.block(null, [
@@ -1918,16 +1931,30 @@ export class VectorMapFusion extends ExpressionRewriter {
     const outer = label + "-batch";
     const table = this.scanTable ? scanByteTable(m, scans.map(scan => scan.mask.value)) : undefined;
     const groupSum = !table && this.scanBanks === 1 ? this.scanGroupSum : 1;
-    const inner = outer + (table ? "-table" : groupSum > 1 ? `-sum${groupSum}` : "-group");
+    const packedScan = this.scanGpBatch ? scans.find(scan => highBytePrefix(scan) !== undefined) : undefined;
+    const prefix = packedScan ? highBytePrefix(packedScan)! : 0;
+    const inner = outer + (table ? "-table" : packedScan ? "-gp" : groupSum > 1 ? `-sum${groupSum}` : "-group");
     const classified = table ? slot(b.v128) : undefined;
     const differences = this.scanSchedule === "batch-shared" ||
+      (this.scanGpBatch && process.env["AS_SIMD_ENGINE"] === "jsc") ||
       (this.scanTable && !table && process.env["AS_SIMD_ENGINE"] === "jsc")
       ? sharedScanBytes(scans) : undefined;
     const gpScan = table && this.scanSchedule === "batch-table-mixed" ? scans.find(isContinuationMask) : undefined;
+    const gpTotals = packedScan ? [slot(b.i64), slot(b.i64)] : [];
+    const readWord = (n: number) => m.local.get(n, b.i64);
+    const gpInput = packedScan ? slot(b.i64) : 0;
+    const word = (value: bigint) => m.i64.const(BigInt.asIntN(64, value));
+    const invert = (value: number) => m.i64.xor(value, m.i64.const(-1));
+    const countPrefix = (input: number) => {
+      const high = m.local.tee(gpInput, input, b.i64);
+      const next = m.i64.shl(readWord(gpInput), m.i64.const(1));
+      const both = m.i64.and(prefix & 128 ? high : invert(high), prefix & 64 ? next : invert(next));
+      return m.i64.shr_u(m.i64.and(both, word(0x8080808080808080n)), m.i64.const(7));
+    };
     // Separate accumulators let successive vectors update the same
     // predicate without waiting on each other's running count.
     const banks = Array.from({ length: this.scanBanks }, () =>
-      scans.map(scan => scan === gpScan ? 0 : slot(b.v128)));
+      scans.map(scan => scan === gpScan || scan === packedScan ? 0 : slot(b.v128)));
     const pending = groupSum > 1 ? scans.map(() => slot(b.v128)) : [];
     const firstPair = groupSum === 4 ? scans.map(() => slot(b.v128)) : [];
     const zero = () => m.v128.const(Array(16).fill(0));
@@ -1941,6 +1968,10 @@ export class VectorMapFusion extends ExpressionRewriter {
             m.i16x8.shr_u(vector(shared), m.i32.const(4)), m.i8x16.splat(m.i32.const(15)))),
         ))] : []),
         ...scans.flatMap((scan, i) => {
+          if (scan === packedScan) {
+            return gpTotals.map((sum, lane) => m.local.set(sum,
+              m.i64.add(readWord(sum), countPrefix(m.i64x2.extract_lane(vector(shared), lane)))));
+          }
           if (scan === gpScan) {
             // Every byte sets at most one rectangle bit per predicate.
             const mask = BigInt.asIntN(64, 0x0101010101010101n * BigInt(table!.masks[i]));
@@ -1974,6 +2005,15 @@ export class VectorMapFusion extends ExpressionRewriter {
     const joined = (i: number) => banks.map(bank => vector(bank[i])).reduce((a, d) => m.i8x16.add(a, d));
     const flush = scans.flatMap((scan, i) => {
       if (scan === gpScan) return [];
+      if (scan === packedScan) {
+        const low = 0x00ff00ff00ff00ffn;
+        const pairs = (sum: number) => m.i64.add(m.i64.and(readWord(sum), word(low)),
+          m.i64.and(m.i64.shr_u(readWord(sum), m.i64.const(8)), word(low)));
+        // Widen each half separately: up to 128 hits in each byte.
+        const widened = m.i64.add(pairs(gpTotals[0]), pairs(gpTotals[1]));
+        const total = m.i32.wrap(m.i64.shr_u(m.i64.mul(widened, word(0x0001000100010001n)), m.i64.const(48)));
+        return [m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), total))];
+      }
       const lane = (n: number) => m.i32x4.extract_lane(vector(tmp), n);
       const residual = differences?.get(i);
       const total = residual ? m.i8x16.add(joined(i), joined(residual.from)) : joined(i);
@@ -1985,6 +2025,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     });
     return [m.if(enough(), m.loop(outer, m.block(null, [
       ...banks.flat().filter(sum => sum !== 0).map(sum => m.local.set(sum, zero())),
+      ...gpTotals.map(sum => m.local.set(sum, m.i64.const(0))),
       m.local.set(end, m.i32.add(read(index), batchSize)),
       m.loop(inner, m.block(null, [...steps,
         m.local.set(index, m.i32.add(read(index), m.i32.const(4))),

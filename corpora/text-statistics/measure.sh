@@ -41,6 +41,10 @@ elif [ "${5:-}" = groups ]; then
   base=default
   candidates="sum2 sum4"
   suite=text-statistics-groups
+elif [ "${5:-}" = gp ]; then
+  base=default
+  candidates=batch-gp
+  suite=text-statistics-gp
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then

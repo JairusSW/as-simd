@@ -204,6 +204,33 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: shared text-classification 
 node corpora/text-statistics/report.mjs build/text-statistics build/twitter.min.json "$out" table
 ```
 
+## Mixed GP and SIMD byte counts
+
+`AS_SIMD_SCAN_FUSION=batch-gp` moves one two-bit-prefix count to the
+integer ALU. The batch still loads each vector once and updates the
+other counters with SIMD. GP accumulation uses one byte counter per
+lane and one word per vector half. A batch contains at most 128
+vectors, so the byte counters cannot carry. The final sum widens the
+two words before combining them.
+
+On the JSON fixture this counts UTF-8 continuation bytes in GP
+registers, leaving JSON escapes and whitespace on SIMD. The CSV
+fixture has no prefix count and exercises the existing SIMD schedule.
+The build checks all four two-bit prefixes, all byte values,
+fully matching batches, and boundary and overlap behavior.
+
+```sh
+export AS_SIMD_TEXT_MODULES=build/text-statistics-gp
+export AS_SIMD_TEXT_GP_BATCH=1 AS_SIMD_TEXT_BYTES='65536 1048576'
+atock -t build -- sh corpora/text-statistics/build.sh arm64-v8 arm64-jsc arm64-wago
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_TEXT_MODULES/runner-build"
+out="$AS_SIMD_TEXT_MODULES/results/json"
+runner="$AS_SIMD_TEXT_MODULES/runner-build/wago"
+atock -t bench -d 'as-simd: mixed text counts' -- \
+  sh corpora/text-statistics/measure.sh arm64 build/twitter.min.json "$out" "$runner" gp
+node corpora/text-statistics/report.mjs "$AS_SIMD_TEXT_MODULES" build/twitter.min.json "$out" gp
+```
+
 ## SIMD-free scans
 
 The packed-word pass recognizes adjacent read-only reductions after

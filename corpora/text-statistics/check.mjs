@@ -9,6 +9,25 @@ for (const file of files) {
   const start = api.memory.grow(2) * 65536;
   const bytes = new Uint8Array(api.memory.buffer);
   const memory = new DataView(bytes.buffer);
+  if (api.countPrefix) {
+    const src = start + 19;
+    const prefix = api.prefix();
+    for (const count of [0, 15, 16, 17, 127, 128, 129, 255, 256, 257, 513]) {
+      for (const fill of [i => i & 255, () => prefix, () => 10]) {
+        let hits = 13;
+        let breaks = 17;
+        for (let i = 0; i < count * 16; i++) {
+          const value = fill(i);
+          bytes[src + i] = value;
+          hits += (value & 192) === prefix;
+          breaks += value === 10;
+        }
+        api.countPrefix(start, src, count);
+        assert.deepEqual([0, 4].map(i => memory.getUint32(start + i, true)), [hits, breaks], file);
+      }
+    }
+    continue;
+  }
   if (api.observed) {
     const src = start + 19;
     const dst = start;
@@ -45,6 +64,7 @@ for (const file of files) {
       for (const [src, dst, fill] of [
         [start + 7, start + 5, i => (i * 19 + (i >>> 3) * 31) & 255],
         [start + 7, start, () => 10],
+        [start + 7, start, () => 128],
         [start + 7, start, i => i & 255],
         [bytes.length - 16 * count, start, i => [0, 9, 10, 13, 32, 34, 44, 92, 128, 191, 192][i % 11]],
       ]) {
