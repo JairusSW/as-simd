@@ -105,7 +105,7 @@ func main() {
 	uniformMasks := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "uniform-mask-")
 	maskedRuntime := len(os.Args) == 6 && (os.Args[5] == "masked-mixer-runtime" || os.Args[5] == "masked-mixer-runtime-all")
 	selectedMaskTests := len(os.Args) == 6 &&
-		(os.Args[5] == "selected-mask-tests" || os.Args[5] == "selected-mask-tests-swar")
+		(os.Args[5] == "selected-mask-tests" || os.Args[5] == "selected-mask-tests-swar" || os.Args[5] == "selected-mask-predicates")
 	vectorConcat := len(os.Args) == 6 && os.Args[5] == "vector-concat"
 	wordByteDots := len(os.Args) == 6 && os.Args[5] == "word-byte-dots"
 	baseByteDots := wordByteDots || len(os.Args) == 6 && os.Args[5] == "base-byte-dots"
@@ -315,12 +315,15 @@ func main() {
 			if suite == "masked-mixer-constant" {
 				profiles = append(profiles, "all-words", "split", "parallel", "split-parallel")
 			}
-		case "selected-mask-tests", "selected-mask-tests-swar":
+		case "selected-mask-tests", "selected-mask-tests-swar", "selected-mask-predicates":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			if suite == "selected-mask-tests-swar" {
 				profiles = []string{"plain", "polyfill", "control", "auto"}
 			}
 			kernels = []string{"opaqueGroups", "activeLeft", "matchingStatus", "cleanMetadata"}
+			if suite == "selected-mask-predicates" {
+				kernels = kernels[:2]
+			}
 		case "vector-concat":
 			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"joinPair", "joinThree", "joinSlice"}

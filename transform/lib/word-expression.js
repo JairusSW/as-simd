@@ -19,6 +19,7 @@ import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordEqualityHelpers, wordHelpers } from "./word-helpers.js";
 import { wordRange, wordRangeOrLane } from "./word-range.js";
 import { wordSumThreshold } from "./word-sum-threshold.js";
+import { selectedMaskPredicate, wordMaskPredicateHalf } from "./word-mask-predicate.js";
 import { wordLaneEquality } from "./word-lane-equality.js";
 import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneMemory, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
@@ -314,7 +315,7 @@ function selectedWordMasks(body, injected) {
             }
             return halves;
         };
-        tests.set(gather, { keep: expand(selected), expected: expand(pattern), pattern, changedBit: selected & -selected });
+        tests.set(gather, { width, keep: expand(selected), expected: expand(pattern), pattern, changedBit: selected & -selected });
     });
     return tests;
 }
@@ -325,15 +326,19 @@ function integerLaneLiteral(value, type) {
         (value instanceof PropertyAccessExpression && value.expression instanceof IdentifierExpression &&
             value.expression.text === type && (value.property.text === "MIN_VALUE" || value.property.text === "MAX_VALUE"));
 }
-function wordMaskResult(test, word) {
+function wordMaskResult(test, word, fused) {
     const literal = (bits) => `u64(0x${bits.toString(16)})`;
     const [lo, hi] = [word + "lo", word + "hi"];
     const difference = (half, pattern) => pattern ? `(${half} ^ ${literal(pattern)})` : half;
     const masked = (half, i) => test.keep[i] ? `(${difference(half, test.expected[i])} & ${literal(test.keep[i])})` : "0";
-    const mismatch = test.keep[0] === test.keep[1] && test.expected[0] === test.expected[1]
+    const shared = test.keep[0] === test.keep[1] && test.expected[0] === test.expected[1];
+    const mismatch = shared
         ? `((${difference(lo, test.expected[0])} | ${difference(hi, test.expected[1])}) & ${literal(test.keep[0])})`
         : `(${masked(lo, 0)} | ${masked(hi, 1)})`;
-    return `(${mismatch} == 0 ? ${test.pattern} : ${test.pattern ^ test.changedBit})`;
+    const matches = fused && shared && test.keep[0] === test.expected[0]
+        ? `((${lo} & ${hi}) & ${literal(test.keep[0])}) == ${literal(test.keep[0])}`
+        : `${mismatch} == 0`;
+    return `(${matches} ? ${test.pattern} : ${test.pattern ^ test.changedBit})`;
 }
 const shuffleScratch = (width) => width === 8 ? "remember_i8x16_high" : width === 16 ? "remember_i16x8_high" : "remember";
 function shuffleWords(expr, injected, vectors, reverse, routing, share = false, liveBytes = 0xffff) {
@@ -793,6 +798,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const fullMasks = !observableScratch && fullMaskMode === "1";
     const selectedMaskMode = process.env["AS_SIMD_WORD_SELECTED_MASK_TESTS"];
     const selectedMasks = speedBuild && !observableScratch && selectedMaskMode !== "0";
+    const selectedPredicates = selectedMasks && process.env["AS_SIMD_WORD_MASK_PREDICATES"] !== "0";
     const avoidBoxedMaskPatterns = selectedMaskMode === undefined && target === "x64" &&
         (engine === "jsc" || engine === "wago");
     const sampledMasks = !observableScratch && fullMaskMode !== "0" && sampledEqualityEnabled(speedBuild);
@@ -1680,6 +1686,29 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             halfwordSplats.delete(name);
             productScales.delete(name);
         }
+        const predicateCaptures = new Map();
+        const predicateReads = new Map();
+        if (selectedPredicates && unshadowedSimd && selectedTests?.size && selectedMaskLocals.size) {
+            const uses = new Map();
+            walk(fn.body, node => {
+                if (node instanceof IdentifierExpression && selectedMaskLocals.has(node.text))
+                    uses.set(node.text, (uses.get(node.text) ?? 0) + 1);
+            });
+            for (const [gather, test] of selectedTests) {
+                const read = gather.args[0];
+                if (!(read instanceof IdentifierExpression) || uses.get(read.text) !== 2 || ambiguous.has(read.text))
+                    continue;
+                const declaration = declarations?.get(read.text), scope = vectorScopes.get(read.text);
+                if (!declaration?.initializer || !(declaration.flags & 8) || !scope ||
+                    read.range.start < declaration.range.end || read.range.end > scope.range.end)
+                    continue;
+                const predicate = selectedMaskPredicate(test, declaration.initializer, laneMethod);
+                if (!predicate)
+                    continue;
+                predicateCaptures.set(declaration.initializer, predicate);
+                predicateReads.set(gather, predicate);
+            }
+        }
         function isUsize(expr) {
             if (expr instanceof IdentifierExpression)
                 return usizeAliases.has(expr.text) && pureAddress(expr, pointers);
@@ -2157,6 +2186,23 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     floats?.pack(word);
                 return word;
             };
+            const emitMaskPredicate = (predicate) => {
+                const left = match(predicate.operands[0]);
+                if (!left)
+                    return;
+                let right = "";
+                if (predicate.operands.length === 2) {
+                    const value = match(predicate.operands[1]);
+                    if (!value)
+                        return;
+                    right = value;
+                }
+                const name = "w" + steps.length;
+                const lo = wordMaskPredicateHalf(predicate, left + "lo", right + "lo", 0);
+                const hi = wordMaskPredicateHalf(predicate, left + "hi", right + "hi", 1);
+                steps.push(`const ${name}lo = ${lo}; const ${name}hi = ${hi};`);
+                return name;
+            };
             const emitPredicate = (predicate, width, bindings) => {
                 if (--helperBudget < 0)
                     return;
@@ -2221,6 +2267,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const emit = (expr, bindings) => {
                 if ((bindings ? --helperBudget : --budget) < 0)
                     return;
+                const maskPredicate = expr === pairInput && predicateCaptures.get(expr);
+                if (maskPredicate)
+                    return emitMaskPredicate(maskPredicate);
                 if (expr instanceof IdentifierExpression) {
                     const bound = bindings?.get(expr.text);
                     if (bound)
@@ -3211,10 +3260,23 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let result;
             let secondWord;
             let sumRight;
+            let selectedResult = selectedTest;
             if (selectedTest && rangeInput) {
                 const width = /^bitmask<[iu](8|16|32|64)>$/.exec(reduce ?? "")?.[1];
                 const predicate = width && counterPredicate(rangeInput, width, laneCall);
-                result = predicate && width ? emitPredicate(predicate, width) : match(rangeInput);
+                const direct = selectedPredicates && selectedMaskPredicate(selectedTest, rangeInput, laneMethod);
+                const captured = rangeInput instanceof IdentifierExpression && packed?.has(rangeInput.text) && predicateReads.get(node);
+                if (direct) {
+                    result = emitMaskPredicate(direct);
+                    selectedResult = direct.test;
+                }
+                else if (captured) {
+                    result = match(rangeInput);
+                    selectedResult = captured.test;
+                }
+                else {
+                    result = predicate && width ? emitPredicate(predicate, width) : match(rangeInput);
+                }
             }
             else if (equality) {
                 result = match(equality[0]);
@@ -3336,8 +3398,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     ? `${scalarType}(${prefix}.${sumInput.bytes ? "sumUnsignedBytes" : "sumUnsignedHalfwords"}(${result}lo, ${result}hi))`
                     : `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
-            if (selectedTest && result)
-                scalarResult = wordMaskResult(selectedTest, result);
+            if (selectedResult && result)
+                scalarResult = wordMaskResult(selectedResult, result, selectedResult !== selectedTest);
             if (secondWord) {
                 const differences = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi))`;
                 const bits = fullComparison?.bits ?? helperEquality?.bits ?? -1n;
@@ -3388,6 +3450,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
                 scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
+            if (defaultScratch && selectedResult && selectedResult !== selectedTest)
+                privateScratchHelpers.add(key);
             if ((tuneByteDotScratch && store && namedByteDot) || (tuneRoutingScratch && routedShuffle))
                 privateScratchHelpers.add(key);
             if (sumCall && defaultScratch)

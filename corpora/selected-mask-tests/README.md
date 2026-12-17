@@ -59,6 +59,29 @@ The table uses 1 MiB inputs. Each stock, polyfill, and control ratio uses its ow
 
 The transform suite passed at `f087c0c0`. The [24-program application cohort](../cohort) also passed on both architectures, with all 18 archived benchmark groups matching the rebuilt modules and inputs.
 
+## Compare selected predicates in packed words
+
+[predicates.ts](predicates.ts) uses ordinary AssemblyScript SIMD intrinsics. For RGBA alpha, the transform checks only the selected bytes of the input words. For the stereo threshold, it uses carries into unused lanes to check the left channel. Eligible local captures keep their packed representation and lose their temporary scratch writes. A selected lane needs room for its carry within the same word. Adjacent lanes and lanes at the end of a word use the existing comparison.
+
+The table uses 1 MiB inputs. MiB/s are measured in the stock SIMD pair. The older SWAR lowering and [handwritten packed loops](predicates-hand.ts) run in their own pairs. Across both hosts the optimized output delivered 0.96–1.02× handwritten throughput at this size.
+
+| Host | Runtime | Kernel | Stock SIMD → optimized (MiB/s) | vs. stock SIMD | vs. older SWAR | vs. handwritten |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | RGBA alpha | 26,967 → 38,797 | 1.44× | 2.75× | 0.96× |
+| M4 Max | V8 | Stereo PCM | 32,011 → 24,357 | 0.76× | 1.52× | 0.98× |
+| M4 Max | JavaScriptCore | RGBA alpha | 23,451 → 35,933 | 1.53× | 2.32× | 1.00× |
+| M4 Max | JavaScriptCore | Stereo PCM | 22,219 → 25,421 | 1.14× | 1.44× | 0.99× |
+| M4 Max | Wago | RGBA alpha | 19,721 → 28,965 | 1.47× | 2.31× | 0.97× |
+| M4 Max | Wago | Stereo PCM | 19,238 → 21,777 | 1.13× | 1.76× | 1.01× |
+| Ryzen 5950X | V8 | RGBA alpha | 23,467 → 25,189 | 1.07× | 4.02× | 1.02× |
+| Ryzen 5950X | V8 | Stereo PCM | 20,985 → 17,386 | 0.83× | 2.18× | 1.01× |
+| Ryzen 5950X | JavaScriptCore | RGBA alpha | 22,173 → 26,102 | 1.18× | 3.25× | 1.00× |
+| Ryzen 5950X | JavaScriptCore | Stereo PCM | 21,766 → 15,809 | 0.73× | 1.59× | 0.99× |
+| Ryzen 5950X | Wago | RGBA alpha | 16,791 → 15,029 | 0.90× | 3.16× | 1.01× |
+| Ryzen 5950X | Wago | Stereo PCM | 15,510 → 10,220 | 0.66× | 1.69× | 0.99× |
+
+[The predicate-fusion captures](predicates-m4-ryzen.tar.gz) include both host architectures, both input sizes, and both process orders. Set `AS_SIMD_WORD_MASK_PREDICATES=0` to retain the older SWAR lowering.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Wago at `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_DIR` if the Wago checkout is elsewhere. Set `arch` to `arm64` or `x64`.
@@ -82,4 +105,16 @@ atock -t build -- sh corpora/selected-mask-tests/run.sh runner
 atock -t test -- sh corpora/selected-mask-tests/run.sh check "$arch" swar
 atock -t bench -d "as-simd: SIMD-free selected lane mask tests" -- \
   sh corpora/selected-mask-tests/run.sh measure-swar
+```
+
+
+Use the predicate target to compare stock SIMD, the two SWAR lowerings, and handwritten packed words.
+
+```sh
+export AS_SIMD_MASK_TESTS_DIR="build/selected-mask-predicates/$arch"
+atock -t build -- sh corpora/selected-mask-tests/run.sh build-predicates "$arch"
+atock -t build -- sh corpora/selected-mask-tests/run.sh runner
+atock -t test -- sh corpora/selected-mask-tests/run.sh check "$arch" predicates
+atock -t bench -d "as-simd: selected predicate fusion" -- \
+  sh corpora/selected-mask-tests/run.sh measure-predicates
 ```

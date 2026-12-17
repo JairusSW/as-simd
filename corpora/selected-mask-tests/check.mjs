@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [root, arch, mode] = process.argv.slice(2);
-const body = (code, kernel) => code.split("\n (func $corpora/selected-mask-tests/streams/" + kernel + " ")[1].split("\n )")[0];
+const source = mode === "predicates" ? "predicates" : "streams";
+const body = (code, kernel) => code.split("\n (func $corpora/selected-mask-tests/" + source + "/" + kernel + " ")[1].split("\n )")[0];
 const checks = {
   opaqueGroups(view, i) {
     return [3, 7, 11, 15].every(lane => view.getUint8(i + lane) === 255);
@@ -18,10 +19,21 @@ const checks = {
     return view.getBigInt64(i + 8, true) >= 0;
   },
 };
+if (mode === "predicates") {
+  delete checks.matchingStatus;
+  delete checks.cleanMetadata;
+}
 
 for (const engine of ["v8", "jsc", "wago"]) {
   const dir = join(root, engine);
-  if (mode === "swar") {
+  if (mode === "predicates") {
+    const control = readFileSync(join(dir, "control.wat"), "utf8");
+    const optimized = readFileSync(join(dir, "auto.wat"), "utf8");
+    for (const kernel of Object.keys(checks)) {
+      assert.notEqual(body(optimized, kernel), body(control, kernel), engine + " fused " + kernel);
+      assert.doesNotMatch(body(optimized, kernel), /call .*\/__new/, engine + " allocation-free " + kernel);
+    }
+  } else if (mode === "swar") {
     const control = readFileSync(join(dir, "control.wat"), "utf8");
     const optimized = readFileSync(join(dir, "auto.wat"), "utf8");
     assert.notEqual(optimized, control, engine + " selected SWAR comparisons");
@@ -52,6 +64,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
     }
   }
   const variants = ["plain", mode === "swar" ? "polyfill" : "hand", "control", "auto", "default"];
+  if (mode === "predicates") variants.pop();
   for (const variant of variants) {
     const path = join(dir, variant + ".wasm");
     const { instance: { exports } } = await WebAssembly.instantiate(readFileSync(path), {
@@ -78,6 +91,16 @@ for (const engine of ["v8", "jsc", "wago"]) {
       const end = exports.memory.buffer.byteLength;
       assert.equal(run(0, end, 0, 0), 0, kernel);
       assert.throws(() => run(0, end - 15, 0, 1), WebAssembly.RuntimeError, kernel);
+    }
+    if (mode === "predicates") {
+      const block = new DataView(exports.memory.buffer, ptr, 16);
+      for (let lane = 0; lane < 8; lane++) {
+        for (let i = 0; i < 8; i++) block.setInt16(i * 2, 0, true);
+        for (let sample = -32768; sample <= 32767; sample++) {
+          block.setInt16(lane * 2, sample, true);
+          assert.equal(exports.activeLeft(0, ptr, 0, 1), Number(lane % 2 === 0 && sample > 16384));
+        }
+      }
     }
     exports.__unpin(ptr);
   }
