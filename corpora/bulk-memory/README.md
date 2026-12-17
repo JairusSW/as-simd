@@ -197,6 +197,23 @@ forward-safe spans of 256 KiB and larger. The handwritten comparison
 stages eight vectors. The control and candidates use the same
 cache-tiled schedule when the destination overlaps a later read.
 
+On the Ryzen 5950X at 1 MiB with disjoint buffers, the four-vector
+schedule recovered the throughput lost to the bulk copy. Rates are
+geometric means across cursor, indexed, and remaining-byte loops.
+The ratios combine paired samples in both process orders.
+
+| Runtime | Four vectors, MiB/s vs. bulk control | Speedup vs. bulk control | Speedup vs. plain SIMD | Speedup vs. handwritten eight vectors |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 33,443 | 1.77× | 1.03× | 1.01× |
+| JavaScriptCore | 33,577 | 1.81× | 1.04× | 0.99× |
+| Wago | 32,635 | 1.74× | 1.44× | 1.08× |
+
+At the same size and a 17-byte forward overlap, the four-vector
+build stayed within 1% of the bulk control. The capture used transform
+revision `0cfb9ffc45c7c41028d058921be58c9b63384da5`, Node 26.4.0,
+Bun 1.4.0, and the pinned Wago runner on CPU 2.
+[Paired rates, samples, and module hashes](results/grouped-native-copy-x64/).
+
 Use the pinned payload and Wago runner from the repeat-copy build for
 both sweeps. Stage them under `build/repeat-copy-vector4/$arch` and
 `build/repeat-copy-vector8/$arch` as `input.bin` and `runner/wago`.
