@@ -1,5 +1,7 @@
 import b from "assemblyscript/binaryen";
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4";
+type SparseRecordSchedule = "field-words8" | "field-mixed8";
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4" | SparseRecordSchedule;
+export declare function sparseRecordSchedule(speedBuild: boolean): SparseRecordSchedule | undefined;
 export declare function exposeNativeRecordMasks(m: b.Module): void;
 export declare function recordCountUpdate(m: b.Module, expr: number): {
     update: b.LocalSetInfo;
@@ -12,3 +14,4 @@ export declare function batchNativeRecordCount(m: b.Module, func: number, body: 
     maximum?: number;
 }): number;
 export declare function packRecordMasks(m: b.Module, masks: number[], narrow: boolean, equal: boolean): number[];
+export {};

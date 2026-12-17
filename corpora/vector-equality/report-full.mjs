@@ -10,17 +10,19 @@ const calls = Math.floor(4194304 / size);
 const mixed = profileSet === "sampled-mixed";
 const autoMixed = profileSet === "sampled-auto-mixed";
 const adaptive = profileSet === "sampled-adaptive";
-const sparse = profileSet === "sparse-fields";
+const sparseSelected = profileSet === "sparse-fields-selected";
+const sparse = profileSet === "sparse-fields" || sparseSelected;
 const sampled = mixed || autoMixed || adaptive || profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sparse ? ["recordId", "statusFlags", "idAndType"] :
   sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = sparse ? ["plain", "narrow8", "mixed8"] :
+const controls = sparseSelected ? ["plain", "shipping"] : sparse ? ["plain", "narrow8", "mixed8"] :
   adaptive ? ["plain", "native-auto", "swar-auto", "mixed8", "shuffle4", "narrow8"] :
   autoMixed ? ["plain", "native-auto", "swar-auto", "mixed4", "words8"] :
   mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
   sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
-const selected = sparse ? "words8" : adaptive ? "field-adaptive" : autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
+const selected = sparseSelected ? "selected" : sparse ? "words8" :
+  adaptive ? "field-adaptive" : autoMixed ? "mixed8" : mixed ? "mixed4" : "auto";
 const profiles = [...controls, selected];
 const comparisons = controls.map(baseline => ({ baseline, candidate: selected, capture: baseline }));
 if (sampled && !mixed && !autoMixed && !adaptive)

@@ -183,7 +183,7 @@ func main() {
 	scanExtrema := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "scan-extrema")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	sampledEquality := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "sampled-equality")
-	sparseFields := len(os.Args) == 6 && os.Args[5] == "sampled-equality-sparse"
+	sparseFields := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "sampled-equality-sparse")
 	fullEquality := sampledEquality || len(os.Args) == 6 && os.Args[5] == "full-equality"
 	deltaCount := len(os.Args) == 6 && (os.Args[5] == "delta-count" || os.Args[5] == "delta-count-mixed")
 	adlerGroups := len(os.Args) == 6 &&
@@ -469,6 +469,9 @@ func main() {
 			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
 		case "sampled-equality-sparse":
 			profiles = []string{"plain", "narrow8", "words8", "mixed8"}
+			kernels = []string{"recordId", "statusFlags", "idAndType"}
+		case "sampled-equality-sparse-selected":
+			profiles = []string{"plain", "shipping", "selected"}
 			kernels = []string{"recordId", "statusFlags", "idAndType"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}

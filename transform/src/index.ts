@@ -26,7 +26,7 @@ import { ShuffleWidener, UpperLaneInterleaver } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
-import { exposeNativeRecordMasks } from "./native-record-count.js";
+import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-count.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
@@ -659,7 +659,8 @@ export default class AsSimdTransform extends Transform {
       else module.runPasses(["precompute-propagate", "simplify-locals", "vacuum"]);
     }
     const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
-    if (speedBuild && (recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8") &&
+    if (speedBuild && (recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
+        sparseRecordSchedule(speedBuild)) &&
         (module.getFeatures() & binaryen.Features.SIMD128)) exposeNativeRecordMasks(module);
     if (debug && interleaved?.size) console.error(`[as-simd] interleaved ${interleaved.size} SIMD block loops`);
     const popcountLoads = popcountLoadSchedule(speedBuild);

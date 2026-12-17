@@ -356,3 +356,11 @@ equal rates at 1 MiB. On Wago, `words8` was 9–16% faster than
 the benefit of moving work to GP registers. The [archive](sparse-fields-arm64.tar.gz)
 contains both sizes, the fixtures, the Wasm binaries, and raw samples
 from both process orders.
+
+For ARM64 speed builds, Wago selects the all-GP schedule when a mask
+uses only one half of a record. V8 and JavaScriptCore take the mixed
+schedule for single-half masks that select partial bits within a byte.
+The bulk path starts at 4,096 records (64 KiB), retaining the existing
+loop for shorter or potentially trapping inputs. Set
+`AS_SIMD_SPARSE_RECORD_COUNT=0` to compare with the shipping schedules
+from before this change.

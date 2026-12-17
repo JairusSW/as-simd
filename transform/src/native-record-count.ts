@@ -1,8 +1,19 @@
 import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
 
-export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4";
+type SparseRecordSchedule = "field-words8" | "field-mixed8";
+export type RecordCountSchedule = "pairs4" | "pairs8" | "narrow4" | "narrow8" | "words8" | "mixed8" | "shuffle4" | SparseRecordSchedule;
+
+export function sparseRecordSchedule(speedBuild: boolean): SparseRecordSchedule | undefined {
+  if (!speedBuild || simdTarget() !== "arm64" || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
+      process.env["AS_SIMD_SPARSE_RECORD_COUNT"] === "0") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (engine === "wago") return "field-words8";
+  if (engine === "v8" || engine === "jsc") return "field-mixed8";
+  return undefined;
+}
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -111,8 +122,10 @@ export function batchNativeRecordCount(
     return a && c ? combine(a, c) : 0;
   }
 
-  const mixed = schedule === "mixed8";
-  const wordsOnly = schedule === "words8";
+  const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
+  const mixed = schedule === "mixed8" || schedule === "field-mixed8";
+  const wordsOnly = schedule === "words8" || schedule === "field-words8";
+  if (singleHalf && sampled === undefined) return 0;
   const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
   const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
   if ((mixed || wordsOnly) && (!wordA || !wordB)) return 0;
@@ -135,7 +148,9 @@ export function batchNativeRecordCount(
     }
     lowMask = maskWord(maskBytes, 0);
     highMask = maskWord(maskBytes, 8);
-    if (range && lowMask !== highMask) return 0;
+    if (singleHalf ? (lowMask === 0n) === (highMask === 0n) : range && lowMask !== highMask) return 0;
+    // The JS engines already handle whole selected bytes well in SIMD.
+    if (schedule === "field-mixed8" && !maskBytes.some(byte => (byte & 255) !== 0 && (byte & 255) !== 255)) return 0;
   }
   const addVar = (type: number) => (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
     ._BinaryenFunctionAddVar(func, type);

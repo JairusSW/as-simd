@@ -1,6 +1,18 @@
 import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
+export function sparseRecordSchedule(speedBuild) {
+    if (!speedBuild || simdTarget() !== "arm64" || process.env["AS_SIMD_NATIVE_RECORD_COUNT"] !== undefined ||
+        process.env["AS_SIMD_SPARSE_RECORD_COUNT"] === "0")
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (engine === "wago")
+        return "field-words8";
+    if (engine === "v8" || engine === "jsc")
+        return "field-mixed8";
+    return undefined;
+}
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -111,8 +123,11 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         const a = operand(bitwise.left, offset), c = operand(bitwise.right, offset);
         return a && c ? combine(a, c) : 0;
     }
-    const mixed = schedule === "mixed8";
-    const wordsOnly = schedule === "words8";
+    const singleHalf = schedule === "field-words8" || schedule === "field-mixed8";
+    const mixed = schedule === "mixed8" || schedule === "field-mixed8";
+    const wordsOnly = schedule === "words8" || schedule === "field-words8";
+    if (singleHalf && sampled === undefined)
+        return 0;
     const wordA = mixed || wordsOnly ? streamLoad(pair.left) : undefined;
     const wordB = mixed || wordsOnly ? streamLoad(pair.right) : undefined;
     if ((mixed || wordsOnly) && (!wordA || !wordB))
@@ -142,7 +157,9 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         }
         lowMask = maskWord(maskBytes, 0);
         highMask = maskWord(maskBytes, 8);
-        if (range && lowMask !== highMask)
+        if (singleHalf ? (lowMask === 0n) === (highMask === 0n) : range && lowMask !== highMask)
+            return 0;
+        if (schedule === "field-mixed8" && !maskBytes.some(byte => (byte & 255) !== 0 && (byte & 255) !== 255))
             return 0;
     }
     const addVar = (type) => b

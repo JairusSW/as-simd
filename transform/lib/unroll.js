@@ -22,7 +22,7 @@ import { scheduleNativeFloatScale } from "./native-float-scale.js";
 import { specializeRuntimeReciprocal } from "./runtime-reciprocal.js";
 import { batchDeltaCount } from "./delta-count.js";
 import { batchPopulationStream, populationSchedule, populationStoreSchedule } from "./population-stream.js";
-import { batchNativeRecordCount } from "./native-record-count.js";
+import { batchNativeRecordCount, sparseRecordSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 import { signedQuarterHalfUp } from "./packed-arithmetic.js";
 import { reuseBoxRows } from "./box-windows.js";
@@ -475,6 +475,7 @@ export class VectorLoopUnroller {
     equalInputHelpers = new Map();
     outlineTail;
     recordCount;
+    sparseRecords;
     mixedRecordRange;
     shuffleSampledRecords;
     deltaCount;
@@ -497,6 +498,7 @@ export class VectorLoopUnroller {
         this.floatSigns = floatSignSchedule(speedBuild);
         this.wideLaneCounts = wideLaneCountSchedule(speedBuild);
         const arm64 = target === "arm64";
+        this.sparseRecords = sparseRecordSchedule(speedBuild);
         const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
         const sampledRecords = recordCountSetting === undefined && sampledEqualityEnabled(speedBuild, true);
         const recordCount = recordCountSetting ?? (sampledRecords && arm64 && engine === "wago" ? "field-adaptive" :
@@ -860,18 +862,19 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }
-        if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.shuffleSampledRecords)) {
+        if (this.speedBuild && header && grouped && !tail && (this.recordCount || this.sparseRecords || this.shuffleSampledRecords)) {
             const label = loop.name + "-as-simd-native-record-count";
+            const sparse = this.sparseRecords && batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label + "-sparse", this.sparseRecords, { minimum: 4096 });
             if (this.shuffleSampledRecords) {
                 const packed = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, "shuffle4");
                 if (packed)
-                    return this.module.block(null, [packed, expr]);
+                    return this.module.block(null, [...(sparse ? [sparse] : []), packed, expr]);
             }
             const mixed = this.mixedRecordRange && batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label + "-mixed", "mixed8", this.mixedRecordRange);
             const fast = this.recordCount &&
                 batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, this.recordCount);
-            if (mixed || fast)
-                return this.module.block(null, [...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
+            if (sparse || mixed || fast)
+                return this.module.block(null, [...(sparse ? [sparse] : []), ...(mixed ? [mixed] : []), ...(fast ? [fast] : []), expr]);
         }
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
         if (this.speedBuild && header && grouped && !tail && body.length && target === "arm64" && engine === "wago" &&

@@ -2,29 +2,50 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const root = process.argv[2];
+const [root, engine] = process.argv.slice(2);
 const fields = [
   ["recordId", [0xffffffffn, 0n]],
   ["statusFlags", [0n, 0x0017000000000000n]],
   ["idAndType", [0xffffffffn, 0x00ff000000000000n]],
 ];
-for (const profile of ["plain", "narrow8", "words8", "mixed8"]) {
+const shippingBodies = new Map();
+for (const profile of engine ? ["plain", "shipping", "selected"] : ["plain", "narrow8", "words8", "mixed8"]) {
   const imports = { env: { abort() { throw new Error("AssemblyScript abort"); } } };
   const { instance: { exports: api } } = await WebAssembly.instantiate(
     readFileSync(join(root, profile + ".wasm")), imports);
-  const first = api.memory.grow(1) * 65536 + 1;
-  const second = first + 4098;
+  const first = api.memory.grow(engine ? 4 : 1) * 65536 + 1;
+  const second = first + (engine ? 65570 : 4098);
   const memory = new Uint8Array(api.memory.buffer);
   const functions = readFileSync(join(root, profile + ".wat"), "utf8").split(/^ \(func /m);
   for (const [name, masks] of fields) {
     const run = api[name];
-    if (profile !== "plain") {
+    if (engine || profile !== "plain") {
       const body = functions.find(text => text.split(" ", 1)[0].endsWith("/" + name));
-      const loop = /^( +)loop [^\n]*-as-simd-native-record-count\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
-      assert.ok(loop, `${profile}/${name}`);
-      const gpRecords = profile === "words8" ? 8 : profile === "mixed8" ? 4 : 0;
-      assert.equal(loop.match(/\bi64\.load\b/g)?.length ?? 0, gpRecords * 2 * masks.filter(Boolean).length);
-      assert.equal(loop.match(/\bv128\.load\b/g)?.length ?? 0, (8 - gpRecords) * 2);
+      const loop = /^( +)loop [^\n]*-as-simd-native-record-count(-sparse)?\n([\s\S]*?)^\1end$/m;
+      const useSparse = name === "statusFlags" || name === "recordId" && engine === "wago";
+      const sparseLoop = engine && profile === "selected" && useSparse;
+      const found = loop.exec(body);
+      if (engine) assert.equal(found?.[2] === "-sparse", Boolean(sparseLoop), `${profile}/${name}`);
+      if (profile === "shipping") shippingBodies.set(name, body);
+      if (profile === "selected" && !useSparse) assert.equal(body, shippingBodies.get(name), name);
+      if (!engine || sparseLoop) {
+        assert.ok(found, `${profile}/${name}`);
+        const gpRecords = profile === "words8" || sparseLoop && engine === "wago" ? 8 :
+          profile === "mixed8" || sparseLoop ? 4 : 0;
+        assert.equal(found[3].match(/\bi64\.load\b/g)?.length ?? 0, gpRecords * 2 * masks.filter(Boolean).length);
+        assert.equal(found[3].match(/\bv128\.load\b/g)?.length ?? 0, (8 - gpRecords) * 2);
+      }
+    }
+    if (engine) for (const count of [4095, 4096, 4097]) {
+      const edge = memory.length - count * 16;
+      const observedByte = name === "statusFlags" ? 14 : 0;
+      memory[second + observedByte] = 1;
+      memory[second + 16 * (count - 1) + observedByte] = 1;
+      assert.equal(run(0, first, second, count), count - 2);
+      assert.equal(run(0, first, edge, count), count);
+      assert.throws(() => run(0, first, edge + 1, count), WebAssembly.RuntimeError);
+      memory[second + observedByte] = 0;
+      memory[second + 16 * (count - 1) + observedByte] = 0;
     }
     for (const count of [1, 7, 8, 9, 15, 16, 17]) {
       const edge = memory.length - count * 16;
