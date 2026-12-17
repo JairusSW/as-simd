@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import { scheduleUtfEncodeLengths, scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
     ["utf8", "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59"],
@@ -204,7 +204,8 @@ function __asSimdUtfDispatch(): void {
   }
 }
 `;
-const sampledEntry = `
+const ordinaryDecoder = "__asSimdUtfDecodeOrdinary";
+const sampledEntry = (cold) => `
 function __asSimdUtfAsciiHeading(src: usize, len: i32, dst: usize): i32 {
   const end = <u64>src + <u32>len;
   const outEnd = <u64>dst + (<u64>len << 1);
@@ -227,7 +228,9 @@ function __asSimdUtfAsciiHeading(src: usize, len: i32, dst: usize): i32 {
   return pos;
 }
 
-function __asSimdUtfDispatch(): void {
+${cold ? `export function utf8_to_utf16le(src: usize, len: i32, dst: usize): i32 {
+  let pos = 0;
+  let out = dst;` : "function __asSimdUtfDispatch(): void {"}
   if (len >= 128 && len <= 0x3fffffff &&
       <u64>src + <u32>len <= (<u64>memory.size() << 16)) {
     const first = load<u64>(src);
@@ -251,6 +254,8 @@ function __asSimdUtfDispatch(): void {
       }
     }
   }
+  ${cold ? `const tail = ${ordinaryDecoder}(src + <usize>pos, len - pos, out);
+  return tail < 0 ? tail : <i32>((out - dst) >> 1) + tail;` : ""}
 }
 `;
 const resume = (probe) => `
@@ -629,7 +634,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         ? !(loopStatements[fixedAt - 1] instanceof IfStatement)
         : !(loopStatements[fixedAt] instanceof WhileStatement)))
         return false;
-    const sampledEntryEnabled = placement === "sampled";
+    const coldEntry = placement === "sampled-cold";
+    const sampledEntryEnabled = placement === "sampled" || coldEntry;
     const entry = placement === "entry" || placement === "adaptive" || sampledEntryEnabled;
     const reentry = placement !== "entry" && placement !== "off" && !sampledEntryEnabled;
     const supplementary = entry || reentry;
@@ -645,7 +651,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
                         threeHalvesDispatch(fixedWidth === "three-mixed", earlyThree)
                     : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
     const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused" || packing !== undefined, packing, paired) : "") +
-        (sampledEntryEnabled ? sampledEntry : entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
+        (sampledEntryEnabled ? sampledEntry(coldEntry) : entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
         fixedSource + (words ? wordContinuation(continuation) : "") + (gate ? sharedUtfGate : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
@@ -676,7 +682,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         (words && !(continuationBody instanceof BlockStatement)) ||
         (gate && (!(maximum instanceof VariableStatement) || !(clean instanceof IfStatement) || !(invalid instanceof IfStatement))))
         return false;
-    if (entryBody instanceof BlockStatement)
+    if (entryBody instanceof BlockStatement && !coldEntry)
         decoder.body.statements.splice(4, 0, ...entryBody.statements);
     let maskDelta = 0;
     if (words && continuationBody instanceof BlockStatement) {
@@ -712,5 +718,10 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         owner.statements.push(...declarations.slice(0, helperCount));
     if (decodeDispatch !== undefined)
         scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
+    if (coldEntry) {
+        decoder.name = Node.createIdentifierExpression(ordinaryDecoder, decoder.name.range);
+        decoder.flags &= ~2;
+        owner.statements.push(declarations[helperCount]);
+    }
     return true;
 }
