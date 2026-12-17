@@ -980,6 +980,46 @@ The archived binaries use transform revision `da03aba4`, AssemblyScript
 0.28.20, and Wago `227dfd64`. Rebuild the modules and unpack the archive
 into the output directory to replay the reports.
 
+#### Larger proofs for packed extrema
+
+The `band16` and `band64` SWAR schedules verify 256-byte and 1 KiB
+bands before using the narrower comparison. The proof covers the
+carried words beyond the last output in the band. An out-of-range
+lane selects the full-range comparison for that band. The original
+ordered path handles overlap and calls that can trap.
+
+The 1 MiB sweep covered uniform lower and upper halves, full-range
+bytes, and alternating 2 KiB bands interrupted by full-range sections.
+Both alignments and module orders ran on M4 Max and Ryzen 5950X with
+V8, JavaScriptCore, and Wago. On the alternating input, 256-byte bands
+reached 0.88–0.93× the existing per-tile check on M4 Max and 0.83–0.98×
+on Ryzen, as geometric means across the five extrema kernels. For
+uniform halves on Ryzen, 1 KiB bands reached 1.27–1.57× the unconditional
+full-range SWAR loop and 0.90–0.99× the per-tile check. The larger proof
+rereads input that the existing per-tile check already has in registers.
+Both variants stay opt-in, and the default 24-program modules match the
+previous builds byte for byte on both targets.
+
+Use `AS_SIMD_WORD_WINDOW_HALF_RANGE=band16` or `band64` to select the
+new strategy when the SWAR optimizer recognizes a rolling window.
+The [archive](half-range-results/verified-bands.tar.gz) includes the exact
+Wasm, input bytes, samples, and per-kernel rates in MiB/s against plain
+SIMD, the full-range packed control, the per-tile check, and handwritten
+SWAR. Differential checks exercise a band whose lookahead begins in the
+opposite half, aliasing, and partial writes before a trap.
+
+```sh
+export AS_SIMD_HALF_RANGE_BANDS=1 AS_SIMD_PAIRED_SIZES=1048576
+arch=arm64
+atock -t test -- sh -ec 'npm run build:transform; sh corpora/byte-windows/half-range.sh build "$1"' sh "$arch"
+atock -t bench -d 'as-simd: verified packed window bands' -- \
+  sh corpora/byte-windows/half-range.sh measure "$arch"
+capture=$(mktemp -d)
+tar -xzf corpora/byte-windows/half-range-results/verified-bands.tar.gz -C "$capture"
+(cd "$capture" && shasum -c SHA256SUMS)
+node corpora/byte-windows/half-range-report.mjs "$capture/$arch" bands 0
+```
+
 ### Thresholded binary morphology with packed flags
 
 The [AssemblyScript fixture](binary-morphology.ts) thresholds unsigned

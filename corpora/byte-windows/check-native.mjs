@@ -54,6 +54,12 @@ if (bands) {
   ];
   inputs.push([initial.map(byte => byte & 127), crossing], [initial.map(byte => byte | 128), crossing],
     [initial.map((byte, i) => (byte & 127) | ((i >>> 7 & 1) << 7)), crossing]);
+  for (const bytes of [256, 1024]) {
+    const src = 1027;
+    // Only the verified band's lookahead begins in the opposite half.
+    const boundary = initial.map((byte, i) => (byte & 127) | (i >= src + bytes ? 128 : 0));
+    inputs.push([boundary, [[17, src, 129], [src, src, 129], [src + 1, src, 129]]]);
+  }
 }
 for (const name of Object.keys(apis[0]).filter(name =>
   typeof apis[0][name] === "function" && !name.startsWith("__"))) {
