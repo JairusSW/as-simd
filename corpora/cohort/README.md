@@ -11,6 +11,28 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## ARM deployment refresh at `1d3b0e0d`
+
+The refresh rebuilt and checked all nine profiles against the previous
+application manifests. Both module orders ran again on M4 Max. The new
+native capture covers Wago. The direct SIMD-free capture covers V8,
+JavaScriptCore, and Wago at the aligned placement.
+
+| Wago input | Placement | as-simd MiB/s | vs. stock SIMD | vs. handwritten | ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 64 KiB | Aligned | 38,183 | 2.97× | 1.53× | 24/24 |
+| 64 KiB | Offset 1 | 34,343 | 2.70× | 1.39× | 18/24 |
+| 1 MiB | Aligned | 44,765 | 3.21× | 1.57× | 23/24 |
+| 1 MiB | Offset 1 | 40,653 | 2.96× | 1.46× | 21/24 |
+
+At 1 MiB, optimized SWAR reached 16,738 MiB/s on V8, 17,352 on
+JavaScriptCore, and 11,239 on Wago. In the aligned direct comparison,
+those were 0.86×, 0.92×, and 0.84× stock SIMD respectively.
+[Verified ARM capture](results/deployment/1d3b0e0d/arm64).
+
+Set `AS_SIMD_COHORT_NATIVE_ENGINES=wago` when running the deployment
+measurement and report scripts to reproduce the runtime selection.
+
 ## Full deployment capture at `f243b126`
 
 AssemblyScript 0.28.20 built all nine profiles. The full 24-program
