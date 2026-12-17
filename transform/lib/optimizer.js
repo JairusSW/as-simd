@@ -642,7 +642,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             case b.SIMDTernaryId: {
                 const average = process.env["AS_SIMD_MASKED_AVERAGE"];
                 if (this.speedBuild && (average === "1" ||
-                    average === undefined && simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago"))
+                    average === undefined && (simdTarget() === "arm64" || simdTarget() === "x64") &&
+                        process.env["AS_SIMD_ENGINE"] === "wago"))
                     rewritten = fuseMaskedAverage(this.module, expr, average === "1");
                 if (rewritten !== expr)
                     break;

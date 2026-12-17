@@ -121,7 +121,7 @@ On Ryzen, Wago gained 37–38% over the previous native optimizer at
 64 KiB and 13–21% at 1 MiB. [Ryzen measurements](results/streams/x64.tar.gz).
 
 All three ARM64 engine profiles select the SIMD-free halfword extrema.
-Wago selects the native byte blend. Both placements and sizes favored
+ARM64 and AMD64 Wago select the native byte blend. Both placements and sizes favored
 those choices relative to the previous profiles. The other packed
 comparison maps remain opt-in through `AS_SIMD_WORD_PREDICATE_STREAM=1`.
 Use `AS_SIMD_MASKED_AVERAGE=1` to try the native blend rule on additional

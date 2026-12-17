@@ -23,7 +23,8 @@ if (fixture === "stream") {
     assert.equal(body("default-disable", name), body("control", name), `${engine}/${name}`);
   }
 }
-const nativeSchedule = arch === "arm64" && engine === "wago" ? "native" : "native-control";
+const useNative = engine === "wago" && (fixture === "stream" || arch === "arm64");
+const nativeSchedule = useNative ? "native" : "native-control";
 const nativeKernels = fixture === "delta" ? ["brightening", "increasedCounters", "positivePcm", "signedDelta"] :
   ["shadowBlend"];
 for (const name of nativeKernels)
