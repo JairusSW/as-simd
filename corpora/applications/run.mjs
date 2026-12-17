@@ -19,6 +19,11 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok([1, 2, 3, 4].includes(outputSpans));
 const fourInputs = process.env.AS_SIMD_INPUT_SPANS === "4";
+const haloText = process.env.AS_SIMD_INPUT_HALO;
+const inputHalo = haloText === undefined ? undefined : Number(haloText);
+assert.ok(inputHalo === undefined || (fourInputs && Number.isInteger(inputHalo) && inputHalo >= 16 && inputHalo <= 256 &&
+  String(inputHalo) === haloText));
+const inputGap = inputHalo ?? 16;
 const threeInputLoop = process.env.AS_SIMD_INPUT_SPANS === "3";
 const thresholdText = process.env.AS_SIMD_BYTE_THRESHOLD;
 const byteThreshold = thresholdText === undefined ? undefined : Number(thresholdText);
@@ -61,6 +66,7 @@ if (outputAlias) provenance.outputAlias = outputAlias;
 if (inputAlias) provenance.inputAlias = inputAlias;
 if (overlap !== undefined) provenance.forwardOverlap = overlap;
 if (fourInputs) provenance.inputSpans = 4;
+if (inputHalo !== undefined) provenance.inputHalo = inputHalo;
 if (threeInputLoop) provenance.inputSpans = 3;
 if (prefixTail !== undefined) provenance.mapPrefixTail = prefixTail;
 if (phase !== undefined) provenance.bufferPhases = [];
@@ -82,7 +88,8 @@ for (const path of [baseline, candidate]) {
   const exports = instance.exports;
   const threeInputs = threeInputLoop || outputSpans === 2 &&
     Object.entries(exports).some(([name, fn]) => !name.startsWith("__") && typeof fn === "function" && fn.length === 6);
-  const inputBytes = fourInputs ? length * 4 + 48 : threeInputs ? length * 3 + 32 : length * 2 + 16 + (overlap ?? 0);
+  const inputBytes = fourInputs ? length * 4 + inputGap * 3 + (inputHalo ?? 0) :
+    threeInputs ? length * 3 + 32 : length * 2 + 16 + (overlap ?? 0);
   const outputOffset = overlap ??
     (fourInputs ? (inputBytes + 63) & ~63 : threeInputs ? inputBytes : length * 3) + (skew ?? 0);
   const capacity = Math.max(inputBytes, outputOffset + outputSpans * length) + 65536;
@@ -113,7 +120,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   const calls = variants.map(({ exports, base, outputOffset }) => {
     const blocks = length / 16;
     const dst = base + outputOffset;
-    const secondSource = inputAlias ? base : base + length + 16 + (overlap ?? 0);
+    const secondSource = inputAlias ? base : base + length + inputGap + (overlap ?? 0);
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
       case 3: return () => exports[name](dst, base, blocks);
@@ -125,8 +132,8 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);
       case 6:
         if (fourInputs) {
-          const third = base + 2 * (length + 16);
-          return () => exports[name](dst, base, secondSource, third, third + length + 16, blocks);
+          const third = base + 2 * (length + inputGap);
+          return () => exports[name](dst, base, secondSource, third, third + length + inputGap, blocks);
         }
         if (outputSpans === 2) {
           const thirdSource = secondSource + length + 16;

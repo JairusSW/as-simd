@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 export function reportStreams(dir, { baselines, candidates, kernels, profiles, engines = ["v8", "jsc", "wago"],
-  build, input = build && `${build}/input.bin`, inputSpans, bufferPhase = 0, forwardOverlap, outputAlias,
+  build, input = build && `${build}/input.bin`, inputSpans, inputHalo, bufferPhase = 0, forwardOverlap, outputAlias,
   sizes = [65536, 1048576], wagoBaselines = baselines, wagoRoundBytes = 4 * 1024 * 1024,
   jsRoundBytes = 4 * 1024 * 1024, warmup, mapPrefixTail, byteThreshold }) {
   const orders = ["forward", "reverse"];
@@ -72,6 +72,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
                   assert.equal(row.calls, calls);
                   assert.equal(row.samplesNS.length, 9);
                   if (inputSpans !== undefined) assert.equal(row.inputSpans, inputSpans);
+                  if (inputHalo !== undefined) assert.equal(row.inputHalo, inputHalo);
                   if (mapPrefixTail !== undefined) assert.equal(row.mapPrefixTail, mapPrefixTail);
                   if (byteThreshold !== undefined) assert.equal(row.byteThreshold, byteThreshold);
                 }
@@ -95,6 +96,7 @@ export function reportStreams(dir, { baselines, candidates, kernels, profiles, e
               if (outputAlias !== undefined) assert.equal(row.outputAlias ?? null, outputAlias);
               if (warmup !== undefined) assert.equal(row.warmup ?? 2, warmup);
               if (inputSpans !== undefined) assert.equal(row.inputSpans, inputSpans);
+              if (inputHalo !== undefined) assert.equal(row.inputHalo, inputHalo);
               if (mapPrefixTail !== undefined) assert.equal(row.mapPrefixTail, mapPrefixTail);
               if (byteThreshold !== undefined) assert.equal(row.byteThreshold, byteThreshold);
               if (moduleHashes) {

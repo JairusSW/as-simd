@@ -150,8 +150,8 @@ export function nativeBoxSumSchedule(speedBuild: boolean): ReturnType<typeof nat
   };
 }
 
-function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
-  const rowAliases = new Map<number, number>();
+function windowReader(rows: boolean, shared: boolean, reserved: Set<number>, sum: boolean) {
+  const rowAliases = new Map<number, WindowLoad>();
   const usedSources = new Set<number>();
   const vectors = new Map<number, WindowLoad>();
   function readLoad(expr: number): WindowLoad | undefined {
@@ -161,19 +161,35 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
     const load = as<b.LoadInfo>(teeVector?.isTee ? teeVector.value : expr, b.LoadId);
     if (!load || load.isAtomic || load.bytes !== 16 || load.type !== b.v128) return;
     const tee = rows ? as<b.LocalSetInfo>(load.ptr, b.LocalSetId) : undefined;
-    let source = local(load.ptr);
+    let ptr = tee?.isTee ? tee.value : load.ptr;
+    let displacement = 0;
+    if (sum) {
+      // The fast-path span check also proves these pointer steps do not wrap.
+      const advance = as<b.BinaryInfo>(ptr, b.BinaryId);
+      if (advance?.op === b.AddInt32 || advance?.op === b.SubInt32) {
+        const immediate = as<b.ConstInfo>(advance.right, b.ConstId)?.value;
+        if (typeof immediate !== "number") return;
+        displacement = advance.op === b.SubInt32 ? -immediate : immediate;
+        if (displacement < 0 || displacement > 64) return;
+        ptr = advance.left;
+      }
+    }
+    let source = local(ptr);
     if (tee?.isTee) {
-      source = local(tee.value);
       if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
           usedSources.has(tee.index) || tee.index === source || reserved.has(tee.index)) return;
       // The original tail executes at least once and refreshes these scratch locals.
-      rowAliases.set(tee.index, source);
+      rowAliases.set(tee.index, { source, offset: displacement });
     } else if (source !== undefined) {
-      source = rowAliases.get(source) ?? source;
+      const alias = rowAliases.get(source);
+      if (alias) {
+        source = alias.source;
+        displacement += alias.offset;
+      }
     }
     if (source === undefined) return;
     usedSources.add(source);
-    const value = { source, offset: load.offset >>> 0 };
+    const value = { source, offset: (load.offset >>> 0) + displacement };
     if (teeVector?.isTee) {
       if (vectors.has(teeVector.index)) return;
       vectors.set(teeVector.index, value);
@@ -393,9 +409,9 @@ export function reuseNativeWindows(
   if (rows) layout = layout.slice("rows-".length);
   if (binary) layout = layout.slice("binary-".length);
 
-  const maxTaps = rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
+  const maxTaps = sum ? 85 : rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
     gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
-  const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
+  const { readLoad, rowAliases } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
   let sumBias = 0;
   function read(expr: number, kind: number, depth: number, inputs: WindowLoad[]): boolean {
     const load = readLoad(expr);
@@ -488,12 +504,12 @@ export function reuseNativeWindows(
       (!rows && !paired && !tree && !horizontalGradient && !binary && !rollLanes &&
         ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op))) return 0;
   // Interleaved channels widen the distance between taps without changing
-  // the vector lane width. Keep shifts within the current and next vectors.
+  // the vector lane width. Box sums can reuse columns across a larger halo.
   const strided = tapStride !== laneBytes;
   if (strided && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
       (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
-      tapStride <= 0 || tapStride % laneBytes || tapBytes > 16)) return 0;
-  if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || taps > 9 || (sum && tapBytes > 16))) ||
+      tapStride <= 0 || tapStride % laneBytes || (!sum && tapBytes > 16))) return 0;
+  if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
       (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
       [...offsets.values()].some(row => row.length !== taps ||
         row.some((x, i) => x !== row[0] + i * tapStride))) return 0;
@@ -505,8 +521,11 @@ export function reuseNativeWindows(
     if (!set || set.isTee || set.index === count || set.index === saved ||
         cursors.has(set.index)) return 0;
     const add = as<b.BinaryInfo>(set.value, b.BinaryId);
-    if (add?.op !== b.AddInt32 || local(add.left) !== set.index ||
-        as<b.ConstInfo>(add.right, b.ConstId)?.value !== 16) return 0;
+    const aliasLocal = sum ? local(set.value) : undefined;
+    const alias = aliasLocal === undefined ? undefined : rowAliases.get(aliasLocal);
+    if (!(alias?.source === set.index && alias.offset === 16) &&
+        (add?.op !== b.AddInt32 || local(add.left) !== set.index ||
+         as<b.ConstInfo>(add.right, b.ConstId)?.value !== 16)) return 0;
     cursors.add(set.index);
   }
   if (!cursors.has(dst) || sources.some(source => !cursors.has(source)) ||

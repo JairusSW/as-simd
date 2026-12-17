@@ -62,8 +62,9 @@ export function scheduleBoxSum(m, width, taps, tapStride, slot, column, add, sto
         if (!vectors)
             continue;
         const left = split(length), right = length - left;
+        const halo = Math.ceil(left * tapStride / 16);
         sizes.set(left, Math.max(sizes.get(left) ?? 0, vectors));
-        sizes.set(right, Math.max(sizes.get(right) ?? 0, vectors + 1));
+        sizes.set(right, Math.max(sizes.get(right) ?? 0, vectors + halo));
     }
     sizes.delete(taps);
     const stages = [...sizes].sort(([a], [b]) => a - b)
@@ -74,9 +75,10 @@ export function scheduleBoxSum(m, width, taps, tapStride, slot, column, add, sto
         if (length === 1)
             return column(vector * 16);
         const left = split(length), right = length - left, distance = left * tapStride;
-        const next = get(right, vector + 1);
-        return add(get(left, vector), distance === 16 ? next :
-            m.i8x16.shuffle(get(right, vector), next, Array.from({ length: 16 }, (_, i) => i + distance)));
+        const first = vector + (distance >> 4), shift = distance & 15;
+        const start = get(right, first);
+        const tail = shift ? m.i8x16.shuffle(start, get(right, first + 1), Array.from({ length: 16 }, (_, i) => i + shift)) : start;
+        return add(get(left, vector), tail);
     }
     const seed = [], steps = [];
     for (const { length, locals } of stages) {

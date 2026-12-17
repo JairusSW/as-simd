@@ -116,7 +116,7 @@ func main() {
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	fourInputLogic := len(os.Args) == 6 && os.Args[5] == "four-input-logic"
 	stencilRows := len(os.Args) == 6 && (os.Args[5] == "morphology-stencil-rows" || os.Args[5] == "morphology-stencil-rows-index")
-	boxSums := len(os.Args) == 6 && os.Args[5] == "box-sums"
+	boxSums := len(os.Args) == 6 && (os.Args[5] == "box-sums" || os.Args[5] == "wide-box-sums")
 	floatGates := len(os.Args) == 6 && (os.Args[5] == "sqrt-gates" || os.Args[5] == "div-gates" || os.Args[5] == "affine-gates" || os.Args[5] == "float-ranges" || os.Args[5] == "round-gates" || os.Args[5] == "dynamic-round-gates" || os.Args[5] == "int-float-gates" || os.Args[5] == "int-float-pairs" || os.Args[5] == "extended-narrow-masks" || os.Args[5] == "captured-shifts" || os.Args[5] == "packed-limits" || os.Args[5] == "native-float-pairs" || os.Args[5] == "lane-intervals")
 	fourMaskInputs := stencilRows || boxSums || fourInputLogic || len(os.Args) == 6 && os.Args[5] == "equal-wide-words"
 	equalInputMaps := len(os.Args) == 6 && (os.Args[5] == "equal-wide-words" || os.Args[5] == "equal-input-maps" || os.Args[5] == "equal-bitwise-maps" || os.Args[5] == "equal-mask-trees")
@@ -370,6 +370,9 @@ func main() {
 		case "box-sums":
 			profiles = []string{"plain", "hand", "1", "2", "4", "4-index"}
 			kernels = []string{"blur4x4", "sumBytes4x5", "sumHalfwords4x7", "sumWords4x3"}
+		case "wide-box-sums":
+			profiles = []string{"plain", "hand", "auto", "1", "2"}
+			kernels = []string{"sumBytes4x17", "sumHalfwords4x13", "sumWords4x17"}
 		case "sqrt-gates":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"iqGate", "distanceLimit", "radiusGate64"}
@@ -1844,6 +1847,14 @@ func main() {
 		panic("empty payload")
 	}
 	inputSize, outputOffset := 2*length+16, 3*length
+	inputGap, inputHalo := 16, 0
+	if text, ok := os.LookupEnv("AS_SIMD_INPUT_HALO"); ok {
+		value, err := strconv.Atoi(text)
+		if !fourMaskInputs || err != nil || value < 16 || value > 256 || strconv.Itoa(value) != text {
+			panic("AS_SIMD_INPUT_HALO requires four inputs and a byte count between 16 and 256")
+		}
+		inputGap, inputHalo = value, value
+	}
 	forwardOverlap := 0
 	if text, ok := os.LookupEnv("AS_SIMD_FORWARD_OVERLAP"); ok {
 		value, err := strconv.Atoi(text)
@@ -1855,7 +1866,7 @@ func main() {
 		outputOffset = value
 	}
 	if fourMaskInputs {
-		inputSize = 4*length + 48
+		inputSize = 4*length + 3*inputGap + inputHalo
 		outputOffset = (inputSize + 63) &^ 63
 	}
 	if threeInputs || threeInputMaps {
@@ -1989,7 +2000,7 @@ func main() {
 		if !instance.Write(uint32(base), input) {
 			panic("cannot write input")
 		}
-		secondSource := base + uint64(length+16+forwardOverlap)
+		secondSource := base + uint64(length+inputGap+forwardOverlap)
 		if inputAlias == "equal" {
 			secondSource = base
 		}
@@ -2013,8 +2024,8 @@ func main() {
 				return []uint64{v.args[0], v.args[1], v.args[2], v.args[3], v.args[3] - uint64(prefixTail)}
 			}
 			if fourMaskInputs {
-				third := v.args[1] + uint64(2*(length+16))
-				return []uint64{v.args[0], v.args[1], v.args[2], third, third + uint64(length+16), v.args[3]}
+				third := v.args[1] + uint64(2*(length+inputGap))
+				return []uint64{v.args[0], v.args[1], v.args[2], third, third + uint64(length+inputGap), v.args[3]}
 			}
 			if signScan {
 				return []uint64{v.args[1], v.args[1] + uint64(length)}
@@ -2220,6 +2231,9 @@ func main() {
 			}
 			if fourMaskInputs {
 				receipt["inputSpans"] = 4
+			}
+			if inputHalo != 0 {
+				receipt["inputHalo"] = inputHalo
 			}
 			if threeInputMaps {
 				receipt["inputSpans"] = 3

@@ -149,7 +149,7 @@ export function nativeBoxSumSchedule(speedBuild) {
         rectangularGradientRows: 5,
     };
 }
-function windowReader(rows, shared, reserved) {
+function windowReader(rows, shared, reserved, sum) {
     const rowAliases = new Map();
     const usedSources = new Set();
     const vectors = new Map();
@@ -162,21 +162,38 @@ function windowReader(rows, shared, reserved) {
         if (!load || load.isAtomic || load.bytes !== 16 || load.type !== b.v128)
             return;
         const tee = rows ? as(load.ptr, b.LocalSetId) : undefined;
-        let source = local(load.ptr);
+        let ptr = tee?.isTee ? tee.value : load.ptr;
+        let displacement = 0;
+        if (sum) {
+            const advance = as(ptr, b.BinaryId);
+            if (advance?.op === b.AddInt32 || advance?.op === b.SubInt32) {
+                const immediate = as(advance.right, b.ConstId)?.value;
+                if (typeof immediate !== "number")
+                    return;
+                displacement = advance.op === b.SubInt32 ? -immediate : immediate;
+                if (displacement < 0 || displacement > 64)
+                    return;
+                ptr = advance.left;
+            }
+        }
+        let source = local(ptr);
         if (tee?.isTee) {
-            source = local(tee.value);
             if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
                 usedSources.has(tee.index) || tee.index === source || reserved.has(tee.index))
                 return;
-            rowAliases.set(tee.index, source);
+            rowAliases.set(tee.index, { source, offset: displacement });
         }
         else if (source !== undefined) {
-            source = rowAliases.get(source) ?? source;
+            const alias = rowAliases.get(source);
+            if (alias) {
+                source = alias.source;
+                displacement += alias.offset;
+            }
         }
         if (source === undefined)
             return;
         usedSources.add(source);
-        const value = { source, offset: load.offset >>> 0 };
+        const value = { source, offset: (load.offset >>> 0) + displacement };
         if (teeVector?.isTee) {
             if (vectors.has(teeVector.index))
                 return;
@@ -384,9 +401,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         layout = layout.slice("rows-".length);
     if (binary)
         layout = layout.slice("binary-".length);
-    const maxTaps = rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
+    const maxTaps = sum ? 85 : rectangular ? 45 : rows ? 12 : wideMask ? 9 : binary ? 5 :
         gradientTree || layout.startsWith("tree") || schedule.wide ? 9 : 3;
-    const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
+    const { readLoad, rowAliases } = windowReader(rows, gradient, new Set(sum ? [dst, count] : [dst, count, saved]), sum);
     let sumBias = 0;
     function read(expr, kind, depth, inputs) {
         const load = readLoad(expr);
@@ -497,9 +514,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const strided = tapStride !== laneBytes;
     if (strided && ((!sum && !gradientTree && !tunedStrided && process.env["AS_SIMD_NATIVE_STRIDED_WINDOWS"] !== "1") ||
         (!sum && !extremaWidth.has(operation)) || mask || layout.includes("overlap") || layout === "zero" ||
-        tapStride <= 0 || tapStride % laneBytes || tapBytes > 16))
+        tapStride <= 0 || tapStride % laneBytes || (!sum && tapBytes > 16)))
         return 0;
-    if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || taps > 9 || (sum && tapBytes > 16))) ||
+    if ((rectangular && (taps < (sum || rowMask ? 3 : 4) || (sum ? taps > 17 || tapBytes > 64 : taps > 9))) ||
         (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
         [...offsets.values()].some(row => row.length !== taps ||
             row.some((x, i) => x !== row[0] + i * tapStride)))
@@ -512,8 +529,11 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             cursors.has(set.index))
             return 0;
         const add = as(set.value, b.BinaryId);
-        if (add?.op !== b.AddInt32 || local(add.left) !== set.index ||
-            as(add.right, b.ConstId)?.value !== 16)
+        const aliasLocal = sum ? local(set.value) : undefined;
+        const alias = aliasLocal === undefined ? undefined : rowAliases.get(aliasLocal);
+        if (!(alias?.source === set.index && alias.offset === 16) &&
+            (add?.op !== b.AddInt32 || local(add.left) !== set.index ||
+                as(add.right, b.ConstId)?.value !== 16))
             return 0;
         cursors.add(set.index);
     }

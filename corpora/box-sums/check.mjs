@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const maps = [
+const wide = process.argv[2] === "--wide";
+const maps = wide ? [
+  { name: "sumBytes4x17", taps: 17, bytes: 1 },
+  { name: "sumHalfwords4x13", taps: 13, bytes: 2 },
+  { name: "sumWords4x17", taps: 17, bytes: 4 },
+] : [
   { name: "blur4x4", taps: 4, bytes: 2, bias: 8, shift: 4 },
   { name: "sumBytes4x5", taps: 5, bytes: 1 },
   { name: "sumHalfwords4x7", taps: 7, bytes: 2 },
   { name: "sumWords4x3", taps: 3, bytes: 4 },
 ];
-const profiles = await Promise.all(process.argv.slice(2).map(async file => {
+const profiles = await Promise.all(process.argv.slice(wide ? 3 : 2).map(async file => {
   const wasm = readFileSync(file);
-  if (/\/[124](?:-index)?\.wasm$/.test(file)) {
+  if (/\/(?:[124](?:-index)?|auto)\.wasm$/.test(file)) {
     const module = b.readBinary(wasm);
     for (const { name } of maps) {
       const { value } = b.getExportInfo(module.getExport(name));
@@ -32,7 +37,8 @@ const input = Uint8Array.from({ length: 65536 }, () => {
 });
 for (const { name, taps, bytes, bias = 0, shift = 0 } of maps) {
   const halo = (taps - 1) * bytes, bits = bytes * 8;
-  for (const blocks of [0, 1, 4, 63, 64, 65, 67, 128, 129]) {
+  for (const blocks of wide ? [0, 1, 4, 5, 6, 7, 63, 64, 65, 66, 67, 68, 69, 128, 129] :
+    [0, 1, 4, 63, 64, 65, 67, 128, 129]) {
     const normal = [37, 4121, 8247, 12387];
     const cases = [17003, 36, 37, 38, 4136].map(dst => ({ dst, rows: normal }));
     cases.push({ dst: 17003, rows: normal.map(() => normal[0]) });

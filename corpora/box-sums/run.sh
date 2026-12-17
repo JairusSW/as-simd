@@ -1,28 +1,42 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-action=${1:?build, measure or verify}
+action=${1:?build, measure, verify, build-wide or measure-wide}
 arch=${2:?arm64 or x64}
 out=build/box-sums/$arch
+source=corpora/box-sums/index.ts
+if [ "$action" = build-wide ] || [ "$action" = measure-wide ]; then
+  out=build/wide-box-sums/$arch
+  source=corpora/box-sums/wide.ts
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
-  build)
+  build|build-wide)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain hand 1 2 4 4-index; do
+      profiles="plain hand 1 2 4 4-index"
+      if [ "$action" = build-wide ]; then profiles="plain hand auto 1 2 4 4-index"; fi
+      for profile in $profiles; do
         set -- --transform ./transform
         hand=0
         case "$profile" in
           plain) set -- ;;
           hand) hand=1; set -- ;;
         esac
-        AS_SIMD_NATIVE_BOX_SUM="$profile" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          node_modules/.bin/asc corpora/box-sums/index.ts --config none --enable simd --exportRuntime --use "HAND=$hand" \
-          -O3 "$@" -o "$dir/$profile.wasm"
+        (
+          export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+          if [ "$profile" = auto ]; then unset AS_SIMD_NATIVE_BOX_SUM; else export AS_SIMD_NATIVE_BOX_SUM="$profile"; fi
+          node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime --use "HAND=$hand" \
+            -O3 "$@" -o "$dir/$profile.wasm"
+        )
         wasm-tools validate "$dir/$profile.wasm"
       done
-      node corpora/box-sums/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/1.wasm" "$dir/2.wasm" "$dir/4.wasm" "$dir/4-index.wasm"
+      if [ "$action" = build-wide ]; then
+        node corpora/box-sums/check.mjs --wide "$dir/"*.wasm
+      else
+        node corpora/box-sums/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/1.wasm" "$dir/2.wasm" "$dir/4.wasm" "$dir/4-index.wasm"
+      fi
     done
     node --input-type=module - "$out/input.bin" <<'JS'
 import { writeFileSync } from "node:fs";
@@ -38,6 +52,10 @@ JS
   measure)
     export AS_SIMD_INPUT_SPANS=4 AS_SIMD_PAIRED_BASELINES="plain hand"
     sh corpora/measure-paired-streams.sh "$out" box-sums "$revision" 1 2 4 4-index
+    ;;
+  measure-wide)
+    export AS_SIMD_INPUT_SPANS=4 AS_SIMD_INPUT_HALO=64 AS_SIMD_PAIRED_BASELINES="plain hand"
+    sh corpora/measure-paired-streams.sh "$out" wide-box-sums "$revision" auto 1 2
     ;;
   verify)
     unset AS_SIMD_NATIVE_BOX_SUM AS_SIMD_NATIVE_WINDOWS
