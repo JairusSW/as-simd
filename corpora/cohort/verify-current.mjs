@@ -13,9 +13,10 @@ const against = againstOption?.slice("--against=".length);
 const captureOption = args.find(arg => arg.startsWith("--capture="));
 const captureDirectory = captureOption?.slice("--capture=".length);
 const matchingRuns = args.includes("--matching-runs");
+const json = args.includes("--json");
 assert.ok(revision === undefined || /^[0-9a-f]{7,40}$/.test(revision));
 const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg =>
-  arg !== "--direct" && arg !== "--matching-runs" &&
+  arg !== "--direct" && arg !== "--matching-runs" && arg !== "--json" &&
   arg !== revisionOption && arg !== againstOption && arg !== captureOption);
 assert.ok(againstOption === undefined || (against && revision && !prebuilt),
   "--against requires --revision and a directory containing one build per architecture");
@@ -139,6 +140,13 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
           return digest !== manifest.sha256[profile];
         });
         if (changed.length) {
+          if (json) {
+            for (const { size } of saved) console.log(JSON.stringify({
+              status: "changed", arch, engine, phase, size, commit, buildCommit,
+              track: swarOnly ? "swar-only" : directSwar ? "direct-swar" : "native", changed,
+            }));
+            return;
+          }
           const phaseLabel = phase === undefined ? "" : `, phase ${phase}`;
           const track = swarOnly ? "SWAR only" : directSwar ? "native and SWAR" : "native";
           console.log(`${arch}/${engine} ${track}${phaseLabel} needs fresh timing (${changed.join(", ")} changed).`);
@@ -166,7 +174,12 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
   });
   assert.deepEqual(records(printed), saved.map(record => ({ ...record, commit: buildCommit })),
     `${receipts}/${engine} archived summary`);
-  for (const { size, summary } of saved) {
+  for (const { size, summary, kernels } of saved) {
+    if (json) {
+      console.log(JSON.stringify({ status: "verified", arch, engine, phase, size, commit, buildCommit,
+        track: swarOnly ? "swar-only" : directSwar ? "direct-swar" : "native", summary, kernels }));
+      continue;
+    }
     const layout = phase === undefined ? "" : `, phase ${phase}`;
     const swarRate = swar ? `, ${summary.swarVsPolyfill.toFixed(2)}× direct SIMD polyfill` : "";
     const swarNative = directSwar ? `, ${summary.swarVsPlain.toFixed(2)}× plain SIMD with optimized SWAR` : "";

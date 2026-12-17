@@ -136,6 +136,24 @@ and x64 JavaScriptCore and Wago at both placements and sizes. The arm64
 Wago and x64 V8 native modules changed. All six SIMD-free profiles
 also changed, so their throughput requires fresh capture.
 
+To plan a refresh from multiple captures, pass their directories in
+newest-first order. The planner replays the raw samples for each exact
+Wasm match and prints one JSON record per runtime and placement.
+`reuse` records include the prior capture, throughput, and kernels
+below 1.5× stock SIMD. `measure` records identify the remaining work.
+The direct SIMD-free comparison uses its own paired stock SIMD timing.
+Set `AS_SIMD_COHORT_NATIVE_ENGINES` and `AS_SIMD_COHORT_SWAR_ENGINES`
+to the space-separated runtime lists needed by the refresh. A blank
+list skips that comparison. Use the same lists for measurement and
+report generation.
+
+```sh
+node corpora/cohort/plan-refresh.mjs build/cohort-continuity build/twitter.min.json \
+  corpora/cohort/results/deployment/1d3b0e0d/arm64 \
+  corpora/cohort/results/deployment/f243b126/arm64 \
+  corpora/cohort/results/deployment/f243b126/x64
+```
+
 ## Packed subtraction in streaming maps
 
 On ARM64, the SIMD-free V8 and JavaScriptCore profiles now group
