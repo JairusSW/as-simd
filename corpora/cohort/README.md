@@ -2570,3 +2570,76 @@ misaligned inputs. At phase zero, the prior schedule reached 1.41× at
 1 MiB. The peeled paths do not activate there. The host ran on AC with
 background VM and compilation activity.
 [Raw captures and replay summaries](results/arm64-wago-parity-stream.tar.gz).
+
+### AMD64 input lookahead for streaming maps
+
+The lookahead schedule recognizes the ordinary SIMD loops for PCM
+mix, PCM residual, luma blend, bitmap difference, and RAID parity.
+`AS_SIMD_STREAM_LOOKAHEAD=late2` or `late4` reads the first input two
+or four vectors ahead and leaves the other reads beside their
+consumers. `all4` stages four vectors from every input. The span
+guard checks bounds and forward aliasing before any reordered
+access, and the final tile drains without loading a nonexistent
+next tile. The build checks all 24 exports and tests short tails,
+unaligned addresses, overlap, and partial writes before traps.
+
+The table gives five-map geometric means against the current
+automatic schedule on a Ryzen 5950X. Rates use 1 MiB of input per
+call and combine both process orders. Phase 0 uses 64-byte
+boundaries, and phase 1 starts each buffer one byte later.
+
+| Runtime | Phase | First input two ahead | First input four ahead | All inputs four ahead |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 0 | 1.008× | 1.014× | 0.944× |
+| V8 | 1 | 0.998× | 0.991× | 0.572× |
+| JavaScriptCore | 0 | 1.002× | 1.003× | 0.941× |
+| JavaScriptCore | 1 | 1.007× | 0.964× | 0.511× |
+| Wago | 0 | 0.899× | 0.959× | 0.837× |
+| Wago | 1 | 0.823× | 0.902× | 0.614× |
+
+V8's four-vector first-input schedule averaged 1.024× at aligned
+64 KiB and reached 1.032× on aligned 1 MiB bitmap difference.
+It is opt-in. The V8 native code for PCM mix and RAID parity
+used separate loads and register arithmetic in all four
+profiles. Four-vector first-input lookahead grew the optimized
+PCM mix function from 4,504 to 5,364 bytes and RAID parity from
+1,668 to 2,596 bytes.
+
+The same paired sweep remeasured stock SIMD, handwritten SIMD,
+and the default optimizer across all 24 kernels at 1 MiB.
+
+| Runtime | Phase | Automatic MiB/s | vs. stock SIMD | vs. handwritten | ≥1.5× stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 35,635 | 1.98× | 1.71× | 11/24 |
+| V8 | 1 | 33,009 | 2.01× | 1.71× | 12/24 |
+| JavaScriptCore | 0 | 35,692 | 1.89× | 1.18× | 11/24 |
+| JavaScriptCore | 1 | 33,327 | 1.86× | 1.19× | 11/24 |
+| Wago | 0 | 29,134 | 2.13× | 1.16× | 21/24 |
+| Wago | 1 | 25,631 | 2.59× | 1.15× | 24/24 |
+
+The [capture](results/x64-stream-lookahead.tar.gz) contains both
+input sizes, raw timings, the exact Wasm and V8 native code.
+Reproduce on AMD64 with:
+
+```sh
+export AS_SIMD_COHORT_DIR=build/lookahead/x64 AS_SIMD_COHORT_SWAR=0
+export AS_SIMD_COHORT_ROUND_BYTES=4194304
+atock -t test -- sh -ec 'npm run build:transform; node corpora/cohort/build-lookahead.mjs'
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_COHORT_DIR/runner" corpora/stream-order/wago.go
+git -C ../json-as show 4bbe5d86a339419289c652954e5c192b98e537f6:assembly/__benches__/payloads/twitter.min.json > "$AS_SIMD_COHORT_DIR/input.json"
+atock -t bench -d 'as-simd: stream load lookahead' -e 2m -- taskset -c 2 sh -ec '
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    for engine in v8 jsc wago; do
+      export AS_SIMD_COHORT_ALTERNATIVES="late2-$engine,late4-$engine,all4-$engine"
+      sh corpora/cohort/measure.sh x64 "$1/input.json" "$1/phase-$phase" "$engine" "$1/runner/wago"
+      node corpora/cohort/report.mjs x64 "$1/input.json" "$1/phase-$phase" "$engine" > "$1/phase-$phase/$engine-summary.jsonl"
+    done
+  done
+' sh "$AS_SIMD_COHORT_DIR"
+```
+
+For native V8 inspection, use Node's `--no-liftoff --print-wasm-code
+--print-wasm-code-function-index=N` flags and call the selected
+export once. In the captured modules, PCM mix is function 33 and
+RAID parity is function 31.
