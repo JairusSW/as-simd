@@ -107,6 +107,29 @@ schedule that reuses a prefix of roughly 16 KiB. It also compares both
 SIMD-free schedules. The oracle tests gaps around the vector-width and
 bulk-size cutoffs and compares memory after trapping calls.
 
+On Ryzen 9 5950X, the cursor copy at 1 MiB with the destination 17 bytes
+ahead reached the following rates. Each pair comes from its own run.
+
+| Engine | Stock SIMD → automatic MiB/s | Prior SWAR → automatic SWAR MiB/s | Automatic vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 2,470 → 28,870 (11.73×) | 2,547 → 28,414 (11.34×) | 0.83× |
+| JavaScriptCore | 2,521 → 29,121 (11.64×) | 2,587 → 28,689 (11.18×) | 0.85× |
+| Wago | 2,386 → 26,630 (11.07×) | 2,412 → 26,051 (10.78×) | 0.86× |
+
+The three loop forms reached roughly 19–22× stock SIMD at 64 KiB with
+the same gap. At 1 MiB and a 4 KiB gap, the native schedule ranged
+from 0.98× to 1.41× stock SIMD across the engines. The disjoint
+and 15-byte-gap native paths stayed within about 3% of the preceding
+optimizer at both sizes. The handwritten cache tile led the automatic
+schedule at 1 MiB on both tested gaps that use repeat copies.
+
+The capture used AssemblyScript 0.28.20 at transform revision
+`c5690861bf57077925ca3dbec20d3843cafe1729`, Node 26.4.0, Bun 1.4.0,
+and Wago built with Go 1.27.4. It used logical CPU 2, 64-byte-aligned
+source buffers, and 4 MiB per timing round. All six Wago profiles and
+both orders of the JavaScript pairs checked output bytes before timing.
+[Rates, sample archive, and module hashes](results/repeat-copy-x64/).
+
 ```sh
 arch=x64
 out=build/repeat-copy/$arch
