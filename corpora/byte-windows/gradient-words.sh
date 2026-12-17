@@ -13,7 +13,8 @@ fi
 input=corpora/applications/buffers.ts
 suite=rows-gradient-rectangular-words
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
-for engine in v8 jsc wago; do
+for engine in ${AS_SIMD_GRADIENT_ENGINES:-v8 jsc wago}; do
+  case "$engine" in v8|jsc|wago) ;; *) exit 2 ;; esac
   target="$arch-$engine"
   dir="$root/$target"
   case "$action" in
@@ -66,9 +67,10 @@ for engine in v8 jsc wago; do
               continue
             fi
             for baseline in plain control words2; do
-              set -- "$baseline" words4
-              if [ "$order" = reverse ]; then set -- words4 "$baseline"; fi
-              "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 1048576 \
+              first=$baseline
+              second=words4
+              if [ "$order" = reverse ]; then first=words4; second=$baseline; fi
+              "$runtime" corpora/applications/run.mjs "$dir/$first.wasm" "$dir/$second.wasm" "$input" "$size" 1048576 \
                 > "$out/$target-$baseline-to-words4-$order-$size.jsonl"
             done
           done
