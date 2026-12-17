@@ -7,29 +7,51 @@ out=${AS_SIMD_EQUAL_RESIDUALS_DIR:-build/equal-residuals/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 sizes=${AS_SIMD_PAIRED_SIZES:-65536 1048576}
 fixtures="matched striped dense"
+mixed=${AS_SIMD_EQUAL_RESIDUALS_MIXED:-0}
+candidate=runs
+baselines="plain control"
+suite=uniform-mask-equal-residuals
+if [ "$mixed" = 1 ]; then
+  candidate=mixed
+  baselines="plain native runs"
+  suite=uniform-mask-mixed-residuals
+fi
+profiles="$baselines $candidate"
 
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain control runs; do
-        if [ "$profile" = plain ]; then
-          set -- --enable simd
-        else
-          set -- --disable simd --transform ./transform
-        fi
+      set --
+      for profile in $profiles; do
+        simd=--disable
         runs=0
-        if [ "$profile" = runs ]; then runs=1; fi
+        masks=0
+        case "$profile" in
+          runs) runs=1 ;;
+          plain|native|mixed) simd=--enable ;;
+        esac
+        if [ "$profile" = mixed ]; then masks=equal-residual; fi
+        transform=--transform
+        transform_path=./transform
+        if [ "$profile" = plain ]; then unset transform transform_path; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_EQUAL_RUNS="$runs" \
+          AS_SIMD_MASK_RUNS="$masks" \
           node_modules/.bin/asc corpora/equal-residuals/index.ts --config none --enable bulk-memory \
-          -O3 --exportRuntime "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
-        if [ "$profile" != plain ]; then
+          -O3 --exportRuntime "$simd" simd ${transform:+"$transform"} ${transform_path:+"$transform_path"} \
+          -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        if [ "$simd" = --disable ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
+        set -- "$@" "$dir/$profile.wasm"
       done
       test "$(rg -c '^ +call .*MultiWordStream[0-9]+Scan$' "$dir/runs.wat")" = 4
-      node corpora/uniform-mask-streams/check.mjs --equal "$dir/plain.wasm" "$dir/control.wasm" "$dir/runs.wasm"
+      if [ "$mixed" = 1 ]; then
+        test "$(rg -c '^ +call .*as-simd-mask-runs-dispatch$' "$dir/mixed.wat")" = 4
+        set -- --large "$@"
+      fi
+      node corpora/uniform-mask-streams/check.mjs --equal "$@"
     done
     for size in $sizes; do
       for fixture in $fixtures; do
@@ -47,16 +69,17 @@ case "$action" in
           results="$out/$fixture-$size/phase-$phase"
           if [ "$action" = measure ]; then
             AS_SIMD_PAIRED_INPUT="$input" AS_SIMD_PAIRED_RESULTS="$results" AS_SIMD_PAIRED_PHASE="$phase" \
-              AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="plain control" \
-              sh corpora/measure-paired-streams.sh "$out" uniform-mask-equal-residuals "$revision" runs
+              AS_SIMD_PAIRED_SIZES="$size" AS_SIMD_PAIRED_BASELINES="$baselines" \
+              sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" "$candidate"
           else
             printf '\n### %s, %s bytes, phase %s\n\n' "$fixture" "$size" "$phase"
-            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" <<'JS'
+            node --input-type=module - "$out" "$results" "$input" "$phase" "$size" "$baselines" "$candidate" <<'JS'
 import { reportStreams } from "./corpora/report-paired-streams.mjs";
-const [build, results, input, phase, size] = process.argv.slice(2);
+const [build, results, input, phase, size, baselineList, candidate] = process.argv.slice(2);
+const baselines = baselineList.split(" ");
 reportStreams(results, {
   build, input, inputSpans: 3, bufferPhase: Number(phase), sizes: [Number(size)],
-  baselines: ["plain", "control"], candidates: ["runs"], profiles: ["plain", "control", "runs"],
+  baselines, candidates: [candidate], profiles: [...baselines, candidate],
   kernels: ["pcmResidual", "pcmClippedResidual", "byteResidual", "xorResidual"],
 });
 JS

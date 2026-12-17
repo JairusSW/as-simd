@@ -7,12 +7,14 @@ type RunAction = { fill: UniformByte } | { source: number };
 type Run = { byte: UniformByte; action: RunAction };
 type Input = { cursor: number; align: number };
 type Mode = "simd" | "mixed" | "outline" | "gate" | "either" | "absorbing" | "split" | "tuned" |
-  "fill-dispatch" | "fill-split";
-type Probe = { cursor: number; byte: UniformByte | "both"; scan: number };
+  "fill-dispatch" | "fill-split" | "equal-residual";
+type Probe = { cursor: number; byte: UniformByte | "both"; scan: number; compare?: number };
 
 const intersection = new Set([b.AndVec128, b.MinUVecI8x16, b.MinUVecI16x8, b.MinUVecI32x4]);
 const union = new Set([b.OrVec128, b.MaxUVecI8x16, b.MaxUVecI16x8, b.MaxUVecI32x4]);
 const product = new Set([b.MulVecI16x8, b.MulVecI32x4, b.MulVecI64x2]);
+const residual = new Set([b.XorVec128, b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
+  b.SubSatSVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI8x16, b.SubSatUVecI16x8]);
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -28,9 +30,10 @@ function input(expr: number): Input | undefined {
   return cursor === undefined ? undefined : { cursor, align };
 }
 
-function maskMap(value: number) {
+function maskMap(value: number, equal: boolean) {
   const id = b.getExpressionId(value);
   if (id === b.SIMDTernaryId) {
+    if (equal) return;
     const { op, a, b: rhs, c } = b.getExpressionInfo(value) as b.SIMDTernaryInfo;
     if (op !== b.BitselectVec128) return;
     const left = input(a), right = input(rhs), mask = input(c);
@@ -44,7 +47,10 @@ function maskMap(value: number) {
   if (!left || !mask) return;
   const copy = { source: left.cursor };
   let runs: Run[];
-  if (intersection.has(op)) runs = [{ byte: 0, action: { fill: 0 } }, { byte: 255, action: copy }];
+  if (equal) {
+    if (!residual.has(op)) return;
+    runs = [{ byte: 0, action: { fill: 0 } }];
+  } else if (intersection.has(op)) runs = [{ byte: 0, action: { fill: 0 } }, { byte: 255, action: copy }];
   else if (union.has(op)) runs = [{ byte: 0, action: copy }, { byte: 255, action: { fill: 255 } }];
   else if (op === b.AndNotVec128) runs = [{ byte: 0, action: copy }, { byte: 255, action: { fill: 0 } }];
   else if (product.has(op)) runs = [{ byte: 0, action: { fill: 0 } }];
@@ -63,11 +69,12 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   const dst = local(store.ptr);
   if (dst === undefined || store.bytes !== 16 || store.offset || store.isAtomic || b.getExpressionType(store.value) !== b.v128)
     return 0;
-  const map = maskMap(store.value);
+  const equal = mode === "equal-residual";
+  const map = maskMap(store.value, equal);
   if (!map) return 0;
   const { op, left, right, mask } = map;
   const tuned = mode === "tuned";
-  const dispatch = mode === "fill-dispatch" || mode === "fill-split";
+  const dispatch = mode === "fill-dispatch" || mode === "fill-split" || equal;
   const fills = map.runs.filter(run => "fill" in run.action);
   const runs = dispatch ? fills : map.runs;
   if (!runs.length) return 0;
@@ -91,8 +98,8 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
         !pending.delete(set.index)) return 0;
   }
 
-  const absorbing = dispatch || mode === "absorbing" || mode === "split" || tuned && !right;
-  const gated = mode === "gate" || mode === "either" || absorbing;
+  const absorbing = !equal && (dispatch || mode === "absorbing" || mode === "split" || tuned && !right);
+  const gated = equal || mode === "gate" || mode === "either" || absorbing;
   const reversible = mode === "either" && !right && op !== b.AndNotVec128;
   if (mode !== "outline" && !tuned && !gated)
     return emitRuns(m, func, label, count, cursors, dst, store.align, map, mode === "mixed");
@@ -127,7 +134,7 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
     const remaining = raw._BinaryenFunctionAddVar(helper, b.i32);
     raw._BinaryenFunctionSetBody(helper, m.block(null, [
       m.local.set(remaining, get(argument)),
-      emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse, dispatch),
+      emitRuns(m, helper, name, remaining, cursorSlots, 0, store.align, helperMap, false, reverse, dispatch, equal),
       i.sub(get(argument), get(remaining)),
     ], b.i32));
     return (inputs: number[], blocks = count) => m.call(helperName, [...inputs.map(get), get(blocks)], b.i32);
@@ -138,15 +145,15 @@ export function uniformMaskRuns(m: b.Module, func: number, body: number[], count
   const other = absorbing && !right && alternateRuns.length
     ? makeScanner(label + "-absorb", alternateRuns, reverse) : undefined;
 
-  if (dispatch && other) {
+  if (dispatch) {
     // Complete the entire map in the cold path, including its final
     // vectors. The original function has no cursor updates on the
     // failed-dispatch path and can retain its dense register layout.
     const name = functionName + "." + label + "-dispatch";
     const attempt = m.addFunction(name, b.createType([b.i32, b.i32, b.i32, b.i32]), b.i32, [], i.const(0));
     raw._BinaryenFunctionSetBody(attempt, probeRuns(m, attempt, 3,
-      { cursor: 2, byte: runs[0].byte, scan: call([0, 1, 2], 3) },
-      { cursor: 1, byte: alternateRuns[0].byte, scan: other([0, 2, 1], 3) }));
+      { cursor: 2, byte: runs[0].byte, scan: call([0, 1, 2], 3), compare: equal ? 1 : undefined },
+      other && { cursor: 1, byte: alternateRuns[0].byte, scan: other([0, 2, 1], 3) }));
     preserveFunctions(m, [name]);
     return m.if(i.ge_u(get(count), i.const(65536)), m.if(
       m.call(name, [...cursors.map(get), get(count)], b.i32), m.return()));
@@ -183,13 +190,15 @@ function probeRuns(m: b.Module, func: number, count: number, main: Probe, altern
   const extent = raw._BinaryenFunctionAddVar(func, b.i64);
   const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
   const step = raw._BinaryenFunctionAddVar(func, b.i32);
-  const probes = ({ cursor, byte }: Probe) => {
-    const end = l.add(l.extend_u(get(cursor)), m.local.get(bytes, b.i64));
-    const safe = l.le_u(end, m.local.get(extent, b.i64));
+  const probes = ({ cursor, byte, compare }: Probe) => {
+    const safeSpan = (slot: number) => l.le_u(
+      l.add(l.extend_u(get(slot)), m.local.get(bytes, b.i64)), m.local.get(extent, b.i64));
+    const safe = compare === undefined ? safeSpan(cursor) : i.and(safeSpan(cursor), safeSpan(compare));
     const probe = (quarter: number) => {
-      const address = quarter === 0 ? get(cursor) :
-        i.add(get(cursor), quarter === 1 ? get(step) : i.mul(get(step), i.const(quarter)));
-      const word = l.load(0, 1, address);
+      const address = (slot: number) => quarter === 0 ? get(slot) :
+        i.add(get(slot), quarter === 1 ? get(step) : i.mul(get(step), i.const(quarter)));
+      const word = l.load(0, 1, address(cursor));
+      if (compare !== undefined) return l.eq(word, l.load(0, 1, address(compare)));
       // Adding one wraps all ones to zero and maps all zeros to one.
       if (byte === "both") return l.lt_u(l.add(word, l.const(1)), l.const(2));
       return byte === 255 ? l.eq(word, l.const(-1n)) : l.eqz(word);
@@ -208,7 +217,7 @@ function probeRuns(m: b.Module, func: number, count: number, main: Probe, altern
 
 function emitRuns(m: b.Module, func: number, label: string, count: number, cursors: number[],
   dst: number, align: number, map: NonNullable<ReturnType<typeof maskMap>>, mixed: boolean, reverse = false,
-  complete = false): number {
+  complete = false, equal = false): number {
   const { op, left, right, mask, runs } = map;
   const i = m.i32, l = m.i64;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -228,7 +237,7 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
   const first = raw._BinaryenFunctionAddVar(func, b.i64);
   const index = raw._BinaryenFunctionAddVar(func, b.i32);
   const bytes = (blocks: number) => i.shl(blocks, i.const(4));
-  const address = () => i.add(get(mask.cursor), bytes(get(tested)));
+  const address = (cursor = mask.cursor) => i.add(get(cursor), bytes(get(tested)));
   const enough = () => i.ge_u(get(count), i.const(width));
   const advance = (blocks: () => number) => [
     ...cursors.map(cursor => m.local.set(cursor, i.add(get(cursor), bytes(blocks())))),
@@ -244,9 +253,22 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
       l.load(vectors * 16 + j * 8, 1, at())).reduce(byte ? l.and : l.or);
     return i.and(matches, l.eq(words, l.const(byte ? -1n : 0n)));
   };
+  const allMatch = (otherAddress: () => number, maskAddress: () => number) => {
+    // Use SIMD for the entire admitted tile. The scalar caller probes
+    // only sample words, so each skipped byte must still be compared.
+    const differences = Array.from({ length: width }, (_, j) =>
+      m.v128.xor(m.v128.load(j * 16, 1, otherAddress()), m.v128.load(j * 16, 1, maskAddress())));
+    for (let stride = width >> 1; stride; stride >>= 1) {
+      for (let j = 0; j < stride; j++) differences[j] = m.v128.or(differences[j], differences[j + stride]);
+    }
+    return i.eqz(m.v128.any_true(differences[0]));
+  };
 
   const exit = label + "-done", admitted = label + "-admit", sample = label + "-sample";
-  const peek = (at: number) => m.local.set(first, l.load(0, 1, at));
+  const peek = (at: number, other?: number) => {
+    const word = l.load(0, 1, at);
+    return m.local.set(first, other === undefined ? word : l.xor(word, l.load(0, 1, other)));
+  };
   const matchesFirst = (byte: UniformByte) => l.eq(m.local.get(first, b.i64), l.const(byte ? -1n : 0n));
   const tryRun = ({ byte, action }: Run) => {
     const scan = label + "-scan-" + byte, endRun = scan + "-end";
@@ -257,7 +279,7 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
       m.local.set(tested, i.const(0)),
       m.block(endRun, [m.loop(scan, m.block(null, [
         m.br(endRun, i.lt_u(i.sub(get(count), get(tested)), i.const(width))),
-        m.br(endRun, i.eqz(all(byte, address))),
+        m.br(endRun, i.eqz(equal ? allMatch(() => address(left.cursor), address) : all(byte, address))),
         m.local.set(tested, i.add(get(tested), i.const(width))),
         m.br(scan),
       ]))]),
@@ -280,19 +302,20 @@ function emitRuns(m: b.Module, func: number, label: string, count: number, curso
 
   // A few probes admit the alternate schedule. Only scans of the whole
   // group authorize an omitted load, a fill, or a copy.
-  const sampleAt = () => i.add(get(mask.cursor), bytes(get(index)));
+  const sampleAt = (cursor = mask.cursor) => i.add(get(cursor), bytes(get(index)));
   const step = raw._BinaryenFunctionAddVar(func, b.i32);
   const run = m.block(exit, [
     m.local.set(step, i.and(i.shr_u(get(count), i.const(2)), i.const(-width))),
     m.local.set(index, i.const(0)),
     m.block(admitted, [m.loop(sample, m.block(null, [
-      peek(sampleAt()),
-      ...runs.map(({ byte }) => m.br(admitted, m.if(matchesFirst(byte), all(byte, sampleAt), i.const(0)))),
+      peek(sampleAt(), equal ? sampleAt(left.cursor) : undefined),
+      ...runs.map(({ byte }) => m.br(admitted, m.if(matchesFirst(byte),
+        equal ? allMatch(() => sampleAt(left.cursor), sampleAt) : all(byte, sampleAt), i.const(0)))),
       m.br(sample, i.lt_u(m.local.tee(index, i.add(get(index), get(step)), b.i32), i.shl(get(step), i.const(2)))),
     ]))]),
     m.br(exit, i.eq(get(index), i.shl(get(step), i.const(2)))),
     m.loop(label, m.block(null, [
-      peek(get(mask.cursor)),
+      peek(get(mask.cursor), equal ? get(left.cursor) : undefined),
       ...runs.map(tryRun),
       m.local.set(budget, i.const(16)),
       m.loop(dense, m.block(null, [

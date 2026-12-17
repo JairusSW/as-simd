@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
-const large = files[0] === "--large";
-const equal = files[0] === "--equal";
-if (large || equal) files.shift();
+const large = files.includes("--large");
+const equal = files.includes("--equal");
+while (files[0] === "--large" || files[0] === "--equal") files.shift();
 const [plain, ...candidates] = files;
 assert.ok(plain && candidates.length);
 const apis = await Promise.all([plain, ...candidates].map(async file => {
@@ -123,7 +123,14 @@ if (large) {
     const end = Math.min(window, mask + count * 16);
     for (let offset = mask; offset < end; offset += 4096) {
       const page = (offset - mask) / 4096;
-      if (page % 4 !== 3) initial.fill(page & 1 ? 255 : 0, offset, Math.min(end, offset + 4096));
+      if (page % 4 === 3) continue;
+      if (equal) {
+        const other = locations[uniform === 1 ? 2 : 1];
+        const start = other + offset - mask;
+        initial.copyWithin(offset, start, start + Math.min(4096, end - offset));
+      } else {
+        initial.fill(page & 1 ? 255 : 0, offset, Math.min(end, offset + 4096));
+      }
     }
     for (const name of names) {
       const outcomes = apis.map((api, index) => {
