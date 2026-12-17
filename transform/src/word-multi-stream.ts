@@ -103,15 +103,15 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
     const selection = method === "bitselect" ? condition.order : undefined;
     const forward = selection && left.source === selection.left && right.source === selection.right;
     const reverse = selection && left.source === selection.right && right.source === selection.left;
-    const averageArm = left.average ?? right.average;
-    const identityArm = left.average ? right.source : left.source;
+    const averageArm = left.average ?? right?.average;
+    const identityArm = left.average ? right?.source : left.source;
     const blend = selection && averageArm && identityArm !== undefined &&
       selection.type.slice(1) === averageArm.type.slice(1) &&
       (identityArm === selection.left || identityArm === selection.right) &&
       ((averageArm.left === selection.left && averageArm.right === selection.right) ||
         (averageArm.left === selection.right && averageArm.right === selection.left));
-    const delta = left.subtraction ?? right.subtraction;
-    const threshold = left.subtraction ? right.order : left.order;
+    const delta = left.subtraction ?? right?.subtraction;
+    const threshold = left.subtraction ? right?.order : left.order;
     const positiveDelta = method === "and" && delta && threshold &&
       (deltaOption === "1" || deltaOption === undefined && policy &&
         (threshold.type === "u8" || threshold.type === "i16" || policy.delta32 && delta.bits === "32")) &&
