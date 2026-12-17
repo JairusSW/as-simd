@@ -32,6 +32,7 @@ const integerConversions = process.env.AS_SIMD_INT_FLOAT_COMPARISONS;
 const integerOperandPairs = process.env.AS_SIMD_INT_FLOAT_PAIRS;
 const extendedNarrowMasks = process.env.AS_SIMD_EXTENDED_NARROW_MASKS;
 const nativeFloatPairs = process.env.AS_SIMD_NATIVE_FLOAT_PAIRS;
+const unsignedSaturation = process.env.AS_SIMD_WORD_UNSIGNED_SAT_STREAM;
 const laneIntervals = process.env.AS_SIMD_LANE_INTERVALS;
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
 const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
@@ -69,6 +70,7 @@ for (const profile of profiles) {
     ...(integerOperandPairs === undefined ? {} : { AS_SIMD_INT_FLOAT_PAIRS: integerOperandPairs }),
     ...(extendedNarrowMasks === undefined ? {} : { AS_SIMD_EXTENDED_NARROW_MASKS: extendedNarrowMasks }),
     ...(nativeFloatPairs === undefined ? {} : { AS_SIMD_NATIVE_FLOAT_PAIRS: nativeFloatPairs }),
+    ...(unsignedSaturation === undefined ? {} : { AS_SIMD_WORD_UNSIGNED_SAT_STREAM: unsignedSaturation }),
     ...(laneIntervals === undefined ? {} : { AS_SIMD_LANE_INTERVALS: laneIntervals }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",

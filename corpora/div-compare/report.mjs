@@ -15,16 +15,19 @@ const kernels = {
   "float-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "float-pairs": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "native-float-pairs": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
+  "packed-saturation-unsigned": ["mix8", "difference8", "mix16", "difference16"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
-const twoControls = ["captured-shifts", "repaired-compare", "packed-limits", "float-limits", "float-pairs"].includes(corpus);
+const unsignedSaturation = corpus === "packed-saturation-unsigned";
+const twoControls = unsignedSaturation || ["captured-shifts", "repaired-compare", "packed-limits", "float-limits", "float-pairs"].includes(corpus);
 const baselines = twoControls ? ["plain", "control"] : ["plain", "control", "hand"];
+const candidates = unsignedSaturation ? ["word", "pair"] : ["auto"];
 reportStreams(results, {
   baselines,
-  candidates: ["auto"],
+  candidates,
   kernels,
-  profiles: [...baselines, "auto"],
+  profiles: [...baselines, ...candidates],
   build,
   bufferPhase: Number(phase),
 });

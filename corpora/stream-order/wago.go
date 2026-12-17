@@ -1044,6 +1044,9 @@ func main() {
 				profiles = []string{"plain", "control", "cursor", "compact", "staged", "pipeline"}
 			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
+		case "packed-saturation-unsigned":
+			profiles = []string{"plain", "control", "word", "pair"}
+			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
 		case "float-formats":
 			profiles = []string{"plain", "simd"}
 			kernels = []string{"fp4Dot", "fp4Decode", "bf16Decode", "bf16Encode", "fp32Dot", "fp64Dot"}

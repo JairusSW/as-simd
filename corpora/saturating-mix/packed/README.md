@@ -574,3 +574,27 @@ the current schedules as its defaults. The four split schedules can
 be selected individually with `AS_SIMD_WORD_SAT_STREAM`.
 
 [Validated rates and raw samples](split-results).
+
+### Unsigned byte and halfword streams
+
+Unsigned saturating add and subtract can use the existing packed-word
+carry and borrow logic directly inside the same checked stream loops as
+signed saturation. `AS_SIMD_WORD_UNSIGNED_SAT_STREAM=word` writes each
+64-bit result as it is ready. `pair` computes the two vectors in a tile
+before storing either. Both schedules check the complete spans and reject
+forward overlap before moving any loads. The original per-vector order
+handles the fallback, including stores that cross the end of memory.
+
+The [AssemblyScript fixtures](unsigned.ts) cover byte and halfword add and
+subtract through advancing pointers and counted indexed loops. The
+correctness check covers all 65,536 unsigned byte pairs, at least 128,000
+halfword pairs, and compares output and preceding writes on boundary traps.
+
+```sh
+arch=x64
+atock -t build -- env GOTOOLCHAIN=go1.27.4 \
+  sh corpora/saturating-mix/packed/unsigned.sh "$arch" build
+atock -t bench -d 'as-simd: unsigned saturation on V8, JSC, and Wago' -e 90s -- \
+  sh corpora/saturating-mix/packed/unsigned.sh "$arch" measure
+sh corpora/div-compare/archive.sh "$arch" packed-saturation-unsigned
+```
