@@ -442,6 +442,39 @@ a handwritten balanced reduction, and the previous transform. For
 both placements, run the measurement and report commands with
 `AS_SIMD_BUFFER_PHASE=0` or `1` and a separate results directory.
 
+#### SIMD-free rectangular gradients
+
+`AS_SIMD_WORD_GRADIENT=4` processes two vectors at a time with packed
+64-bit words. Set it to `2` to process one vector per group. The first
+min/max pair shares one packed ordering calculation. The loop then
+carries the two extrema through the horizontal stages. When the lanes
+are signed, it biases both extrema into unsigned order before
+subtracting. Each high lane is at least its matching low lane, so the
+subtraction cannot borrow across lanes. On private 32-bit memory, the
+packed tail loads exactly within each vector window. It also handles
+forward overlap or a possible trap, completing each block before
+reading the next one. Shared memory and Memory64 retain the original
+loop.
+The build emits the same AssemblyScript gradient loops for stock SIMD
+and both packed schedules. The extrema are expressed directly in the
+loop body.
+
+```sh
+arch=arm64
+root=build/gradient-words
+atock -t build -- env PATH="$PATH" GOTOOLCHAIN=go1.27.4 sh -ec '
+  npm run build:transform
+  sh corpora/byte-windows/gradient-words.sh "$1" build
+  sh corpora/json-as/digit-runs/build-wago.sh "$2/runner-build" corpora/byte-windows/wago.go
+' sh "$arch" "$root"
+atock -t bench -d 'as-simd: packed rectangular gradients' -e 2m -- env PATH="$PATH" \
+  sh corpora/byte-windows/gradient-words.sh "$arch" measure "$root/runner-build/wago"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/byte-windows/report-native.mjs "$root" \
+    corpora/applications/buffers.ts "$root/results-$arch-phase$phase" rows-gradient-rectangular-words
+done
+```
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel

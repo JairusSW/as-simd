@@ -3,12 +3,12 @@ export function qualifiedPairedWindow(window) {
     return window.taps === 3 && window.lane === "u8" && window.start === 0 && window.tapStride === window.laneBytes;
 }
 const pairedMinimumBlocks = 4096;
-function rollingSteps({ tapStride, taps }, combine, loadWord = (word) => `load<u64>(src, ${8 * word})`, outputWords = 2) {
+function rollingSteps({ tapStride, taps }, combine, loadWord = (word) => `load<u64>(src, ${8 * word})`, outputWords = 2, slotPrefix = "w") {
     const sizes = [taps];
     while (sizes[0] > 1)
         sizes.unshift(Math.ceil(sizes[0] / 2));
     const levels = sizes.length - 1;
-    const slot = (level, word) => `w${level}_${word}`;
+    const slot = (level, word) => `${slotPrefix}${level}_${word}`;
     const seed = [];
     const loop = [];
     const carry = [];
@@ -35,8 +35,95 @@ function rollingSteps({ tapStride, taps }, combine, loadWord = (word) => `load<u
         }
     }
     return { seed, loop, carry, lo: slot(levels, 0), hi: slot(levels, 1),
+        levels,
         results: Array.from({ length: outputWords }, (_, word) => slot(levels, word)),
         inputWords: Array.from({ length: levels + outputWords }, (_, word) => slot(0, word)) };
+}
+function gradientStreamBody(window, helper, prefix, outputWords) {
+    const { rows, lane, start, tapStride, taps } = window;
+    const schedule = (width) => ({
+        high: rollingSteps(window, `${prefix}.borrowExtremum<${lane}, bool, bool>`, word => `highColumn${word}`, width, "high"),
+        low: rollingSteps(window, `${prefix}.borrowExtremum<${lane}, i32, bool>`, word => `lowColumn${word}`, width, "low"),
+    });
+    const { high, low } = schedule(outputWords);
+    const ordered = schedule(2);
+    const tail = Math.ceil(high.levels / 2);
+    const group = outputWords / 2;
+    const rowNames = rows.map((_, i) => `row${i}`);
+    const halo = (taps - 1) * tapStride;
+    const end = 16 + halo;
+    const guards = rowNames.map((name, i) => `
+    const first${i} = u64(${name}) + ${start};
+    const end${i} = u64(${name}) + span + ${start + halo};
+    fast = fast && end${i} <= limit && (u64(dst) <= first${i} || u64(dst) >= end${i});`).join("\n");
+    function column(word, exact = false) {
+        const at = word * 8;
+        const anchor = exact ? Math.min(at, end - 8) : at;
+        const load = (row) => {
+            if (exact && at >= end)
+                return "u64(0)";
+            const value = `load<u64>(${row}, ${start + anchor})`;
+            return at === anchor ? value : `${value} >> ${(at - anchor) * 8}`;
+        };
+        const loads = rowNames.map((row, i) => `p${word}_${i}`);
+        const statements = loads.map((name, i) => `const ${name} = ${load(rowNames[i])};`);
+        const maxima = [], minima = [];
+        for (let i = 0; i < loads.length; i += 2) {
+            const a = loads[i], b = loads[i + 1];
+            if (!b) {
+                maxima.push(a);
+                minima.push(a);
+                continue;
+            }
+            const delta = `d${word}_${i}`;
+            statements.push(`const ${delta} = ${prefix}.borrowExtremumDelta<${lane}, bool>(${a}, ${b});`);
+            maxima.push(`(${a} ^ ${delta})`);
+            minima.push(`(${b} ^ ${delta})`);
+        }
+        const fold = (values, max) => values.reduce((a, b) => `${prefix}.borrowExtremum<${lane}, ${max ? "bool" : "i32"}, bool>(${a}, ${b})`);
+        statements.push(`const highColumn${word} = ${fold(maxima, true)};`, `const lowColumn${word} = ${fold(minima, false)};`);
+        return statements.join("\n");
+    }
+    const bias = lane.startsWith("i") ? ` ^ <u64>${windowTopBits(window)}` : "";
+    const range = (hi, lo) => `(${hi}${bias}) - (${lo}${bias})`;
+    const advance = (bytes) => `${rowNames.map(name => `${name} += ${bytes};`).join("\n")}\ndst += ${bytes};`;
+    const stores = Array.from({ length: group }, (_, i) => {
+        const word = i * 2;
+        return `${prefix}.write(dst + ${i * 16}, ${range(high.results[word], low.results[word])},
+      ${range(high.results[word + 1], low.results[word + 1])});`;
+    }).join("\n");
+    return `function ${helper}(dst: usize, ${rowNames.map(name => `${name}: usize`).join(", ")}, blocks: u32): u32 {
+    const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
+    let fast = blocks >= 16 && u64(dst) + span <= limit;
+    ${guards}
+    const done = fast ? (blocks - ${tail}) & ${-group} : 0;
+    if (done) {
+      const stop = dst + (usize(done) << 4);
+      ${Array.from({ length: high.levels }, (_, i) => column(i)).join("\n")}
+      ${high.seed.join("\n")}
+      ${low.seed.join("\n")}
+      while (dst != stop) {
+        ${Array.from({ length: outputWords }, (_, i) => column(high.levels + i)).join("\n")}
+        ${high.loop.join("\n")}
+        ${low.loop.join("\n")}
+        ${stores}
+        ${high.carry.join("\n")}
+        ${low.carry.join("\n")}
+        ${advance(group * 16)}
+      }
+    }
+    let remaining = blocks - done;
+    while (remaining--) {
+      ${Array.from({ length: high.levels + 2 }, (_, i) => column(i, true)).join("\n")}
+      ${ordered.high.seed.join("\n")}
+      ${ordered.low.seed.join("\n")}
+      ${ordered.high.loop.join("\n")}
+      ${ordered.low.loop.join("\n")}
+      ${prefix}.write(dst, ${range(ordered.high.lo, ordered.low.lo)}, ${range(ordered.high.hi, ordered.low.hi)});
+      ${advance(16)}
+    }
+    return blocks;
+  }`;
 }
 function rowStreamBody(window, helper, prefix, balanced) {
     const { rows, lane, laneBytes, max, start, taps } = window;
@@ -280,6 +367,21 @@ export function streamRowWordWindows(fn, prefix, balanced, match, definitions, s
                 continue;
             const helper = `${prefix}RowWindow${definitions.length}`;
             definitions.push(rowStreamBody(window, helper, prefix, balanced));
+            result.push(wordStreamSetup(stream, window.rows, helper, statement, true));
+        }
+    return result;
+}
+export function streamWordGradients(fn, prefix, outputWords, match, definitions, statement) {
+    const result = [];
+    for (const rowCount of [1, 2, 3, 4, 5])
+        for (const stream of wordStreamLoops(fn, rowCount + 1, true, true)) {
+            const window = match(stream.call, stream.aliases);
+            if (!window || window.rows.length !== rowCount || window.rows.includes(stream.dst) ||
+                !window.rows.every(row => stream.cursors.includes(row)) ||
+                Math.floor(window.taps / 2) * window.tapStride > 8)
+                continue;
+            const helper = `${prefix}GradientStream${definitions.length}`;
+            definitions.push(gradientStreamBody(window, helper, prefix, outputWords));
             result.push(wordStreamSetup(stream, window.rows, helper, statement, true));
         }
     return result;

@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
   ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "wide-swar-ordered", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
-    "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads", "rows-gradient-horizontal-wide", "rows-gradient-rectangular"].includes(mode));
+    "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads", "rows-gradient-horizontal-wide", "rows-gradient-rectangular", "rows-gradient-rectangular-words"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const requestedPhase = process.env.AS_SIMD_BUFFER_PHASE;
@@ -15,6 +15,7 @@ const phase = requestedPhase === undefined ? undefined : Number(requestedPhase);
 if (phase !== undefined) assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
 const binaryMorphology = mode === "binary-morphology" || mode === "native-binary-morphology";
 const shortRounds = binaryMorphology || mode?.startsWith("wide-swar") || mode === "rows-wide-swar";
+const wordGradients = mode === "rows-gradient-rectangular-words";
 const digest = path => hash(join(dir, path + ".wasm"));
 const parse = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -86,6 +87,7 @@ for (const file of captures) {
       "rows-gradient-horizontal-loads": ["plain", "hand", "current", "horizontal-gradient4", "horizontal-gradient-load4", "horizontal-gradient-load8", "horizontal-gradient-preload4"],
       "rows-gradient-horizontal-wide": ["plain", "hand", "current", "horizontal-gradient-tree4"],
       "rows-gradient-rectangular": ["plain", "hand", "current", "rows-gradient-tree4"],
+      "rows-gradient-rectangular-words": ["plain", "control", "words2", "words4"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -97,7 +99,7 @@ for (const file of captures) {
     const shortStreams = { streams: 5, unary: 6, swizzle: 1, memory: 5, chacha: 1 };
     const streams = Object.hasOwn(shortStreams, suite);
     const cohort = suite === "cohort" || streams;
-    const kernels = suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
+    const kernels = wordGradients || suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
       binaryMorphology ? 2 : suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
     assert.equal(rows.length, kernels * expected[suite].length);
     for (const a of rows) {
@@ -115,7 +117,8 @@ for (const file of captures) {
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
-          : Math.min(Math.floor((shortRounds && !suite.startsWith("wide-swar-indexed") ? 4194304 : 16777216) / row.size), 32768));
+          : Math.min(Math.floor((wordGradients ? 1048576 :
+            shortRounds && !suite.startsWith("wide-swar-indexed") ? 4194304 : 16777216) / row.size), 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
@@ -139,7 +142,7 @@ for (const file of captures) {
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);
-  assert.equal(rows.length, suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
+  assert.equal(rows.length, wordGradients || suite === "rows-gradient-horizontal-wide" || suite === "rows-gradient-rectangular" ? 4 :
     binaryMorphology ? 2 : suite === "cohort" || pairCohort ? 24 : 3);
   for (const a of rows) {
     const r = reverse.find(row => row.name === a.name);
@@ -150,7 +153,7 @@ for (const file of captures) {
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       if (phase !== undefined) assert.deepEqual(row.bufferPhases, [phase, phase]);
       assert.equal(row.length, Number(size));
-      const bytes = shortRounds ? 4194304 :
+      const bytes = wordGradients ? 1048576 : shortRounds ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, Math.floor(bytes / row.length));

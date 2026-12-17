@@ -45,12 +45,20 @@ export function emitWordCursorLoop(cursors, width, layout, emit) {
     }
   }`;
 }
-export function wordStreamLoops(fn, count, allowAliases = false) {
+export function wordStreamLoops(fn, count, allowAliases = false, localCursors = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
+    const activePointers = localCursors ? new Set() : undefined;
     const result = [];
     for (const loop of fn.body.statements) {
+        if (activePointers && loop instanceof VariableStatement) {
+            for (const declaration of loop.declarations) {
+                if (declaration.flags & 16 && declaration.initializer &&
+                    simpleType(declaration.type ?? undefined, "usize"))
+                    activePointers.add(declaration.name.text);
+            }
+        }
         if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
             continue;
         const body = loop.body.statements;
@@ -63,7 +71,7 @@ export function wordStreamLoops(fn, count, allowAliases = false) {
                 break;
             const [decl] = init.declarations;
             if (init.declarations.length !== 1 || !(decl.flags & 8) || !decl.initializer ||
-                (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) ||
+                (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) || activePointers?.has(decl.name.text) ||
                 aliases.has(decl.name.text))
                 break;
             aliases.set(decl.name.text, decl.initializer);
@@ -89,7 +97,7 @@ export function wordStreamLoops(fn, count, allowAliases = false) {
                 !(expr.right instanceof IntegerLiteralExpression) || i64_to_f64(expr.right.value) !== 16)
                 return [];
             const cursor = wordStreamName(expr.left);
-            return cursor && simpleType(params.get(cursor), "usize") ? [cursor] : [];
+            return cursor && (simpleType(params.get(cursor), "usize") || activePointers?.has(cursor)) ? [cursor] : [];
         });
         if (cursors.length === count && new Set(cursors).size === count && cursors.includes(dst))
             result.push({ loop, call, dst, cursors, blocks, aliases });

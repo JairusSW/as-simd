@@ -532,7 +532,8 @@ export namespace FloatOps {
   return publishLanePair<T>(laneExtremum<T, Max>(aLo, bLo), laneExtremum<T, Max>(aHi, bHi));
 }
 
-@inline export function borrowExtremum<T, Max, ShiftMask>(a: u64, b: u64): u64 {
+/** XOR this delta into a for the maximum, or b for the minimum. */
+@inline export function borrowExtremumDelta<T, ShiftMask>(a: u64, b: u64): u64 {
   const different = a ^ b;
   const difference = a - b;
   // A borrow entering a lane can change its ordering flag only on a
@@ -541,7 +542,11 @@ export namespace FloatOps {
   const shift = sizeof<T>() * 8 - 1;
   const low = less >> shift;
   const mask = isBoolean<ShiftMask>() ? (less << 1) - low : low * ((u64(2) << shift) - 1);
-  return (isBoolean<Max>() ? a : b) ^ (different & mask);
+  return different & mask;
+}
+
+@inline export function borrowExtremum<T, Max, ShiftMask>(a: u64, b: u64): u64 {
+  return (isBoolean<Max>() ? a : b) ^ borrowExtremumDelta<T, ShiftMask>(a, b);
 }
 
 @inline export function borrowExtrema<T, Max, ShiftMask>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {

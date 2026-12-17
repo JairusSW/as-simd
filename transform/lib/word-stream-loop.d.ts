@@ -30,7 +30,7 @@ export type WordStreamSetup = {
 export type WordCursorLayout = "forward" | "end" | "relative";
 export declare function wordCursorLayout(tuned?: boolean): WordCursorLayout | undefined;
 export declare function emitWordCursorLoop(cursors: readonly string[], width: number, layout: WordCursorLayout | undefined, emit: (addresses: readonly string[]) => string): string;
-export declare function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases?: boolean): WordStream[];
+export declare function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases?: boolean, localCursors?: boolean): WordStream[];
 export declare function wordStreamSetup({ loop, dst, blocks, cursors }: WordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, complete?: boolean): WordStreamSetup;
 export declare function wordIndexedStreams(fn: FunctionDeclaration, allowLocals?: boolean, allowRange?: boolean, allowByteStride?: boolean, allowSignedZero?: boolean): IndexedWordStream[];
 export declare function indexedWordLocals({ call, locals }: IndexedWordStream, reuse?: boolean): ((expr: Expression) => Expression) | undefined;

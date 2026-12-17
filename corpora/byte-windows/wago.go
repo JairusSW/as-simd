@@ -231,7 +231,7 @@ func main() {
 	}
 	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
 	wideGradient := windowSuite == "rows-gradient-horizontal-wide"
-	rectangularGradient := windowSuite == "rows-gradient-rectangular"
+	rectangularGradient := windowSuite == "rows-gradient-rectangular" || windowSuite == "rows-gradient-rectangular-words"
 	horizontalGradient := windowSuite == "rows-gradient-horizontal" || wideGradient
 	gradient := windowSuite == "rows-gradient" || horizontalGradient || rectangularGradient
 	rows := windowSuite == "rows" || windowSuite == "rows-wide" || windowSuite == "rows-gradient"

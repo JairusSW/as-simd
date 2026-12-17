@@ -67,11 +67,19 @@ export function emitWordCursorLoop(cursors: readonly string[], width: number, la
   }`;
 }
 
-export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases = false): WordStream[] {
+export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases = false,
+  localCursors = false): WordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
+  const activePointers = localCursors ? new Set<string>() : undefined;
   const result: WordStream[] = [];
   for (const loop of fn.body.statements) {
+    if (activePointers && loop instanceof VariableStatement) {
+      for (const declaration of loop.declarations) {
+        if (declaration.flags & CommonFlags.Let && declaration.initializer &&
+            simpleType(declaration.type ?? undefined, "usize")) activePointers.add(declaration.name.text);
+      }
+    }
     if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
     const body = loop.body.statements;
     const storeIndex = body.length - count - 1;
@@ -81,7 +89,7 @@ export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAli
       if (!(init instanceof VariableStatement)) break;
       const [decl] = init.declarations;
       if (init.declarations.length !== 1 || !(decl.flags & CommonFlags.Const) || !decl.initializer ||
-          (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) ||
+          (decl.type && !simpleType(decl.type, "v128")) || params.has(decl.name.text) || activePointers?.has(decl.name.text) ||
           aliases.has(decl.name.text)) break;
       aliases.set(decl.name.text, decl.initializer);
     }
@@ -100,7 +108,7 @@ export function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAli
       if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus_Equals ||
           !(expr.right instanceof IntegerLiteralExpression) || i64_to_f64(expr.right.value) !== 16) return [];
       const cursor = wordStreamName(expr.left);
-      return cursor && simpleType(params.get(cursor), "usize") ? [cursor] : [];
+      return cursor && (simpleType(params.get(cursor), "usize") || activePointers?.has(cursor)) ? [cursor] : [];
     });
     if (cursors.length === count && new Set(cursors).size === count && cursors.includes(dst))
       result.push({ loop, call, dst, cursors, blocks, aliases });
