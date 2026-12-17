@@ -943,10 +943,22 @@ export class VectorLoopUnroller {
         const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
         const maskedMixerSetting = process.env["AS_SIMD_MASKED_MIXER"];
         const runtimeMask = body.length === 5;
-        const defaultMaskedMixer = engine === "v8" ? "words" :
-            engine === "jsc" ? runtimeMask ? "all-vector" : "vector" :
-                engine === "wago" ? "vector" : undefined;
-        const tunedMaskedMixer = maskedMixerSetting === undefined && target === "arm64" && defaultMaskedMixer !== undefined &&
+        let defaultMaskedMixer;
+        if (target === "arm64") {
+            if (engine === "v8")
+                defaultMaskedMixer = runtimeMask ? "words" : "split";
+            else if (engine === "jsc")
+                defaultMaskedMixer = runtimeMask ? "all-vector" : "vector";
+            else if (engine === "wago")
+                defaultMaskedMixer = "vector";
+        }
+        else if (target === "x64" && !runtimeMask) {
+            if (engine === "v8" || engine === "wago")
+                defaultMaskedMixer = "split";
+            else if (engine === "jsc")
+                defaultMaskedMixer = "vector";
+        }
+        const tunedMaskedMixer = maskedMixerSetting === undefined && defaultMaskedMixer !== undefined &&
             groupOption === undefined && pipeline === undefined &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
             process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === undefined && process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;

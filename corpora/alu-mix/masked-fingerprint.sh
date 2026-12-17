@@ -30,6 +30,13 @@ if [ "${AS_SIMD_MASKED_MIXER_CONSTANT_SWEEP:-0}" = 1 ]; then
 fi
 out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+extract_loop() {
+  awk '
+    /loop .*as-simd-masked-mixer/ { bulk=1 }
+    bulk { print }
+    /br_if .*as-simd-masked-mixer/ { exit }
+  ' "$1"
+}
 
 if [ "$mode" = build ]; then
   for engine in v8 jsc wago; do
@@ -50,11 +57,7 @@ if [ "$mode" = build ]; then
     for profile in $profiles; do
       set -- "$@" "$dir/$profile.wasm"
       case "$profile" in plain|hand) continue ;; esac
-      awk '
-        /loop .*as-simd-masked-mixer/ { bulk=1 }
-        bulk { print }
-        /br_if .*as-simd-masked-mixer/ { exit }
-      ' "$dir/$profile.wat" > "$dir/$profile-loop.wat"
+      extract_loop "$dir/$profile.wat" > "$dir/$profile-loop.wat"
       if [ "${profile#all-}" != "$profile" ]; then
         rg -q 'i64\.mul' "$dir/$profile-loop.wat"
         if rg -q 'i64x2\.mul' "$dir/$profile-loop.wat"; then exit 1; fi
@@ -77,6 +80,23 @@ if [ "$mode" = build ]; then
       node corpora/check.mjs "$@"
       node corpora/stream-order/traps.mjs --large-groups "$@"
     fi
+  done
+elif [ "$mode" = qualify ]; then
+  test "$suite" = masked-mixer-constant
+  for engine in v8 jsc wago; do
+    dir="$out/$engine"
+    selected=vector
+    if [ "$engine" = v8 ] || { [ "$arch" = x64 ] && [ "$engine" = wago ]; }; then selected=split; fi
+    (
+      unset AS_SIMD_MASKED_MIXER
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "$source" \
+        --config none --enable simd --exportRuntime -O3 --transform ./transform \
+        -o "$dir/default.wasm" -t "$dir/default.wat"
+    )
+    extract_loop "$dir/default.wat" > "$dir/default-loop.wat"
+    cmp "$dir/$selected-loop.wat" "$dir/default-loop.wat"
+    node corpora/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+    node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/default.wasm"
   done
 elif [ "$mode" = measure ]; then
   wago=${3:?pass the Wago stream runner}
