@@ -22,6 +22,12 @@ if [ "${AS_SIMD_MASK_RUNS_PROBES:-0}" = 1 ]; then
   fixtures="$fixtures left-sparse"
   suite=uniform-mask-probes
 fi
+if [ "${AS_SIMD_MASK_RUNS_ABSORPTION:-0}" = 1 ]; then
+  candidates=absorbing
+  baselines="plain control outline"
+  fixtures="sparse alternating dense left-sparse left-saturated"
+  suite=uniform-mask-absorbing
+fi
 profiles="$baselines $candidates"
 case "$action" in
   build)
@@ -33,7 +39,7 @@ case "$action" in
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          simd|mixed|outline|gate|either) mode=$profile ;;
+          simd|mixed|outline|gate|either|absorbing) mode=$profile ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASK_RUNS="$mode" \
           node_modules/.bin/asc corpora/uniform-mask-streams/index.ts --config none --enable simd \
@@ -42,10 +48,10 @@ case "$action" in
       set --
       for profile in $profiles; do
         case "$profile" in
-          simd|mixed|outline|gate|either) test "$(rg -c '^ +loop .*as-simd-mask-runs$' "$dir/$profile.wat")" = 7 ;;
+          simd|mixed|outline|gate|either|absorbing) test "$(rg -c '^ +loop .*as-simd-mask-runs$' "$dir/$profile.wat")" = 7 ;;
         esac
         case "$profile" in
-          outline|gate|either) test "$(rg -c '^ +call .*as-simd-mask-runs' "$dir/$profile.wat")" -ge 7 ;;
+          outline|gate|either|absorbing) test "$(rg -c '^ +call .*as-simd-mask-runs' "$dir/$profile.wat")" -ge 7 ;;
         esac
         set -- "$@" "$dir/$profile.wasm"
       done

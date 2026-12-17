@@ -45,18 +45,18 @@ const samples = [
 
 for (const name of names) {
   for (const [locations, count] of samples) {
-    for (const fixture of ["alternating", "zero", "ones", "dense", "left-zero", "left-ones"]) {
+    for (const fixture of ["alternating", "zero", "ones", "dense", "left-zero", "left-ones", "left-alternating"]) {
       bytes.set(dense);
       const mask = locations[fixture.startsWith("left-") ? 1 : 2];
       for (let offset = 0; offset < Math.min(16 * count, size - mask); offset++) {
         if (fixture === "zero" || fixture === "left-zero") bytes[mask + offset] = 0;
         if (fixture === "ones" || fixture === "left-ones") bytes[mask + offset] = 255;
-        if (fixture === "alternating" && Math.floor(offset / 4096) % 3 !== 2)
+        if (fixture.endsWith("alternating") && Math.floor(offset / 4096) % 3 !== 2)
           bytes[mask + offset] = Math.floor(offset / 4096) & 1 ? 255 : 0;
       }
       // Put a nonuniform byte at the end of a group whose scalar probe
       // sees all zeros. Only a complete group may authorize a shortcut.
-      if (fixture === "alternating" && mask + 127 < size) bytes[mask + 127] = 33;
+      if (fixture.endsWith("alternating") && mask + 127 < size) bytes[mask + 127] = 33;
       const outputs = apis.map((api, j) => {
         const base = initialSizes[j];
         const view = new Uint8Array(api.memory.buffer, base, size);

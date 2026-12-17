@@ -616,7 +616,7 @@ export class VectorLoopUnroller {
         const tunedMasks = target === "x64" && (engine === "v8" || engine === "jsc");
         const maskRuns = process.env["AS_SIMD_MASK_RUNS"] ?? (tunedMasks ? "tuned" : undefined);
         const uniformMasks = maskRuns === "simd" || maskRuns === "mixed" || maskRuns === "outline" ||
-            maskRuns === "gate" || maskRuns === "either" || maskRuns === "tuned";
+            maskRuns === "gate" || maskRuns === "either" || maskRuns === "absorbing" || maskRuns === "tuned";
         if (this.speedBuild && (uniformPrefix || copyRuns || fixedRuns || uniformMasks) &&
             process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
             const loop = node(expr, b.LoopId);
