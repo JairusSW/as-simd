@@ -94,6 +94,7 @@ case "$action" in
       if [ "$fills" != 0 ]; then set -- --large "$@"; fi
       node corpora/uniform-mask-streams/check.mjs "$@"
     done
+    if [ "$fills" = split ]; then node corpora/uniform-mask-streams/qualify.mjs "$out" fill-split; fi
     for size in $sizes; do
       for fixture in $(input_fixtures "$size"); do
         node corpora/uniform-mask-streams/input.mjs "$out/$fixture-$size.bin" "$size" "$fixture"

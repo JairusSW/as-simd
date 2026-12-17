@@ -162,3 +162,46 @@ unset AS_SIMD_MASK_RUNS_OUTLINE AS_SIMD_MASK_RUNS_PROBES AS_SIMD_MASK_RUNS_ABSOR
 export AS_SIMD_MASK_RUNS_SPLIT=1 AS_SIMD_PAIRED_SIZES=1048576
 export AS_SIMD_MASK_RUNS_DIR=build/uniform-mask-split/x64
 ```
+
+## Fill-only dispatch
+
+`AS_SIMD_MASK_RUNS=fill-dispatch` admits only absorbing runs. It fills
+the output for those runs and computes every other block with SIMD.
+It checks both operands, including the asymmetric zero and all-one
+cases of AND-NOT. Once admitted, the helper completes the entire map
+and its final partial tile. The caller can return immediately.
+`fill-split` also isolates the fallback loop and reuses the exact
+dense functions from the earlier split profile.
+
+At 1 MiB, the isolated fallback recovered Wago's dense throughput.
+The geometric mean across seven maps was 1.10–1.26× the
+non-isolated fill dispatcher and 0.99–1.01× the mask-disabled
+transform. On aligned zero-heavy right inputs, avoiding copies
+improved union and difference by 19% and 17% versus the earlier
+split profile. On the offset-one input, the earlier split profile
+was still faster for union, where its copy path happened to pay off.
+
+| 1 MiB case | V8 vs. mask-disabled | JSC vs. mask-disabled | Wago vs. mask-disabled | Wago MiB/s |
+| --- | ---: | ---: | ---: | ---: |
+| Right-sparse bitmap intersection, offset one | 1.34× | 1.37× | 1.84× | 27,193 |
+| Right-saturated bitmap union, offset one | 1.33× | 1.32× | 1.72× | 24,886 |
+| Right-saturated bitmap difference, offset one | 1.32× | 1.29× | 1.27× | 26,300 |
+
+The synthetic saturated fixture has fifteen all-one pages per dense
+page on the indicated operand. The 128-byte, 4 KiB and 64 KiB
+tests measure the fallback below the 1 MiB dispatch threshold.
+On aligned 64 KiB inputs, Wago's split profile was up to 7% slower
+than the mask-disabled transform. Both fill-only schedules are opt-in.
+
+The [fill captures](results/ryzen-mask-fills.tar.gz) contain both
+sweeps, including exact Wasm, raw timings and fixture hashes.
+Run build, runner, measure, and report with these settings. Select
+`AS_SIMD_MASK_RUNS_FILLS=1` and a fresh directory to replay the first
+sweep. Omit the standalone `qualify` command for these profiles.
+
+```sh
+unset AS_SIMD_MASK_RUNS_OUTLINE AS_SIMD_MASK_RUNS_PROBES AS_SIMD_MASK_RUNS_ABSORPTION AS_SIMD_MASK_RUNS_SPLIT
+unset AS_SIMD_PAIRED_SIZES
+export AS_SIMD_MASK_RUNS_FILLS=split
+export AS_SIMD_MASK_RUNS_DIR=build/uniform-mask-fill-split/x64
+```

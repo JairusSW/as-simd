@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [out] = process.argv.slice(2);
+const [out, experiment] = process.argv.slice(2);
 assert.ok(out);
 const enabled = new Set(["bitmapIntersection", "selectBytes", "minBytes", "multiplyWords"]);
 function functions(engine, profile) {
@@ -14,6 +14,18 @@ function functions(engine, profile) {
 
 for (const engine of ["v8", "jsc", "wago"]) {
   const earlier = functions(engine, "control");
+  if (experiment === "fill-split") {
+    const split = functions(engine, "split");
+    const fills = functions(engine, "fill-split");
+    assert.equal(fills.get("selectBytes"), earlier.get("selectBytes"), engine);
+    for (const name of earlier.keys()) {
+      if (name === "selectBytes") continue;
+      const dense = name + ".as-simd-mask-dense";
+      assert.ok(split.has(dense), `${engine}/${dense}`);
+      assert.equal(fills.get(dense), split.get(dense), `${engine}/${dense}`);
+    }
+    continue;
+  }
   const outlined = functions(engine, "outline");
   const absorbing = functions(engine, "absorbing");
   const chosen = functions(engine, "default");
@@ -43,4 +55,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
     assert.equal(body.replace(limit, "i32.const 1024\n  i32.ge_u"), measured.get(name), `${engine}/${name}`);
   }
 }
-console.log("AMD64 default mask helpers match the measured schedules with the 1 MiB dispatch cutoff.");
+if (experiment === "fill-split")
+  console.log("Fill dispatch reuses the measured dense functions and preserves byte selection.");
+else
+  console.log("AMD64 default mask helpers match the measured schedules with the 1 MiB dispatch cutoff.");
