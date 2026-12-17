@@ -1156,6 +1156,10 @@ checks in-place and overlapping spans and changes confined to the next
 band's lookahead.
 [Exact modules, samples, and reports](channel-half-range-capture.tar.gz).
 
+The 24-program application suite passed on both architectures. Its nine
+profiles per architecture were byte-identical to revision `5494af07`,
+and the full transform suite passed.
+
 These M4 Max results cover the three selected kernels. The first
 three columns compare the sampled schedule directly with the prior
 packed loop, across both sizes, placements, and execution orders.
