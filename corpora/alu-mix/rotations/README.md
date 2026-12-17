@@ -55,6 +55,32 @@ the corpus emits the same hot-loop instructions as the measured build.
 Set `AS_SIMD_MIXED_PIPELINE=0` to select the previous profile. The
 pipeline sweep uses that setting for its `auto` control.
 
+### Masked fingerprints across SIMD and GP registers
+
+The [RGB565 fixture](../masked-fingerprint.ts) selects the red and blue
+fields from one input and the green fields from another, then applies
+a 64-bit finalizer to the combined words. The transform recognizes the
+ordinary `v128.bitselect` and the lane-wide arithmetic in a single
+store loop. `AS_SIMD_MASKED_MIXER=vector` uses the shared SIMD selection
+and extracts two words for the GP finalizer. With `words`, each lane
+selects bits in GP registers before running the same arithmetic.
+
+Both modes start the next SIMD result between the GP lane computations.
+The `control` mode uses the same complete-span and overlap guard with
+SIMD for every block. The build checks the generated loop and compares
+full output and partial writes at traps with stock SIMD.
+
+```sh
+arch=arm64
+atock -t test -- sh -ec 'npm run build:transform
+  sh corpora/alu-mix/masked-fingerprint.sh "$1" build
+' sh "$arch"
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh build/masked-mixer/wago-build corpora/stream-order/wago.go
+atock -t bench -d 'as-simd: masked fingerprints' -e 2m -- \
+  sh corpora/alu-mix/masked-fingerprint.sh "$arch" measure build/masked-mixer/wago-build/wago
+node corpora/stream-cursors/report-tiles.mjs corpora/applications/buffers.ts "build/masked-mixer/$arch/results"
+```
+
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
 guarded serial and interleaved modules.

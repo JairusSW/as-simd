@@ -24,6 +24,10 @@ export function shiftI64Lane(m, op, word, count) {
 export function shiftRuntimeI64Lane(m, op, word, count) {
     return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op), word, m.i64.extend_u(m.copyExpression(count)));
 }
+export function selectWord(m, yes, no, mask, saved) {
+    const difference = m.i64.xor(yes, m.local.tee(saved, no, b.i64));
+    return m.i64.xor(m.i64.and(difference, mask), m.local.get(saved, b.i64));
+}
 function address(expr) {
     const p = b.getExpressionInfo(expr);
     return (p.id === b.LocalGetId ||
@@ -214,7 +218,7 @@ export function exposeProductInputs(module, allProducts = false) {
     for (const func of products.functions)
         module.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
 }
-export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed) {
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed, maskedSeed) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -259,7 +263,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const seedSetting = process.env["AS_SIMD_MIXED_WORD_SEED"];
     const qualifySeed = tuneTwoInputs && seedSetting !== "0";
     const directInputs = new Set();
-    let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false;
+    let directLoads = 0, averages = 0, productAdds = 0, productBitwise = false, maskedSeeds = 0;
     const defined = new Set();
     const resolve = (expr) => productSchedule ? immutableConstantInput(m, expr) : expr;
     function supported(expr) {
@@ -309,6 +313,15 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                     return false;
                 defined.add(d.index);
                 return true;
+            }
+            case b.SIMDTernaryId: {
+                const v = n;
+                if (!maskedSeed || v.op !== b.BitselectVec128 ||
+                    b.getExpressionId(v.a) !== b.LoadId || b.getExpressionId(v.b) !== b.LoadId ||
+                    b.getExpressionId(v.c) !== b.ConstId)
+                    return false;
+                maskedSeeds++;
+                return supported(v.a) && supported(v.b) && supported(v.c);
             }
             case b.BinaryId: {
                 const v = n;
@@ -390,6 +403,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     }
     if (pipelineSeed && (!compoundSeed || directLoads !== 2 || directInputs.size !== 2))
         return;
+    if (maskedSeed && (maskedSeeds !== 1 || directLoads !== 2 || directInputs.size !== 2 ||
+        multiplies < 2 || hasVariableRotate || foldedCountAssignment))
+        return;
     if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
         byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
         return;
@@ -399,7 +415,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return mixedLaneStore(m, func, expr, false);
     if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
         return mixedLaneStore(m, func, expr, false);
-    const twoLoads = averagePeriod || productSchedule || tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
+    const twoLoads = averagePeriod || productSchedule || tuneTwoInputs || maskedSeed || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
     if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads))))
         return;
     const jsc = target === "x64" && engine === "jsc";
@@ -433,10 +449,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         period = product === "gp" ? 1 : 2;
     if (pipelineSeed === "words")
         period = 1;
+    if (maskedSeed)
+        period = 2;
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
-    const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
+    const memorySchedule = maskedSeed ? "store" : process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
         (compoundSeed ? "both" : combineInputs ? "load" : armVectorStore ? "store" : undefined);
     const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
     const vectorStore = memorySchedule === "store" || memorySchedule === "both";
@@ -538,6 +556,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                 const repeated = 0xffffffffffffffffn / ((1n << BigInt(width)) - 1n);
                 return m.i64.const(BigInt.asIntN(64, repeated * BigInt.asUintN(width, BigInt(value))));
             }
+            case b.SIMDTernaryId: {
+                const v = n;
+                if (maskedSeed === "vector")
+                    return extractWord(high, () => m.copyExpression(expr));
+                return selectWord(m, lane(v.a, high), lane(v.b, high), lane(v.c, high), newLocal());
+            }
             case b.BinaryId: {
                 const v = n;
                 if (averagePeriod && isAverage(v.op))
@@ -577,7 +601,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const highValue = lane(store.value, true);
     return {
         period,
-        interleaveInputs: (productSchedule || pipelineSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
+        interleaveInputs: (productSchedule || pipelineSeed || maskedSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
             !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
         body: m.block(null, [
             ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),

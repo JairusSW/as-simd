@@ -196,13 +196,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         selection === "i64-product-auto" ? "auto" : undefined;
     const seedPipeline = selection === "seed-words" ? "words" :
         selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead" ? "mixed" : undefined;
+    const maskedSeed = selection === "masked-mixer-vector" || selection === "masked-mixer-control" ? "vector" :
+        selection === "masked-mixer-words" ? "words" : undefined;
     const words = kind === "interleaved-words"
-        ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product, seedPipeline) : undefined;
+        ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product, seedPipeline, maskedSeed) : undefined;
     const interleaveInputs = words?.interleaveInputs;
     if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||
         factor === "auto" || factor % words.period !== 0))
         return 0;
-    const interleave = selection === "average-control" ? undefined : words;
+    const interleave = selection === "average-control" || selection === "masked-mixer-control" ? undefined : words;
     const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
     const averageMode = process.env["AS_SIMD_STABLE_AVERAGE"];
     const value = b.getExpressionInfo(store.value);

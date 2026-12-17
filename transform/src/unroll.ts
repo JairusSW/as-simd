@@ -1009,6 +1009,15 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
     const interleave = tuneRotateMixer ? 4 : Number(pipeline);
     const enableMixed = process.env["AS_SIMD_MIXED_LANES"] !== "0";
+    const maskedMixer = process.env["AS_SIMD_MASKED_MIXER"];
+    if (this.speedBuild && header && grouped && !tail && body.length === 4 &&
+        (maskedMixer === "control" || enableMixed && (maskedMixer === "vector" || maskedMixer === "words"))) {
+      const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-masked-mixer", 4, "interleaved-words",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        `masked-mixer-${maskedMixer}`, undefined, 128);
+      if (staged) return this.module.block(null, [staged, expr]);
+    }
     const seedPipeline = process.env["AS_SIMD_SHARED_SEED_PIPELINE"] ??
       (target === "x64" && engine === "jsc" && pipeline === undefined && groupOption === undefined &&
         process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&

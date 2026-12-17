@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
-import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, matchVariableRotate, shiftI64Lane, shiftRuntimeI64Lane } from "./mixed-lanes.js";
+import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, matchVariableRotate, selectWord, shiftI64Lane, shiftRuntimeI64Lane } from "./mixed-lanes.js";
 import { matchWordByteRotate } from "./byte-rotate.js";
 import { exactMapSchedule, simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -608,10 +608,7 @@ function mapWord(m, expr, lane, load, temporary, slot, lowerRotates, steps, inpu
         }
         if (n.id === b.SIMDTernaryId) {
             const select = n;
-            const yes = emit(select.a), no = emit(select.b), mask = emit(select.c);
-            const saved = slot();
-            const difference = m.i64.xor(yes, m.local.tee(saved, no, b.i64));
-            return m.i64.xor(m.i64.and(difference, mask), m.local.get(saved, b.i64));
+            return selectWord(m, emit(select.a), emit(select.b), emit(select.c), slot());
         }
         const op = n;
         const rotate = lowerRotates && matchI64LaneRotate(op);
