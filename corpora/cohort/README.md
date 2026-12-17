@@ -281,6 +281,64 @@ sh corpora/div-compare/archive.sh "$arch" word-cursor-maps
 atock -t test -- node corpora/cohort/build-word-cursors.mjs "$arch" verify-profile maps
 ```
 
+## Ordered AMD64 cursor maps
+
+The ordered schedules group four or eight consecutive SIMD stores and
+keep the source program's load and store order within each group. Unlike
+load-ahead schedules, they can group overlapping spans while preserving
+the writes preceding a memory trap. They use the original loop for short
+spans and 4 GiB linear memory. The `forward4` schedule advances the
+individual cursors and compares the destination with its end address.
+`relative4` and `relative8` hold the stream ends fixed and advance one
+shared displacement toward zero.
+
+The Ryzen 5950X sweep covered the full 24-program cohort on V8,
+JavaScriptCore, and Wago at 64 KiB and 1 MiB, aligned and offset by one
+byte. Eight kernel bodies changed. Geometric means for those eight
+reached 0.921–0.965× the current V8 transform and 0.973–1.046× on
+JavaScriptCore across sizes, placements, and candidates. Wago's forward
+schedule reached 0.962–1.001×, and its shared-displacement schedules
+reached 0.687–0.949×. In particular, V8 horizontal morphology lost
+28–36%, where the existing sliding window uses fewer loads.
+
+The separate Wago capture changes only the in-place XOR parity body.
+Rates are MiB/s of input. The parity-only schedule remains opt-in
+because the one-byte-offset 1 MiB case lost 3.0% against the current
+transform.
+
+| Input | Offset | Plain SIMD | Handwritten SIMD | as-simd | Ordered parity |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 KiB | 0 | 14,345 | 20,066 | 23,200 | 24,434 (1.053× as-simd) |
+| 1 MiB | 0 | 15,513 | 21,782 | 26,146 | 26,188 (1.002×) |
+| 64 KiB | 1 | 9,248 | 17,063 | 19,210 | 19,486 (1.014×) |
+| 1 MiB | 1 | 8,754 | 16,899 | 20,018 | 19,415 (0.970×) |
+
+The build compares all application outputs and the bytes written before
+a trap. Qualification checks that the parity-only build changes exactly
+the tested XOR body. Set `AS_SIMD_ORDERED_CURSOR_MAPS=forward4`,
+`relative4`, or `relative8` to try the broad schedules, or `parity` for
+the Wago AMD64 parity-only selection. The [capture](results/ordered-cursors-x64.tar.gz)
+includes Wasm, input hashes, timing samples, and the six sweep and two
+parity reports. Use the pinned Twitter fixture.
+
+```sh
+input=../json-as/assembly/__benches__/payloads/twitter.min.json
+atock -t test -- sh -ec '
+  npm run build:transform
+  sh corpora/cohort/ordered-cursors.sh build "$1"
+  sh corpora/cohort/ordered-cursors.sh qualify
+' sh "$input"
+atock -t build -- sh corpora/cohort/ordered-cursors.sh runner
+atock -t bench -d 'as-simd: ordered AMD64 cursor maps' -- taskset -c 2 \
+  sh corpora/cohort/ordered-cursors.sh measure
+sh corpora/cohort/ordered-cursors.sh report
+```
+
+To reproduce the exact parity comparison, use `measure-selected` and
+`report-selected` in the last two commands. To replay archived samples,
+extract the capture, copy the pinned fixture as `input.json` alongside
+`manifest.json`, and set `AS_SIMD_ORDERED_CURSOR_DIR` to that directory.
+
 ## Compact end-relative pipeline
 
 `AS_SIMD_END_PIPELINE_LAYOUT=compact` shares the grouped loop body with
