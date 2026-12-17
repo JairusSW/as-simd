@@ -265,12 +265,14 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar":
+		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar", "runtime-morphology-native-pairs":
 			profiles = []string{"plain", "control", "hand", "tree", "packed"}
 			if suite == "runtime-morphology-default" {
 				profiles = []string{"plain", "hand", "default"}
 			} else if suite == "runtime-morphology-swar" {
 				profiles = []string{"plain", "hand", "polyfill", "control", "words", "pairs"}
+			} else if suite == "runtime-morphology-native-pairs" {
+				profiles = []string{"plain", "hand", "tree", "packed", "packed-pairs"}
 			}
 			kernels = []string{"dilateRuntime3", "erodeSignedRuntime5", "dilateRuntime9"}
 			var err error

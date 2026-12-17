@@ -18,6 +18,11 @@ if [ "${AS_SIMD_MORPHOLOGY_DEFAULT:-0}" = 1 ]; then
   candidate=default
   suite=runtime-morphology-default
 fi
+if [ "${AS_SIMD_MORPHOLOGY_NATIVE_PAIRS:-0}" = 1 ]; then
+  baselines="plain hand tree packed"
+  candidate=packed-pairs
+  suite=runtime-morphology-native-pairs
+fi
 if [ "$swar" = 1 ]; then
   baselines="plain hand polyfill control words"
   candidate=pairs
@@ -46,6 +51,7 @@ compile() (
     hand) hand=1 ;;
     tree) schedule=tree4; runtime=1; set -- --transform ./transform "$@" ;;
     packed) schedule=packed4; set -- --transform ./transform "$@" ;;
+    packed-pairs) schedule=packed-pairs4; set -- --transform ./transform "$@" ;;
     control) set -- --transform ./transform "$@" ;;
     polyfill) optimize=0; set -- --transform ./transform "$@" ;;
     words) layout=packed; set -- --transform ./transform "$@" ;;
@@ -89,11 +95,16 @@ case "$action" in
       else
         schedules="tree packed"
         if [ "$candidate" = default ]; then schedules=default; fi
+        if [ "$candidate" = packed-pairs ]; then schedules="tree packed packed-pairs"; fi
         for profile in $schedules; do
           test "$(rg -c 'loop .*as-simd-native-windows$' "$dir/$profile.wat")" = 3
         done
         if [ "$candidate" = packed ] || [ "$engine" = jsc ]; then
           test "$(rg -c 'i8x16.bitmask' "$dir/$candidate.wat")" -gt 0
+        fi
+        if [ "$candidate" = packed-pairs ]; then
+          rg -q 'i64.shr_u' "$dir/$candidate.wat"
+          rg -q 'i8x16.bitmask' "$dir/$candidate.wat"
         fi
       fi
       node corpora/byte-windows/check-runtime-morphology.mjs "$@"

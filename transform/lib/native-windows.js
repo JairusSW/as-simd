@@ -92,7 +92,7 @@ export function nativeBinaryWindowSchedule(speedBuild, override) {
         engine === "v8" || engine === "jsc" ? "stream4" : "";
     const option = process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"];
     const setting = override ?? option ?? preset;
-    if (!speedBuild || !/^(?:(?:roll|stream|mask|packed)(?:2|4|8)|tree(?:2|4))$/.test(setting))
+    if (!speedBuild || !/^(?:(?:roll|stream|mask|packed)(?:2|4|8)|tree(?:2|4)|packed-pairs4)$/.test(setting))
         return;
     const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
     const wide = option === undefined && tuned && (engine === "v8" || engine === "jsc")
@@ -583,26 +583,46 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     }
     if (binary && (layout.startsWith("mask") || packedMask)) {
         const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
-        const packed = slot(b.i32);
         const load = (i) => m.local.set(flags[i], m.i8x16.bitmask(column(i * 16)));
-        const join = operation === b.OrVec128 ? m.i32.or : m.i32.and;
-        const steps = [];
-        for (let i = 0; i < width; i++) {
-            steps.push(load(i + 1));
-            steps.push(m.local.set(packed, m.i32.or(at(flags[i]), m.i32.shl(at(flags[i + 1]), c(16)))));
-            let merged = at(packed);
-            if (packedMask) {
-                for (const shift of windowShifts(taps, 1, 1))
-                    steps.push(m.local.set(packed, join(at(packed), m.i32.shr_u(at(packed), c(shift)))));
-            }
-            else {
-                for (let shift = 1; shift < taps; ++shift)
-                    merged = join(merged, m.i32.shr_u(at(packed), c(shift)));
-            }
-            const bytes = m.i16x8.splat(merged);
+        const storeMask = (i, bits) => {
+            const bytes = m.i16x8.splat(bits);
             const spread = m.i8x16.shuffle(bytes, m.v128.const(Array(16).fill(0)), Array.from({ length: 16 }, (_, j) => j >> 3));
-            const bits = m.v128.const(Array.from({ length: 16 }, (_, j) => 1 << (j & 7)));
-            steps.push(m.v128.store(i * 16, 1, address(dst), m.i8x16.eq(m.v128.and(spread, bits), m.copyExpression(bits))));
+            const laneFlags = m.v128.const(Array.from({ length: 16 }, (_, j) => 1 << (j & 7)));
+            return m.v128.store(i * 16, 1, address(dst), m.i8x16.eq(m.v128.and(spread, laneFlags), m.copyExpression(laneFlags)));
+        };
+        const steps = [];
+        if (layout === "packed-pairs4") {
+            const packed = slot(b.i64);
+            const get = () => m.local.get(packed, b.i64);
+            const join = operation === b.OrVec128 ? m.i64.or : m.i64.and;
+            const bits = (i) => m.i64.extend_u(at(flags[i]));
+            const shifts = windowShifts(taps, 1, 1);
+            for (let i = 0; i < width; i += 2) {
+                steps.push(load(i + 1), load(i + 2));
+                const pair = m.i32.or(at(flags[i]), m.i32.shl(at(flags[i + 1]), c(16)));
+                steps.push(m.local.set(packed, m.i64.or(m.i64.extend_u(pair), m.i64.shl(bits(i + 2), m.i64.const(32)))));
+                for (const shift of shifts)
+                    steps.push(m.local.set(packed, join(get(), m.i64.shr_u(get(), m.i64.const(shift)))));
+                steps.push(storeMask(i, m.i32.wrap(get())), storeMask(i + 1, m.i32.wrap(m.i64.shr_u(get(), m.i64.const(16)))));
+            }
+        }
+        else {
+            const packed = slot(b.i32);
+            const join = operation === b.OrVec128 ? m.i32.or : m.i32.and;
+            for (let i = 0; i < width; i++) {
+                steps.push(load(i + 1));
+                steps.push(m.local.set(packed, m.i32.or(at(flags[i]), m.i32.shl(at(flags[i + 1]), c(16)))));
+                let merged = at(packed);
+                if (packedMask) {
+                    for (const shift of windowShifts(taps, 1, 1))
+                        steps.push(m.local.set(packed, join(at(packed), m.i32.shr_u(at(packed), c(shift)))));
+                }
+                else {
+                    for (let shift = 1; shift < taps; ++shift)
+                        merged = join(merged, m.i32.shr_u(at(packed), c(shift)));
+                }
+                steps.push(storeMask(i, merged));
+            }
         }
         steps.push(m.local.set(flags[0], at(flags[width])));
         return finish(steps, [load(0)], width + 1);
