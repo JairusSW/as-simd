@@ -39,6 +39,23 @@
 // One block holds 32 nibble symbols or 16 byte symbols. Output both missing shards.
 export function recoverTwo(dst: usize, p: usize, q: usize, blocks: u32): void {
   const bytes = <usize>blocks << 4;
+  if (isDefined(AS_SIMD_HAND_FUSED) && blocks >= 8 && blocks < 0x10000000) {
+    const span = u64(bytes), end = u64(dst) + 2 * span;
+    const limit = u64(memory.size()) << 16;
+    const pEnd = u64(p) + span, qEnd = u64(q) + span;
+    if (end <= limit && pEnd <= limit && qEnd <= limit &&
+        (pEnd <= u64(dst) || end <= u64(p)) && (qEnd <= u64(dst) || end <= u64(q))) {
+      let second = dst + bytes;
+      while (blocks--) {
+        const parity = v128.load(p);
+        const missing = times14(v128.xor(parity, v128.load(q)));
+        v128.store(second, missing);
+        v128.store(dst, v128.xor(parity, missing));
+        p += 16; q += 16; second += 16; dst += 16;
+      }
+      return;
+    }
+  }
   const first = dst;
   let second = dst + bytes;
   let src = p;

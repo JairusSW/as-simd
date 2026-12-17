@@ -220,6 +220,9 @@ export function nibbleTableBlock(m, func, expr) {
         return 0;
     return synthesize(m, func, expr, false, "block");
 }
+export function nibbleTableRegisterMap(m, func, expr) {
+    return synthesize(m, func, expr, false, "register-table");
+}
 function synthesize(m, func, root, scalar, mode) {
     const block = mode === "block";
     const xor = scalar ? b.XorInt64 : b.XorVec128;
@@ -240,7 +243,7 @@ function synthesize(m, func, root, scalar, mode) {
             inputLocal = n.index;
             return identity;
         }
-        if (block &&
+        if ((block || mode === "register-table") &&
             !anchor &&
             !locals.size &&
             (inputValue(expr) ||

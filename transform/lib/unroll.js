@@ -4,6 +4,7 @@ import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
 import { exactMapSchedule, firDotProfile, firRollingWidth, i64ProductProfile, nativeCopyWidth, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
+import { decrementingCounter } from "./byte-loop.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
 import { integerConstantValue } from "./swar.js";
@@ -300,22 +301,6 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
         ...(groupedCursor ? [expr] : [m.local.set(savedIndex, m.i32.const(0)),
             m.local.set(counterIndex, m.i32.const(-1))]),
     ]);
-}
-function decrementingCounter(header, guard) {
-    if (header.children.length !== 2 || guard.ifFalse)
-        return;
-    const counter = node(header.children[0], b.LocalSetId);
-    if (!counter || counter.isTee)
-        return;
-    const dec = node(counter.value, b.BinaryId);
-    if (dec?.op !== b.SubInt32 || node(dec.right, b.ConstId)?.value !== 1)
-        return;
-    const saved = node(dec.left, b.LocalSetId);
-    if (!saved?.isTee || saved.index === counter.index ||
-        node(saved.value, b.LocalGetId)?.index !== counter.index ||
-        node(guard.condition, b.LocalGetId)?.index !== saved.index)
-        return;
-    return { counter: counter.index, saved: saved.index };
 }
 function batchRecordEquality(m, loop, label, body, counter, saved, width, masked) {
     if (body.length !== 3 && !(masked && body.length === 2))

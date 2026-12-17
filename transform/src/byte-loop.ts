@@ -33,6 +33,18 @@ function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
 }
 
+export function decrementingCounter(header: b.BlockInfo, guard: b.IfInfo) {
+  if (header.children.length !== 2 || guard.ifFalse) return;
+  const counter = as<b.LocalSetInfo>(header.children[0], b.LocalSetId);
+  if (!counter || counter.isTee) return;
+  const dec = binary(counter.value, b.SubInt32);
+  if (!dec || !constant(dec.right, 1)) return;
+  const saved = as<b.LocalSetInfo>(dec.left, b.LocalSetId);
+  if (!saved?.isTee || saved.index === counter.index ||
+      local(saved.value) !== counter.index || local(guard.condition) !== saved.index) return;
+  return { counter: counter.index, saved: saved.index };
+}
+
 /** Match a zero-based unsigned loop with a single update and unit stride. */
 export function countedLoop(init: number, expr: number, allowReversed = false) {
   const zero = as<b.LocalSetInfo>(init, b.LocalSetId);

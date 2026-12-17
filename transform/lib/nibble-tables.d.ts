@@ -7,3 +7,4 @@ export declare class PackedByteMaps extends ExpressionRewriter {
     protected visit(expr: number): number;
 }
 export declare function nibbleTableBlock(m: b.Module, func: number, expr: number): number;
+export declare function nibbleTableRegisterMap(m: b.Module, func: number, expr: number): number;

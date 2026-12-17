@@ -26,6 +26,7 @@ import { ShuffleWidener, UpperLaneInterleaver } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
+import { CursorMapFusion } from "./cursor-map-fusion.js";
 import { QwordConstantProducts } from "./native-integer-affine.js";
 import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-count.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
@@ -762,9 +763,18 @@ export default class AsSimdTransform extends Transform {
     if (nativeSimd) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
+        const cursorMap = process.env["AS_SIMD_CURSOR_MAP_FUSION"];
+        if (speedBuild && cursorMap && /^(?:[124]|staged4)$/.test(cursorMap) &&
+            !(module.getFeatures() & (binaryen.Features.SharedEverything | binaryen.Features.CustomPageSizes))) {
+          const maps = new CursorMapFusion(module, cursorMap === "staged4" ? 4 : Number(cursorMap), cursorMap === "staged4",
+            simdTarget() === "arm64" && roundEngine === "wago");
+          maps.run();
+          mapsFused += maps.rewrites;
+          if (debug && maps.rewrites) console.error(`[as-simd] fused ${maps.rewrites} cursor map pairs`);
+        }
         const maps = new VectorMapFusion(module, speedBuild);
         maps.run();
-        mapsFused = maps.rewrites + maps.scanRewrites;
+        mapsFused += maps.rewrites + maps.scanRewrites;
         if (debug && maps.scanRewrites) console.error(`[as-simd] fused ${maps.scanRewrites} groups of text scans`);
       }
       if (process.env["AS_SIMD_SHUFFLE_WIDEN"] !== "0") {

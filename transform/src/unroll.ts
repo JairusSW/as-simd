@@ -4,6 +4,7 @@ import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
 import { exactMapSchedule, firDotProfile, firRollingWidth, i64ProductProfile, nativeCopyWidth, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
+import { decrementingCounter } from "./byte-loop.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
 import { integerConstantValue } from "./swar.js";
@@ -368,19 +369,6 @@ function pointerTerminatedLoop(
     ...(groupedCursor ? [expr] : [m.local.set(savedIndex, m.i32.const(0)),
       m.local.set(counterIndex, m.i32.const(-1))]),
   ]);
-}
-
-function decrementingCounter(header: b.BlockInfo, guard: b.IfInfo): { counter: number; saved: number } | undefined {
-  if (header.children.length !== 2 || guard.ifFalse) return;
-  const counter = node<b.LocalSetInfo>(header.children[0], b.LocalSetId);
-  if (!counter || counter.isTee) return;
-  const dec = node<b.BinaryInfo>(counter.value, b.BinaryId);
-  if (dec?.op !== b.SubInt32 || node<b.ConstInfo>(dec.right, b.ConstId)?.value !== 1) return;
-  const saved = node<b.LocalSetInfo>(dec.left, b.LocalSetId);
-  if (!saved?.isTee || saved.index === counter.index ||
-      node<b.LocalGetInfo>(saved.value, b.LocalGetId)?.index !== counter.index ||
-      node<b.LocalGetInfo>(guard.condition, b.LocalGetId)?.index !== saved.index) return;
-  return { counter: counter.index, saved: saved.index };
 }
 
 type MaskedRecordSchedule = "factor" | "unfactored";

@@ -34,6 +34,21 @@ export function load(x, bytes) {
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
+export function decrementingCounter(header, guard) {
+    if (header.children.length !== 2 || guard.ifFalse)
+        return;
+    const counter = as(header.children[0], b.LocalSetId);
+    if (!counter || counter.isTee)
+        return;
+    const dec = binary(counter.value, b.SubInt32);
+    if (!dec || !constant(dec.right, 1))
+        return;
+    const saved = as(dec.left, b.LocalSetId);
+    if (!saved?.isTee || saved.index === counter.index ||
+        local(saved.value) !== counter.index || local(guard.condition) !== saved.index)
+        return;
+    return { counter: counter.index, saved: saved.index };
+}
 export function countedLoop(init, expr, allowReversed = false) {
     const zero = as(init, b.LocalSetId);
     const loop = as(expr, b.LoopId);

@@ -27,7 +27,7 @@ for (const file of files) {
   api.memory.grow(byteSymbols ? 5 : 1);
   variants.push(api);
   const buf = new Uint8Array(api.memory.buffer);
-  for (const blocks of [0, 1, 3, 4, 5, 17, byteSymbols ? 4096 : 128]) {
+  for (const blocks of [0, 1, 3, 4, 5, 7, 8, 9, 17, 31, 32, 33, byteSymbols ? 4096 : 128]) {
     const size = 16 * blocks;
     const p = 33,
       q = p + size + 7,
@@ -64,6 +64,11 @@ for (const n of [1, 4, 9]) {
     [1, 3, end - 9],
     [end - 70, 1, 3],
     [9, 1, end - 75],
+    [end - 32 * n, 16, 16 + 16 * n],
+    [end - 32 * n + 1, 16, 16 + 16 * n],
+    [16, end - 16 * n, 64 + 32 * n],
+    [16, end - 16 * n + 1, 64 + 32 * n],
+    [16, 64 + 32 * n, 64 + 32 * n],
   ]) {
     const outcomes = variants.map((api) => {
       const bytes = new Uint8Array(api.memory.buffer);

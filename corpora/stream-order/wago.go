@@ -220,7 +220,7 @@ func main() {
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
-	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
+	erasure := len(os.Args) == 6 && (os.Args[5] == "word-affine" || os.Args[5] == "erasure-cursor")
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
 	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
@@ -731,6 +731,9 @@ func main() {
 			kernels = []string{"raidParity", "maskedDelta", "bitmapClear"}
 		case "word-affine":
 			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"recoverTwo"}
+		case "erasure-cursor":
+			profiles = []string{"plain", "control", "hand", "one", "two", "four", "staged4"}
 			kernels = []string{"recoverTwo"}
 		case "map-fingerprint-rotations":
 			profiles = []string{"plain", "control", "hand", "auto"}
