@@ -2737,3 +2737,40 @@ and dense mask runs. The AMD64 V8 and JavaScriptCore speed profiles
 use its outlined SIMD helper for four supported maps at 1 MiB and
 above. The corpus records the inline and outlined comparisons
 against stock SIMD and the prior optimizer.
+
+### December 17 deployment audit
+
+All 24 programs passed the reference checks for the ARM64 and AMD64
+profiles. The audit matched current Wasm and input hashes to archived
+timings for 15 of 18 host, runtime, and placement groups. The other
+three groups, the Ryzen SIMD-free runs, were measured again. Rates
+below are 24-program geometric means at 1 MiB. Native results show
+64-byte-aligned and one-byte-offset inputs in that order. SIMD-free
+results use aligned input.
+
+| Host | Runtime | Optimized native MiB/s | vs. stock SIMD | vs. handwritten SIMD | Programs at ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 | V8 | 48,450 / 46,532 | 2.50× / 2.47× | 1.88× / 2.01× | 11 / 11 |
+| M4 | JavaScriptCore | 48,951 / 47,841 | 2.65× / 2.65× | 1.80× / 1.78× | 11 / 11 |
+| M4 | Wago | 44,765 / 40,653 | 3.21× / 2.96× | 1.57× / 1.46× | 23 / 21 |
+| Ryzen 5950X | V8 | 36,562 / 31,413 | 2.05× / 2.06× | 1.76× / 1.72× | 14 / 15 |
+| Ryzen 5950X | JavaScriptCore | 34,754 / 32,610 | 1.94× / 1.92× | 1.18× / 1.17× | 11 / 11 |
+| Ryzen 5950X | Wago | 28,332 / 24,543 | 2.15× / 2.61× | 1.17× / 1.15× | 22 / 24 |
+
+| Host | Runtime | SIMD-free optimized MiB/s | vs. direct polyfill | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: |
+| M4 | V8 | 16,738 | 144.25× | 0.86× |
+| M4 | JavaScriptCore | 17,352 | 124.09× | 0.92× |
+| M4 | Wago | 11,239 | 120.75× | 0.84× |
+| Ryzen 5950X | V8 | 7,027 | 91.50× | 0.45× |
+| Ryzen 5950X | JavaScriptCore | 7,780 | 89.41× | 0.46× |
+| Ryzen 5950X | Wago | 4,190 | 70.71× | 0.66× |
+
+Use `plan-refresh.mjs` with the rebuilt modules, pinned Twitter fixture,
+and the captures from this audit. The archives contain both input
+sizes and both process orders.
+[M4 native](results/deployment/f243b126/arm64),
+[M4 Wago and SIMD-free](results/deployment/1d3b0e0d/arm64),
+[Ryzen V8 and JavaScriptCore native](results/deployment/ryzen-js-34fd3619/x64),
+[Ryzen Wago native](results/deployment/f243b126/x64),
+[Ryzen SIMD-free](results/deployment/ryzen-swar-05335728/x64).
