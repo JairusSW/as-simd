@@ -285,7 +285,7 @@ function emitScale(prefix: string, apply: (word: string) => string, { shift, sig
 /** Guard whole spans once, then run independent lanes with bounded unrolling. */
 export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
   pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined,
-  scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago",
+  scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago" | "predicate",
   specializeEqual: boolean,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
@@ -304,6 +304,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
   const engine = process.env["AS_SIMD_ENGINE"];
+  const predicateSetting = process.env["AS_SIMD_WORD_PREDICATE_STREAM"];
+  const predicateStreams = wordWidth !== 0 && (predicateSetting === "1" ? "all" :
+    predicateSetting === undefined && simdTarget() === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago") && "halfword-extrema");
   const cursorHalfwordDifference = wordWidth !== 0 && cursorSetting === undefined &&
     simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
   const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
@@ -315,9 +319,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
   const loops = wordWidth || floatWidth || hasShuffle || clampWidth ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth) : [];
   if (clampWidth) loops.push(...wordStreamLoops(fn, 1, true));
-  if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps)
-    loops.push(...wordStreamLoops(fn, 3));
-  if (wide || cursorBulk || cursorArithmetic && (cursorAll || specializeEqual)) loops.push(...wordStreamLoops(fn, 4));
+  if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps || predicateStreams)
+    loops.push(...wordStreamLoops(fn, 3, !!predicateStreams));
+  if (wide || cursorBulk || predicateStreams || cursorArithmetic && (cursorAll || specializeEqual))
+    loops.push(...wordStreamLoops(fn, 4, !!predicateStreams));
   if (wide) loops.push(...wordStreamLoops(fn, 5));
   const indexedCandidates = indexed || (hasShuffle || clampWidth) && shuffleStreams.indexed;
   for (const stream of [...loops, ...(indexedCandidates ? wordIndexedStreams(fn, true, true, byteStride) : [])]) {
@@ -330,14 +335,18 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       ? shuffleMap(value, prefix, injected, vector, pointer, "aliases" in stream
         ? stream.aliases : new Map(forLoop?.locals.map(local => [local.name, local.initializer])), shuffleStreams) : undefined;
     const aliases = "aliases" in stream ? stream.aliases : undefined;
-    const resolve = forLoop && named && !shuffle ? indexedWordLocals(forLoop) :
+    const regularResolve = forLoop && named && !shuffle ? indexedWordLocals(forLoop) :
       aliases?.size && !shuffle ? resolveWordLocals(value, aliases) : identity;
+    const resolve = regularResolve ?? (predicateStreams && (forLoop ? indexedWordLocals(forLoop, true) :
+      aliases?.size ? resolveWordLocals(value, aliases, true) : undefined));
     if (!resolve) continue;
     const expr = resolve(stream.call.args[1]);
     if (!(expr instanceof CallExpression)) continue;
     const clamp = clampSchedule && !shuffle
       ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected, clampSchedule.perChannelOnly) : undefined;
-    if (!shuffle && !clamp && (aliases?.size || forLoop && !indexed || "cursors" in stream && stream.cursors.length === 1)) continue;
+    const predicateOnly = !regularResolve || !!aliases?.size || !!forLoop && indexed === "predicate";
+    if (!shuffle && !clamp && (predicateOnly && !predicateStreams || forLoop && !indexed ||
+        "cursors" in stream && stream.cursors.length === 1)) continue;
     const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
     const mayUseWide = wide && (!selectedWide || !forLoop || vector(expr) === "bitselect");
     const halfwordDifference = cursorHalfwordDifference && !forLoop && lane(expr) === "sub<i16>" &&
@@ -354,10 +363,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const cursorMap = !forLoop && (cursorMaps === "selected"
       ? (xorTree || (mapMethod === "andnot" || halfwordSub) && directLoads(expr)) && "word"
       : cursorMaps);
-    const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap;
+    const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap || predicateStreams;
     const multiCandidate = !shuffle && !clamp && (wordWidth || cursorMap) && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
       ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve,
-        forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide) : undefined;
+        forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide, predicateStreams) : undefined;
     const wideCandidate = multiCandidate?.sources.length === 4;
     const scheduledMap = cursorMap && multiCandidate && (cursorMaps === "selected"
       ? xorTree ? multiCandidate.sources.length === 3 && multiCandidate.sources.includes(stream.dst)
@@ -365,10 +374,12 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       : multiCandidate.bitwiseOnly ||
         (halfwordSub || /^avgr<u(?:8|16)>$/.test(mapOperation ?? "")) && directLoads(expr));
     // The cursor tail must advance every original input cursor exactly once.
-    const multi = multiCandidate && (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
-      (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate ||
+    const multi = multiCandidate && (!predicateOnly || multiCandidate.hasPredicate) &&
+      (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
+      (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate || multiCandidate.hasPredicate ||
         multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
       new Set([stream.dst, ...multiCandidate.sources]).size === stream.cursors.length) ? multiCandidate : undefined;
+    if (!multi && predicateOnly && !shuffle && !clamp) continue;
     const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all" && !multi && !shuffle && !clamp) {
       const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
@@ -450,7 +461,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
           const word = `${name}Word${offset}`;
           return `const ${word} = load<u64>(${inputs[0]}, ${offset}); store<u64>(${dst}, ${shuffle.apply(word, offset)}, ${offset});`;
         }).join("\n");
-      if (multi && (scheduledMap ? cursorMap === "word" || backwards : stageMulti)) {
+      if (multi && (scheduledMap ? cursorMap === "word" || backwards : stageMulti && !multi.hasPredicate)) {
         // On the checked span, forward 64-bit stores cannot affect a
         // future load. Keep only the active word live in the group.
         if (!backwards)

@@ -915,7 +915,8 @@ export function lowerWordExpressions(
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   let streamUnsignedSaturation = allowStream && unsignedSchedule !== undefined &&
     !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
-  const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
+  const predicateStreams = process.env["AS_SIMD_WORD_PREDICATE_STREAM"] === "1";
+  const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm || predicateStreams ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
   const clampOption = process.env["AS_SIMD_WORD_CLAMP_STREAM"];
   const clampWidth = Number(clampOption ?? (process.env["AS_SIMD_WORD_ARITHMETIC"] === "0" ? "0" : "4"));
@@ -940,8 +941,8 @@ export function lowerWordExpressions(
   const x64IndexedSaturation = !x64Saturation || indexedOption === "0" ? undefined
     : indexedSaturation === "bound" || indexedSaturation === "staged" || indexedSaturation === "ordered" ? indexedSaturation
     : indexedSaturation === undefined && indexedOption === undefined && saturationDefault ? "staged" : undefined;
-  const indexedStreams = indexedOption === "1" ? "all" :
-    indexedOption === undefined && streamArm ? streamEngine : false;
+  const indexedStreams = indexedOption === "1" ? "all" : indexedOption !== undefined ? false :
+    streamArm ? streamEngine : predicateStreams ? "predicate" : false;
   const indexedWindowOption = process.env["AS_SIMD_WORD_INDEXED_WINDOWS"];
   const indexedWindows = indexedOption !== "0" && !globalAliases?.has("usize") &&
     (indexedWindowOption === "1" || indexedWindowOption === undefined && windowMode === undefined && streamArm);

@@ -12,7 +12,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
-import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
+import { fuseMaskedAverage, fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerNativeQ15 } from "./native-q15.js";
 import { factorWeightedSum, fuseIntegerAffine } from "./native-integer-affine.js";
 import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
@@ -637,12 +637,19 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (rewritten === expr && this.oneInputSwizzle)
                     rewritten = selectOneInputSwizzle(this.module, expr);
                 break;
-            case b.SIMDTernaryId:
+            case b.SIMDTernaryId: {
+                const average = process.env["AS_SIMD_MASKED_AVERAGE"];
+                if (this.speedBuild && (average === "1" ||
+                    average === undefined && simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago"))
+                    rewritten = fuseMaskedAverage(this.module, expr, average === "1");
+                if (rewritten !== expr)
+                    break;
                 if (this.selectedDifferences)
                     rewritten = this.reduction.fuseAbsoluteDifference(expr);
                 if (rewritten === expr && this.laneClamp)
                     rewritten = this.reduction.fuseExtremum(expr);
                 break;
+            }
             case b.StoreId: {
                 if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
                     rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs, this.popcountLoads);

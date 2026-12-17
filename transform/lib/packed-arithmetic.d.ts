@@ -5,6 +5,7 @@ export type BoxAverageInputs = {
     bytes: 1 | 2;
     inputs: readonly number[];
 };
+export declare function fuseMaskedAverage(m: b.Module, expr: number, allowHalfwords?: boolean): number;
 export declare function fusePackedArithmetic(m: b.Module, expr: number, func?: number, speedBuild?: boolean, boxInputs?: Map<number, BoxAverageInputs>): number;
 export declare function signedQuarterHalfUp(m: b.Module, expr: number): boolean;
 export declare function sameInputs(left: number, right: number, repeatedLeft: number, repeatedRight: number, commutative: boolean): boolean;

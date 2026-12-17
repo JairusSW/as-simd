@@ -1,6 +1,15 @@
 import { CallExpression } from "assemblyscript/dist/assemblyscript.js";
 import { forwardCopySource, repeatCopyMode } from "./pattern-fill.js";
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
+function predicateWord(prefix, op, type, a, b) {
+    if (type === "i64")
+        return `${prefix}.packedWord.${op}<${type}>(${a}, ${b})`;
+    if (op === "eq" || op === "ne")
+        return `${prefix}.equalLaneMaskWord<${type}, ${op === "ne" ? "bool" : "i32"}>(${a}, ${b})`;
+    const reverse = op === "gt" || op === "le";
+    const invert = op === "le" || op === "ge";
+    return `${prefix}.orderedLaneMaskWord<${type}, ${invert ? "bool" : "i32"}>(${reverse ? b : a}, ${reverse ? a : b})`;
+}
 function equalWordInputs(value, count) {
     const alternatives = [];
     const all = count === 4 ? 0xffff : 0xff;
@@ -22,11 +31,12 @@ function equalWordInputs(value, count) {
     }
     return alternatives;
 }
-export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly, specializeEqual, wide) {
+export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, arithmeticOnly, specializeEqual, wide, predicates = false) {
     const sources = [];
     let budget = 16;
     let packedArithmetic = false;
     let bitwiseOnly = true;
+    let hasPredicate = false;
     function match(value) {
         value = resolve(value);
         if (--budget < 0 || !(value instanceof CallExpression))
@@ -38,24 +48,53 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                 return;
             const prior = sources.indexOf(source);
             const index = prior < 0 ? sources.push(source) - 1 : prior;
-            return { emit: words => words[index], bits: columns => columns[index] };
+            return { emit: words => words[index], bits: columns => columns[index], source: index };
         }
         const op = binary.get(method);
         const laneMethod = lane(value) ?? "";
         const saturation = /^(add|sub)_sat<(i8|i16)>$/.exec(laneMethod);
         const wrapping = /^(add|sub)<([iu](?:8|16|32|64))>$/.exec(laneMethod);
         const average = /^avgr<(u8|u16)>$/.exec(laneMethod);
+        const predicate = predicates && /^(eq|ne|lt|le|gt|ge)<([iu](?:8|16|32)|i64)>$/.exec(laneMethod);
         const arithmetic = saturation || wrapping || average;
-        const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic ? 2 : 0;
-        if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length))
+        const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic || predicate ? 2 : 0;
+        if (!size || value.args.length !== size || (!arithmetic && !predicate && value.typeArguments?.length))
             return;
+        hasPredicate ||= !!predicate;
         packedArithmetic ||= !!(wrapping || average);
-        bitwiseOnly &&= !arithmetic;
+        bitwiseOnly &&= !arithmetic && !predicate;
         const args = value.args.map(match);
         if (!args.every(arg => arg !== undefined))
             return;
+        const [left, right, condition] = args;
+        const order = predicate && /^(lt|le|gt|ge)$/.test(predicate[1]) && predicate[2] !== "i64" &&
+            left.source !== undefined && right.source !== undefined
+            ? { left: left.source, right: right.source, type: predicate[2], less: predicate[1][0] === "l" }
+            : undefined;
+        const selection = method === "bitselect" ? condition.order : undefined;
+        const forward = selection && left.source === selection.left && right.source === selection.right;
+        const reverse = selection && left.source === selection.right && right.source === selection.left;
+        const averageArm = left.average ?? right.average;
+        const identityArm = left.average ? right.source : left.source;
+        const blend = selection && averageArm && identityArm !== undefined &&
+            selection.type.slice(1) === averageArm.type.slice(1) &&
+            (identityArm === selection.left || identityArm === selection.right) &&
+            ((averageArm.left === selection.left && averageArm.right === selection.right) ||
+                (averageArm.left === selection.right && averageArm.right === selection.left));
         return {
+            order,
+            halfwordExtremum: !!(selection?.type.endsWith("16") && (forward || reverse)),
+            average: average && left.source !== undefined && right.source !== undefined
+                ? { left: left.source, right: right.source, type: average[1] } : undefined,
             emit(words) {
+                if (selection && (forward || reverse || blend)) {
+                    const maximum = blend ? ((identityArm === selection.left) === selection.less) === !!left.average :
+                        forward ? !selection.less : selection.less;
+                    const bound = `${prefix}.borrowExtremum<${selection.type}, ${maximum ? "bool" : "i32"}, bool>(${words[selection.left]}, ${words[selection.right]})`;
+                    if (blend && averageArm && identityArm !== undefined)
+                        return `${prefix}.packedWord.avgr<${averageArm.type}>(${words[identityArm]}, ${bound})`;
+                    return bound;
+                }
                 const [a, b, mask] = args.map(arg => arg.emit(words));
                 if (op)
                     return `(${a} ${op} ${b})`;
@@ -65,7 +104,12 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                     return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
                 if (average)
                     return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
-                return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+                if (predicate)
+                    return predicateWord(prefix, predicate[1], predicate[2], a, b);
+                if (method === "not")
+                    return `~(${a})`;
+                return predicates === "all" ? `${prefix}.packedWord.bitselect(${a}, ${b}, ${mask})` :
+                    `((${a} & ${mask}) | (${b} & ~${mask}))`;
             },
             bits(columns, all) {
                 const [a, b, mask] = args.map(arg => arg.bits(columns, all));
@@ -87,6 +131,8 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
                     return mask === undefined ? undefined : (a & mask) | (b & ~mask);
                 if (average)
                     return a === b ? a : undefined;
+                if (predicate)
+                    return;
                 const arithmeticOp = (wrapping ?? saturation)?.[1];
                 if (arithmeticOp === "sub" && a === b)
                     return 0;
@@ -101,10 +147,12 @@ export function indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve
     const value = match(expr);
     if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3))
         return;
-    const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
-    if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length)
+    if (hasPredicate && predicates === "halfword-extrema" && !value.halfwordExtremum)
         return;
-    return { sources, emit: value.emit, alternatives, bitwiseOnly };
+    const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
+    if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length && !hasPredicate)
+        return;
+    return { sources, emit: value.emit, alternatives, bitwiseOnly, hasPredicate };
 }
 export function equalWordInputBody(alternatives, params, prefix) {
     const repeat = repeatCopyMode() !== undefined;

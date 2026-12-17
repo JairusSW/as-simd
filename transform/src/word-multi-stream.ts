@@ -4,6 +4,10 @@ import { forwardCopySource, repeatCopyMode } from "./pattern-fill.js";
 type PackedValue = {
   emit(words: readonly string[]): string;
   bits(columns: readonly number[], all: number): number | undefined;
+  source?: number;
+  order?: { left: number; right: number; type: string; less: boolean };
+  average?: { left: number; right: number; type: string };
+  halfwordExtremum?: boolean;
 };
 
 type EqualWordInputs = {
@@ -13,6 +17,15 @@ type EqualWordInputs = {
 };
 
 const binary = new Map([["and", "&"], ["or", "|"], ["xor", "^"], ["andnot", "& ~"]]);
+
+function predicateWord(prefix: string, op: string, type: string, a: string, b: string): string {
+  if (type === "i64") return `${prefix}.packedWord.${op}<${type}>(${a}, ${b})`;
+  if (op === "eq" || op === "ne")
+    return `${prefix}.equalLaneMaskWord<${type}, ${op === "ne" ? "bool" : "i32"}>(${a}, ${b})`;
+  const reverse = op === "gt" || op === "le";
+  const invert = op === "le" || op === "ge";
+  return `${prefix}.orderedLaneMaskWord<${type}, ${invert ? "bool" : "i32"}>(${reverse ? b : a}, ${reverse ? a : b})`;
+}
 
 function equalWordInputs(value: PackedValue, count: number): EqualWordInputs[] {
   const alternatives: EqualWordInputs[] = [];
@@ -39,11 +52,13 @@ function equalWordInputs(value: PackedValue, count: number): EqualWordInputs[] {
 /** Match a lane-local expression that can operate on each half of a vector. */
 export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined, pointer: (expr: Expression) => string | undefined,
-  resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean) {
+  resolve: (expr: Expression) => Expression, arithmeticOnly: boolean, specializeEqual: boolean, wide: boolean,
+  predicates: false | "all" | "halfword-extrema" = false) {
   const sources: string[] = [];
   let budget = 16;
   let packedArithmetic = false;
   let bitwiseOnly = true;
+  let hasPredicate = false;
   function match(value: Expression): PackedValue | undefined {
     value = resolve(value);
     if (--budget < 0 || !(value instanceof CallExpression)) return;
@@ -53,29 +68,63 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
       if (source === undefined) return;
       const prior = sources.indexOf(source);
       const index = prior < 0 ? sources.push(source) - 1 : prior;
-      return { emit: words => words[index], bits: columns => columns[index] };
+      return { emit: words => words[index], bits: columns => columns[index], source: index };
     }
     const op = binary.get(method);
     const laneMethod = lane(value) ?? "";
     const saturation = /^(add|sub)_sat<(i8|i16)>$/.exec(laneMethod);
     const wrapping = /^(add|sub)<([iu](?:8|16|32|64))>$/.exec(laneMethod);
     const average = /^avgr<(u8|u16)>$/.exec(laneMethod);
+    const predicate = predicates && /^(eq|ne|lt|le|gt|ge)<([iu](?:8|16|32)|i64)>$/.exec(laneMethod);
     const arithmetic = saturation || wrapping || average;
-    const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic ? 2 : 0;
-    if (!size || value.args.length !== size || (!arithmetic && value.typeArguments?.length)) return;
+    const size = method === "not" ? 1 : method === "bitselect" ? 3 : op || arithmetic || predicate ? 2 : 0;
+    if (!size || value.args.length !== size || (!arithmetic && !predicate && value.typeArguments?.length)) return;
+    hasPredicate ||= !!predicate;
     packedArithmetic ||= !!(wrapping || average);
-    bitwiseOnly &&= !arithmetic;
+    bitwiseOnly &&= !arithmetic && !predicate;
     const args = value.args.map(match);
     if (!args.every(arg => arg !== undefined)) return;
+    const [left, right, condition] = args;
+    const order = predicate && /^(lt|le|gt|ge)$/.test(predicate[1]) && predicate[2] !== "i64" &&
+      left.source !== undefined && right.source !== undefined
+      ? { left: left.source, right: right.source, type: predicate[2], less: predicate[1][0] === "l" }
+      : undefined;
+    const selection = method === "bitselect" ? condition.order : undefined;
+    const forward = selection && left.source === selection.left && right.source === selection.right;
+    const reverse = selection && left.source === selection.right && right.source === selection.left;
+    const averageArm = left.average ?? right.average;
+    const identityArm = left.average ? right.source : left.source;
+    const blend = selection && averageArm && identityArm !== undefined &&
+      selection.type.slice(1) === averageArm.type.slice(1) &&
+      (identityArm === selection.left || identityArm === selection.right) &&
+      ((averageArm.left === selection.left && averageArm.right === selection.right) ||
+        (averageArm.left === selection.right && averageArm.right === selection.left));
     return {
+      order,
+      halfwordExtremum: !!(selection?.type.endsWith("16") && (forward || reverse)),
+      average: average && left.source !== undefined && right.source !== undefined
+        ? { left: left.source, right: right.source, type: average[1] } : undefined,
       emit(words) {
+        if (selection && (forward || reverse || blend)) {
+          // An incoming borrow may change the comparison only for equal
+          // lanes, which produce the same output whichever arm is selected.
+          const maximum = blend ? ((identityArm === selection.left) === selection.less) === !!left.average :
+            forward ? !selection.less : selection.less;
+          const bound = `${prefix}.borrowExtremum<${selection.type}, ${maximum ? "bool" : "i32"}, bool>(${words[selection.left]}, ${words[selection.right]})`;
+          if (blend && averageArm && identityArm !== undefined)
+            return `${prefix}.packedWord.avgr<${averageArm.type}>(${words[identityArm]}, ${bound})`;
+          return bound;
+        }
         const [a, b, mask] = args.map(arg => arg.emit(words));
         if (op) return `(${a} ${op} ${b})`;
         if (saturation)
           return `${prefix}.splitSignedSaturationWord<${saturation[2]}, ${saturation[1] === "sub" ? "bool" : "i32"}>(${a}, ${b})`;
         if (wrapping) return `${prefix}.packedWord.${wrapping[1]}<${wrapping[2]}>(${a}, ${b})`;
         if (average) return `${prefix}.packedWord.avgr<${average[1]}>(${a}, ${b})`;
-        return method === "not" ? `~(${a})` : `((${a} & ${mask}) | (${b} & ~${mask}))`;
+        if (predicate) return predicateWord(prefix, predicate[1], predicate[2], a, b);
+        if (method === "not") return `~(${a})`;
+        return predicates === "all" ? `${prefix}.packedWord.bitselect(${a}, ${b}, ${mask})` :
+          `((${a} & ${mask}) | (${b} & ~${mask}))`;
       },
       bits(columns, all) {
         const [a, b, mask] = args.map(arg => arg.bits(columns, all));
@@ -88,6 +137,7 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
         if (method === "andnot") return a & ~b;
         if (method === "bitselect") return mask === undefined ? undefined : (a & mask) | (b & ~mask);
         if (average) return a === b ? a : undefined;
+        if (predicate) return;
         const arithmeticOp = (wrapping ?? saturation)?.[1];
         if (arithmeticOp === "sub" && a === b) return 0;
         if (b === 0) return a;
@@ -98,9 +148,10 @@ export function indexedMultiWordMap(expr: Expression, prefix: string, vector: (c
   }
   const value = match(expr);
   if (!value || sources.length < 2 || sources.length > (wide ? 4 : 3)) return;
+  if (hasPredicate && predicates === "halfword-extrema" && !value.halfwordExtremum) return;
   const alternatives = specializeEqual ? equalWordInputs(value, sources.length) : [];
-  if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length) return;
-  return { sources, emit: value.emit, alternatives, bitwiseOnly };
+  if (arithmeticOnly && sources.length !== 4 && !packedArithmetic && !alternatives.length && !hasPredicate) return;
+  return { sources, emit: value.emit, alternatives, bitwiseOnly, hasPredicate };
 }
 
 /** Emit whole-span replacements after all the original loads are proven in bounds. */

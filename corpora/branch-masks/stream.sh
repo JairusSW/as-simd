@@ -1,0 +1,95 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+
+arch=${1:?target architecture}
+action=${2:?build or measure}
+root="build/word-predicate-maps/$arch"
+source=corpora/branch-masks/stream.ts
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+
+case "$action" in
+  build)
+    for engine in v8 jsc wago; do
+      dir="$root/$engine"
+      mkdir -p "$dir"
+      for profile in plain polyfill control auto native-control native hand; do
+        entry="$source"
+        feature=--disable
+        optimize=1
+        select=0
+        average=0
+        set -- --transform ./transform
+        case "$profile" in
+          plain) feature=--enable; set -- ;;
+          polyfill) optimize=0 ;;
+          auto) select=1 ;;
+          native-control) feature=--enable ;;
+          native) feature=--enable; average=1 ;;
+          hand) feature=--enable; entry=corpora/branch-masks/stream-hand.ts; set -- ;;
+        esac
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_PREDICATE_STREAM="$select" \
+          AS_SIMD_MASKED_AVERAGE="$average" \
+          node_modules/.bin/asc "$entry" --config none -O3 "$feature" simd --exportRuntime \
+          "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        if [ "$feature" = --disable ]; then
+          wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+        fi
+      done
+      node corpora/check.mjs "$dir/plain.wasm" "$dir/polyfill.wasm" "$dir/control.wasm" "$dir/auto.wasm" \
+        "$dir/native-control.wasm" "$dir/native.wasm" "$dir/hand.wasm"
+      node corpora/stream-order/traps.mjs --large-groups \
+        "$dir/plain.wasm" "$dir/auto.wasm" "$dir/native.wasm"
+      if ! rg -q 'MultiWordStream' "$dir/auto.wat" || cmp -s "$dir/control.wasm" "$dir/auto.wasm"; then
+        echo "No packed predicate loops generated for $engine" >&2
+        exit 1
+      fi
+      if cmp -s "$dir/native-control.wasm" "$dir/native.wasm"; then
+        echo "No native masked-average fusion for $engine" >&2
+        exit 1
+      fi
+    done
+    ;;
+  verify-default)
+    for engine in v8 jsc wago; do
+      dir="$root/$engine"
+      for feature in disable enable; do
+        env -u AS_SIMD_WORD_PREDICATE_STREAM -u AS_SIMD_MASKED_AVERAGE \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          node_modules/.bin/asc "$source" --config none -O3 "--$feature" simd --exportRuntime \
+          --transform ./transform -o "$dir/default-$feature.wasm" -t "$dir/default-$feature.wat"
+      done
+      node corpora/stream-order/traps.mjs --large-groups \
+        "$dir/plain.wasm" "$dir/default-disable.wasm" "$dir/default-enable.wasm"
+      node corpora/branch-masks/stream-default.mjs "$arch" "$engine" "$dir"
+    done
+    ;;
+  measure)
+    input=${3:?input path}
+    wago=${4:?Wago runner}
+    for phase in 0 1; do
+      export AS_SIMD_BUFFER_PHASE="$phase"
+      out="$root/results-$phase"
+      mkdir -p "$out"
+      for size in 65536 1048576; do
+        for order in forward reverse; do
+          for runtime in node bun; do
+            case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
+            dir="$root/$engine"
+            for pair in plain:auto polyfill:auto control:auto plain:native native-control:native hand:native; do
+              baseline=${pair%:*}
+              candidate=${pair#*:}
+              if [ "$order" = forward ]; then set -- "$baseline" "$candidate"; else set -- "$candidate" "$baseline"; fi
+              "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
+                > "$out/$engine-$baseline-$candidate-$order-$size.jsonl"
+            done
+          done
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" "$revision" word-predicate-maps \
+            > "$out/wago-$order-$size.jsonl"
+        done
+      done
+    done
+    ;;
+  *) exit 2 ;;
+esac

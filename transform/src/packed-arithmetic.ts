@@ -70,6 +70,36 @@ export function preservesLocal(expr: number, index: number): boolean {
 
 export type BoxAverageInputs = { bytes: 1 | 2; inputs: readonly number[] };
 
+/** Blend toward a sample only when it is above or below the original. */
+export function fuseMaskedAverage(m: b.Module, expr: number, allowHalfwords = true): number {
+  const select = b.getExpressionInfo(expr) as b.SIMDTernaryInfo;
+  if (select.op !== b.BitselectVec128) return expr;
+  const condition = b.getExpressionInfo(select.c) as b.BinaryInfo;
+  if (condition.id !== b.BinaryId) return expr;
+  const bytes = [b.LtUVecI8x16, b.LeUVecI8x16, b.GtUVecI8x16, b.GeUVecI8x16].includes(condition.op);
+  if (!bytes && (!allowHalfwords ||
+      ![b.LtUVecI16x8, b.LeUVecI16x8, b.GtUVecI16x8, b.GeUVecI16x8].includes(condition.op))) return expr;
+  const averageOp = bytes ? b.AvgrUVecI8x16 : b.AvgrUVecI16x8;
+  const first = b.getExpressionInfo(select.a) as b.BinaryInfo;
+  const averageFirst = first.id === b.BinaryId && first.op === averageOp;
+  const average = averageFirst ? first : b.getExpressionInfo(select.b) as b.BinaryInfo;
+  const identity = averageFirst ? select.b : select.a;
+  if (b.getExpressionId(identity) !== b.LocalGetId || average.id !== b.BinaryId || average.op !== averageOp ||
+      !sameInputs(average.left, average.right, condition.left, condition.right, true)) return expr;
+  // When the identity arm comes first, it must read the same value before
+  // and after the average's operands are evaluated.
+  if (!averageFirst && (b.getExpressionId(average.left) !== b.LocalGetId ||
+      b.getExpressionId(average.right) !== b.LocalGetId)) return expr;
+  const identityOnLeft = local(identity) === local(condition.left);
+  if (!identityOnLeft && local(identity) !== local(condition.right)) return expr;
+  const less = [b.LtUVecI8x16, b.LeUVecI8x16, b.LtUVecI16x8, b.LeUVecI16x8].includes(condition.op);
+  const maximum = (identityOnLeft === less) === averageFirst;
+  const lane = bytes ? m.i8x16 : m.i16x8;
+  const bound = maximum ? lane.max_u(average.left, average.right) : lane.min_u(average.left, average.right);
+  // At equality either mask value gives the identity; no parity correction is needed.
+  return lane.avgr_u(bound, identity);
+}
+
 // A saturated narrowing after widening arithmetic can often be performed at
 // the original lane width. The low and high halves must read the same inputs.
 export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedBuild = false,

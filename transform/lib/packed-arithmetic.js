@@ -69,6 +69,37 @@ export function preservesLocal(expr, index) {
             return false;
     }
 }
+export function fuseMaskedAverage(m, expr, allowHalfwords = true) {
+    const select = b.getExpressionInfo(expr);
+    if (select.op !== b.BitselectVec128)
+        return expr;
+    const condition = b.getExpressionInfo(select.c);
+    if (condition.id !== b.BinaryId)
+        return expr;
+    const bytes = [b.LtUVecI8x16, b.LeUVecI8x16, b.GtUVecI8x16, b.GeUVecI8x16].includes(condition.op);
+    if (!bytes && (!allowHalfwords ||
+        ![b.LtUVecI16x8, b.LeUVecI16x8, b.GtUVecI16x8, b.GeUVecI16x8].includes(condition.op)))
+        return expr;
+    const averageOp = bytes ? b.AvgrUVecI8x16 : b.AvgrUVecI16x8;
+    const first = b.getExpressionInfo(select.a);
+    const averageFirst = first.id === b.BinaryId && first.op === averageOp;
+    const average = averageFirst ? first : b.getExpressionInfo(select.b);
+    const identity = averageFirst ? select.b : select.a;
+    if (b.getExpressionId(identity) !== b.LocalGetId || average.id !== b.BinaryId || average.op !== averageOp ||
+        !sameInputs(average.left, average.right, condition.left, condition.right, true))
+        return expr;
+    if (!averageFirst && (b.getExpressionId(average.left) !== b.LocalGetId ||
+        b.getExpressionId(average.right) !== b.LocalGetId))
+        return expr;
+    const identityOnLeft = local(identity) === local(condition.left);
+    if (!identityOnLeft && local(identity) !== local(condition.right))
+        return expr;
+    const less = [b.LtUVecI8x16, b.LeUVecI8x16, b.LtUVecI16x8, b.LeUVecI16x8].includes(condition.op);
+    const maximum = (identityOnLeft === less) === averageFirst;
+    const lane = bytes ? m.i8x16 : m.i16x8;
+    const bound = maximum ? lane.max_u(average.left, average.right) : lane.min_u(average.left, average.right);
+    return lane.avgr_u(bound, identity);
+}
 export function fusePackedArithmetic(m, expr, func = 0, speedBuild = false, boxInputs) {
     const sub = b.getExpressionInfo(expr);
     const bytesOut = sub.op === b.NarrowUVecI16x8ToVecI8x16 ||

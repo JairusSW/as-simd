@@ -755,6 +755,14 @@ export namespace FloatOps {
   return isBoolean<Invert>() ? less ^ top : less;
 }
 
+@inline export function orderedLaneMaskWord<T, Invert>(a: u64, b: u64): u64 {
+  return expandLaneFlags<T>(lessLaneFlagsForCounter<T, Invert>(a, b));
+}
+
+@inline export function equalLaneMaskWord<T, Invert>(a: u64, b: u64): u64 {
+  return expandLaneFlags<T>(equalLaneFlags<T, Invert>(a, b));
+}
+
 @inline function sumThresholdFlags<T, Subtract, Invert>(a: u64, b: u64, bias: u64): u64 {
   const bits = sizeof<T>() * 8;
   const cell = (u64(1) << bits) - 1;

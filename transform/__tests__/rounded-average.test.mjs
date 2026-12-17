@@ -1,10 +1,39 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fusePackedArithmetic } from "../lib/packed-arithmetic.js";
+import { fuseMaskedAverage, fusePackedArithmetic } from "../lib/packed-arithmetic.js";
 
 const m = new b.Module();
 const get = (index) => m.local.get(index, b.v128);
 const tee = (index, value) => m.local.tee(index, value, b.v128);
+for (const [lane, min, max, averager] of [
+  [m.i8x16, b.MinUVecI8x16, b.MaxUVecI8x16, b.AvgrUVecI8x16],
+  [m.i16x8, b.MinUVecI16x8, b.MaxUVecI16x8, b.AvgrUVecI16x8],
+]) {
+  for (const [compare, less] of [
+    [lane.lt_u, true], [lane.le_u, true], [lane.gt_u, false], [lane.ge_u, false],
+  ]) {
+    for (const identityLeft of [false, true]) {
+      for (const averageFirst of [false, true]) {
+        const identity = get(identityLeft ? 0 : 1);
+        const average = lane.avgr_u(get(0), get(1));
+        const branches = averageFirst ? [average, identity] : [identity, average];
+        const original = m.v128.bitselect(...branches, compare(get(0), get(1)));
+        const fused = b.getExpressionInfo(fuseMaskedAverage(m, original));
+        assert.equal(fused.op, averager);
+        assert.equal(b.getExpressionInfo(fused.left).op, (identityLeft === less) === averageFirst ? max : min);
+      }
+    }
+  }
+  for (const original of [
+    m.v128.bitselect(lane.avgr_u(get(0), get(1)), get(2), lane.lt_u(get(0), get(1))),
+    m.v128.bitselect(lane.avgr_u(get(0), get(1)), get(0), lane.lt_s(get(0), get(1))),
+    m.v128.bitselect(get(0), lane.avgr_u(tee(0, get(2)), get(1)), lane.lt_u(get(0), get(1))),
+    m.v128.bitselect(lane.avgr_u(get(0), tee(1, tee(0, get(2)))), get(0), lane.lt_u(get(0), get(1))),
+  ]) {
+    assert.equal(fuseMaskedAverage(m, original), original);
+  }
+}
+
 function expression({
   second = get(1),
   x = 1,
