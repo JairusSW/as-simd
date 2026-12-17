@@ -383,7 +383,9 @@ function matchNarrowing(
     const replacement = crossSignSaturation<Expression>({
       splat: value => {
         const signedValue = value << (32 - width) >> (32 - width);
-        return intrinsic(root.range, ns, "splat", [Node.createIntegerLiteralExpression(i64_new(signedValue), root.range)]);
+        const magnitude = Node.createIntegerLiteralExpression(i64_new(Math.abs(signedValue)), root.range);
+        const scalar = signedValue < 0 ? Node.createUnaryPrefixExpression(Token.Minus, magnitude, root.range) : magnitude;
+        return intrinsic(root.range, ns, "splat", [scalar]);
       },
       xor: (a, b) => intrinsic(root.range, "v128", "xor", [a, b]),
       addUnsigned: laneBinary("add_sat_u"), subUnsigned: laneBinary("sub_sat_u"), subSigned: laneBinary("sub_sat_s"),

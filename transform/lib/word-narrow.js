@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, Node, ReturnStatement, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, CommonFlags, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, Node, ReturnStatement, Token, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 import { narrowRightShift } from "./narrow-shift.js";
 import { mixedComparisonMask, narrowComparisonConstant, planPackedFloatThreshold, planPackedThreshold, reverseLaneRelation } from "./compare-width.js";
@@ -8,8 +8,8 @@ import { floatLiteralValue } from "./word-float-stream.js";
 import { crossSignSaturation } from "./packed-saturation.js";
 function pureAddress(expr) {
     return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
-        (expr instanceof BinaryExpression && [81, 82, 84,
-            89].includes(expr.operator) && pureAddress(expr.left) && pureAddress(expr.right));
+        (expr instanceof BinaryExpression && [Token.Plus, Token.Minus, Token.Asterisk,
+            Token.LessThan_LessThan].includes(expr.operator) && pureAddress(expr.left) && pureAddress(expr.right));
 }
 export function wordRepairedCompare(root, op, lane, shift) {
     if ((op !== "or" && op !== "andnot") || root.args.length !== 2)
@@ -100,7 +100,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
             const statement = block.statements[index];
             if (statement instanceof VariableStatement && statement.declarations.length === 1) {
                 const declaration = statement.declarations[0];
-                if (declaration.flags & 8 && declaration.initializer) {
+                if (declaration.flags & CommonFlags.Const && declaration.initializer) {
                     aliases.set(declaration.name.text, { value: declaration.initializer, statement });
                     continue;
                 }
@@ -146,7 +146,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, options)
             const adjust = (value) => bias
                 ? call("v128", "xor", [value, call(ns, "splat", [
                         bias >= low
-                            ? Node.createUnaryPrefixExpression(82, Node.createIntegerLiteralExpression(i64_new(low * 2 - bias), range), range)
+                            ? Node.createUnaryPrefixExpression(Token.Minus, Node.createIntegerLiteralExpression(i64_new(low * 2 - bias), range), range)
                             : Node.createIntegerLiteralExpression(i64_new(bias), range),
                     ])])
                 : value;
@@ -383,7 +383,12 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, { ave
             return;
         const laneBinary = (method) => (a, b) => intrinsic(root.range, ns, method, [a, b]);
         const replacement = crossSignSaturation({
-            splat: value => intrinsic(root.range, ns, "splat", [Node.createIntegerLiteralExpression(i64_new(value), root.range)]),
+            splat: value => {
+                const signedValue = value << (32 - width) >> (32 - width);
+                const magnitude = Node.createIntegerLiteralExpression(i64_new(Math.abs(signedValue)), root.range);
+                const scalar = signedValue < 0 ? Node.createUnaryPrefixExpression(Token.Minus, magnitude, root.range) : magnitude;
+                return intrinsic(root.range, ns, "splat", [scalar]);
+            },
             xor: (a, b) => intrinsic(root.range, "v128", "xor", [a, b]),
             addUnsigned: laneBinary("add_sat_u"), subUnsigned: laneBinary("sub_sat_u"), subSigned: laneBinary("sub_sat_s"),
             minUnsigned: laneBinary("min_u"), maxSigned: laneBinary("max_s"),
@@ -447,7 +452,7 @@ function mergeWordComparisonMasks(root, bits, resolve, operation, lane, inputs, 
     const literal = (value, width) => {
         const signed = value >= 2 ** (width - 1) ? value - 2 ** width : value;
         const node = Node.createIntegerLiteralExpression(i64_new(Math.abs(signed)), range);
-        return signed < 0 ? Node.createUnaryPrefixExpression(82, node, range) : node;
+        return signed < 0 ? Node.createUnaryPrefixExpression(Token.Minus, node, range) : node;
     };
     const vector = (values) => {
         if (values.every(value => value === values[0]))
