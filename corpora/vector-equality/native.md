@@ -458,3 +458,17 @@ selected schedule achieved 22,107 MiB/s at 16 KiB, 30,020 MiB/s at
 1.085× the prior default in paired Wago runs. At 1 MiB the selected
 schedule reached 1.775× stock SIMD.
 [Wasm, input fixtures, and raw Wago pairs](sparse-fields-subword-arm64.tar.gz).
+
+### Packing sampled comparisons before reduction
+
+`AS_SIMD_NATIVE_RECORD_COUNT=packed-mixed8` alternates four SIMD record
+comparisons with four GP comparisons. The SIMD path packs up to eight
+sampled bytes per record from the XOR differences and applies the bit
+mask to the packed vectors. The GP path loads only the 1-, 2-, or
+4-byte windows that cover the fields. Both paths retain the original
+16-byte load bounds.
+
+Build a stock, current-default, and experimental comparison with
+`sh corpora/vector-equality/build.sh --sparse-fields-packed-mixed ENGINE TARGET`.
+Measure and report the `sparse-fields-selected` suite with
+`AS_SIMD_EQUALITY_MODULES=build/corpora/vector-equality/packed-mixed`.
