@@ -147,6 +147,17 @@ to the space-separated runtime lists needed by the refresh. A blank
 list skips that comparison. Use the same lists for measurement and
 report generation.
 
+Archive a completed refresh using those same runtime lists. The
+archive command regenerates the summary from the raw receipts, verifies
+the input and Wasm hashes, and writes the capture only after replay
+succeeds.
+
+```sh
+AS_SIMD_COHORT_DIR=build/cohort-continuity/x64 AS_SIMD_COHORT_NATIVE_ENGINES=v8 \
+  sh corpora/cohort/archive-deployment.sh x64 build/twitter.min.json \
+  build/ryzen-refresh/results corpora/cohort/results/deployment/REVISION/x64
+```
+
 ```sh
 node corpora/cohort/plan-refresh.mjs build/cohort-continuity build/twitter.min.json \
   corpora/cohort/results/deployment/1d3b0e0d/arm64 \
