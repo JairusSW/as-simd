@@ -1022,6 +1022,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly forwardWindow?: { width: number; registers: boolean; minBlocks: number; consumerLimit: number; requireFanout: boolean };
   private readonly commonPrefix?: PrefixSchedule;
   private readonly stagePortableChains: boolean;
+  private readonly fusePrefixSuffix = process.env["AS_SIMD_MAP_PREFIX_SUFFIX"] === "1";
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -2396,17 +2397,20 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.i32.add(get(base), m.i32.wrap(m.local.get(span, b.i64))) : get(base);
     const resume = endIndexed ? [...inputs.values(), output].map(base =>
       m.local.set(base, m.i32.add(get(base), displacement(get(remaining))))) : [];
+    const suffix = prefix && this.fusePrefixSuffix ? this.prefixSuffix(stages, label, prefix, slot) : undefined;
     const finish = prefix ? stages.flatMap(stage => {
       const tail = stage.label + "-as-simd-prefix-tail";
-      // Each original loop resumes at the first unfused vector. Restore
-      // scratch offsets even when the loop has no unfused work.
+      const stop = suffix && stage.blocks === suffix.bound ? suffix.start : stage.blocks;
       return [
         m.local.set(stage.index, get(blocks)),
-        m.loop(tail, m.if(m.i32.lt_u(get(stage.index), get(stage.blocks)), m.block(null, [
+        m.loop(tail, m.if(m.i32.lt_u(get(stage.index), get(stop)), m.block(null, [
           m.copyExpression(stage.write),
           m.local.set(stage.index, m.i32.add(get(stage.index), c(1))),
           m.br(tail),
         ]))),
+        // Restore each skipped stage's final locals in original pass
+        // order. Its index and offset cannot be read by another pass.
+        ...(stop === stage.blocks ? [] : [m.local.set(stage.index, get(stage.blocks))]),
         ...(stage.offset === undefined ? [] : [
           m.local.set(stage.offset, m.i32.shl(m.i32.sub(get(stage.blocks), c(1)), c(4))),
         ]),
@@ -2422,7 +2426,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.local.set(output, spanEnd(dst)), m.local.set(remaining, get(blocks)),
       ...(packedMapGroup === undefined ? [] : [packedMapGroup]),
       ...grouped, ...extrema.finish(), ...resume, loop,
-      ...finish,
+      ...(suffix?.setup ?? []), ...finish, ...(suffix?.loops ?? []),
       ...(packedInput?.baseLocal === undefined ? [] : [
         m.local.set(packedInput.baseLocal, m.i32.add(get(packedInput.source),
           m.i32.shl(m.i32.sub(get(blocks), c(1)), c(packedInput.shift)))),
@@ -2452,5 +2456,54 @@ export class VectorMapFusion extends ExpressionRewriter {
       ]),
       fused,
     ]);
+  }
+
+  private prefixSuffix(stages: readonly MapLoop[], label: string, prefix: PrefixSchedule,
+    slot: (type: number) => number) {
+    if (stages.length < 3) return;
+    const bound = stages[stages.length - 1].blocks;
+    const active = stages.filter(stage => stage.blocks === bound);
+    if (active.length < 2) return;
+    const other = [...new Set(stages.filter(stage => stage.blocks !== bound).map(stage => stage.blocks))];
+    const m = this.module;
+    const start = slot(b.i32), index = slot(b.i32);
+    const get = (local: number) => m.local.get(local, b.i32);
+    const c = (value: number) => m.i32.const(value);
+    // No other pass may touch the suffix. If one reaches farther than
+    // the chosen bound, leave every remaining iteration in source order.
+    const setup = [
+      m.local.set(start, get(other[0])),
+      ...other.slice(1).map(limit => m.local.set(start,
+        m.select(m.i32.lt_u(get(start), get(limit)), get(limit), get(start)))),
+      m.local.set(start, m.select(m.i32.lt_u(get(start), get(bound)), get(start), get(bound))),
+      m.local.set(index, get(start)),
+    ];
+    const { dst } = active[0];
+    const substitute = new SubstituteLoad(m);
+    const shared = active.slice(1).some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
+    const emit = (offset: number) => {
+      const address = (base: number) => m.i32.add(get(base), m.i32.shl(get(index), c(4)));
+      const load = (base: number) => m.v128.load(offset, 1, address(base));
+      let value = substitute.replace(active[0].value, active[0].sources.map(load));
+      const prepare: number[] = [];
+      for (const stage of active.slice(1)) {
+        const save = stage.dstReads > 1;
+        if (save) prepare.push(m.local.set(shared!, value));
+        value = substitute.replace(stage.value, stage.sources.map(src =>
+          src !== dst ? load(src) : save ? m.local.get(shared!, b.v128) : value));
+      }
+      return [...prepare, m.v128.store(offset, 1, address(dst), value)];
+    };
+    const run = (width: number) => {
+      const tail = label + "-suffix-" + width;
+      const more = () => width === 1 ? m.i32.lt_u(get(index), get(bound)) :
+        m.i32.ge_u(m.i32.sub(get(bound), get(index)), c(width));
+      return m.if(more(), m.loop(tail, m.block(null, [
+        ...Array.from({ length: width }, (_, i) => emit(i * 16)).flat(),
+        m.local.set(index, m.i32.add(get(index), c(width))),
+        m.br(tail, more()),
+      ])));
+    };
+    return { start, bound, setup, loops: prefix === "ordered" ? [run(1)] : [run(4), run(1)] };
   }
 }

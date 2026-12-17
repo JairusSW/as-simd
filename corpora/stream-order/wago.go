@@ -1626,6 +1626,8 @@ func main() {
 	if mapPrefixes {
 		if os.Getenv("AS_SIMD_MAP_PREFIX_LAYOUTS") == "1" {
 			profiles = []string{"plain", "hand", "control", "grouped", "indexed", "staged", "staged-carry"}
+		} else if os.Getenv("AS_SIMD_MAP_PREFIX_LAYOUTS") == "suffix" {
+			profiles = []string{"plain", "hand", "hand-suffix", "staged", "suffix"}
 		}
 		var err error
 		prefixTail, err = strconv.Atoi(os.Getenv("AS_SIMD_MAP_PREFIX_TAIL"))

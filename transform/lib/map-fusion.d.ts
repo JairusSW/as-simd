@@ -51,6 +51,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly forwardWindow?;
     private readonly commonPrefix?;
     private readonly stagePortableChains;
+    private readonly fusePrefixSuffix;
     constructor(module: b.Module, speedBuild?: boolean);
     protected rewrite(expr: number, maximumJoin?: number): number;
     private fuseCommonPrefix;
@@ -64,5 +65,6 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private batchScans;
     private fuse;
     private fuseGuarded;
+    private prefixSuffix;
 }
 export {};

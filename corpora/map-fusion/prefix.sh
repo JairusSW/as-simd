@@ -15,6 +15,10 @@ candidates="ordered grouped"
 if [ "${AS_SIMD_MAP_PREFIX_LAYOUTS:-0}" = 1 ]; then
   baselines="$baselines grouped"
   candidates="indexed staged staged-carry"
+elif [ "${AS_SIMD_MAP_PREFIX_LAYOUTS:-0}" = suffix ]; then
+  test "$fixture" = prefix-chain
+  baselines="plain hand hand-suffix staged"
+  candidates=suffix
 fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 compile() (
@@ -37,15 +41,19 @@ case "$action" in
       mkdir -p "$dir"
       for profile in $baselines $candidates; do
         mode=0
+        suffix=0
         source=corpora/map-fusion/$fixture.ts
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
           hand) source=corpora/map-fusion/$fixture-hand.ts; set -- ;;
+          hand-suffix) source=corpora/map-fusion/prefix-chain-suffix-hand.ts; set -- ;;
           control) ;;
+          suffix) mode=staged; suffix=1 ;;
           *) mode=$profile ;;
         esac
-        AS_SIMD_MAP_COMMON_PREFIX="$mode" compile "$source" --config none --enable simd -O3 --exportRuntime "$@" \
+        AS_SIMD_MAP_COMMON_PREFIX="$mode" AS_SIMD_MAP_PREFIX_SUFFIX="$suffix" \
+          compile "$source" --config none --enable simd -O3 --exportRuntime "$@" \
             -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
       node corpora/map-fusion/prefix.mjs check "$dir"
