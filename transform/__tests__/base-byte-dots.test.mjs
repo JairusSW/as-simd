@@ -9,6 +9,7 @@ const names = ["scanSigned", "scanUnsigned", "scanMixed", "scanHalfDots"];
 
 async function compile(engine) {
   const path = out + "/" + engine;
+  const words = engine.startsWith("word-");
   const args = [
     fixture,
     "--config",
@@ -17,14 +18,13 @@ async function compile(engine) {
     "stub",
     "--initialMemory",
     "2",
-    "--enable",
-    "simd",
     "-O3",
     "-o",
     path + ".wasm",
     "-t",
     path + ".wat",
   ];
+  if (!words) args.push("--enable", "simd");
   if (engine !== "plain") args.push("--transform", "./transform");
   execFileSync("node_modules/.bin/asc", args, {
     stdio: "inherit",
@@ -34,6 +34,7 @@ async function compile(engine) {
       AS_SIMD_ENGINE: engine,
       AS_SIMD_OPTIMIZE: "1",
       AS_SIMD_BASE_BYTE_DOTS: "1",
+      AS_SIMD_WORD_DOT_STREAMS: words ? engine.slice(5) : "0",
     },
   });
   const wat = readFileSync(path + ".wat", "utf8");
@@ -60,15 +61,30 @@ const initial = Uint8Array.from(new Uint8Array(131072), () => {
   seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
   return seed >>> 24;
 });
-for (const engine of ["v8", "jsc", "wago"]) {
+for (const engine of [
+  "v8",
+  "jsc",
+  "wago",
+  "word-packed",
+  "word-center",
+  "word-scalar",
+]) {
   const { wat, api } = await compile(engine);
   assert.doesNotMatch(wat, /\brelaxed_/);
   for (const name of names) {
     const optimized = body(wat, name);
-    assert.match(optimized, /i32x4\.dot_i16x8_s/, engine + " " + name);
-    assert.doesNotMatch(optimized, /extadd_pairwise/, engine + " " + name);
-    if (engine !== "jsc")
-      assert.match(optimized, /i16x8\.shr_[su]/, engine + " " + name);
+    if (engine.startsWith("word-")) {
+      assert.doesNotMatch(wat, /__new|^\s*(?:v128|i8x16|i16x8|i32x4|i64x2)\./m);
+      assert.match(
+        optimized,
+        engine === "word-scalar" ? /i32\.mul/ : /i64\.mul/,
+      );
+    } else {
+      assert.match(optimized, /i32x4\.dot_i16x8_s/, engine + " " + name);
+      assert.doesNotMatch(optimized, /extadd_pairwise/, engine + " " + name);
+      if (engine !== "jsc")
+        assert.match(optimized, /i16x8\.shr_[su]/, engine + " " + name);
+    }
     const expected = new Uint8Array(plain.api.memory.buffer);
     const observed = new Uint8Array(api.memory.buffer);
     // Include forward/backward aliases and a failure after one written block.
@@ -80,6 +96,8 @@ for (const engine of ["v8", "jsc", "wago"]) {
       [128, 131056, 16, 512, 2],
       [128, 16, 131056, 512, 2],
       [128, 16, 512, 131056, 2],
+      [131056, 16, 512, 1024, 2],
+      [0xfffffff8, 16, 512, 1024, 1],
       [128, 16, 512, 1024, 0],
     ]) {
       expected.set(initial);

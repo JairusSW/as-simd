@@ -343,6 +343,57 @@ export namespace FloatOps {
   );
 }
 
+@inline function sumFourBytes(word: u32): u32 {
+  const pairs = (word & 0x00ff00ff) + ((word >> 8) & 0x00ff00ff);
+  return (pairs + (pairs >> 16)) & 0xffff;
+}
+
+@inline function reverseSpreadBytePair(word: u32): u64 {
+  return u64((word >> 8) & 255) | (u64(word & 255) << 18);
+}
+
+@inline function dotByteLane(wordA: u32, wordB: u32, signedA: bool, signedB: bool): i32 {
+  return (signedA ? i32(i8(wordA)) : i32(u8(wordA))) *
+    (signedB ? i32(i8(wordB)) : i32(u8(wordB)));
+}
+
+@inline function adjacentByteDot(
+  a: u32, b: u32, signedA: bool, signedB: bool, scalar: bool, center: bool,
+): u32 {
+  if (scalar) {
+    return u32(dotByteLane(a, b, signedA, signedB) +
+      dotByteLane(a >> 8, b >> 8, signedA, signedB) +
+      dotByteLane(a >> 16, b >> 16, signedA, signedB) +
+      dotByteLane(a >> 24, b >> 24, signedA, signedB));
+  }
+  const x = signedA ? a ^ 0x80808080 : a;
+  const y = signedB ? b ^ 0x80808080 : b;
+  // Reversing the two byte pairs puts all four wanted products
+  // in the middle of the packed multiplication.
+  let sum = center ? u32((
+    spreadBytePair(x) * reverseSpreadBytePair(y) +
+    spreadBytePair(x >> 16) * reverseSpreadBytePair(y >> 16)
+  ) >> 18) & 0x3ffff : u32(dotBytePairs(x, x >> 16, y, y >> 16));
+  if (signedA) sum -= sumFourBytes(y) << 7;
+  if (signedB) sum -= sumFourBytes(x) << 7;
+  if (signedA && signedB) sum += 65536;
+  return sum;
+}
+
+/** Four adjacent byte products per accumulator lane in private memory. */
+@inline export function storeByteDotWords(
+  dst: usize, a: usize, b: usize, acc: usize, signedA: bool, signedB: bool, scalar: bool, center: bool,
+): void {
+  const al = load<u64>(a), ah = load<u64>(a, 8);
+  const bl = load<u64>(b), bh = load<u64>(b, 8);
+  const cl = load<u64>(acc), ch = load<u64>(acc, 8);
+  const lo0 = adjacentByteDot(u32(al), u32(bl), signedA, signedB, scalar, center) + u32(cl);
+  const lo1 = adjacentByteDot(u32(al >> 32), u32(bl >> 32), signedA, signedB, scalar, center) + u32(cl >> 32);
+  const hi0 = adjacentByteDot(u32(ah), u32(bh), signedA, signedB, scalar, center) + u32(ch);
+  const hi1 = adjacentByteDot(u32(ah >> 32), u32(bh >> 32), signedA, signedB, scalar, center) + u32(ch >> 32);
+  v128_swar.store(dst, u64(lo0) | (u64(lo1) << 32), u64(hi0) | (u64(hi1) << 32));
+}
+
 @inline function popcountWords(value: u64): u64 {
   return u64(popcnt(u32(value))) | (u64(popcnt(u32(value >> 32))) << 32);
 }

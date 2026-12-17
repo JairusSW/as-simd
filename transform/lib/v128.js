@@ -9,6 +9,7 @@ import { scheduleNativePrefixCarries, schedulePackedPrefixCarries, schedulePrefi
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerRelaxedBuiltins } from "./relaxed-simd.js";
+import { lowerWordDotStreams } from "./word-dot-stream.js";
 import { lowerWordBulkLoops } from "./reverse-word-bulk.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
@@ -175,6 +176,20 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
                 alias += "_";
             if (lowerVectorMemory(source, needed.includes("v128"), alias)) {
                 const module = specifier.replace(/index$/, "v128/generic-memory");
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, importOwner));
+            }
+        }
+        const dotMode = process.env["AS_SIMD_WORD_DOT_STREAMS"];
+        const dotSchedule = dotMode === "1" ? "packed" : dotMode;
+        if (scalarMemory && !observableScratch && !parser.options?.globalAliases?.size &&
+            (parser.options?.optimizeLevelHint ?? 0) >= 3 && parser.options?.shrinkLevelHint === 0 &&
+            (dotSchedule === "packed" || dotSchedule === "center" || dotSchedule === "scalar") &&
+            needed.includes("v128") && needed.includes("i16x8") && needed.includes("i32x4")) {
+            let alias = "__as_simd_byte_dot";
+            while (source.text.includes(alias))
+                alias += "_";
+            if (lowerWordDotStreams(source, alias, dotSchedule, text => parseStatement(parser, text, source))) {
+                const module = specifier.replace(/index$/, "v128/word-memory");
                 source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, importOwner));
             }
         }
