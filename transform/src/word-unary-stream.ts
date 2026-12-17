@@ -286,7 +286,7 @@ function emitScale(prefix: string, apply: (word: string) => string, { shift, sig
 
 /** Guard whole spans once, then run independent lanes with bounded unrolling. */
 export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
-  pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined,
+  floatMemory: string, binaryWidth: number, binaryMemory: string, binaryPreset: string | undefined,
   scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago" | "predicate",
   specializeEqual: boolean,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
@@ -311,8 +311,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
   const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
   const engine = process.env["AS_SIMD_ENGINE"];
-  const stageFloatUnary = process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] === "staged";
-  const stageFloatBinary = process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] === "staged";
+  const tunedFloatUnary = simdTarget() === "x64" && process.env["AS_SIMD_WORD_FLOAT_STREAM"] === undefined;
   const cursorHalfwordDifference = wordWidth !== 0 && cursorSetting === undefined &&
     simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
   const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
@@ -419,9 +418,12 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       // Default only the operation families with gains at both measured sizes.
       const pseudoBounds = binary.type === "f32" && ops.length === 2 && ops.includes("pmin") && ops.includes("pmax");
       const gridRounding = binary.type === "f64" && ops.includes("ceil") && ops.includes("floor");
-      if (!(binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding)) continue;
+      const mix = binary.type === "f32" && (ops.length === 1 && ops[0] === "sub" ||
+        ops.length === 2 && ops[0] === "mul" && ops[1] === "add");
+      if (!(binaryPreset === "x64" && mix || binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding)) continue;
     }
-    const float = !shuffle && !clamp && !labels && single && floatWidth
+    const tunedFloatOperation = !tunedFloatUnary || /^(add|mul)<f32>$/.test(lane(expr) ?? "");
+    const float = !shuffle && !clamp && !labels && single && floatWidth && tunedFloatOperation
       ? floatMap(expr, vector, lane, pointer, resolve, scaleSchedule === "sample") : undefined;
     const unary = shuffle ?? clamp ?? labels ?? float ??
       (single && wordWidth && !predicateOnly ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
@@ -464,7 +466,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       }
       continue;
     }
-    const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
+    const memory = binary ? binaryMemory : floatMemory;
+    const packed = memory === "words" && type === "f32";
     const scale = float && scaleSchedule && float.packed?.steps ? float.packed : undefined;
     const sign = float?.packed?.steps === 0 ? float.packed.sign : undefined;
     const floatOperation = float && lane(expr);
@@ -538,7 +541,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
     }
     const cursors = [...params, "dst"];
-    const stagedFloat = binary ? stageFloatBinary : float && stageFloatUnary;
+    const stagedFloat = (binary || float) && memory === "staged";
     const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => {
       const inputs = addresses.slice(0, -1), dst = addresses.at(-1)!;
       // Retire one vector before starting the next. The fast path has

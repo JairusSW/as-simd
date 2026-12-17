@@ -761,6 +761,30 @@ The build produces a Linux AMD64 Wago runner. When assembling the modules on
 the Mac, stage `build/amd64-streams` and the runner scripts on the AMD64 host
 before measuring.
 
+The Ryzen 5950X speed profiles use four staged vectors for eligible FP32
+gain, bias, difference, and multiply-then-add maps with SIMD disabled.
+`sh corpora/cohort/amd64-streams.sh verify` checks that the four selected
+function bodies exactly match the measured build. Set
+`AS_SIMD_WORD_FLOAT_STREAM=0` and `AS_SIMD_WORD_FLOAT_BINARY_STREAM=0`
+to restore the prior lowering.
+
+At 1 MiB, each cell reports input MiB/s against stock SIMD and the
+speedup measured in the separate pair against the prior SIMD-free transform.
+The ranges cover aligned and one-byte-offset buffers.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP32 difference | 11,970–13,184 (2.23–2.39×) | 12,464–13,335 (1.83–1.97×) | 8,934–9,194 (2.39–2.44×) |
+| FP32 mixer | 11,808–13,213 (154–193×) | 12,460–13,084 (124–188×) | 6,578–7,691 (124–205×) |
+| Gain | 15,328–16,656 (2.37–2.48×) | 16,079–16,900 (1.65–1.77×) | 14,128–14,314 (2.61–2.68×) |
+| Bias | 15,539–16,657 (2.38–2.50×) | 16,119–16,701 (1.69–1.76×) | 14,193–14,368 (2.60–2.65×) |
+
+The mixer gains come from removing allocations for the named intermediate
+vector. Against stock SIMD, these four kernels reached 0.52–0.75× on V8,
+0.52–0.59× on JavaScriptCore, and 0.68–1.36× on Wago. The integer unary
+schedules remain experimental.
+[Exact modules, paired samples, and reports](results/amd64-streams-capture.tar.gz).
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte

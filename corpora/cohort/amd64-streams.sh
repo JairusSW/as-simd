@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/amd64-streams
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
-case "${1:?build or measure}" in
+case "${1:?build, verify, or measure}" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
@@ -54,6 +54,36 @@ writeFileSync(process.argv[2], bytes);
 JS
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 sh corpora/json-as/digit-runs/build-wago.sh \
       "$out/runner" corpora/stream-order/wago.go "$revision"
+    ;;
+  verify)
+    for engine in v8 jsc wago; do
+      dir="$out/$engine"
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/cohort/amd64-streams.ts --config none --disable simd --exportRuntime -O3 \
+          --transform ./transform -o "$dir/selected.wasm"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/selected.wasm"
+      node corpora/cohort/check-amd64-floats.mjs "$dir/selected.wasm"
+      node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/selected.wasm"
+      node --input-type=module - "$dir/staged4.wasm" "$dir/selected.wasm" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const [measured, selected] = process.argv.slice(2).map(path => b.readBinary(readFileSync(path)));
+function body(module, name) {
+  const { value } = b.getExportInfo(module.getExport(name));
+  const info = b.getFunctionInfo(module.getFunction(value));
+  const code = b.emitText(info.body);
+  assert.doesNotMatch(code, /\(call(?:_|\s)/, "the timed loop must be self-contained");
+  return [info.params, info.results, info.vars, code];
+}
+for (const name of ["audioDifference", "audioMix", "vectorBias", "vectorGain"]) {
+  assert.deepEqual(body(selected, name), body(measured, name), name);
+}
+measured.dispose();
+selected.dispose();
+JS
+    done
     ;;
   measure)
     AS_SIMD_PAIRED_BASELINES="plain control" sh corpora/measure-paired-streams.sh "$out" amd64-streams "$revision" \

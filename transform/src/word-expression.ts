@@ -977,18 +977,19 @@ export function lowerWordExpressions(
   const indexedWindowTail = process.env["AS_SIMD_WORD_INDEXED_WINDOW_TAIL"];
   const orderedIndexedWindows = indexedWindowTail === "1" ||
     indexedWindowTail === undefined && indexedWindowOption === undefined && windowMode === undefined && streamArm;
-  const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
+  const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm || x64Saturation ? "4" : "0"));
   const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
   const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
   let streamFloatUnary = allowStream && [2, 4, 8].includes(floatUnaryWidth);
   const floatBinaryOption = process.env["AS_SIMD_WORD_FLOAT_BINARY_STREAM"];
-  const floatBinaryPreset = floatBinaryOption === undefined && streamArm && (engine === "v8" || engine === "wago")
-    ? engine : undefined;
-  const floatBinaryWidth = Number(floatBinaryOption ?? (floatBinaryPreset ? "2" : "0"));
+  const floatBinaryPreset = floatBinaryOption === undefined
+    ? x64Saturation ? "x64" : streamArm && (engine === "v8" || engine === "wago") ? engine : undefined
+    : undefined;
+  const floatBinaryWidth = Number(floatBinaryOption ?? (floatBinaryPreset === "x64" ? "4" : floatBinaryPreset ? "2" : "0"));
   let streamFloatBinary = allowStream && [2, 4, 8].includes(floatBinaryWidth);
-  const floatMemoryPreset = streamArm && engine === "wago" ? "words" : "direct";
-  const pairFloatMemory = (process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset) === "words";
-  const pairFloatBinaryMemory = (process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset) === "words";
+  const floatMemoryPreset = x64Saturation ? "staged" : streamArm && engine === "wago" ? "words" : "direct";
+  const floatUnaryMemory = process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset;
+  const floatBinaryMemory = process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset;
   const ordinaryWindows = windowMode === "stream" || pairedWindows || streamDefault;
   const stridedWindowSetting = process.env["AS_SIMD_WORD_STRIDED_WINDOWS"];
   const defaultStridedWindows = stridedWindowSetting === undefined && windowMode === undefined &&
@@ -1930,7 +1931,7 @@ export function lowerWordExpressions(
     if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||
         streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
-        pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
+        floatUnaryMemory, streamFloatBinary ? floatBinaryWidth : 0, floatBinaryMemory, floatBinaryPreset, scaleSchedule,
         !globalAliases?.has("usize") && (indexedStreams !== "predicate" || streamPredicates !== false) && indexedStreams,
         equalWordInputs, operation,
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement,
