@@ -31,6 +31,7 @@ export declare function exposeProductInputs(module: b.Module, allProducts?: bool
 export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: I64ProductSchedule, pipelineSeed?: "mixed" | "words", maskedSeed?: {
     mode: "vector" | "words";
     tuned: boolean;
+    allGp: boolean;
 }): {
     body: number;
     period: number;

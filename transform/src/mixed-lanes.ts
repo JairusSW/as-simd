@@ -242,7 +242,7 @@ export function mixedLaneStore(
   averagePeriod?: 2 | 4,
   productSchedule?: I64ProductSchedule,
   pipelineSeed?: "mixed" | "words",
-  maskedSeed?: { mode: "vector" | "words"; tuned: boolean },
+  maskedSeed?: { mode: "vector" | "words"; tuned: boolean; allGp: boolean },
 ): { body: number; period: number; interleaveInputs?: readonly number[] } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -468,7 +468,7 @@ export function mixedLaneStore(
   if (averagePeriod) period = averagePeriod;
   if (product) period = product === "gp" ? 1 : 2;
   if (pipelineSeed === "words") period = 1;
-  if (maskedSeed) period = 2;
+  if (maskedSeed) period = maskedSeed.allGp ? 1 : 2;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const composeSeed = (seedSetting === "1" || compoundSeed) &&

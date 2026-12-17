@@ -141,7 +141,8 @@ export function groupVectorStores(
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "forward-overlap" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer" |
     "average-control" | "average2" | "average4" | "masked-blend" | "masked-exact-blend" |
     "i64-product-gp" | "i64-product-mixed" | "i64-product-auto" |
-    "seed-serial" | "seed-vector" | "seed-ahead" | "seed-words" | "masked-mixer-vector" | "masked-mixer-words" | "masked-mixer-control",
+    "seed-serial" | "seed-vector" | "seed-ahead" | "seed-words" | "masked-mixer-vector" | "masked-mixer-words" | "masked-mixer-control" |
+    "masked-mixer-all-vector" | "masked-mixer-all-words",
   maxBlocks?: number,
   minBlocksOverride?: number,
   shiftedStream?: ShiftedLaneStream,
@@ -231,11 +232,13 @@ export function groupVectorStores(
     selection === "i64-product-auto" ? "auto" : undefined;
   const seedPipeline = selection === "seed-words" ? "words" :
     selection === "seed-serial" || selection === "seed-vector" || selection === "seed-ahead" ? "mixed" : undefined;
-  const maskedSeed = selection === "masked-mixer-vector" || selection === "masked-mixer-control" ? "vector" :
-    selection === "masked-mixer-words" ? "words" : undefined;
+  const allMaskedGp = selection === "masked-mixer-all-vector" || selection === "masked-mixer-all-words";
+  const maskedSeed = selection === "masked-mixer-vector" || selection === "masked-mixer-control" ||
+    selection === "masked-mixer-all-vector" ? "vector" :
+    selection === "masked-mixer-words" || selection === "masked-mixer-all-words" ? "words" : undefined;
   const words = kind === "interleaved-words"
     ? mixedLaneStore(m, func, body[0], true, !!seedPipeline, selection === "rotate-mixer", averagePeriod, product,
-      seedPipeline, maskedSeed ? { mode: maskedSeed, tuned: process.env["AS_SIMD_MASKED_MIXER"] === undefined } : undefined)
+      seedPipeline, maskedSeed ? { mode: maskedSeed, tuned: process.env["AS_SIMD_MASKED_MIXER"] === undefined, allGp: allMaskedGp } : undefined)
     : undefined;
   const interleaveInputs = words?.interleaveInputs;
   if (kind === "interleaved-words" && (!words || !interleaveInputs || interleaveInputs.some(input => !strides.has(input)) ||

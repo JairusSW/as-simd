@@ -454,7 +454,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     if (pipelineSeed === "words")
         period = 1;
     if (maskedSeed)
-        period = 2;
+        period = maskedSeed.allGp ? 1 : 2;
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;

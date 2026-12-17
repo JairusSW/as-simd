@@ -8,10 +8,20 @@ suite=masked-mixer
 inputSpans=
 payload=corpora/applications/buffers.ts
 source=corpora/alu-mix/masked-fingerprint.ts
+profiles="plain hand control vector words"
+lengths="65536 1048576"
+pairs="plain:vector control:vector hand:vector control:words vector:words"
 if [ "${AS_SIMD_MASKED_MIXER_RUNTIME:-0}" = 1 ]; then
   suite=masked-mixer-runtime
   source=corpora/alu-mix/masked-runtime-fingerprint.ts
   inputSpans=3
+  pairs="$pairs plain:words hand:words"
+  if [ "${AS_SIMD_MASKED_MIXER_ALL_GP:-0}" = 1 ]; then
+    suite=masked-mixer-runtime-all
+    lengths="65536 262144 1048576"
+    profiles="$profiles all-vector all-words"
+    pairs="$pairs plain:all-vector plain:all-words vector:all-vector words:all-words hand:all-vector hand:all-words"
+  fi
 fi
 out="build/$suite/$arch"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -20,31 +30,38 @@ if [ "$mode" = build ]; then
   for engine in v8 jsc wago; do
     dir="$out/$engine"
     mkdir -p "$dir"
-    for profile in plain hand control vector words; do
+    for profile in $profiles; do
       set --
       case "$profile" in
         hand) set -- --use HAND_MIXED=1 ;;
-        control|vector|words) set -- --transform ./transform ;;
+        control|vector|words|all-vector|all-words) set -- --transform ./transform ;;
       esac
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MASKED_MIXER="$profile" \
         node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime -O3 \
         "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm"
     done
-    for profile in control vector words; do
+    set --
+    for profile in $profiles; do
+      set -- "$@" "$dir/$profile.wasm"
+      case "$profile" in plain|hand) continue ;; esac
       awk '
         /loop .*as-simd-masked-mixer/ { bulk=1 }
         bulk { print }
         /br_if .*as-simd-masked-mixer/ { exit }
       ' "$dir/$profile.wat" > "$dir/$profile-loop.wat"
-      rg -q 'i64x2\.mul' "$dir/$profile-loop.wat"
+      if [ "${profile#all-}" != "$profile" ]; then
+        rg -q 'i64\.mul' "$dir/$profile-loop.wat"
+        if rg -q 'i64x2\.mul' "$dir/$profile-loop.wat"; then exit 1; fi
+      else
+        rg -q 'i64x2\.mul' "$dir/$profile-loop.wat"
+      fi
     done
     if rg -q 'i64\.mul' "$dir/control-loop.wat"; then exit 1; fi
     rg -q 'i64\.mul' "$dir/vector-loop.wat"
     rg -q 'i64x2\.extract_lane' "$dir/vector-loop.wat"
     rg -q 'i64\.mul' "$dir/words-loop.wat"
     rg -q 'i64\.load' "$dir/words-loop.wat"
-    set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/vector.wasm" "$dir/words.wasm"
     if [ "$inputSpans" = 3 ]; then
       node corpora/alu-mix/check-masked-runtime.mjs "$@"
     else
@@ -55,12 +72,10 @@ if [ "$mode" = build ]; then
 elif [ "$mode" = measure ]; then
   wago=${3:?pass the Wago stream runner}
   export AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
-  pairs="plain:vector control:vector hand:vector control:words vector:words"
-  if [ "$inputSpans" = 3 ]; then pairs="$pairs plain:words hand:words"; fi
   receipts="$out/results"
   if [ "$AS_SIMD_BUFFER_PHASE" != 0 ]; then receipts="$out/results-phase$AS_SIMD_BUFFER_PHASE"; fi
   mkdir -p "$receipts"
-  for size in 65536 1048576; do
+  for size in $lengths; do
     for order in forward reverse; do
       for engine in v8 jsc; do
         if [ "$engine" = v8 ]; then runtime=node; else runtime=bun; fi
