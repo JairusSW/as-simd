@@ -128,3 +128,37 @@ and tests aliases and trapping prefixes. For the first sweep,
 unset `AS_SIMD_MASK_RUNS_ABSORPTION` and `AS_SIMD_PAIRED_SIZES`,
 set `AS_SIMD_MASK_RUNS_PROBES=1`, use a fresh output directory,
 and omit `qualify`.
+
+## Separate dense continuation
+
+`AS_SIMD_MASK_RUNS=split` puts the dense continuation of a whole-function
+loop in its own Wasm function. The dispatcher forwards the current cursor
+and count parameters, including any progress made by the sparse scanner.
+The dense function can use its own registers and stack frame. Loops that
+need to pass updated locals or execute more code after the loop are
+ineligible for this layout.
+
+In the Ryzen 1 MiB sweep, Wago ran the seven dense maps **1.15–1.30×**
+as fast as with the absorbing layout. It matched the transform with
+mask runs disabled at both alignments. V8 and JavaScriptCore stayed
+within 1% of the absorbing layout on dense data.
+
+On the offset-one left-sparse fixture, Wago bitmap intersection
+reached **26,460 MiB/s**, versus 14,860 MiB/s with mask runs disabled
+and 8,959 MiB/s with stock AssemblyScript SIMD. The paired ratios
+were **1.78×** and **2.98×**. The fixture has fifteen all-zero
+4 KiB pages per dense page. On aligned right-sparse input,
+union, difference, and maximum still ran at 0.84× the mask-disabled
+transform because those cases copy the other operand. The split
+layout is opt-in.
+
+The [split capture](results/ryzen-mask-split.tar.gz) includes the raw
+measurements for five input layouts at both alignments, fixture hashes,
+and exact Wasm from all four builds. Use the build, runner, measure,
+and report commands above with these settings and omit `qualify`.
+
+```sh
+unset AS_SIMD_MASK_RUNS_OUTLINE AS_SIMD_MASK_RUNS_PROBES AS_SIMD_MASK_RUNS_ABSORPTION
+export AS_SIMD_MASK_RUNS_SPLIT=1 AS_SIMD_PAIRED_SIZES=1048576
+export AS_SIMD_MASK_RUNS_DIR=build/uniform-mask-split/x64
+```
