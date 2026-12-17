@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [, , plain, ...candidates] = process.argv;
+const files = process.argv.slice(2);
+const large = files[0] === "--large";
+if (large) files.shift();
+const [plain, ...candidates] = files;
 assert.ok(plain && candidates.length);
 const apis = await Promise.all([plain, ...candidates].map(async file => {
   const { instance } = await WebAssembly.instantiate(readFileSync(file), {
@@ -76,4 +79,47 @@ for (const name of names) {
     }
   }
 }
-console.log("Uniform-mask fills and copies match stock SIMD for mixed groups, all aliases, and writes before traps.");
+console.log("Uniform-mask fills and copies match stock SIMD for mixed groups, exact and partial aliases, and writes before traps.");
+
+if (large) {
+  const span = 1048576;
+  const window = 5 * span;
+  const bases = apis.map(api => api.memory.grow(window / 65536) * 65536);
+  const initial = new Uint8Array(window);
+  const spacing = span + 1024;
+  const cases = [
+    [[0, spacing, spacing * 2, spacing * 3], 65535],
+    [[1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65536],
+    [[1, spacing + 1, spacing * 2 + 1, spacing * 3 + 1], 65543],
+    [[1, spacing + 1, window - 65543 * 16 + 1, spacing * 3 + 1], 65543],
+  ];
+  for (const [locations, count] of cases) {
+    for (let offset = 0; offset < window; offset += size) initial.set(dense, offset);
+    const [,, mask] = locations;
+    const end = Math.min(window, mask + count * 16);
+    for (let offset = mask; offset < end; offset += 4096) {
+      const page = (offset - mask) / 4096;
+      if (page % 4 !== 3) initial.fill(page & 1 ? 255 : 0, offset, Math.min(end, offset + 4096));
+    }
+    for (const name of names) {
+      const outcomes = apis.map((api, index) => {
+        const start = bases[index];
+        const view = new Uint8Array(api.memory.buffer, start, window);
+        view.set(initial);
+        let trapped = false;
+        try {
+          api[name](...locations.map(offset => start + offset), count);
+        } catch (error) {
+          assert.ok(error instanceof WebAssembly.RuntimeError);
+          trapped = true;
+        }
+        return { trapped, bytes: Buffer.from(view.buffer, view.byteOffset, view.byteLength) };
+      });
+      for (const outcome of outcomes.slice(1)) {
+        assert.equal(outcome.trapped, outcomes[0].trapped, name);
+        assert.ok(outcome.bytes.equals(outcomes[0].bytes), `${name} ${locations} ${count}`);
+      }
+    }
+  }
+  console.log("Default mask profiles match stock SIMD before, at, and after the 1 MiB cutoff.");
+}

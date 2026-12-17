@@ -54,8 +54,6 @@ candidate. Correctness checks compare complete memory contents
 and traps, including exact aliases, partial overlap, and masks with
 a nonuniform byte after a uniform scalar probe.
 
-To reproduce the outlined sweep on AMD64:
-
 ```sh
 export AS_SIMD_MASK_RUNS_OUTLINE=1
 export AS_SIMD_MASK_RUNS_DIR=build/uniform-mask-outline/x64

@@ -57,7 +57,7 @@ case "$action" in
           corpora/uniform-mask-streams/index.ts --config none --enable simd --enable bulk-memory -O3 --exportRuntime \
           --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
       )
-      node corpora/uniform-mask-streams/check.mjs "$dir/plain.wasm" "$dir/default.wasm"
+      node corpora/uniform-mask-streams/check.mjs --large "$dir/plain.wasm" "$dir/default.wasm"
     done
     node corpora/uniform-mask-streams/qualify.mjs "$out"
     ;;
