@@ -253,6 +253,57 @@ atock -t test -- env AS_SIMD_CAPTURE_FLOAT_PAIRS=1 \
   sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
 ```
 
+## Halfword comparisons with SIMD enabled
+
+The native optimizer removes both conversions before combining the two
+halves into one `i16x8` mask. The tuned x64 V8, JavaScriptCore, and Wago
+profiles enable the mixed-sign rule by default. Set
+`AS_SIMD_NATIVE_FLOAT_PAIRS=1` to include same-sign pairs, `mixed` to
+enable only mixed-sign pairs, or `0` to disable the rule. The rule
+handles high-half comparisons with reversed operands and uses the
+existing sign-mask repair for mixed signedness. It checks that both
+halves read the same original vectors and preserves the low half's
+operand evaluation order. Reinterpreting a sign-extended value as
+unsigned before converting to f32 can round, so those pairs stay on
+the floating-point path.
+
+The SIMD capture uses the same three kernels as the SWAR capture.
+It compares the automatic build with stock SIMD, the existing native
+optimizer with this rule disabled, and [handwritten halfword SIMD](float-pairs-hand.ts).
+
+At 1 MiB on the Ryzen 9 5950X, the geometric means across the three
+kernels were:
+
+| Runtime | vs. stock SIMD | vs. previous optimizer | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 1.66–1.75× | 1.01–1.06× | 1.01–1.03× |
+| JavaScriptCore | 3.04–3.09× | 1.02–1.06× | 1.03–1.08× |
+| Wago | 3.03–3.13× | 1.18–1.19× | 1.43–2.03× |
+
+Each range covers aligned buffers and buffers shifted by one byte. Wago's
+aligned `signedPixelFlags` went from 12,705 to 19,802 MiB/s against the
+previous optimizer. At 64 KiB, the same-sign Wago kernels lost 3–8% in
+the measured pairs. The mixed-sign default keeps the previous code for
+those two kernels and matches the measured mixed-sign kernel.
+[Aligned results](results/native-float-pairs/x64-phase-0.md) ·
+[Shifted results](results/native-float-pairs/x64-phase-1.md) ·
+[Raw samples and hashes](results/native-float-pairs).
+
+The capture used Node 26.4.0, Bun 1.4.0, and Wago `227dfd64` built
+with Go 1.27.4. All variants used the same input bytes and both
+execution orders on logical CPU 2.
+
+```sh
+arch=x64
+atock -t build -- env GOTOOLCHAIN=go1.27.4 AS_SIMD_CAPTURE_NATIVE_FLOAT_PAIRS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh build "$arch"
+atock -t bench -d 'as-simd: native halfword comparisons' -e 90s -- \
+  env AS_SIMD_CAPTURE_NATIVE_FLOAT_PAIRS=1 sh corpora/extended-narrow-masks/capture-shifts.sh measure "$arch"
+sh corpora/div-compare/archive.sh "$arch" native-float-pairs
+atock -t test -- env AS_SIMD_CAPTURE_NATIVE_FLOAT_PAIRS=1 \
+  sh corpora/extended-narrow-masks/capture-shifts.sh verify "$arch"
+```
+
 ## Reproduce the original comparison
 
 ```sh

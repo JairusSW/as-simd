@@ -14,6 +14,7 @@ const kernels = {
   "packed-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "float-limits": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "float-pairs": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
+  "native-float-pairs": ["pcmChannelLimits", "pixelKeys", "signedPixelFlags"],
   "lane-intervals": ["channelWindow", "wrappedSequence", "positionBand", "signedTimeWindow", "timestampWindow"],
 }[corpus];
 if (!kernels) throw new Error(`unknown comparison corpus ${corpus}`);
