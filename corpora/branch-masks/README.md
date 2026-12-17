@@ -139,3 +139,46 @@ computing rates. [M4 Max measurements](results/streams/arm64.tar.gz).
 The measured default functions match the selected candidate bodies.
 All nine profiles of the 24-program application cohort match their
 pre-change Wasm hashes on both architectures.
+
+## Positive lane differences
+
+[The delta fixture](delta.ts) computes one-sided changes for images,
+audio, and counters. Before folding, the kernel subtracts corresponding
+lanes and clears the result wherever the first input is smaller. Equal
+inputs already produce zero, so either comparison convention works.
+In SIMD-free code, one guarded subtraction supplies the lower result
+bits and the borrow flags. Signed comparisons reverse the meaning of the
+two input sign bits, and the positive distance still fits the unsigned
+lane. Native SIMD uses unsigned saturating subtraction for bytes and
+halfwords, or a lane maximum followed by subtraction for the other forms.
+
+At 1 MiB on M4 Max, the native Wago results were as follows. The ranges
+cover both alignments and are relative to plain SIMD.
+
+| Kernel | as-simd MiB/s | vs. plain SIMD |
+| --- | ---: | ---: |
+| Byte brightening | 25,714–28,453 | 1.34–1.43× |
+| Positive PCM distance | 25,021–26,861 | 1.26–1.31× |
+| Unsigned counter increase | 23,189–24,106 | 1.25–1.28× |
+| Signed counter increase | 23,038–24,255 | 1.09–1.13× |
+
+For byte brightening, Wago gained 11–19% over the previous optimizer
+across both sizes and alignments. The new packed operation gained
+5–25% over a grouped SWAR implementation that computes the mask and
+subtraction separately, across all four kernels and three runtimes.
+The automated checks exhaust all byte pairs, cover signed endpoints
+and wider inputs, and verify output and trap behavior.
+
+The ARM64 Wago profile selects the measured native byte, signed halfword,
+and 32-bit forms. To enable the other native forms, set
+`AS_SIMD_POSITIVE_DELTA=1`. Set `AS_SIMD_WORD_PREDICATE_STREAM=1` too
+to try packed delta fusion in a SIMD-free build.
+
+The selected native functions match the measured Wasm bodies. The
+default build passed the 24-program oracle and kept all nine deployment
+profiles byte-identical on each target.
+
+For these captures, export `AS_SIMD_DELTA_CORPUS=1` and use the build
+and measurement commands above with `out=build/word-positive-deltas`.
+Pass `delta` after the payload argument to `stream-report.mjs`.
+[M4 Max measurements](results/deltas/arm64.tar.gz).
