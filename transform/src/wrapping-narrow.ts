@@ -20,6 +20,47 @@ function comparisons(bits: 16 | 32) {
   return ops;
 }
 const wideComparisons = { 16: comparisons(16), 32: comparisons(32) };
+const floatRelations = new Map<number, LaneRelation>([
+  [b.EqVecF32x4, "eq"], [b.NeVecF32x4, "ne"], [b.LtVecF32x4, "lt"],
+  [b.LeVecF32x4, "le"], [b.GtVecF32x4, "gt"], [b.GeVecF32x4, "ge"],
+]);
+const signedWordComparisons: Record<LaneRelation, number> = {
+  eq: b.EqVecI32x4, ne: b.NeVecI32x4, lt: b.LtSVecI32x4,
+  le: b.LeSVecI32x4, gt: b.GtSVecI32x4, ge: b.GeSVecI32x4,
+};
+
+function exactHalfwordCast(expr: number, ops: number[]) {
+  const cast = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (cast.id !== b.UnaryId || (cast.op !== b.ConvertSVecI32x4ToVecF32x4 &&
+      cast.op !== b.ConvertUVecI32x4ToVecF32x4)) return;
+  const word = b.getExpressionInfo(cast.value) as b.UnaryInfo;
+  if (word.id !== b.UnaryId || (word.op !== ops[1] &&
+      (word.op !== ops[0] || cast.op !== b.ConvertSVecI32x4ToVecF32x4))) return;
+  return { input: word.value, extension: cast.value };
+}
+
+function exactHalfwordComparisons(a: b.BinaryInfo, c: b.BinaryInfo, extensions: { low: number[]; high: number[] }) {
+  const relation = floatRelations.get(a.op), high = floatRelations.get(c.op);
+  if (!relation || !high) return;
+  const left = exactHalfwordCast(a.left, extensions.low), right = exactHalfwordCast(a.right, extensions.low);
+  const highLeft = exactHalfwordCast(c.left, extensions.high), highRight = exactHalfwordCast(c.right, extensions.high);
+  if (!left || !right || !highLeft || !highRight) return;
+  const sameLocal = (low: number, high: number) => {
+    const first = b.getExpressionInfo(low) as b.LocalGetInfo | b.LocalSetInfo;
+    const second = b.getExpressionInfo(high) as b.LocalGetInfo;
+    return (first.id === b.LocalGetId || first.id === b.LocalSetId) &&
+      second.id === b.LocalGetId && first.index === second.index;
+  };
+  const swap = relation !== high || !sameLocal(left.input, highLeft.input) || !sameLocal(right.input, highRight.input);
+  if (swap && (relation !== reverseLaneRelation[high] ||
+      !sameLocal(left.input, highRight.input) || !sameLocal(right.input, highLeft.input))) return;
+  // Both casts are exact and nontrapping. Keep the low half's evaluation order.
+  const op = signedWordComparisons[relation];
+  return [
+    { ...a, op, left: left.extension, right: right.extension },
+    { ...c, op, left: (swap ? highRight : highLeft).extension, right: (swap ? highLeft : highRight).extension },
+  ];
+}
 
 function packedThreshold(m: b.Module, bits: Width, low: number, high: number,
   signedExtension: boolean, signed: boolean, relation: LaneRelation) {
@@ -50,19 +91,21 @@ function packedThreshold(m: b.Module, bits: Width, low: number, high: number,
 
 function mergeComparisonMasks(m: b.Module, bits: Width, low: number, high: number,
   extensions: { low: number[]; high: number[] }, reuse: Pair, extended: boolean,
-  floats?: FloatComparisons, budget = { remaining: 48 }): number {
+  floats?: FloatComparisons, floatPairs = false, budget = { remaining: 48 }): number {
   if (--budget.remaining < 0) return 0;
   if (b.getExpressionId(low) !== b.BinaryId || b.getExpressionId(high) !== b.BinaryId) return 0;
-  const a = b.getExpressionInfo(floats?.lower(low, 0) ?? low) as b.BinaryInfo;
-  const c = b.getExpressionInfo(floats?.lower(high, 0) ?? high) as b.BinaryInfo;
+  const exact = bits === 16 && floatPairs && exactHalfwordComparisons(
+    b.getExpressionInfo(low) as b.BinaryInfo, b.getExpressionInfo(high) as b.BinaryInfo, extensions);
+  const [a, c] = exact || [b.getExpressionInfo(floats?.lower(low, 0) ?? low) as b.BinaryInfo,
+    b.getExpressionInfo(floats?.lower(high, 0) ?? high) as b.BinaryInfo];
   if (a.id !== b.BinaryId || c.id !== b.BinaryId) return 0;
   const wide = bits === 8 ? 16 : 32;
   const small = bits === 8 ? m.i8x16 : m.i16x8;
   const ao = wideComparisons[wide].get(a.op), co = wideComparisons[wide].get(c.op);
   if (!ao || !co) {
     if (a.op !== c.op || (a.op !== b.AndVec128 && a.op !== b.OrVec128 && a.op !== b.XorVec128)) return 0;
-    const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, extended, floats, budget);
-    const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, extended, floats, budget);
+    const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, extended, floats, floatPairs, budget);
+    const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, extended, floats, floatPairs, budget);
     if (!right) return 0;
     return a.op === b.AndVec128 ? m.v128.and(left, right) :
       a.op === b.OrVec128 ? m.v128.or(left, right) : m.v128.xor(left, right);
@@ -83,7 +126,7 @@ function mergeComparisonMasks(m: b.Module, bits: Width, low: number, high: numbe
   if (leftA && leftC && rightA && rightC) {
     if (a.op !== c.op) return 0;
     const mixed = leftA.signed !== rightA.signed;
-    if (mixed && !extended) return 0;
+    if (mixed && !extended && !exact) return 0;
     const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao.signed);
     left = pair(leftA, leftC, mixed && checkLeft);
     right = left && pair(rightA, rightC, mixed && !checkLeft);
@@ -196,7 +239,8 @@ function reuseHalf(first: number, second: number, seen: Set<number>, maskLocal?:
 }
 
 export function fuseNarrowMasks(m: b.Module, expr: number, func?: number,
-  extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats?: FloatComparisons): number {
+  extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats?: FloatComparisons,
+  floatPairs = process.env["AS_SIMD_NATIVE_FLOAT_PAIRS"] === "1"): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
     narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
@@ -222,7 +266,7 @@ export function fuseNarrowMasks(m: b.Module, expr: number, func?: number,
     }
     const tee = b.getExpressionInfo(value) as b.LocalSetInfo;
     return reads.complete && reads.counts.get(tee.index) === 1 ? tee.value : value;
-  }, extended, floats) || expr;
+  }, extended, floats, floatPairs) || expr;
 }
 
 /** An unsigned narrowing after an explicit lane mask is truncation. Move

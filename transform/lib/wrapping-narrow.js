@@ -15,6 +15,49 @@ function comparisons(bits) {
     return ops;
 }
 const wideComparisons = { 16: comparisons(16), 32: comparisons(32) };
+const floatRelations = new Map([
+    [b.EqVecF32x4, "eq"], [b.NeVecF32x4, "ne"], [b.LtVecF32x4, "lt"],
+    [b.LeVecF32x4, "le"], [b.GtVecF32x4, "gt"], [b.GeVecF32x4, "ge"],
+]);
+const signedWordComparisons = {
+    eq: b.EqVecI32x4, ne: b.NeVecI32x4, lt: b.LtSVecI32x4,
+    le: b.LeSVecI32x4, gt: b.GtSVecI32x4, ge: b.GeSVecI32x4,
+};
+function exactHalfwordCast(expr, ops) {
+    const cast = b.getExpressionInfo(expr);
+    if (cast.id !== b.UnaryId || (cast.op !== b.ConvertSVecI32x4ToVecF32x4 &&
+        cast.op !== b.ConvertUVecI32x4ToVecF32x4))
+        return;
+    const word = b.getExpressionInfo(cast.value);
+    if (word.id !== b.UnaryId || (word.op !== ops[1] &&
+        (word.op !== ops[0] || cast.op !== b.ConvertSVecI32x4ToVecF32x4)))
+        return;
+    return { input: word.value, extension: cast.value };
+}
+function exactHalfwordComparisons(a, c, extensions) {
+    const relation = floatRelations.get(a.op), high = floatRelations.get(c.op);
+    if (!relation || !high)
+        return;
+    const left = exactHalfwordCast(a.left, extensions.low), right = exactHalfwordCast(a.right, extensions.low);
+    const highLeft = exactHalfwordCast(c.left, extensions.high), highRight = exactHalfwordCast(c.right, extensions.high);
+    if (!left || !right || !highLeft || !highRight)
+        return;
+    const sameLocal = (low, high) => {
+        const first = b.getExpressionInfo(low);
+        const second = b.getExpressionInfo(high);
+        return (first.id === b.LocalGetId || first.id === b.LocalSetId) &&
+            second.id === b.LocalGetId && first.index === second.index;
+    };
+    const swap = relation !== high || !sameLocal(left.input, highLeft.input) || !sameLocal(right.input, highRight.input);
+    if (swap && (relation !== reverseLaneRelation[high] ||
+        !sameLocal(left.input, highRight.input) || !sameLocal(right.input, highLeft.input)))
+        return;
+    const op = signedWordComparisons[relation];
+    return [
+        { ...a, op, left: left.extension, right: right.extension },
+        { ...c, op, left: (swap ? highRight : highLeft).extension, right: (swap ? highLeft : highRight).extension },
+    ];
+}
 function packedThreshold(m, bits, low, high, signedExtension, signed, relation) {
     const wide = bits === 8 ? 16 : 32;
     const lanes = (expr) => {
@@ -44,13 +87,14 @@ function packedThreshold(m, bits, low, high, signedExtension, signed, relation) 
         },
     };
 }
-function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, floats, budget = { remaining: 48 }) {
+function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, floats, floatPairs = false, budget = { remaining: 48 }) {
     if (--budget.remaining < 0)
         return 0;
     if (b.getExpressionId(low) !== b.BinaryId || b.getExpressionId(high) !== b.BinaryId)
         return 0;
-    const a = b.getExpressionInfo(floats?.lower(low, 0) ?? low);
-    const c = b.getExpressionInfo(floats?.lower(high, 0) ?? high);
+    const exact = bits === 16 && floatPairs && exactHalfwordComparisons(b.getExpressionInfo(low), b.getExpressionInfo(high), extensions);
+    const [a, c] = exact || [b.getExpressionInfo(floats?.lower(low, 0) ?? low),
+        b.getExpressionInfo(floats?.lower(high, 0) ?? high)];
     if (a.id !== b.BinaryId || c.id !== b.BinaryId)
         return 0;
     const wide = bits === 8 ? 16 : 32;
@@ -59,8 +103,8 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, f
     if (!ao || !co) {
         if (a.op !== c.op || (a.op !== b.AndVec128 && a.op !== b.OrVec128 && a.op !== b.XorVec128))
             return 0;
-        const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, extended, floats, budget);
-        const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, extended, floats, budget);
+        const left = mergeComparisonMasks(m, bits, a.left, c.left, extensions, reuse, extended, floats, floatPairs, budget);
+        const right = left && mergeComparisonMasks(m, bits, a.right, c.right, extensions, reuse, extended, floats, floatPairs, budget);
         if (!right)
             return 0;
         return a.op === b.AndVec128 ? m.v128.and(left, right) :
@@ -82,7 +126,7 @@ function mergeComparisonMasks(m, bits, low, high, extensions, reuse, extended, f
         if (a.op !== c.op)
             return 0;
         const mixed = leftA.signed !== rightA.signed;
-        if (mixed && !extended)
+        if (mixed && !extended && !exact)
             return 0;
         const { checkLeft, truthWhenHigh } = mixedComparisonMask(relation, leftA.signed, ao.signed);
         left = pair(leftA, leftC, mixed && checkLeft);
@@ -196,7 +240,7 @@ function reuseHalf(first, second, seen, maskLocal) {
     seen.add(hi.index);
     return first;
 }
-export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats) {
+export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_EXTENDED_NARROW_MASKS"] === "1", floats, floatPairs = process.env["AS_SIMD_NATIVE_FLOAT_PAIRS"] === "1") {
     const narrow = b.getExpressionInfo(expr);
     const bits = narrow.op === b.NarrowSVecI16x8ToVecI8x16 ? 8 :
         narrow.op === b.NarrowSVecI32x4ToVecI16x8 ? 16 : 0;
@@ -221,7 +265,7 @@ export function fuseNarrowMasks(m, expr, func, extended = process.env["AS_SIMD_E
         }
         const tee = b.getExpressionInfo(value);
         return reads.complete && reads.counts.get(tee.index) === 1 ? tee.value : value;
-    }, extended, floats) || expr;
+    }, extended, floats, floatPairs) || expr;
 }
 export function fuseWrappingNarrow(m, expr, func) {
     const narrow = b.getExpressionInfo(expr);

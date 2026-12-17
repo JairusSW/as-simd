@@ -81,6 +81,18 @@ source.push(`export function ${unsignedFromSigned}(dst: usize, a: usize, unused:
     a += 16; dst += 16;
   }
 }`);
+const roundedPair = `gate${names.size}`;
+names.set(roundedPair, { bits: 16, pair: true, keepsConversion: true });
+const rounded = (part, input) => `f32x4.convert_i32x4_u(i32x4.extend_${part}_i16x8_s(${input}))`;
+source.push(`export function ${roundedPair}(dst: usize, a: usize, b: usize, count: u32): void {
+  while (count--) {
+    const x = v128.load(a), y = v128.load(b);
+    v128.store(dst, i16x8.narrow_i32x4_s(
+      f32x4.eq(${rounded("low", "x")}, ${rounded("low", "y")}),
+      f32x4.eq(${rounded("high", "y")}, ${rounded("high", "x")})));
+    a += 16; b += 16; dst += 16;
+  }
+}`);
 
 mkdirSync("build", { recursive: true });
 const root = mkdtempSync("build/packed-word-oracle-");
@@ -89,9 +101,9 @@ try {
   const compile = (variant, mode, enabled, repaired = "0") => {
     const file = `${root}/${variant}.wasm`;
     execFileSync("node_modules/.bin/asc", [
-      `${root}/input.ts`, "--config", "none", mode === "simd" ? "--enable" : "--disable", "simd",
+      `${root}/input.ts`, "--config", "none", mode === "swar" ? "--disable" : "--enable", "simd",
       "--initialMemory", "16", "--exportRuntime", "-O3", "-o", file, "-t", `${root}/${variant}.wat`,
-      ...(mode === "swar" ? ["--transform", "./transform"] : []),
+      ...(mode !== "simd" ? ["--transform", "./transform"] : []),
     ], {
       stdio: "inherit",
       env: {
@@ -100,6 +112,7 @@ try {
         AS_SIMD_WORD_PACKED_LIMITS: repaired,
         AS_SIMD_WORD_PACKED_FLOAT_LIMITS: repaired,
         AS_SIMD_WORD_FLOAT_PAIRS: repaired,
+        AS_SIMD_NATIVE_FLOAT_PAIRS: mode === "native" ? "1" : "0",
       },
     });
     return file;
@@ -117,6 +130,7 @@ try {
   compile("control", "swar", "0");
   const optimized = await load(compile("auto", "swar", "1"));
   const fused = await load(compile("fused", "swar", "1", "1"));
+  const native = await load(compile("native", "native", "0"));
   const wat = readFileSync(`${root}/auto.wat`, "utf8");
   const fusedWat = readFileSync(`${root}/fused.wat`, "utf8");
   assert.doesNotMatch(wat, /^\s+(?:v128|[if]\d+x\d+)\./m);
@@ -135,16 +149,19 @@ try {
   const controlBodies = bodies(readFileSync(`${root}/control.wat`, "utf8"));
   const optimizedBodies = bodies(wat);
   const fusedBodies = bodies(fusedWat);
+  const nativeBodies = bodies(readFileSync(`${root}/native.wat`, "utf8"));
   assert.equal(controlBodies.size, names.size);
   assert.equal(optimizedBodies.size, names.size);
   assert.equal(fusedBodies.size, names.size);
   const boundaries = [0, 1, 32766, 32767, 32768, 32769, 65534, 65535];
   for (const [name, { bits, pair, ordered, keepsConversion, floatPair, floatLimits }] of names) {
-    if (pair && !floatPair) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
+    if (pair && !floatPair && !keepsConversion) assert.notEqual(optimizedBodies.get(name), controlBodies.get(name), `${name} was not rewritten`);
     if (keepsConversion) assert.match(fusedBodies.get(name), /\bf32\.convert_i32_u\b/, name);
     else if (ordered || !pair || floatPair) assert.notEqual(fusedBodies.get(name), optimizedBodies.get(name), `${name} was not fused`);
     else assert.equal(fusedBodies.get(name), optimizedBodies.get(name), name);
     if (floatPair || floatLimits) assert.doesNotMatch(fusedBodies.get(name), /\bf32\.convert_i32_[su]\b/, name);
+    if (floatPair) assert.doesNotMatch(nativeBodies.get(name), /\b(?:f32x4\.convert_i32x4_[su]|i16x8\.narrow_i32x4_s)\b/, name);
+    if (pair && keepsConversion) assert.match(nativeBodies.get(name), /\bf32x4\.convert_i32x4_u\b/, name);
     const length = bits === 8 ? 65536 : 8192;
     const run = ({ api, start }) => {
       const left = start + 1, right = start + 65536 + 17, destination = start + 131072 + 33;
@@ -173,8 +190,9 @@ try {
     const expected = run(plain);
     assert.deepEqual(run(optimized), expected, name);
     assert.deepEqual(run(fused), expected, name);
+    assert.deepEqual(run(native), expected, name);
   }
-  console.log(`${names.size} mixed-sign and per-lane integer and float limit SWAR comparisons matched stock SIMD, including boundary traps.`);
+  console.log(`${names.size} integer and float comparison shapes matched stock SIMD with both transforms, including boundary traps.`);
 } finally {
   rmSync(root, { force: true, recursive: true });
 }
