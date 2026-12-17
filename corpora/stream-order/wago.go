@@ -1393,6 +1393,12 @@ func main() {
 		case "float-formats-fp8-convert":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"f16ToE4M3", "f16ToE5M2", "bf16ToE4M3", "bf16ToE5M2"}
+		case "float-formats-half-e5m2", "float-formats-half-e5m2-auto":
+			profiles = []string{"plain", "scalar", "words", "mixed", "signed"}
+			if os.Args[5] == "float-formats-half-e5m2-auto" {
+				profiles = []string{"plain", "auto"}
+			}
+			kernels = []string{"f16ToE5M2", "f16ToE5M2Unsaturated"}
 		case "float-formats-fp4-dot":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Dot", "mxFp4Dot"}
@@ -1785,6 +1791,9 @@ func main() {
 	}
 	if uniformMasks || byteThreshold >= 0 || packedMaskStreams || raster || genericLanes || len(os.Args) == 6 && (os.Args[5] == "image-moments" || os.Args[5] == "float-formats-round-grid" || os.Args[5] == "float-formats-capped-grid" || os.Args[5] == "float-formats-nan-masks" || os.Args[5] == "float-formats-nan-locals" || os.Args[5] == "clamp-stream") {
 		calls = max(1, 4194304/length)
+	}
+	if len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "float-formats-half-e5m2") {
+		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && os.Args[5] == "runtime-morphology-swar" {
 		calls = max(1, 1048576/length)

@@ -55,7 +55,8 @@ converts disjoint buffers with two little-endian source bytes and one
 destination byte per element. Both take `F16` or `BF16` as the source
 and `E4M3FN` or `E5M2` as the destination. Saturation defaults to true.
 Binary16 and E5M2 share an exponent layout, so this pair rounds directly
-in integer lanes, processing 16 values per step with SIMD.
+in integer lanes, processing 16 values per step with SIMD or eight with
+packed integer words. [Binary16 to E5M2 schedules and measurements](half-e5m2.md).
 
 `encodeFloats` and `decodeFloats` operate on buffers with an element
 count. Compact encodings are bit-packed in little-endian order, with

@@ -350,13 +350,52 @@ export function convertFloat16BufferToFP8(
 @inline function convertToFP8Groups(
   dst: usize, src: usize, count: usize, source: FloatFormat, destination: FloatFormat, saturate: bool,
 ): void {
+  if (!ASC_FEATURE_SIMD && !ASC_FEATURE_THREADS && sizeof<usize>() == 4 &&
+      (!isDefined(AS_SIMD_HALF_E5M2_WORDS) || AS_SIMD_HALF_E5M2_WORDS != 0) &&
+      source == FloatFormat.F16 && destination == FloatFormat.E5M2 && count >= 4) {
+    const sourceEnd = u64(src) + 2 * u64(count);
+    const destinationEnd = u64(dst) + u64(count);
+    const limit = u64(memory.size()) << 16;
+    // Keep the scalar store order on trapping spans and on forward
+    // overlaps that can change a later input.
+    if (sourceEnd <= limit && destinationEnd <= limit && (dst <= src || sourceEnd <= u64(dst))) {
+      while (count >= 8) {
+        const lo = halfToE5M2Word(load<u64>(src), saturate);
+        const hi = halfToE5M2Word(load<u64>(src, 8), saturate);
+        store<u64>(dst, u64(lo) | (u64(hi) << 32));
+        src += 16;
+        dst += 8;
+        count -= 8;
+      }
+      if (count >= 4) {
+        store<u32>(dst, halfToE5M2Word(load<u64>(src), saturate));
+        src += 8;
+        dst += 4;
+        count -= 4;
+      }
+    }
+  }
   if (ASC_FEATURE_SIMD) {
     if (source == FloatFormat.F16 && destination == FloatFormat.E5M2) {
       const limit = i16x8.splat(saturate ? 0x7b : 0x7c);
+      const overflow = i16x8.splat(saturate ? 0x7b7f : 0x7fff);
       while (count >= 16) {
-        const low = halfToE5M2Vector(v128.load(src), limit);
-        const high = halfToE5M2Vector(v128.load(src, 16), limit);
-        v128.store(dst, i8x16.narrow_i16x8_u(low, high));
+        let packed: v128;
+        if (isDefined(AS_SIMD_HALF_E5M2_WORDS) && AS_SIMD_HALF_E5M2_WORDS == 3) {
+          const low = roundSignedHalfToE5M2(v128.load(src), overflow);
+          const high = roundSignedHalfToE5M2(v128.load(src, 16), overflow);
+          packed = i8x16.narrow_i16x8_u(low, high);
+        } else if (isDefined(AS_SIMD_HALF_E5M2_WORDS) && AS_SIMD_HALF_E5M2_WORDS == 2 && !ASC_FEATURE_THREADS) {
+          const low = halfToE5M2Vector(v128.load(src), limit);
+          const a = halfToE5M2Word(load<u64>(src, 16), saturate);
+          const b = halfToE5M2Word(load<u64>(src, 24), saturate);
+          packed = i64x2.replace_lane(i8x16.narrow_i16x8_u(low, low), 1, i64(u64(a) | (u64(b) << 32)));
+        } else {
+          const low = halfToE5M2Vector(v128.load(src), limit);
+          const high = halfToE5M2Vector(v128.load(src, 16), limit);
+          packed = i8x16.narrow_i16x8_u(low, high);
+        }
+        v128.store(dst, packed);
         src += 32;
         dst += 16;
         count -= 16;
@@ -377,6 +416,28 @@ export function convertFloat16BufferToFP8(
   for (let i: usize = 0; i < count; ++i) {
     store<u8>(dst + i, convertFloat16ToFP8(load<u16>(src + 2 * i), source, destination, saturate));
   }
+}
+
+@inline function halfToE5M2Word(bits: u64, saturate: bool): u32 {
+  const signs: u64 = 0x8000800080008000;
+  const lowBytes: u64 = 0x00ff00ff00ff00ff;
+  const magnitude = bits & ~signs;
+  const parity = (magnitude >> 8) & 0x0001000100010001;
+  // The rounding addition may reach the lane's sign bit, but it fits in
+  // sixteen bits. Restore the original signs after rounding the magnitudes.
+  let rounded = ((magnitude + 0x007f007f007f007f + parity) >> 8) & lowBytes;
+  if (saturate) {
+    // 0x7b80 is the midpoint that rounds up to E5M2 infinity. Any
+    // non-NaN magnitude at or above it rounds to exactly 0x7c.
+    const overflow = (magnitude + 0x0480048004800480) & signs;
+    rounded -= overflow >> 15;
+  }
+  const signed = rounded | ((bits & signs) >> 8);
+  const nans = (magnitude + 0x03ff03ff03ff03ff) & signs;
+  const nanBytes = (nans >> 15) * 0xff;
+  const codes = signed ^ ((signed ^ 0x007e007e007e007e) & nanBytes);
+  const pairs = (codes | (codes >> 8)) & 0x0000ffff0000ffff;
+  return u32(pairs | (pairs >> 16));
 }
 
 @inline function float16ToFP8Vector(codes: v128, half: bool, e4m3: bool, limit: v128): v128 {
@@ -418,6 +479,16 @@ export function convertFloat16BufferToFP8(
   const rounded = i16x8.min_u(i16x8.shr_u(biased, 8), limit);
   const nan = i16x8.gt_u(magnitude, i16x8.splat(0x7c00));
   return v128.bitselect(i16x8.splat(0x7e), v128.or(sign, rounded), nan);
+}
+
+@inline function roundSignedHalfToE5M2(codes: v128, overflow: v128): v128 {
+  // Only NaNs can carry through the sign bit. Their results are replaced.
+  const parity = v128.and(i16x8.shr_u(codes, 8), i16x8.splat(1));
+  const biased = i16x8.add(codes, i16x8.add(i16x8.splat(0x7f), parity));
+  const magnitude = v128.and(codes, i16x8.splat(0x7fff));
+  const rounded = i16x8.add(i16x8.shr_u(biased, 8), i16x8.gt_s(magnitude, overflow));
+  const nan = i16x8.gt_s(magnitude, i16x8.splat(0x7c00));
+  return v128.bitselect(i16x8.splat(0x7e), rounded, nan);
 }
 
 @inline function roundBF16(bits: v128): v128 {

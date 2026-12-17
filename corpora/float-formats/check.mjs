@@ -289,6 +289,36 @@ function checkFP8Conversions(call, data, memory, src, dst, record) {
         call("convertFloat16BufferToFP8", dst, src, expected.length, source, format, saturate);
         assert.deepEqual(memory.slice(dst, dst + expected.length), expected);
 
+        if (source === 5 && format === 4) {
+          // The short SIMD tail and the scalar implementation both convert
+          // one lane at a time. Forward overlap can therefore change a load.
+          const count = 13;
+          const origin = 16;
+          const region = new Uint8Array(64);
+          for (let i = 0; i < region.length; ++i) region[i] = (i * 197 + 31) & 255;
+          for (const delta of [-7, 0, 1, 7, 13]) {
+            memory.set(region, dst);
+            const want = region.slice();
+            const view = new DataView(want.buffer);
+            for (let i = 0; i < count; ++i) {
+              want[origin + delta + i] = expected[view.getUint16(origin + 2 * i, true)];
+            }
+            call("convertFloat16BufferToFP8", dst + origin + delta, dst + origin, count, source, format, saturate);
+            assert.deepEqual(memory.slice(dst, dst + region.length), want);
+          }
+
+          const end = memory.length;
+          memory.fill(0xa5, dst, dst + 8);
+          memory.set(memory.subarray(src, src + 8), end - 8);
+          assert.throws(() => call("convertFloat16BufferToFP8", dst, end - 8, 8, source, format, saturate),
+            WebAssembly.RuntimeError);
+          assert.deepEqual(memory.slice(dst, dst + 4), expected.slice(0, 4));
+          assert.deepEqual(memory.slice(dst + 4, dst + 8), Uint8Array.of(0xa5, 0xa5, 0xa5, 0xa5));
+          assert.throws(() => call("convertFloat16BufferToFP8", end - 4, src, 8, source, format, saturate),
+            WebAssembly.RuntimeError);
+          assert.deepEqual(memory.slice(end - 4), expected.slice(0, 4));
+        }
+
         // A short final group must neither overread nor overwrite an exact span.
         for (let count = 0; count < 33; ++count) {
           const first = 0x7bf8;
