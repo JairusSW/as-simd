@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
-action=${2:?build, runner, measure or report}
+action=${2:?build, runner, measure, report or qualify}
 out=${AS_SIMD_RUNTIME_MORPHOLOGY_DIR:-build/runtime-morphology/$arch}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 input="$out/input.bin"
@@ -87,6 +87,29 @@ writeFileSync(process.argv[2], image);
 JS
     ;;
   runner) sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision" ;;
+  qualify)
+    test "$arch" = x64
+    node --input-type=module - "$out" "${AS_SIMD_MORPHOLOGY_COMPARISON_DIR:-build/runtime-morphology/x64}" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const [deployed, measured] = process.argv.slice(2);
+const read = file => readFileSync(file);
+function functions(file) {
+  return new Map(Array.from(read(file).toString().matchAll(
+    /^ \(func \$corpora\/byte-windows\/runtime-morphology\/(\S+)[^\n]*\n[\s\S]*?^ \)$/gm), m => [m[1], m[0]]));
+}
+for (const engine of ["v8", "wago"])
+  assert.ok(read(`${deployed}/${engine}/default.wasm`).equals(read(`${measured}/${engine}/tree.wasm`)), engine);
+const chosen = functions(`${deployed}/jsc/default.wat`);
+for (const [name, profile] of [["dilateRuntime3", "tree"], ["erodeSignedRuntime5", "tree"], ["dilateRuntime9", "packed"]]) {
+  const expected = functions(`${measured}/jsc/${profile}.wat`);
+  assert.ok(expected.has(name), name);
+  assert.equal(chosen.get(name), expected.get(name), name);
+}
+console.log("AMD64 morphology defaults match the measured SIMD trees and packed masks.");
+JS
+    ;;
   measure|report)
     for threshold in $thresholds; do
       for phase in ${AS_SIMD_MORPHOLOGY_PHASES:-0 1}; do

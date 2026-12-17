@@ -2,6 +2,61 @@
 
 Each loop combines three neighboring input bytes for horizontal unsigned maximum, minimum or XOR parity. The plain SIMD and automatic variants compile the same AssemblyScript source. The handwritten version uses three overlapping 64-bit loads to reconstruct the three logical 16-byte vectors. A bounds check guards the fast path, with the ordinary sequence preserving individual load traps.
 
+## Horizontal morphology with a runtime threshold
+
+The [runtime fixtures](runtime-morphology.ts) write byte masks for a
+three-tap dilation, a signed five-tap erosion, and a nine-tap dilation.
+The transform hoists a common scalar broadcast after verifying that
+the loop leaves the cutoff unchanged. It recognizes both threshold
+comparisons combined with Boolean operations and thresholding after
+an integer extremum. Its bounds and overlap checks keep the original
+iteration order around writes that could affect a later read or trap.
+
+The AMD64 speed profile uses SIMD trees on V8 and Wago. On
+JavaScriptCore it uses trees for three or five taps and packed masks
+for nine taps. The packed path compares a vector once and extracts
+its bitmask, combines overlapping intervals with scalar shifts and
+Boolean operations, and expands the result to byte lanes for the store.
+For nine taps this takes four shift-and-combine stages. The first
+Ryzen sweep put this packed layout 1.14–1.30× ahead of the SIMD tree
+on JavaScriptCore at 1 MiB.
+
+In the direct default comparisons on Ryzen 5950X, these are the
+1 MiB nine-tap dilation results over two cutoffs and both alignments.
+The MiB/s column uses cutoff 95 and aligned buffers, paired with
+stock SIMD.
+
+| Runtime | MiB/s | vs. stock SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 19,349 | 3.29–3.35× | 1.75–2.02× |
+| JavaScriptCore | 11,548 | 1.40–1.53× | 1.00–1.21× |
+| Wago | 12,923 | 3.25–3.45× | 2.15–2.28× |
+
+On JavaScriptCore the three- and five-tap defaults were 1.12–1.33×
+stock SIMD and 0.82–1.08× the handwritten versions at 1 MiB. The
+fixtures check all 256 cutoffs, shared-memory fallback, overlap,
+exact read limits, and writes before traps. Set
+`AS_SIMD_NATIVE_RUNTIME_MORPHOLOGY=0` to disable the automatic
+runtime-threshold schedule.
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  sh corpora/byte-windows/runtime-morphology.sh x64 build
+'
+atock -t build -- sh corpora/byte-windows/runtime-morphology.sh x64 runner
+atock -t bench -d 'as-simd: runtime morphology' -- taskset -c 2 \
+  sh corpora/byte-windows/runtime-morphology.sh x64 measure
+sh corpora/byte-windows/runtime-morphology.sh x64 report
+```
+
+For the default comparison, set `AS_SIMD_MORPHOLOGY_DEFAULT=1` and
+`AS_SIMD_RUNTIME_MORPHOLOGY_DIR=build/runtime-morphology-default/x64`
+before building. The `qualify` action checks the selected functions
+against the first build. The
+[Ryzen archive](runtime-morphology-ryzen.tar.gz) includes exact
+modules and raw samples at 64 KiB and 1 MiB.
+
 ## Rectangular extrema without SIMD
 
 The [5×5 fixtures](rectangular-words.ts) use ordinary AssemblyScript SIMD
