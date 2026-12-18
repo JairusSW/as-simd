@@ -285,7 +285,8 @@ function emitScale(prefix: string, apply: (word: string) => string, { shift, sig
 }
 
 /** Guard whole spans once, then run independent lanes with bounded unrolling. */
-export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
+export function streamWordUnary(fn: FunctionDeclaration, prefix: string,
+  { width: wordWidth, schedule: unarySchedule }: { width: number; schedule?: string }, floatWidth: number,
   floatMemory: string, binaryWidth: number, binaryMemory: string, binaryPreset: string | undefined,
   scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago" | "predicate",
   specializeEqual: boolean,
@@ -542,11 +543,13 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
     }
     const cursors = [...params, "dst"];
+    const wordUnary = !shuffle && !clamp && !labels && !float && !binary && !multi;
+    const orderedUnary = wordUnary && (unarySchedule === "ordered" || unarySchedule === "serial");
     const stagedFloat = (binary || float) && memory === "staged";
     const serialFloat = (binary || float) && memory === "serial";
     const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => {
       const inputs = addresses.slice(0, -1), dst = addresses.at(-1)!;
-      if (serialFloat)
+      if (serialFloat || orderedUnary && unarySchedule === "serial")
         return Array.from({ length: width * 16 / laneBytes }, (_, i) => emit(inputs, dst, laneBytes, false, i * laneBytes)).join("\n");
       // Retire one vector before starting the next. The fast path has
       // already ruled out overlap that would change a later read.
@@ -634,7 +637,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       result.push(wordIndexedSetup(stream, sources, name, statement, ordered));
       continue;
     }
-    if (!shuffle && !clamp && !labels && !float && !binary && !multi) {
+    if (wordUnary && !orderedUnary) {
       result.push(wordStreamSetup(stream, sources, name, statement));
       continue;
     }

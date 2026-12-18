@@ -919,7 +919,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         !Array.from(streamLaneNames).some(name => globalAliases?.has(name));
     const predicateOption = process.env["AS_SIMD_WORD_PREDICATE_STREAM"];
     const unaryOption = process.env["AS_SIMD_WORD_UNARY_STREAM"];
-    const unaryWidth = Number(unaryOption ?? (streamArm || predicateOption === "1" ? "4" : "0"));
+    const portableUnary = portableWordStreams && unaryOption === undefined && predicateOption === undefined;
+    const unaryWidth = Number(unaryOption ?? (portableUnary ? "8" : streamArm || predicateOption === "1" ? "4" : "0"));
+    const unarySchedule = process.env["AS_SIMD_WORD_UNARY_SCHEDULE"] ?? (portableUnary ? "serial" : undefined);
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
     const predicateDefault = (streamArm || x64Saturation) && {
         signedExtremaOnly: x64Saturation && engine === "jsc",
@@ -2002,7 +2004,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             ((name) => injected.includes(name) && !seen.has(name));
         if ((streamUnary || streamPredicates || streamClamp || streamLabels || cursorMaps || reverseStream || permutationStream ||
             streamFloatUnary || streamFloatBinary) && statement)
-            streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, floatUnaryMemory, streamFloatBinary ? floatBinaryWidth : 0, floatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && (indexedStreams !== "predicate" || streamPredicates !== false) && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, { reverse: reverseStream, permutation: permutationStream,
+            streamLoops.push(...streamWordUnary(fn, prefix, { width: streamUnary ? unaryWidth : 0, schedule: unarySchedule }, streamFloatUnary ? floatUnaryWidth : 0, floatUnaryMemory, streamFloatBinary ? floatBinaryWidth : 0, floatBinaryMemory, floatBinaryPreset, scaleSchedule, !globalAliases?.has("usize") && (indexedStreams !== "predicate" || streamPredicates !== false) && indexedStreams, equalWordInputs, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement, { reverse: reverseStream, permutation: permutationStream,
                 indexed: indexedOption !== "0" && !globalAliases?.has("usize") }, injected, streamSaturation && (streamArm || saturationSchedule !== undefined) &&
                 (indexedSaturation === "1" || indexedSaturation === undefined && streamArm)
                 ? chooseSaturation : undefined, cursorMaps, streamClamp ? { width: clampWidth, perChannelOnly: clampOption === undefined } : undefined, streamPredicates, streamLabels || undefined, scannedSaturationLoops));

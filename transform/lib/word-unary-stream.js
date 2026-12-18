@@ -284,7 +284,7 @@ function emitScale(prefix, apply, { shift, sign }, width, type, dst, src) {
     }
   `;
 }
-export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, binaryWidth, binaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampSchedule, predicateStreams = false, channelLabels, scannedLoops) {
+export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unarySchedule }, floatWidth, floatMemory, binaryWidth, binaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, shuffleStreams, injected, saturationSchedule, cursorMaps, clampSchedule, predicateStreams = false, channelLabels, scannedLoops) {
     const result = [];
     const clampWidth = clampSchedule?.width ?? 0;
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
@@ -533,11 +533,13 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
             return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
         }
         const cursors = [...params, "dst"];
+        const wordUnary = !shuffle && !clamp && !labels && !float && !binary && !multi;
+        const orderedUnary = wordUnary && (unarySchedule === "ordered" || unarySchedule === "serial");
         const stagedFloat = (binary || float) && memory === "staged";
         const serialFloat = (binary || float) && memory === "serial";
         const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => {
             const inputs = addresses.slice(0, -1), dst = addresses.at(-1);
-            if (serialFloat)
+            if (serialFloat || orderedUnary && unarySchedule === "serial")
                 return Array.from({ length: width * 16 / laneBytes }, (_, i) => emit(inputs, dst, laneBytes, false, i * laneBytes)).join("\n");
             return stagedFloat
                 ? Array.from({ length: width }, (_, i) => emit(inputs, dst, 16, false, i * 16)).join("\n")
@@ -612,7 +614,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
             result.push(wordIndexedSetup(stream, sources, name, statement, ordered));
             continue;
         }
-        if (!shuffle && !clamp && !labels && !float && !binary && !multi) {
+        if (wordUnary && !orderedUnary) {
             result.push(wordStreamSetup(stream, sources, name, statement));
             continue;
         }
