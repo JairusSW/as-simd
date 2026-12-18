@@ -8,23 +8,29 @@ export function crcFoldingEnabled(vector, speedBuild = false) {
     return targetScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector || armWords);
 }
 function transition(x, state, pointer) {
-    const xor = binary(x, b.XorInt32);
+    const narrow = binary(x, b.AndInt32);
+    const xor = binary(narrow && constant(narrow.right, 65535) ? narrow.left : x, b.XorInt32);
     if (!xor)
         return;
     for (const [shift, lookup] of [
         [xor.left, xor.right],
         [xor.right, xor.left],
     ]) {
-        const shifted = binary(shift, b.ShlInt32), tableLoad = load(lookup, 2);
+        const highFirst = binary(shift, b.ShlInt32);
+        const shifted = highFirst ?? binary(shift, b.ShrUInt32);
+        const tableLoad = load(lookup, 2);
+        const lowState = !highFirst && shifted && binary(shifted.left, b.AndInt32);
+        const widthMask = shifted && binary(shifted.right, b.AndInt32);
         if (!shifted ||
-            local(shifted.left) !== state ||
-            !constant(shifted.right, 8) ||
+            (local(shifted.left) !== state &&
+                !(lowState && local(lowState.left) === state && constant(lowState.right, 65535))) ||
+            (!constant(shifted.right, 8) && !(widthMask && constant(widthMask.left, 8) && constant(widthMask.right, 15))) ||
             !tableLoad)
             continue;
         const addr = binary(tableLoad.ptr, b.AddInt32);
         if (!addr)
             continue;
-        for (const [base, offset] of [
+        for (const [base, scaledIndex] of [
             [addr.left, addr.right],
             [addr.right, addr.left],
         ]) {
@@ -35,6 +41,8 @@ function transition(x, state, pointer) {
             }
             else if (baseLocal === state || baseLocal === pointer)
                 continue;
+            const wide = binary(scaledIndex, b.AndInt32);
+            const offset = wide && constant(wide.right, 65535) ? wide.left : scaledIndex;
             const times = binary(offset, b.MulInt32), shl = binary(offset, b.ShlInt32);
             const index = times && constant(times.left, 2)
                 ? times.right
@@ -53,24 +61,44 @@ function transition(x, state, pointer) {
                 [key.left, key.right],
                 [key.right, key.left],
             ]) {
-                const shr = binary(hi, b.ShrUInt32), input = load(byte, 1);
-                if (shr &&
-                    local(shr.left) === state &&
-                    constant(shr.right, 8) &&
-                    input &&
-                    local(input.ptr) === pointer)
-                    return base;
+                const shr = binary(hi, b.ShrUInt32);
+                const input = load(byte, 1);
+                const stateKey = highFirst ? shr && local(shr.left) === state && constant(shr.right, 8) : local(hi) === state;
+                if (stateKey && input && local(input.ptr) === pointer)
+                    return { base, reflected: !highFirst };
             }
         }
     }
     return undefined;
 }
-const tableBytes = [];
-for (let value = 0; value < 256; value++) {
-    let crc = value << 8;
-    for (let bit = 0; bit < 8; bit++)
-        crc = ((crc << 1) ^ (crc & 0x8000 ? 0x8005 : 0)) & 65535;
-    tableBytes.push(crc & 255, crc >>> 8);
+function tableContents(reflected) {
+    const bytes = [];
+    for (let value = 0; value < 256; value++) {
+        let crc = reflected ? value : value << 8;
+        for (let bit = 0; bit < 8; bit++)
+            crc = reflected ? (crc >>> 1) ^ (crc & 1 ? 0xa001 : 0) :
+                ((crc << 1) ^ (crc & 0x8000 ? 0x8005 : 0)) & 65535;
+        bytes.push(crc & 255, crc >>> 8);
+    }
+    return bytes;
+}
+const forwardTable = tableContents(false);
+const reflectedTable = tableContents(true);
+const reversedNibbles = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
+function reflectBytes(m, value, slot) {
+    const bits = m.local.tee(slot, value, b.v128);
+    const nibble = () => m.i8x16.splat(m.i32.const(15));
+    const lookup = (x) => m.i8x16.swizzle(m.v128.const(reversedNibbles), x);
+    const lo = lookup(m.v128.and(bits, nibble()));
+    const hi = lookup(m.v128.and(m.i16x8.shr_u(m.local.get(slot, b.v128), m.i32.const(4)), nibble()));
+    return m.v128.or(m.i16x8.shl(lo, m.i32.const(4)), hi);
+}
+function reflectState(m, value, slot) {
+    const { i32 } = m;
+    for (const [shift, mask] of [[1, 0x5555], [2, 0x3333], [4, 0x0f0f], [8, 0x00ff]]) {
+        value = i32.or(i32.shl(i32.and(m.local.tee(slot, value, b.i32), i32.const(mask)), i32.const(shift)), i32.and(i32.shr_u(m.local.get(slot, b.i32), i32.const(shift)), i32.const(mask)));
+    }
+    return value;
 }
 export function foldCrc16(m, func, expr) {
     const parsed = byteLoop(expr);
@@ -88,18 +116,20 @@ export function foldCrc16(m, func, expr) {
     if (!table ||
         !m.hasMemory() ||
         m.getMemoryInfo().shared ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return expr;
     const raw = b;
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
     const { i32, i64 } = m, c = i32.const, k = i64.const;
     const g = (n) => m.local.get(n, b.i32);
-    const tablePtr = () => m.copyExpression(table);
+    const tablePtr = () => m.copyExpression(table.base);
     const size = () => i64.shl(i64.extend_u(m.memory.size()), k(16));
     const remaining = () => i32.sub(g(end), g(pointer));
-    const range = i32.and(i32.lt_u(g(pointer), g(end)), i32.ge_u(remaining(), c(512)));
+    const enough = i32.and(i32.lt_u(g(pointer), g(end)), i32.ge_u(remaining(), c(512)));
+    const range = table.reflected ? i32.and(enough, i32.le_u(g(state), c(65535))) : enough;
     const safe = i32.and(i64.le_u(i64.extend_u(g(end)), size()), i64.le_u(i64.add(i64.extend_u(tablePtr()), k(512)), size()));
     const simd = !!(m.getFeatures() & b.Features.SIMD128);
+    const tableBytes = table.reflected ? reflectedTable : forwardTable;
     let matches;
     if (simd) {
         let difference = m.v128.const(Array(16).fill(0));
@@ -124,12 +154,16 @@ export function foldCrc16(m, func, expr) {
     const lazy = (process.env["AS_SIMD_CRC_LAZY"] ?? (tuned ? "1" : "0")) === "1";
     const schedule = process.env["AS_SIMD_CRC_MIXED"];
     const mixed = simd && (schedule === "gp" || schedule === "extract") ? schedule : undefined;
+    const reflectedState = table.reflected ? slot(b.i32) : undefined;
+    const convert = () => reflectedState === undefined ? m.nop() :
+        m.local.set(state, reflectState(m, g(state), reflectedState));
     const fast = !simd || targetScheduleEnabled(setting, true)
-        ? stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed)
-        : wordFold(m, slot, pointer, end, state, label);
-    return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);
+        ? stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed, table.reflected)
+        : wordFold(m, slot, pointer, end, state, label, table.reflected);
+    const folded = table.reflected ? m.block(null, [convert(), fast, convert()]) : fast;
+    return m.block(null, [m.if(i32.and(range, safe), m.if(matches, folded)), expr]);
 }
-function wordFold(m, slot, pointer, end, state, label) {
+function wordFold(m, slot, pointer, end, state, label, reflected) {
     const residue = slot(b.i32), parity = slot(b.i64), word = slot(b.i64);
     const pair = slot(b.v128), v = slot(b.i32), tmp = slot(b.i64);
     const { i32, i64 } = m, c = i32.const, k = i64.const;
@@ -138,7 +172,7 @@ function wordFold(m, slot, pointer, end, state, label) {
     const remaining = () => i32.sub(g(end), g(pointer));
     const fold15 = (x) => i32.xor(i32.and(m.local.tee(v, x, b.i32), c(0x7fff)), i32.xor(i32.shr_u(g(v), c(15)), i32.shl(i32.shr_u(g(v), c(15)), c(1))));
     const group = [
-        put(pair, m.i8x16.shuffle(m.v128.load(0, 1, g(pointer)), m.v128.const(Array(16).fill(0)), [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8])),
+        put(pair, m.i8x16.shuffle(reflected ? reflectBytes(m, m.v128.load(0, 1, g(pointer)), pair) : m.v128.load(0, 1, g(pointer)), m.v128.const(Array(16).fill(0)), [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8])),
     ];
     for (const lane of [0, 1]) {
         group.push(put(word, m.i64x2.extract_lane(m.local.get(pair, b.v128), lane)), put(parity, i64.xor(w(parity), w(word))));
@@ -159,12 +193,16 @@ function wordFold(m, slot, pointer, end, state, label) {
         put(state, i32.xor(g(residue), i32.and(i32.sub(c(0), bit), c(0x8003)))),
     ]);
 }
-function stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed) {
+function stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed, reflected) {
     const { i32, v128, i32x4 } = m, c = i32.const;
     const g = (n) => m.local.get(n, b.i32);
     const put = (n, x) => m.local.set(n, x);
     const zero = () => v128.const(Array(16).fill(0));
-    const vectorWords = (offset) => m.i8x16.shuffle(v128.load(offset, 1, g(pointer)), zero(), [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]);
+    const vectorInput = reflected && simd ? slot(b.v128) : undefined;
+    const vectorWords = (offset) => {
+        const input = v128.load(offset, 1, g(pointer));
+        return m.i8x16.shuffle(vectorInput === undefined ? input : reflectBytes(m, input, vectorInput), zero(), [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]);
+    };
     function stripeBank(simd, offsets, extract = false) {
         const type = simd ? b.v128 : b.i64;
         const logic = simd ? v128 : m.i64;
@@ -185,7 +223,10 @@ function stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed) {
             if (block !== undefined)
                 return m.i64x2.extract_lane(m.local.get(block, b.v128), index);
             const swap = (x, shift, mask) => m.i64.or(m.i64.shl(m.i64.and(m.local.tee(tmp, x, type), splat(mask)), m.i64.const(shift)), m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(shift)), splat(mask)));
-            return swap(swap(m.i64.load(offset, 1, g(pointer)), 8, 0x00ff00ff), 16, 0xffff);
+            let input = m.i64.load(offset, 1, g(pointer));
+            if (reflected)
+                input = swap(swap(swap(input, 1, 0x55555555), 2, 0x33333333), 4, 0x0f0f0f0f);
+            return swap(swap(input, 8, 0x00ff00ff), 16, 0xffff);
         }
         function group(first) {
             const statements = block === undefined ? [] : [put(block, vectorWords(offsets[0]))];

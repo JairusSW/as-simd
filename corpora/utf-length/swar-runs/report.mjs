@@ -10,12 +10,14 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 const manifest = JSON.parse(readFileSync(join(inputs, "manifest.json"), "utf8"));
 const profiles = selected.length ? selected :
   ["plain", "simd", "control", "group4", "group8", "group16", "entry8", "hand"];
-const moduleHashes = new Map(profiles.map(profile => [profile, hash(join(modules, profile + ".wasm"))]));
 const key = (name, dir, profile) => JSON.stringify([name, dir, profile]);
 
 for (const f of manifest) assert.equal(hash(join(inputs, f.file)), f.sha256);
 
 function readOrder(runtime, order) {
+  const engine = runtime === "node" ? "v8" : runtime === "bun" ? "jsc" : "wago";
+  const root = process.env.SWAR_RUNS_MODULES_DIR ? join(process.env.SWAR_RUNS_MODULES_DIR, engine) : modules;
+  const moduleHashes = new Map(profiles.map(profile => [profile, hash(join(root, profile + ".wasm"))]));
   const file = join(receipts, `${arch}-clean-words-${runtime}-${order}.jsonl`);
   const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
   const results = new Map(rows.map(row => [key(row.name, row.dir, row.profile), row]));
