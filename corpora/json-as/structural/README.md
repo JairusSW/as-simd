@@ -5,6 +5,37 @@ This corpus uses the public `JSON.Util.scanValueEnd` from json-as
 one complete JSON value. The measured operation includes scanning every
 input code unit through the closing root and excludes typed model construction.
 
+## Structural recognition
+
+The default scheduler proves the packed event masks, quote state, escape
+parity, and ordered exits from the AssemblyScript scanner. It accepts
+renamed functions and locals, inline or imported constants, and both
+address forms for bounded wide loads. The SIMD-free lowering also proves
+the narrow mask reads before replacing them with GP words. The
+[standalone scan](standalone.ts) exercises the same optimization outside
+json-as.
+
+The pinned public scanner rebuilt byte-for-byte for six native and six
+SIMD-free profiles with AssemblyScript 0.28.21. These comparisons cover
+V8, JavaScriptCore, and Wago profiles on ARM64 and AMD64. The existing
+benchmarks still apply to those unchanged binaries wherever their build
+hashes match. The optional half-window prologue now retains the original
+load cadence when an input cursor wraps to zero and the supplied span
+extends beyond memory.
+
+[Verified profile hashes](structural-matcher-defaults.json).
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  node corpora/json-as/structural/check-structural-matcher.mjs
+  JSON_STRUCTURAL_BUN="$(command -v bun)" node corpora/json-as/structural/qualify-matcher.mjs
+  for module in build/json-structural-matcher/*-words.wasm build/json-structural-shape/default-words.wasm; do
+    wasm-tools validate --features all,-simd,-relaxed-simd "$module"
+  done
+'
+```
+
 ## Generic lane-equality folding on complete documents
 
 The lane-equality comparison holds all other as-simd rules fixed. It
@@ -93,7 +124,7 @@ node corpora/json-as/structural/report-wago-x64.mjs "$out" "$inputs" "$out/resul
 
 Pass `followup` after the output directory to build the follow-up profiles
 and the mixed-module check. The AMD64 Wago speed profile selects the
-late scanner on the matched json-as source. The optimizer isolates just
+late scanner when it recognizes the loop shape. The optimizer isolates just
 those scanner functions while it rewrites the rest of the module. The
 default reproduces the measured late-source Wasm byte for byte. The
 mixed-module check verifies the independent grouped scans and the JSON

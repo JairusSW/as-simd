@@ -1,0 +1,79 @@
+{
+  "baseline": "61d305a9c2641fafee51b9614e6678f4f7c7a325",
+  "revision": "05a114f0f7223ee59513ea6c56a856933496fa58",
+  "compiler": "Version 0.28.21",
+  "profiles": [
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "profile": "native",
+      "module": "309e49bd85cdb6a0658a15ff3b88edb5a07707e85afa7b96da00bd4a0818cfdd"
+    },
+    {
+      "arch": "arm64",
+      "engine": "jsc",
+      "profile": "native",
+      "module": "a0cbf8fe862e5c3886097245f6594011992ea12fb2f6d49588222cbb8bbed9fa"
+    },
+    {
+      "arch": "arm64",
+      "engine": "wago",
+      "profile": "native",
+      "module": "3bbc4d9f1225dd6588185a70aaa8b11c54b65901014636d3be9f563c47b6572d"
+    },
+    {
+      "arch": "x64",
+      "engine": "v8",
+      "profile": "native",
+      "module": "7b769c0b290a4f85dfd3afc26fe014065526f6639e24f3d47b0d1c3b8401d5ff"
+    },
+    {
+      "arch": "x64",
+      "engine": "jsc",
+      "profile": "native",
+      "module": "7b769c0b290a4f85dfd3afc26fe014065526f6639e24f3d47b0d1c3b8401d5ff"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "profile": "native",
+      "module": "a3d7165e73b72c72fccd60f48e19e477fff0ad24d379abb415c0ff777cb671d7"
+    },
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "profile": "words",
+      "module": "f9a14d823faa087c6e86967c007ee014d14aa9b420cad74acd0ebceb9574f197"
+    },
+    {
+      "arch": "arm64",
+      "engine": "jsc",
+      "profile": "words",
+      "module": "d997eae8984d33d96dfe825e85f67a58f6e02a6b346700e8bb619822688b9b0a"
+    },
+    {
+      "arch": "arm64",
+      "engine": "wago",
+      "profile": "words",
+      "module": "c2fdc7b68e217b9939dfd5990726491fc0a3e2b6822f1295e7a0274e26d62293"
+    },
+    {
+      "arch": "x64",
+      "engine": "v8",
+      "profile": "words",
+      "module": "d997eae8984d33d96dfe825e85f67a58f6e02a6b346700e8bb619822688b9b0a"
+    },
+    {
+      "arch": "x64",
+      "engine": "jsc",
+      "profile": "words",
+      "module": "d997eae8984d33d96dfe825e85f67a58f6e02a6b346700e8bb619822688b9b0a"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "profile": "words",
+      "module": "d997eae8984d33d96dfe825e85f67a58f6e02a6b346700e8bb619822688b9b0a"
+    }
+  ]
+}

@@ -14,14 +14,14 @@ class FunctionDependencies extends ExpressionRewriter {
   }
 }
 
-/** Let the final compiler pipeline handle one source's functions. Temporary
+/** Let the final compiler pipeline handle the selected sources' functions. Temporary
  * imports keep their calls opaque during as-simd optimization. */
-export function isolateSourceFunctions(module: b.Module, source: string, optimize: () => void): void {
-  const prefix = source + "/";
+export function isolateSourceFunctions(module: b.Module, sources: string[], optimize: () => void): void {
+  const prefixes = sources.map(source => source + "/");
   const refs = Array.from({ length: module.getNumFunctions() }, (_, i) => module.getFunctionByIndex(i))
     .filter(fn => {
       const info = b.getFunctionInfo(fn);
-      return info.body && info.name.startsWith(prefix);
+      return info.body && prefixes.some(prefix => info.name.startsWith(prefix));
     });
   if (!refs.length) return optimize();
   const dependencies = new FunctionDependencies(module);

@@ -88,7 +88,7 @@ function __jsonWordEventMask(word: u64): u64 {
 
 @inline
 function __jsonWordTerminator(code: u16): u32 {
-  return u32(code == COMMA || code == BRACE_RIGHT || code == BRACKET_RIGHT ||
+  return u32(code == 44 || code == 125 || code == 93 ||
     code == 32 || <u16>(code - 9) <= 4);
 }
 

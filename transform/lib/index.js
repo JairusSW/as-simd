@@ -98,11 +98,11 @@ export default class AsSimdTransform extends Transform {
     fieldAccessors = new FieldAccessors();
     fallbackSources = 0;
     outlinedHelpers = [];
-    isolatedJsonSource;
+    isolatedJsonSources = [];
     wordScratchPreset;
     sampledWordEquality = false;
     afterParse(parser) {
-        this.isolatedJsonSource = undefined;
+        this.isolatedJsonSources = [];
         this.fieldAccessors = new FieldAccessors();
         this.fallbackSources = 0;
         this.outlinedHelpers = [];
@@ -230,9 +230,9 @@ export default class AsSimdTransform extends Transform {
             jsonStructural === "half-tail" || jsonStructural === "half-prefix" ||
             jsonStructural === "half-prefix-first" || jsonStructural === "half-prefix-select")) {
             const source = scheduleJsonStructural(parser, jsonStructural, armWago);
-            if (source) {
+            if (source.length) {
                 if (isolateJson)
-                    this.isolatedJsonSource = source.internalPath;
+                    this.isolatedJsonSources = source.map(owner => owner.internalPath);
                 if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                     console.error("[as-simd] carried SIMD JSON escape masks across windows");
             }
@@ -416,7 +416,7 @@ export default class AsSimdTransform extends Transform {
             lowerJsonStringWords(parser, jsonStringWords) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] lowered JSON string copies to packed words");
         if (injectV128 && privateMemory && (jsonWordStructural === "words" || jsonWordStructural === "words-packed") &&
-            scheduleJsonStructural(parser, jsonWordStructural) &&
+            scheduleJsonStructural(parser, jsonWordStructural).length &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] lowered JSON structural scanning to allocation-free words");
         }
@@ -606,8 +606,8 @@ export default class AsSimdTransform extends Transform {
     afterCompile(module) {
         if (process.env["AS_SIMD_OPTIMIZE"] === "0")
             return;
-        if (this.isolatedJsonSource) {
-            isolateSourceFunctions(module, this.isolatedJsonSource, () => this.optimizeModule(module));
+        if (this.isolatedJsonSources.length) {
+            isolateSourceFunctions(module, this.isolatedJsonSources, () => this.optimizeModule(module));
         }
         else
             this.optimizeModule(module);

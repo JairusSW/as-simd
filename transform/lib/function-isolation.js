@@ -14,12 +14,12 @@ class FunctionDependencies extends ExpressionRewriter {
         return expr;
     }
 }
-export function isolateSourceFunctions(module, source, optimize) {
-    const prefix = source + "/";
+export function isolateSourceFunctions(module, sources, optimize) {
+    const prefixes = sources.map(source => source + "/");
     const refs = Array.from({ length: module.getNumFunctions() }, (_, i) => module.getFunctionByIndex(i))
         .filter(fn => {
         const info = b.getFunctionInfo(fn);
-        return info.body && info.name.startsWith(prefix);
+        return info.body && prefixes.some(prefix => info.name.startsWith(prefix));
     });
     if (!refs.length)
         return optimize();

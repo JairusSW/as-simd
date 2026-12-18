@@ -5,7 +5,7 @@ export default class AsSimdTransform extends Transform {
     private fieldAccessors;
     private fallbackSources;
     private outlinedHelpers;
-    private isolatedJsonSource;
+    private isolatedJsonSources;
     private wordScratchPreset;
     private sampledWordEquality;
     afterParse(parser: Parser): void;

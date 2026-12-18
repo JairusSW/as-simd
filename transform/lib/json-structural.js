@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { jsonStructuralWordEvents, jsonStructuralWordHelpers, jsonStructuralWordQuotes, } from "./json-structural-words.js";
-const signature = "a6b81700a16c5b7c9c7b15ebd72196acb22b25354ddaea4f3aa00787fdf3af52";
+import { structuralScans } from "./structural-scan-pattern.js";
 const simdHelpers = `
 @inline
 function __structuralBits(a: v128, b: v128, c: v128, d: v128): u64 {
@@ -150,7 +149,7 @@ const sparseBrackets = `      if (!escapedQuotes) {
         }
       }
 `;
-function scannerLoop(mode, prefix) {
+function scannerLoop(mode, prefix, beforeWide = false) {
     const half = mode === "half";
     const step = half ? 64 : 128;
     const mask = (lane) => half
@@ -202,20 +201,21 @@ ${late ? lateEvents : classifiedEvents}` : `      events &= ~inside & ~quotes;
         const eventPtr = ptr + usize(ctz(events) << 1);
         events &= events - 1;
         const folded = load<u16>(eventPtr) & 0xffdf;
-        if (folded == BRACKET_LEFT) depth++;
-        else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
+        if (folded == 91) depth++;
+        else if (folded == 93 && --depth == 0) return eventPtr + 2;
       }
     }`;
     const halfLimit = half ? `  const srcEnd64 = srcEnd >= 64 && u64(srcEnd) <= (u64(memory.size()) << 16) ? srcEnd - 64 : 0;
 ` : "";
+    const positiveCursor = prefix || beforeWide ? "ptr && " : "";
     const prefixLimit = prefix === "select" ? `  let prefixEnd: usize = 0;
-  if (ptr <= srcEnd64) {
+  if (ptr && ptr <= srcEnd64) {
     const first = load<u16>(ptr);
-    if ((first & 0xffdf) == BRACKET_RIGHT) return ptr + 2;
-    if (first == QUOTE) prefixEnd = min(srcEnd64, ptr + 64);
+    if ((first & 0xffdf) == 93) return ptr + 2;
+    if (first == 34) prefixEnd = min(srcEnd64, ptr + 64);
   }
 ` : prefix ? "  const prefixEnd = ptr <= srcEnd64 ? min(srcEnd64, ptr + 64) : 0;\n" : "";
-    return `${halfLimit}${prefixLimit}  while (ptr <= ${prefix ? "prefixEnd" : "srcEnd" + step}) {
+    return `${halfLimit}${prefixLimit}  while (${positiveCursor}ptr <= ${prefix ? "prefixEnd" : "srcEnd" + step}) {
 ${words ? jsonStructuralWordQuotes(wordGroup, wordField) : lut ? classQuotes : quotes}    if (!quotes && inString) {
       ptr += ${step};
       continue;
@@ -224,7 +224,7 @@ ${initialEvents}    if (quotes) {
 ${words ? `      const slashes = ${wordField}(a, b, c, d, 16);\n` : slashVectors}      let carried = false;
       if (inString) {
         let before = ptr - 2;
-        while (before > srcStart && load<u16>(before) == BACK_SLASH) {
+        while (before > srcStart && load<u16>(before) == 92) {
           carried = !carried;
           before -= 2;
         }
@@ -241,12 +241,12 @@ ${late ? `        let events = quotes | ${brackets};\n` :
           const eventPtr = ptr + usize(ctz(events) << 1);
           events &= events - 1;
           const code = load<u16>(eventPtr);
-          if (code == QUOTE) {
+          if (code == 34) {
             if (!inString) inString = true;
             else {
               let before = eventPtr - 2;
               let escaped = false;
-              while (before > srcStart && load<u16>(before) == BACK_SLASH) {
+              while (before > srcStart && load<u16>(before) == 92) {
                 escaped = !escaped;
                 before -= 2;
               }
@@ -254,8 +254,8 @@ ${late ? `        let events = quotes | ${brackets};\n` :
             }
           } else if (!inString) {
             const folded = code & 0xffdf;
-            if (folded == BRACKET_LEFT) depth++;
-            else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
+            if (folded == 91) depth++;
+            else if (folded == 93 && --depth == 0) return eventPtr + 2;
           }
         }
         ptr += ${step};
@@ -280,91 +280,67 @@ ${mode === "depth" ? depthDispatch : ""}
   }
 `;
 }
-const wordTail = `
-function __structuralWordTail(): void {
-  {
-    const mask = i32(__jsonWordQuoteMask(load<u64>(srcStart)) |
-      (__jsonWordQuoteMask(load<u64>(srcStart, 8)) << 4));
-  }
-  {
-    let mask = i32(__jsonWordEventMask(load<u64>(ptr)) |
-      (__jsonWordEventMask(load<u64>(ptr, 8)) << 4));
-  }
-  {
-    const mask = i32(__jsonWordTerminatorMask(load<u64>(srcStart)) |
-      (__jsonWordTerminatorMask(load<u64>(srcStart, 8)) << 4));
-  }
-}
-`;
-function loops(source, name) {
-    const declaration = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
-    if (!(declaration instanceof FunctionDeclaration) || !(declaration.body instanceof BlockStatement))
-        return [];
-    return declaration.body.statements.flatMap(node => node instanceof WhileStatement && node.body instanceof BlockStatement ? [node.body] : []);
-}
 export function scheduleJsonStructural(parser, mode, armWago = false) {
-    for (const owner of parser.sources) {
-        if (!owner.normalizedPath.endsWith("/assembly/util/scanValueEndSimd.ts"))
+    const changed = new Set();
+    const plans = [...structuralScans(parser)];
+    const words = mode === "words" || mode === "words-packed";
+    const half = mode === "half";
+    const prefix = mode === "half-prefix" ? "all" : mode === "half-prefix-first" ? "first" :
+        mode === "half-prefix-select" ? "select" : undefined;
+    const halfTail = mode === "half-tail" || prefix;
+    const primary = halfTail ? armWago ? "sparse" : "late" : mode;
+    const prologue = prefix ? "  {\n" + scannerLoop("half", prefix) + "  }\n" : "";
+    const helpersText = (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
+        (primary === "depth" ? depthHelpers : primary === "lut" ? classTable : "") +
+        (half || halfTail || primary === "late" ? lateHelpers : "") +
+        (half || halfTail ? halfHelpers : "");
+    const dispatchText = prologue + scannerLoop(primary, undefined, half) + (halfTail ? scannerLoop("half") : "");
+    const localTokens = new Set(dispatchText.match(/[A-Za-z_$][\w$]*/g));
+    const patchedLoops = new Set();
+    for (const { owner, body, wide, dispatch, wordLoops } of plans) {
+        if ([...dispatch.values()].some(name => !dispatch.has(name) && localTokens.has(name)))
             continue;
-        if (createHash("sha256").update(ASTBuilder.build(owner)).digest("hex") !== signature)
-            continue;
-        const scanner = owner.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "scanCompositeValueEnd_SIMD");
-        if (!(scanner instanceof FunctionDeclaration) || !(scanner.body instanceof BlockStatement))
-            return false;
-        const body = scanner.body.statements;
-        const wide = body.findIndex(node => node instanceof WhileStatement);
-        if (wide < 0)
-            return false;
-        const words = mode === "words" || mode === "words-packed";
-        const half = mode === "half";
-        const prefix = mode === "half-prefix" ? "all" : mode === "half-prefix-first" ? "first" :
-            mode === "half-prefix-select" ? "select" : undefined;
-        const halfTail = mode === "half-tail" || prefix;
-        const primary = halfTail ? armWago ? "sparse" : "late" : mode;
-        const prologue = prefix ? "  {\n" + scannerLoop("half", prefix) + "  }\n" : "";
-        const source = new Source(0, owner.normalizedPath, (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
-            (primary === "depth" ? depthHelpers : primary === "lut" ? classTable : "") +
-            (half || halfTail || primary === "late" ? lateHelpers : "") +
-            (half || halfTail ? halfHelpers : "") +
-            "function __structuralDispatch(): void {\n" + prologue + scannerLoop(primary) +
-            (halfTail ? scannerLoop("half") : "") + "}\n" + (words ? wordTail : ""));
+        const wideIndex = body.indexOf(wide);
+        const render = (text) => text.replace(/[A-Za-z_$][\w$]*/g, name => dispatch.get(name) ?? name);
+        const source = new Source(0, owner.normalizedPath, (changed.has(owner) ? "" : helpersText) +
+            "function __structuralDispatch(): void {\n" + render(dispatchText) + "}\n");
         const tokenizer = new Tokenizer(source);
         const previous = parser.currentSource;
         parser.currentSource = owner;
         try {
             const helpers = [];
-            let dispatch = parser.parseTopLevelStatement(tokenizer);
-            while (dispatch instanceof FunctionDeclaration && dispatch.name.text !== "__structuralDispatch") {
-                helpers.push(dispatch);
-                dispatch = parser.parseTopLevelStatement(tokenizer);
+            let parsed = parser.parseTopLevelStatement(tokenizer);
+            while (parsed instanceof FunctionDeclaration && parsed.name.text !== "__structuralDispatch") {
+                helpers.push(parsed);
+                parsed = parser.parseTopLevelStatement(tokenizer);
             }
-            if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement) ||
-                !(dispatch.body.statements[half || prefix ? 1 : 0] instanceof WhileStatement))
-                return false;
+            if (!(parsed instanceof FunctionDeclaration) || !(parsed.body instanceof BlockStatement) ||
+                !(parsed.body.statements[half || prefix ? 1 : 0] instanceof WhileStatement))
+                continue;
             if (words) {
-                const quoteTail = loops(owner, "scanQuotedValueEnd_SIMD")[0];
-                const compositeTail = loops(owner, "scanCompositeValueEnd_SIMD")[1];
-                const scalarTail = loops(owner, "scanScalarValueEnd_SIMD")[0];
-                if (!quoteTail || !compositeTail || !scalarTail)
-                    return false;
-                const tail = parser.parseTopLevelStatement(tokenizer);
-                if (!(tail instanceof FunctionDeclaration) || !(tail.body instanceof BlockStatement))
-                    return false;
-                const [quote, composite, scalar] = tail.body.statements;
-                if (!(quote instanceof BlockStatement) || !(composite instanceof BlockStatement) ||
-                    !(scalar instanceof BlockStatement))
-                    return false;
-                quoteTail.statements.splice(0, 2, quote.statements[0]);
-                compositeTail.statements.splice(0, 1, composite.statements[0]);
-                scalarTail.statements.splice(0, 1, scalar.statements[0]);
+                for (const [loop, { count, name, ptr, kind }] of wordLoops) {
+                    if (patchedLoops.has(loop) || !(loop.body instanceof BlockStatement))
+                        continue;
+                    const worker = kind === "fullEvents" ? "__jsonWordEventMask" :
+                        kind === "quoteEvents" ? "__jsonWordQuoteMask" : "__jsonWordTerminatorMask";
+                    const op = kind === "fullEvents" ? "let" : "const";
+                    const text = `function __structuralWordReads(): void {
+            ${op} ${name} = i32(${worker}(load<u64>(${ptr})) | (${worker}(load<u64>(${ptr}, 8)) << 4));
+          }`;
+                    const parsedTail = parser.parseTopLevelStatement(new Tokenizer(new Source(0, owner.normalizedPath, text)));
+                    if (!(parsedTail instanceof FunctionDeclaration) || !(parsedTail.body instanceof BlockStatement))
+                        continue;
+                    loop.body.statements.splice(0, count, ...parsedTail.body.statements);
+                    patchedLoops.add(loop);
+                }
             }
-            body.splice(wide, half ? 0 : 1, ...dispatch.body.statements);
+            body.splice(wideIndex, half ? 0 : 1, ...parsed.body.statements);
             owner.statements.push(...helpers);
-            return owner;
+            changed.add(owner);
         }
         finally {
             parser.currentSource = previous;
         }
     }
-    return false;
+    return [...changed];
 }
