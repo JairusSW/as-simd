@@ -203,6 +203,62 @@ To replay either archive, extract it into a directory, set
 `AS_SIMD_PORTABLE_INDEXED_DIR` to that directory, and run the two
 report commands for its architecture.
 
+### AMD64 pointwise defaults
+
+With `AS_SIMD_TARGET=x64` and `-O3`, the native transform lowers
+indexed loops with a small, single-use vector expression over up to
+three distinct streams. It leaves neighboring reads, vector division,
+and larger expressions to the existing optimizer. The measured
+three-input case updates the destination in place. An engine hint
+selects the existing backend-specific unroller. The generic AMD64 build
+can run on all three engines.
+
+The Ryzen 5950X capture paired the previous and new builds at 1 KiB,
+64 KiB, and 1 MiB. The table gives geometric means across eight kernels
+at 1 MiB for 64-byte-aligned / one-byte-offset buffers.
+
+| AMD64 profile | Runtime | MiB/s | vs. previous transform | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Generic | V8 | 32,002 / 28,710 | 1.07× / 1.07× | 1.10× / 1.19× | 1.03× / 1.06× |
+| Generic | JavaScriptCore | 38,238 / 31,409 | 1.19× / 1.12× | 1.21× / 1.13× | 0.99× / 1.01× |
+| Generic | Wago | 33,322 / 26,940 | 1.64× / 1.41× | 1.77× / 1.56× | 1.07× / 1.03× |
+| Engine hint | V8 | 30,153 / 26,787 | 1.05× / 1.12× | 1.15× / 1.24× | 1.04× / 1.12× |
+| Engine hint | JavaScriptCore | 37,999 / 30,179 | 1.18× / 1.10× | 1.21× / 1.10× | 1.01× / 1.02× |
+| Engine hint | Wago | 33,336 / 25,949 | 1.55× / 1.37× | 1.81× / 1.55× | 1.09× / 1.03× |
+
+All six profiles improved the eight-kernel average at every tested
+size and placement. One engine-hinted JavaScriptCore case, PCM
+magnitude at 64 KiB and byte offset one, ran at 0.94× its control.
+Its optimized function body matched the generic profile, where the
+same case reached 1.74×. The fixed-size capture also contains the
+per-kernel timings and both module orders.
+[AMD64 Wasm, input, and receipts](results/native-indexed-x64.tar.gz).
+
+```sh
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/word-indexed/native-x64.sh build build/indexed-twitter.json
+  GOTOOLCHAIN=go1.27.1 sh corpora/word-indexed/portable-native.sh runner
+'
+atock -t test -- sh corpora/word-indexed/native-x64.sh verify
+atock -t bench -d 'as-simd: AMD64 indexed defaults' -e 2m -- taskset -c 2 sh -ec '
+  for profile in generic tuned; do
+    sh corpora/word-indexed/native-x64.sh measure "$profile" "$1"
+  done
+' sh build/portable-native-indexed/runner-amd64/wago
+for profile in generic tuned; do
+  sh corpora/word-indexed/native-x64.sh report "$profile"
+done
+```
+
+Generate `build/indexed-twitter.json` with the pinned input command
+above. The measurement command runs on AMD64. To replay the archive,
+set `AS_SIMD_NATIVE_INDEXED_DIR` to the directory containing its
+`input.bin` and run the two report commands. The verification step
+checks that the defaults reproduce the measured Wasm. It also tests
+cursor wrap in a full 4 GiB memory and partial writes before traps
+in signed and unsigned subranges.
+
 ### Indexed SIMD with named values
 
 The native rewrite also accepts immutable temporaries inside the loop.

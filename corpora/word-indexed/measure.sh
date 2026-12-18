@@ -15,6 +15,7 @@ case "${4:-0}" in
   native|native-locals|native-ranges|native-bytes) root="$root/$4"; export AS_SIMD_INDEXED_NATIVE=1 ;;
 esac
 root=${AS_SIMD_INDEXED_ROOT:-$root}
+sizes=${AS_SIMD_INDEXED_SIZES:-$sizes}
 out=${AS_SIMD_INDEXED_RESULTS:-"$root/results/$arch"}
 suite=word-indexed-stream
 mkdir -p "$out"

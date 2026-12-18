@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const [dir, engine, ordered, arch = "arm64", fixture = "native"] = process.argv.slice(2);
-const native = engine === "native";
+const native = engine === "native" || engine === "native-execution";
 const multi = !native && (fixture === "native-locals" || fixture === "native-ranges" || fixture === "native-bytes");
 const profiles = ["plain", "control", "auto", "default"];
 const modules = profiles.map(profile => ({ profile,
@@ -66,7 +66,7 @@ for (const name of names) {
     }
   }
 }
-if (native) {
+if (engine === "native") {
   const control = readFileSync(`${dir}/control.wat`, "utf8").split(/^ \(func /m);
   const auto = readFileSync(`${dir}/auto.wat`, "utf8").split(/^ \(func /m);
   const defaults = readFileSync(`${dir}/default.wat`, "utf8").split(/^ \(func /m);
@@ -81,8 +81,9 @@ if (native) {
       continue;
     }
     assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);
-    const selected = arch === "arm64" && (fixture === "native-bytes" ? ordered === "wago" :
-      !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias"));
+    const selected = arch === "x64" ? fixture !== "native-bytes" || (ordered === "wago" && name === "pcmMix") :
+      arch === "arm64" && (fixture === "native-bytes" ? ordered === "wago" :
+        !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias"));
     assert.match(defaults.find(part => part.startsWith(start)), selected ? /loop \$[^\n]+-as-simd-/ : /loop \$[^\n]*for-loop/);
   }
 }
