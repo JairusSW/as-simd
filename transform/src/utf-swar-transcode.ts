@@ -1,14 +1,63 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer, WhileStatement,
+  ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Parser, Source, SourceKind, Tokenizer,
+  VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { wordCodePoints } from "./utf-supplementary.js";
 
 const path = "~lib/utf-as/assembly/utf/";
-const signatures = {
-  utf8: "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59",
-  utf8_swar: "752dcc196f6e9b44612d5fbb7247e64de0c77e3d4073342a164905eae34b2ab4",
+// Only the operations in this call graph justify replacing the entry point.
+// Fingerprinting whole modules disabled the schedule after unrelated changes
+// to the SIMD coder, even though the strict scalar and SWAR paths were intact.
+const operations = {
+  utf8: {
+    scalar_encode: "072f025aeccb4eb66dec0b261d92152548a047e0502c59306bbaeebd15bb6680",
+    scalar_decode_one: "5bf092072a972755d8d03d1d86a61114457061b054a28e8e4eb9677f2f65f8b7",
+  },
+  utf8_swar: {
+    widenLo: "8ee49c25a26c6b8e22ea39233524257ceac63d892280feac6d14f38d509f1c57",
+    packLo: "273a468a28d10f656d8135a9e60615f84a41744bc0df2e2919fdd474a7deeae0",
+    decode2Word: "5735f42efc57196889087228994172ca210266e5fd7fb8645ec9140b6f40e272",
+    utf8_to_utf16le_swar: "182d936632bfdd2de12c7cfdbf0e8c1ae00eac1f156790a6085473b371d3dfa3",
+    utf16le_to_utf8_swar: "250852d07b7105f90510019008b458806cb44260aa3dfac1bb5fbdcad35a01e8",
+  },
 };
+
+function provenOperations(parser: Parser): Source | undefined {
+  const utf = parser.sources.find(source => source.internalPath === path + "utf8");
+  const swar = parser.sources.find(source => source.internalPath === path + "utf8_swar");
+  if (!utf || !swar) return;
+  const imported = swar.statements.filter(stmt => stmt instanceof ImportStatement);
+  if (!imported.some(stmt => ASTBuilder.build(stmt) ===
+      'import {\n  scalar_decode_one,\n  scalar_encode\n} from "./utf8"')) return;
+  for (const [source, signatures] of [[utf, operations.utf8], [swar, operations.utf8_swar]] as const) {
+    for (const [name, hash] of Object.entries(signatures)) {
+      const declarations = source.statements.filter(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === name);
+      if (declarations.length !== 1 || createHash("sha256").update(ASTBuilder.build(declarations[0])).digest("hex") !== hash)
+        return;
+    }
+  }
+  const constants = new Map<string, string>([
+    ["HI", "const HI: u64 = 9259542123273814144"],
+    ["HI16", "const HI16: u64 = 18410996206198128512"],
+  ]);
+  for (const [name, expected] of constants) {
+    const matches = swar.statements.filter(stmt => stmt instanceof VariableStatement &&
+      stmt.declarations.some(decl => decl.name.text === name));
+    if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected) return;
+  }
+  // A new module-level binding could redirect an intrinsic used by the proven
+  // functions without changing their own ASTs.
+  const intrinsics = new Set(["load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
+  for (const source of [utf, swar]) {
+    for (const stmt of source.statements) {
+      if (stmt instanceof FunctionDeclaration && intrinsics.has(stmt.name.text)) return;
+      if (stmt instanceof VariableStatement && stmt.declarations.some(decl => intrinsics.has(decl.name.text))) return;
+      if (stmt instanceof ImportStatement && stmt.declarations?.some(decl => intrinsics.has(decl.name.text))) return;
+    }
+  }
+  return swar;
+}
 
 const disjoint = `
 @inline function __asSimdUtfDisjoint(src: usize, read: u64, dst: usize, write: u64): bool {
@@ -279,11 +328,8 @@ function firstLoop(body: BlockStatement): BlockStatement | undefined {
 }
 
 export function scheduleUtfSwarTranscode(parser: Parser, mode: "supplementary" | "bmp" | "bmp-entry" | "bmp-heading"): boolean {
-  for (const [name, hash] of Object.entries(signatures)) {
-    const source = parser.sources.find(source => source.internalPath === path + name);
-    if (!source || createHash("sha256").update(ASTBuilder.build(source)).digest("hex") !== hash) return false;
-  }
-  const owner = parser.sources.find(source => source.internalPath === path + "utf8_swar")!;
+  const owner = provenOperations(parser);
+  if (!owner) return false;
   const find = (name: string) => owner.statements.find(
     (stmt): stmt is FunctionDeclaration => stmt instanceof FunctionDeclaration && stmt.name.text === name,
   );
