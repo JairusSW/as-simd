@@ -1,0 +1,33 @@
+{
+  "arch": "x64",
+  "commit": "000b9498b474932a0e0d90dbdd966dcb47d368fa",
+  "previousCommit": "f2f79e19dfe19c197d5ef7ad30824313add5f9d0",
+  "asc": "Version 0.28.21",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "modules": {
+    "pixel-v8": {
+      "plain": "020a33f2c0eafe43b4362b7759a0b453135adfa6427460b17bc97926923d4fa1",
+      "previous": "d837f2fdf98eed3c1d008cd52f05f5feb0463b889393e512d21b9efff9781a06",
+      "control": "fe8d464999b57a74fa3cf912a627cc1b6186ba1b1a144ad2141f222a58a9a6cf",
+      "auto": "bc5ddad7389c9685fc84c735cc11b14160595c73a38224a3892076ebff475490"
+    },
+    "pixel-jsc": {
+      "plain": "020a33f2c0eafe43b4362b7759a0b453135adfa6427460b17bc97926923d4fa1",
+      "previous": "d837f2fdf98eed3c1d008cd52f05f5feb0463b889393e512d21b9efff9781a06",
+      "control": "fe8d464999b57a74fa3cf912a627cc1b6186ba1b1a144ad2141f222a58a9a6cf",
+      "auto": "bc5ddad7389c9685fc84c735cc11b14160595c73a38224a3892076ebff475490"
+    },
+    "word-swaps-v8": {
+      "plain": "8f7bea4b739536f5a8cf09b61cb7e64a9abb547240d65f32375022415492a6a1",
+      "previous": "69dd674cd3ae67c5b70f31b8d5ef8ec565786b9b546371706b3ab55dd5d922e8",
+      "control": "69dd674cd3ae67c5b70f31b8d5ef8ec565786b9b546371706b3ab55dd5d922e8",
+      "auto": "c0f79c3c65d61f0a1c4d007cd64544101e92667ada5f278fc4ca17d6ce2dcb90"
+    },
+    "word-swaps-jsc": {
+      "plain": "8f7bea4b739536f5a8cf09b61cb7e64a9abb547240d65f32375022415492a6a1",
+      "previous": "69dd674cd3ae67c5b70f31b8d5ef8ec565786b9b546371706b3ab55dd5d922e8",
+      "control": "69dd674cd3ae67c5b70f31b8d5ef8ec565786b9b546371706b3ab55dd5d922e8",
+      "auto": "c0f79c3c65d61f0a1c4d007cd64544101e92667ada5f278fc4ca17d6ce2dcb90"
+    }
+  }
+}

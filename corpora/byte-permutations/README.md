@@ -251,3 +251,59 @@ done
 ```
 
 [Ryzen receipts, host snapshot, and verified summaries](channel-streams-ryzen.tar.gz)
+
+## General word-local byte permutations
+
+The SIMD-free default now groups two structural classes beyond the previously
+selected channel layouts: any permutation repeated within four-byte records,
+and any single byte-pair exchange repeated within each 64-bit word. The
+planner requires identical maps in both 64-bit words and a bounded scalar
+move cost. It leaves identity, cheap rotations, and byte reversals to their
+existing lowerings. The additional default applies to V8 and JavaScriptCore;
+the Wago builds retain their previous schedule.
+
+The sweep builds all 24 permutations of four bytes and all 28 choices of a
+byte pair within one word. It compares the previous committed optimizer
+(`f2f79e19`) with `000b9498` using the same AssemblyScript 0.28.21 source,
+1 MiB input, 4 MiB per round, nine paired samples, and both module orders.
+Entries are geometric throughput gains over the 24 or 28 programs. The
+pixel set includes identity and maps already handled by the prior optimizer.
+
+| Host | Map class | V8 | JavaScriptCore |
+| --- | --- | ---: | ---: |
+| M4 Max | 24 pixel permutations | 1.099× | 1.100× |
+| M4 Max | 28 word byte swaps | 1.410× | 1.398× |
+| Ryzen 9 5950X | 24 pixel permutations | 1.149× | 1.085× |
+| Ryzen 9 5950X | 28 word byte swaps | 1.440× | 1.423× |
+
+Every word swap improved in these paired runs; the lowest gain was 1.23×
+across the four host/runtime combinations. Both sweep classes passed exact
+output, tail, unaligned, overlap, trap-prefix, and SIMD-free feature checks
+on both target profiles. Wago-targeted sweep modules are byte identical to
+the previous optimizer on both profiles. All nine ARM64 24-program deployment
+module hashes also remain identical to the prior capture. These are gains
+over the previous SIMD-free optimizer, not stock native SIMD. The ARM64 host
+snapshot records a concurrently active virtual machine; the Ryzen capture
+used Node 26.4.0 and Bun 1.4.5, while the M4 Max used Node 26.4.0 and Bun
+1.4.0. [Manifests and raw paired samples](results/general-permutations-000b9498).
+
+Recover the pinned Twitter payload from the [24-program cohort](../cohort/README.md),
+then reproduce the builds and a local measurement with:
+
+```sh
+atock -t build -- npm run build:transform
+arch=arm64
+atock -t test -- node corpora/byte-permutations/build-permutation-sweep.mjs "$arch" pixel
+atock -t test -- node corpora/byte-permutations/build-permutation-sweep.mjs "$arch" word-swaps
+atock -t test -- sh corpora/byte-permutations/build-previous-sweeps.sh "$arch"
+atock -t bench -d 'as-simd: byte permutation sweep' -e 5m -- sh -ec '
+  sh corpora/byte-permutations/measure-sweeps.sh "$1" v8 node build/twitter.min.json "build/permutation-prior/$1" previous
+  sh corpora/byte-permutations/measure-sweeps.sh "$1" jsc bun build/twitter.min.json "build/permutation-prior/$1" previous
+' sh "$arch"
+node corpora/byte-permutations/report-sweeps.mjs "build/permutation-prior/$arch"
+```
+
+The `x64` builds run in the same way; transfer the built Wasm modules, payload,
+measurement script, and `corpora/applications/run.mjs` plus
+`corpora/host-snapshot.mjs` to the AMD64 host before measuring there under
+`atock --on remote`. The archived manifests verify the exact modules used.
