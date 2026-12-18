@@ -111,7 +111,8 @@ In the earlier folded-range run, the 24 independently compiled programs measured
 
 The revision-pinned cohort sweeps rebuild each source revision with its
 engine-specific defaults and compare it with plain and handwritten SIMD.
-[Latest ARM64 rates and replay commands](cohort#arm64-qualification-at-ba17993d).
+[Current tuned rates](cohort#december-17-deployment-audit) ·
+[Default ARM64 and AMD64 rates and replay commands](cohort#portable-default-on-m4-max-and-ryzen-5950x).
 
 The earlier counted-mask experiment compiles all 24 programs into each module.
 It selects new schedules for the eleven byte scanners and verifies

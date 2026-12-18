@@ -2774,3 +2774,73 @@ sizes and both process orders.
 [Ryzen V8 and JavaScriptCore native](results/deployment/ryzen-js-34fd3619/x64),
 [Ryzen Wago native](results/deployment/f243b126/x64),
 [Ryzen SIMD-free](results/deployment/ryzen-swar-05335728/x64).
+
+## Portable default on M4 Max and Ryzen 5950X
+
+AssemblyScript 0.28.21 built the default SIMD module, the optimized
+SIMD-free module, and three controls at `a4c3319a`. Neither build used a
+target or engine hint. All five Wasm files were byte-identical across
+the two hosts. The controls were stock SIMD, handwritten SIMD compiled
+without the transform, and the direct SIMD-free polyfill.
+
+The native runs used 8 MiB per round and both module orders. Phase 0
+uses 64-byte-aligned buffers and phase 1 offsets each buffer by a byte.
+Rates are geometric means over 24 programs at 1 MiB. The archives also
+include 64 KiB results. Both hosts ran Node 26.4.0, Bun 1.4.0, and
+Wago `227dfd64`. The Ryzen run pinned logical CPU 2.
+
+| Host | Runtime | Default SIMD MiB/s, phase 0 / 1 | vs. stock SIMD | vs. handwritten SIMD | Programs at ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 29,658 / 26,942 | 1.52× / 1.44× | 1.14× / 1.17× | 11 / 11 |
+| M4 Max | JavaScriptCore | 28,437 / 27,659 | 1.57× / 1.55× | 1.02× / 1.03× | 11 / 10 |
+| M4 Max | Wago | 30,376 / 30,333 | 2.20× / 2.21× | 1.08× / 1.08× | 11 / 11 |
+| Ryzen 5950X | V8 | 33,361 / 30,395 | 1.82× / 1.84× | 1.59× / 1.54× | 13 / 13 |
+| Ryzen 5950X | JavaScriptCore | 32,137 / 29,952 | 1.78× / 1.70× | 1.05× / 1.08× | 13 / 11 |
+| Ryzen 5950X | Wago | 24,251 / 19,156 | 1.90× / 2.05× | 1.06× / 0.92× | 18 / 18 |
+
+The separate SIMD-free runs used aligned buffers and 1 MiB per round.
+Stock SIMD ratios use the corresponding short paired rounds.
+
+| Host | Runtime | Optimized SWAR MiB/s | vs. direct polyfill | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 11,253 | 98.30× | 0.59× |
+| M4 Max | JavaScriptCore | 11,704 | 84.48× | 0.64× |
+| M4 Max | Wago | 8,916 | 95.85× | 0.68× |
+| Ryzen 5950X | V8 | 5,735 | 74.02× | 0.38× |
+| Ryzen 5950X | JavaScriptCore | 6,960 | 146.47× | 0.40× |
+| Ryzen 5950X | Wago | 3,705 | 115.36× | 0.50× |
+
+On M4 V8 at phase 1, four simple buffer maps ran at 0.74–0.75× stock
+SIMD. On Ryzen Wago at phase 1, the cohort ran at 0.92× handwritten
+SIMD. Three-tap byte morphology was the largest optimized SWAR
+shortfall on all six host and runtime pairs, at 0.08–0.29× stock SIMD.
+
+The checks compared results and memory across all 24 programs, block
+tails, unaligned pointers, and overlapping spans. V8 and JavaScriptCore
+on Ryzen also matched the trap and partial-write tests at the end of
+linear memory. Both fallback modules validated with SIMD and relaxed
+SIMD disabled. Replaying the tuned deployment audit at this revision
+also matched all 18 published host, placement, runtime, and track
+groups byte for byte.
+
+[M4 manifest and raw samples](results/deployment/default-a4c3319a/arm64) ·
+[Ryzen manifest and raw samples](results/deployment/default-a4c3319a/x64).
+
+With AssemblyScript 0.28.21 installed, rebuild and replay the archives
+using the pinned Twitter fixture. The verifier recomputes the tables
+from the paired samples and checks the generated Wasm hashes.
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+for arch in arm64 x64; do
+  archive="corpora/cohort/results/deployment/default-a4c3319a/$arch"
+  atock -t test -- node corpora/cohort/verify-current.mjs --capture="$archive" build/twitter.min.json
+done
+```
+
+For a new timing capture, build `corpora/cohort/build.mjs` with
+`AS_SIMD_COHORT_PORTABLE=1` and `AS_SIMD_COHORT_SWAR=1`. Keep
+`AS_SIMD_COHORT_PORTABLE=1` for `measure-deployment.sh` and
+`archive-deployment.sh`. Cross-built AMD64 modules and the Wago
+runner can be staged together and timed on the Ryzen host.
