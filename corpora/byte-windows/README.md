@@ -1639,6 +1639,43 @@ Replay the archived comparison by extracting it into a directory and
 passing that directory and its `results` subdirectory to the report
 command with the pinned Twitter fixture.
 
+#### Indexed buffer loops
+
+The portable schedule also recognizes indexed loads and stores, with
+offsets computed directly or kept in local constants. It accepts signed
+and unsigned block indices as well as byte offsets that advance by a
+vector, including nonzero range starts. If a byte loop's bound permits
+its counter to wrap, the transform keeps the original loop. The range
+checks exercise wraparound, aliases, and partial writes before a trap.
+
+At 1 MiB, the indexed default reached the following throughput.
+The two figures in each column are for unsigned maximum and minimum.
+Both hosts ran the same Wasm with 64-byte-aligned buffers. The captures
+also cover 1 KiB and 64 KiB and alternate module order.
+
+| Host | Runtime | Input MiB/s | vs. prior indexed SWAR | vs. handwritten SWAR | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 6,479 / 6,348 | 1.49× / 1.45× | 1.35× / 1.30× | 0.15× / 0.15× |
+| M4 Max | JavaScriptCore | 7,270 / 6,860 | 1.47× / 1.39× | 1.28× / 1.23× | 0.15× / 0.14× |
+| M4 Max | Wago | 5,717 / 5,805 | 1.58× / 1.59× | 1.28× / 1.27× | 0.32× / 0.27× |
+| Ryzen 5950X | V8 | 3,193 / 2,768 | 1.75× / 1.52× | 1.39× / 1.27× | 0.13× / 0.11× |
+| Ryzen 5950X | JavaScriptCore | 2,716 / 2,587 | 1.31× / 1.24× | 1.16× / 1.12× | 0.11× / 0.10× |
+| Ryzen 5950X | Wago | 1,676 / 1,727 | 1.11× / 1.18× | 0.81× / 0.82× | 0.14× / 0.14× |
+
+On Ryzen Wago, the shift-based schedule reached 1.20× prior SWAR on
+the 1 MiB maximum, compared with 1.11× for direct loads. Direct loads
+improved both filters at every measured size on all six host and
+runtime pairs. Wago checked each implementation against its scalar
+oracle. The existing portable 24-program builds and the shared-memory
+range fixture were byte-identical before and after.
+[Indexed Wasm and paired samples](stream-swar-results/indexed-portable-swar-windows.tar.gz).
+
+Use the portable commands above with
+`AS_SIMD_INDEXED_PORTABLE_CAPTURE=1` exported and
+`root=build/word-window-indexed-portable`. The verification command
+also checks the range fixtures in V8 and JavaScriptCore. Set
+`AS_SIMD_WORD_INDEXED_WINDOWS=0` to restore the prior indexed lowering.
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.

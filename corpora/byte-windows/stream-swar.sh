@@ -8,6 +8,7 @@ round_bytes=4194304
 wago_round_bytes=$round_bytes
 profiles="native control hand stream"
 asc=node_modules/.bin/asc
+indexed_portable=${AS_SIMD_INDEXED_PORTABLE_CAPTURE:-0}
 case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
   *-ordered) root=build/word-window-ordered; profiles="native control hand pairs ordered shift" ;;
@@ -16,14 +17,20 @@ case "$action" in
   *-indexed) root=build/word-window-indexed; wago_round_bytes=16777216 ;;
   *-indexed-tail) root=build/word-window-indexed-tail; wago_round_bytes=16777216; profiles="native stream ordered" ;;
 esac
+if [ "$indexed_portable" = 1 ]; then
+  case "$action" in *-portable) root=build/word-window-indexed-portable ;; *) exit 2 ;; esac
+fi
 
 case "$action" in
   verify-portable)
     unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_WORD_WINDOWS AS_SIMD_WORD_WINDOW_PAIR_LOADS
     unset AS_SIMD_WORD_EXTREMA_BORROW AS_SIMD_WORD_INDEXED_WINDOWS AS_SIMD_WORD_INDEXED_WINDOW_TAIL
-    for suite in three live; do
+    suites="three live"
+    if [ "$indexed_portable" = 1 ]; then suites=three; fi
+    for suite in $suites; do
       src=index
       if [ "$suite" = live ]; then src=stream-swar-live; fi
+      if [ "$indexed_portable" = 1 ]; then src=indexed-portable; fi
       dir="$root/$suite/$arch-v8"
       "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 \
         --exportRuntime --transform ./transform -o "$dir/default.wasm"
@@ -33,6 +40,19 @@ case "$action" in
         node corpora/byte-windows/check-native.mjs "$bounds" "$dir/native.wasm" "$dir/default.wasm"
       done
     done
+    if [ "$indexed_portable" = 1 ]; then
+      src=corpora/byte-windows/indexed-portable-ranges.ts
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime -o "$root/range-native.wasm"
+      "$asc" "$src" --config none --disable simd -O3 --exportRuntime --transform ./transform \
+        -o "$root/range-auto.wasm" -t "$root/range-auto.wat"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$root/range-auto.wasm"
+      awk '/^ \(func / { active = $2 ~ /indexed-portable-ranges\// ? $2 : "" }
+           active && /__as_simd_wordsWindow[0-9]+/ { rewritten[active] = 1 }
+           END { exit !(length(rewritten) == 3) }' "$root/range-auto.wat"
+      for runtime in node "${AS_SIMD_BUN:-bun}"; do
+        "$runtime" corpora/byte-windows/check-indexed-portable-ranges.mjs "$root/range-native.wasm" "$root/range-auto.wasm"
+      done
+    fi
     ;;
   build|build-pairs|build-ordered|build-portable|build-indexed|build-indexed-tail)
     suites="three wide live"
@@ -43,7 +63,10 @@ case "$action" in
     fi
     case "$action" in
       build-ordered) suites="three live"; lowering="control hand pairs ordered shift" ;;
-      build-portable) suites="three live"; lowering="control hand ordered shift loads" ;;
+      build-portable)
+        suites="three live"
+        if [ "$indexed_portable" = 1 ]; then suites=three; fi
+        lowering="control hand ordered shift loads" ;;
       build-indexed) suites=wide ;;
       build-indexed-tail) suites=wide; lowering="stream ordered" ;;
     esac
@@ -54,6 +77,7 @@ case "$action" in
         live) src=stream-swar-live ;;
       esac
       case "$action" in build-indexed*) src=wide-indexed ;; esac
+      if [ "$indexed_portable" = 1 ]; then src=indexed-portable; fi
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         mkdir -p "$dir"
@@ -77,6 +101,10 @@ case "$action" in
             loads:*) schedule=ordered-pairs; borrow=shift; pair_loads=1 ;;
           esac
           case "$action:$profile" in build-indexed*:stream|build-indexed-tail:ordered) indexed=1 ;; esac
+          if [ "$indexed_portable" = 1 ] && [ "$schedule" = ordered-pairs ]; then
+            indexed=1
+            ordered=1
+          fi
           set --
           if [ -n "$borrow" ]; then set -- "AS_SIMD_WORD_EXTREMA_BORROW=$borrow"; fi
           (
