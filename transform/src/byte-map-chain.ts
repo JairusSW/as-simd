@@ -7,6 +7,7 @@ export const zeroByte: MappedByte = { source: 0, keep: 0, flip: 0 };
 export const identityBytes = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
 export const byteMaskOperations = ["and", "andnot", "or", "xor"] as const;
 const bitwise = [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128];
+const byteMapBinary = new Set([...bitwise, b.SwizzleVecI8x16]);
 export type ByteMapPermutation = "1" | "swizzle" | "shuffle";
 type ByteMap = { bytes: readonly MappedByte[]; emit?: (input: number) => number };
 
@@ -21,19 +22,22 @@ export function maskBytes(input: readonly MappedByte[], constant: readonly numbe
   });
 }
 
-/** Compose pointwise byte maps after the caller has checked every access. */
-export function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation): ByteMap | undefined {
+function analyzeByteMap(
+  m: b.Module, values: readonly number[], permutation: ByteMapPermutation,
+  capture?: (expr: number) => MappedByte[] | undefined,
+): ByteMap | undefined {
   let previous = identityBytes;
   let operations = 0;
+  let permutations = 0;
   let budget = 64;
   for (const value of values) {
     const locals = new Map<number, MappedByte[]>();
     function read(expr: number): MappedByte[] | undefined {
       if (--budget < 0) return;
       const node = b.getExpressionInfo(expr);
-      if (node.id === b.LoadId && node.type === b.v128) return previous;
-      if (node.id === b.LocalGetId) return locals.get((node as b.LocalGetInfo).index);
-      if (node.id === b.LocalSetId) {
+      if (!capture && node.id === b.LoadId && node.type === b.v128) return previous;
+      if (node.id === b.LocalGetId) return capture ? capture(expr) : locals.get((node as b.LocalGetInfo).index);
+      if (node.id === b.LocalSetId && !capture) {
         const tee = node as b.LocalSetInfo;
         if (!tee.isTee) return;
         const captured = read(tee.value);
@@ -43,27 +47,37 @@ export function byteMapChain(m: b.Module, values: readonly number[], permutation
       if (node.id === b.SIMDShuffleId) {
         const shuffle = node as b.SIMDShuffleInfo;
         const operand = (input: number) =>
-          read(input) ?? expandedBytes(m, input)?.map(flip => ({ ...zeroByte, flip }));
+          expandedBytes(m, input)?.map(flip => ({ ...zeroByte, flip })) ?? read(input);
         const left = operand(shuffle.left), right = operand(shuffle.right);
         if (!left || !right) return;
         operations++;
+        permutations++;
         return Array.from(shuffle.mask, index => index < 16 ? left[index] : right[index - 16]);
       }
-      if (node.id !== b.BinaryId) return;
+      if (node.id !== b.BinaryId) return capture?.(expr);
       const pair = node as b.BinaryInfo;
       if (pair.op === b.SwizzleVecI8x16) {
         const indices = expandedBytes(m, pair.right);
-        const input = indices && read(pair.left);
-        if (!indices || !input) return;
-        operations++;
+        if (!indices) return capture?.(expr);
+        const input = read(pair.left);
+        if (!input) return;
+        // The existing permutation pass already composes adjacent
+        // constant swizzles, so charge only for the resulting swizzle.
+        const inner = b.getExpressionInfo(pair.left) as b.BinaryInfo;
+        if (!capture || inner.id !== b.BinaryId || inner.op !== b.SwizzleVecI8x16 ||
+            !expandedBytes(m, inner.right)) {
+          operations++;
+          permutations++;
+        }
         return indices.map(index => input[index] ?? zeroByte);
       }
       const operation = byteMaskOperations[bitwise.indexOf(pair.op)];
-      if (!operation) return;
+      if (!operation) return capture?.(expr);
       const right = expandedBytes(m, pair.right);
       const constant = right ?? (pair.op === b.AndNotVec128 ? undefined : expandedBytes(m, pair.left));
-      const input = constant && read(right ? pair.left : pair.right);
-      if (!constant || !input) return;
+      if (!constant) return capture?.(expr);
+      const input = read(right ? pair.left : pair.right);
+      if (!input) return;
       operations++;
       return maskBytes(input, constant, operation);
     }
@@ -71,6 +85,7 @@ export function byteMapChain(m: b.Module, values: readonly number[], permutation
     if (!next) return;
     previous = next;
   }
+  if (capture && (!permutations || permutations === operations)) return;
   const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
   if (previous.every(byte => byte.keep === 0)) return { bytes: previous, emit: () => m.v128.const(constant) };
   const onlyOr = previous.every(byte => !(byte.flip & byte.keep));
@@ -99,6 +114,44 @@ export function byteMapChain(m: b.Module, values: readonly number[], permutation
     return result;
   };
   return { bytes: previous, emit };
+}
+
+/** Compose pointwise byte maps after the caller has checked every access. */
+export function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation): ByteMap | undefined {
+  return analyzeByteMap(m, values, permutation);
+}
+
+/** Fuse byte routing and constant bit masks around a single vector value. */
+export function foldByteMap(m: b.Module, expr: number): number {
+  const op = b.getExpressionInfo(expr);
+  if (op.id !== b.SIMDShuffleId && (op.id !== b.BinaryId ||
+      !byteMapBinary.has((op as b.BinaryInfo).op))) return expr;
+  let input = 0;
+  let local: number | undefined;
+  // A strict swizzle uses one table. Materializing constant lanes with a
+  // second shuffle operand can cost more than a swizzle and a bitwise op.
+  const permutation = process.env["AS_SIMD_PERMUTATIONS"] === "shuffle" ? "1" : "swizzle";
+  const map = analyzeByteMap(m, [expr], permutation, value => {
+    // A second operand may read the same local, including a tee already
+    // evaluated in the first operand. Never merge loads or calls.
+    if (b.getExpressionType(value) !== b.v128) return;
+    const node = b.getExpressionInfo(value);
+    if (input && (node.id !== b.LocalGetId || (node as b.LocalGetInfo).index !== local)) return;
+    if (!input) {
+      input = value;
+      if (node.id === b.LocalGetId) local = (node as b.LocalGetInfo).index;
+      if (node.id === b.LocalSetId) {
+        const store = node as b.LocalSetInfo;
+        if (store.isTee) local = store.index;
+      }
+    }
+    return identityBytes;
+  });
+  if (!map?.emit || !input) return expr;
+  const result = map.emit(input);
+  // A constant result still evaluates the original vector expression.
+  return map.bytes.every(byte => byte.keep === 0) && b.getExpressionId(input) !== b.LocalGetId ?
+    m.block(null, [m.drop(input), result], b.v128) : result;
 }
 
 export function byteReplication(bytes: readonly MappedByte[], start: number) {

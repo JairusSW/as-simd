@@ -5,6 +5,7 @@ export const zeroByte = { source: 0, keep: 0, flip: 0 };
 export const identityBytes = Array.from({ length: 16 }, (_, source) => ({ source, keep: 255, flip: 0 }));
 export const byteMaskOperations = ["and", "andnot", "or", "xor"];
 const bitwise = [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128];
+const byteMapBinary = new Set([...bitwise, b.SwizzleVecI8x16]);
 export function maskBytes(input, constant, operation) {
     return input.map(({ source, keep, flip }, lane) => {
         const c = constant[lane];
@@ -16,9 +17,10 @@ export function maskBytes(input, constant, operation) {
         return { source, keep: keep & mask, flip: flip & mask };
     });
 }
-export function byteMapChain(m, values, permutation) {
+function analyzeByteMap(m, values, permutation, capture) {
     let previous = identityBytes;
     let operations = 0;
+    let permutations = 0;
     let budget = 64;
     for (const value of values) {
         const locals = new Map();
@@ -26,11 +28,11 @@ export function byteMapChain(m, values, permutation) {
             if (--budget < 0)
                 return;
             const node = b.getExpressionInfo(expr);
-            if (node.id === b.LoadId && node.type === b.v128)
+            if (!capture && node.id === b.LoadId && node.type === b.v128)
                 return previous;
             if (node.id === b.LocalGetId)
-                return locals.get(node.index);
-            if (node.id === b.LocalSetId) {
+                return capture ? capture(expr) : locals.get(node.index);
+            if (node.id === b.LocalSetId && !capture) {
                 const tee = node;
                 if (!tee.isTee)
                     return;
@@ -41,31 +43,41 @@ export function byteMapChain(m, values, permutation) {
             }
             if (node.id === b.SIMDShuffleId) {
                 const shuffle = node;
-                const operand = (input) => read(input) ?? expandedBytes(m, input)?.map(flip => ({ ...zeroByte, flip }));
+                const operand = (input) => expandedBytes(m, input)?.map(flip => ({ ...zeroByte, flip })) ?? read(input);
                 const left = operand(shuffle.left), right = operand(shuffle.right);
                 if (!left || !right)
                     return;
                 operations++;
+                permutations++;
                 return Array.from(shuffle.mask, index => index < 16 ? left[index] : right[index - 16]);
             }
             if (node.id !== b.BinaryId)
-                return;
+                return capture?.(expr);
             const pair = node;
             if (pair.op === b.SwizzleVecI8x16) {
                 const indices = expandedBytes(m, pair.right);
-                const input = indices && read(pair.left);
-                if (!indices || !input)
+                if (!indices)
+                    return capture?.(expr);
+                const input = read(pair.left);
+                if (!input)
                     return;
-                operations++;
+                const inner = b.getExpressionInfo(pair.left);
+                if (!capture || inner.id !== b.BinaryId || inner.op !== b.SwizzleVecI8x16 ||
+                    !expandedBytes(m, inner.right)) {
+                    operations++;
+                    permutations++;
+                }
                 return indices.map(index => input[index] ?? zeroByte);
             }
             const operation = byteMaskOperations[bitwise.indexOf(pair.op)];
             if (!operation)
-                return;
+                return capture?.(expr);
             const right = expandedBytes(m, pair.right);
             const constant = right ?? (pair.op === b.AndNotVec128 ? undefined : expandedBytes(m, pair.left));
-            const input = constant && read(right ? pair.left : pair.right);
-            if (!constant || !input)
+            if (!constant)
+                return capture?.(expr);
+            const input = read(right ? pair.left : pair.right);
+            if (!input)
                 return;
             operations++;
             return maskBytes(input, constant, operation);
@@ -75,6 +87,8 @@ export function byteMapChain(m, values, permutation) {
             return;
         previous = next;
     }
+    if (capture && (!permutations || permutations === operations))
+        return;
     const constant = previous.map(byte => byte.keep === 0 ? byte.flip : 0);
     if (previous.every(byte => byte.keep === 0))
         return { bytes: previous, emit: () => m.v128.const(constant) };
@@ -106,6 +120,41 @@ export function byteMapChain(m, values, permutation) {
         return result;
     };
     return { bytes: previous, emit };
+}
+export function byteMapChain(m, values, permutation) {
+    return analyzeByteMap(m, values, permutation);
+}
+export function foldByteMap(m, expr) {
+    const op = b.getExpressionInfo(expr);
+    if (op.id !== b.SIMDShuffleId && (op.id !== b.BinaryId ||
+        !byteMapBinary.has(op.op)))
+        return expr;
+    let input = 0;
+    let local;
+    const permutation = process.env["AS_SIMD_PERMUTATIONS"] === "shuffle" ? "1" : "swizzle";
+    const map = analyzeByteMap(m, [expr], permutation, value => {
+        if (b.getExpressionType(value) !== b.v128)
+            return;
+        const node = b.getExpressionInfo(value);
+        if (input && (node.id !== b.LocalGetId || node.index !== local))
+            return;
+        if (!input) {
+            input = value;
+            if (node.id === b.LocalGetId)
+                local = node.index;
+            if (node.id === b.LocalSetId) {
+                const store = node;
+                if (store.isTee)
+                    local = store.index;
+            }
+        }
+        return identityBytes;
+    });
+    if (!map?.emit || !input)
+        return expr;
+    const result = map.emit(input);
+    return map.bytes.every(byte => byte.keep === 0) && b.getExpressionId(input) !== b.LocalGetId ?
+        m.block(null, [m.drop(input), result], b.v128) : result;
 }
 export function byteReplication(bytes, start) {
     const lanes = bytes.slice(start, start + 8);

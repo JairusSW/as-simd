@@ -18,6 +18,7 @@ type ByteMap = {
 };
 export declare function maskBytes(input: readonly MappedByte[], constant: readonly number[], operation: typeof byteMaskOperations[number]): MappedByte[];
 export declare function byteMapChain(m: b.Module, values: readonly number[], permutation: ByteMapPermutation): ByteMap | undefined;
+export declare function foldByteMap(m: b.Module, expr: number): number;
 export declare function byteReplication(bytes: readonly MappedByte[], start: number): {
     channel: number;
     multiplier: bigint;

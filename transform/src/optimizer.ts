@@ -37,6 +37,7 @@ import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferOneInputSwizzle, preferReverseSwizzle, selectOneInputSwizzle, selectReverseSwizzle, selectRotate8Shifts } from "./byte-rotate.js";
+import { foldByteMap } from "./byte-map-chain.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { narrowChannelShuffle, narrowQuadChannel } from "./channel-narrow.js";
 import { widenChannelShuffle } from "./channel-interleave.js";
@@ -630,6 +631,13 @@ export class VectorOptimizer extends ExpressionRewriter {
       if (packed !== expr) {
         this.rewrites++;
         return super.visit(packed);
+      }
+    }
+    if (this.speedBuild && this.composePermutations && expr && b.getExpressionType(expr) === b.v128) {
+      const mapped = foldByteMap(this.module, expr);
+      if (mapped !== expr) {
+        this.rewrites++;
+        return super.visit(mapped);
       }
     }
     if (this.composePermutations && expr && b.getExpressionId(expr) === b.BinaryId) {
