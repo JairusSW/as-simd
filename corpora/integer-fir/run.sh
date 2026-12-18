@@ -21,7 +21,7 @@ if [ "$sparse_capture" = 1 ]; then
   source=corpora/integer-fir/sparse.ts
 fi
 if [ "$portable_capture" = 1 ]; then
-  test "$dot_capture" = 0 && test "$sparse_capture" = 0
+  test "$dot_capture:$sparse_capture" = 0:0
   out=build/integer-fir-portable/$arch
   profiles="plain hand control roll2 roll4"
   source=corpora/integer-fir/portable.ts
