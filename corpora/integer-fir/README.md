@@ -119,3 +119,45 @@ To rebuild and measure, use the commands above with
 The capture build checks all four dot schedules against the scalar oracle.
 The verification command compares each default kernel with its selected
 capture and checks the default module against the same oracle.
+
+## Sparse and dilated filters
+
+Rolling loads can share a bounded interval even when the filter skips
+some tap positions. The transform groups loads with the same stride
+phase and widening operation. It splits long gaps into separate
+intervals and requires at least three fewer loads per output within a
+14-vector storage budget. Both bounds and disjointness are checked
+before preloading any interval.
+
+The corpus covers a fixed-point PCM echo and a dilated convolution on
+four interleaved integer channels. The optimized loop needs one
+fresh input vector per output vector after seeding. The table covers
+both kernels at 1 MiB output size. The prior comparison uses as-simd
+with sparse rolling disabled.
+
+| Host | Runtime | Group | Output MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 4 | 28,244–44,229 | 1.98–3.79× | 2.01–3.85× | 1.64–3.81× |
+| M4 Max | JavaScriptCore | 2 | 23,412–32,961 | 1.13–1.30× | 1.14–1.30× | 1.08–1.36× |
+| M4 Max | Wago | 4 | 23,833–27,662 | 2.26–2.68× | 2.27–2.66× | 1.83–2.58× |
+| Ryzen 5950X | V8 | 2 | 23,120–28,667 | 3.15–3.82× | 1.17–1.23× | 2.84–3.85× |
+| Ryzen 5950X | JavaScriptCore | 4 | 19,373–28,636 | 1.40–1.44× | 1.11–1.33× | 1.52–1.72× |
+| Ryzen 5950X | Wago | 4 | 13,385–18,298 | 1.89–2.07× | 1.07–1.78× | 1.33–1.52× |
+
+The AMD64 Wago two-output schedule reached 0.88× prior as-simd on
+the 1 MiB dilated filter. The default sparse schedule uses four
+outputs on AMD64 Wago and JavaScriptCore. The dense FIR presets keep
+their existing widths. Set `AS_SIMD_SPARSE_FIR=0` to disable sparse rolling.
+[M4 raw samples and modules](results/sparse-arm64-samples.tar.gz) ·
+[Ryzen raw samples and modules](results/sparse-x64-samples.tar.gz).
+
+```sh
+export AS_SIMD_FIR_SPARSE_CAPTURE=1
+arch=arm64
+out=build/integer-fir-sparse/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/integer-fir/run.sh build "$arch"
+atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
+atock -t bench -d 'as-simd: sparse FIR reuse' -- sh corpora/integer-fir/run.sh measure "$arch"
+node corpora/integer-fir/report.mjs "$out/results" "$out"
+```
