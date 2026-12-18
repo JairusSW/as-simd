@@ -160,18 +160,25 @@ programs across the three engines and both placements. The geometric
 means below give aligned / one-byte-offset results, in paired runs
 with both module orders.
 
-| Runtime | vs. indexed control | vs. stock SIMD | vs. handwritten SIMD |
-| --- | ---: | ---: | ---: |
-| V8 | 1.05× / 1.11× | 1.31× / 1.19× | 1.15× / 1.09× |
-| JavaScriptCore | 1.08× / 1.11× | 1.15× / 1.11× | 1.01× / 1.01× |
-| Wago | 1.65× / 1.47× | 1.73× / 1.56× | 1.06× / 1.03× |
+| Host | Runtime | vs. indexed control | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: |
+| Ryzen 5950X | V8 | 1.05× / 1.11× | 1.31× / 1.19× | 1.15× / 1.09× |
+| Ryzen 5950X | JavaScriptCore | 1.08× / 1.11× | 1.15× / 1.11× | 1.01× / 1.01× |
+| Ryzen 5950X | Wago | 1.65× / 1.47× | 1.73× / 1.56× | 1.06× / 1.03× |
+| M4 Max | V8 | 0.96× / 0.97× | 0.96× / 0.84× | 1.02× / 1.00× |
+| M4 Max | JavaScriptCore | 1.02× / 0.98× | 1.16× / 1.07× | 1.06× / 1.02× |
+| M4 Max | Wago | 1.01× / 1.01× | 1.20× / 1.20× | 1.02× / 1.01× |
 
 Cursor lowering without grouping slowed several AMD64 JavaScriptCore
 and Wago multi-input loops. The slowest Wago map at 1 MiB ran at
 0.65× the control with one-byte-offset buffers. Grouping kept the
 same access order and shared the cursor updates and backedge across
-four stores.
-[Ryzen Wasm, input, and paired samples](results/portable-native-indexed-x64.tar.gz).
+four stores. On M4 Max, grouped PCM mix and bitmap difference reached
+0.64–0.81× the indexed control in V8 across the captured sizes and
+placements. Cursor lowering alone averaged 0.92–0.94× on M4 Max Wago
+at 1 MiB. The sweep's portable schedules remain opt-in.
+[Ryzen Wasm, input, and paired samples](results/portable-native-indexed-x64.tar.gz) ·
+[M4 Max Wasm, input, and paired samples](results/portable-native-indexed-arm64.tar.gz).
 
 ```sh
 root=build/portable-native-indexed
@@ -192,9 +199,9 @@ done
 On Ryzen, stage the same modules, input, scripts, and
 `runner-amd64/wago` with their relative paths. Use `x64` as the
 architecture and run the measure command through `atock --on remote`.
-To replay the archived Ryzen measurements, extract the capture into a
-directory, set `AS_SIMD_PORTABLE_INDEXED_DIR` to that directory, and
-run the two report commands with `x64`.
+To replay either archive, extract it into a directory, set
+`AS_SIMD_PORTABLE_INDEXED_DIR` to that directory, and run the two
+report commands for its architecture.
 
 ### Indexed SIMD with named values
 
