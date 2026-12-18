@@ -46,7 +46,10 @@ case "$action" in
         wasm-tools validate "$dir/$profile.wasm"
       done
       if [ "$action" = build-grouped ]; then
-        node corpora/box-sums/check.mjs --grouped "$dir/"*.wasm
+        grouped=${AS_SIMD_NATIVE_GROUPED_BOX:-}
+        expect=1
+        if [ "$grouped" = 0 ] || { [ "$arch-$engine" = x64-jsc ] && [ "$grouped" != 1 ]; }; then expect=0; fi
+        AS_SIMD_BOX_EXPECT_GROUPED="$expect" node corpora/box-sums/check.mjs --grouped "$dir/"*.wasm
       elif [ "$action" = build-separable ]; then
         node corpora/box-sums/check.mjs --separable "$dir/"*.wasm
       elif [ "$action" = build-weighted ]; then

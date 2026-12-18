@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 export declare function boxSumWidth(): string | undefined;
+export declare function groupedBoxSumsEnabled(): boolean;
 export declare function isBoxSumArithmetic(op: number): boolean;
 type BoxTap = {
     offset: number;

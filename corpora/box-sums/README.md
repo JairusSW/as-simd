@@ -111,12 +111,14 @@ grouped scheduling. [Ryzen raw samples and modules](results/grouped-x64-samples.
 arch=x64
 out=build/grouped-box-sums/$arch
 atock -t build -- npm run build:transform
-atock -t build -- sh corpora/box-sums/run.sh build-grouped "$arch"
+AS_SIMD_NATIVE_GROUPED_BOX=1 atock -t build -- sh corpora/box-sums/run.sh build-grouped "$arch"
 atock -t bench -d 'as-simd: sparse integer stencils' -- sh corpora/box-sums/run.sh measure-grouped "$arch"
 node corpora/box-sums/report.mjs "$out/results" "$out" 0 grouped
 ```
 
-Set `AS_SIMD_NATIVE_GROUPED_BOX=0` at build time to disable this rewrite.
+Grouped scheduling defaults off on AMD64 JavaScriptCore. Set
+`AS_SIMD_NATIVE_GROUPED_BOX=1` to reproduce the grouped capture there or
+`AS_SIMD_NATIVE_GROUPED_BOX=0` to disable the rewrite on any profile.
 
 ### Packed-word lowering without Wasm SIMD
 

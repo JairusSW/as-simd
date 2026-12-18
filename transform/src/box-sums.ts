@@ -19,6 +19,13 @@ export function boxSumWidth(): string | undefined {
   return;
 }
 
+export function groupedBoxSumsEnabled(): boolean {
+  const setting = process.env["AS_SIMD_NATIVE_GROUPED_BOX"];
+  if (setting === "0") return false;
+  if (setting === "1" || process.env["AS_SIMD_NATIVE_BOX_SUM"] !== undefined) return true;
+  return simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] !== "jsc";
+}
+
 export function isBoxSumArithmetic(op: number): boolean {
   return lanes.some(lane => lane.add === op || lane.sub === op);
 }

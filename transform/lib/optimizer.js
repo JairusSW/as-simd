@@ -55,7 +55,7 @@ import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
-import { boxSumRow, boxSumWidth, isBoxSumArithmetic } from "./box-sums.js";
+import { boxSumRow, boxSumWidth, groupedBoxSumsEnabled, isBoxSumArithmetic } from "./box-sums.js";
 import { foldHighLaneMask, fuseVectorRange } from "./vector-range.js";
 import { fuseLaneIntervals } from "./lane-intervals.js";
 import { fuseLaneEquality } from "./lane-equality.js";
@@ -363,7 +363,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             const denseRows = rowLoads.filter(loads => loads >= 3).length;
             const boxSumCandidate = boxOperations >= 5 && denseRows >= 2 ||
                 boxOperations >= 4 && rowLoads.length >= 3 && denseRows >= 1 &&
-                    process.env["AS_SIMD_NATIVE_GROUPED_BOX"] !== "0";
+                    groupedBoxSumsEnabled();
             const lateCount = this.inlineExits.has(func) || this.conditionalCounts.has(func);
             const general = this.deferredMagnitude.has(func) || (this.packedLoads.has(func) && lateCount);
             if (this.scheduled.has(func) ||

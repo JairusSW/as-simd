@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
+import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
@@ -517,7 +517,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
                 rowWeights = factors.vertical;
                 horizontal = factors.horizontal.map((weight, i) => ({ offset: firstRow[i] - firstRow[0], weight }));
             }
-            else if (process.env["AS_SIMD_NATIVE_GROUPED_BOX"] !== "0" && inputs.length >= sources.length + 2) {
+            else if (groupedBoxSumsEnabled() && inputs.length >= sources.length + 2) {
                 grouped = groupBoxRows(sources.map((source, row) => ({
                     source, taps: offsets.get(source).map((offset, i, offsets) => ({ offset: offset - offsets[0], weight: weights[row][i] })),
                 })), sumResult.bytes);

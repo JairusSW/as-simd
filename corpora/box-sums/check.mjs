@@ -56,9 +56,11 @@ const profiles = await Promise.all(process.argv.slice(wide || weighted || separa
       const called = portable ? [...body.matchAll(/\(call \$([^\s)]+)/g)].map(([, target]) =>
         b.emitText(b.getFunctionInfo(module.getFunction(target)).body)) : [];
       const required = portable ? "(i64.store" : "(i8x16.shuffle";
-      assert.ok([body, ...called].some(text => text.includes("(memory.size") && text.includes(required) &&
-        (!portable || !grouped || text.includes("(i64.or") && text.includes("(i64.shr_u"))),
-        `${file}: ${name} has a checked ${portable ? "packed word" : "vector"} sum loop`);
+      const hasSchedule = [body, ...called].some(text => text.includes("(memory.size") && text.includes(required) &&
+        (!portable || !grouped || text.includes("(i64.or") && text.includes("(i64.shr_u")));
+      const expectSchedule = !grouped || portable || process.env.AS_SIMD_BOX_EXPECT_GROUPED !== "0";
+      assert.equal(hasSchedule, expectSchedule,
+        `${file}: ${name} should ${expectSchedule ? "use" : "skip"} the checked ${portable ? "packed word" : "vector"} sum loop`);
     }
     module.dispose();
   }
