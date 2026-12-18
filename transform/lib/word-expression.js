@@ -841,9 +841,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
         (engine === "v8" || engine === "jsc") ? engine : undefined;
     const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
-    const portablePairs = windowMode === undefined && engine === undefined && scalarMemory &&
+    const portableWordStreams = engine === undefined && scalarMemory &&
         (target === undefined || target === "portable" || target === "arm64" || target === "x64") &&
         process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
+    const portablePairs = windowMode === undefined && portableWordStreams;
     const orderedPairs = portablePairs || windowMode === "ordered-pairs" ||
         windowMode === undefined && target === "x64" && (engine === "v8" || engine === "jsc") &&
             process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
@@ -959,17 +960,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         indexedWindowTail === undefined && indexedWindowOption === undefined && windowMode === undefined && (streamArm || portablePairs);
     const indexedPairs = orderedIndexedWindows && (portablePairs ||
         windowMode === "ordered-pairs" && indexedWindowOption === "1");
-    const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm || x64Saturation ? "4" : "0"));
+    const stagedFpStreams = x64Saturation || portableWordStreams;
+    const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm || stagedFpStreams ? "4" : "0"));
     const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
     const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
     let streamFloatUnary = allowStream && [2, 4, 8].includes(floatUnaryWidth);
     const floatBinaryOption = process.env["AS_SIMD_WORD_FLOAT_BINARY_STREAM"];
     const floatBinaryPreset = floatBinaryOption === undefined
-        ? x64Saturation ? "x64" : streamArm && (engine === "v8" || engine === "wago") ? engine : undefined
+        ? stagedFpStreams ? "arithmetic" : streamArm && (engine === "v8" || engine === "wago") ? engine : undefined
         : undefined;
-    const floatBinaryWidth = Number(floatBinaryOption ?? (floatBinaryPreset === "x64" ? "4" : floatBinaryPreset ? "2" : "0"));
+    const floatBinaryWidth = Number(floatBinaryOption ?? (floatBinaryPreset === "arithmetic" ? "4" : floatBinaryPreset ? "2" : "0"));
     let streamFloatBinary = allowStream && [2, 4, 8].includes(floatBinaryWidth);
-    const floatMemoryPreset = x64Saturation ? "staged" : streamArm && engine === "wago" ? "words" : "direct";
+    const floatMemoryPreset = stagedFpStreams ? "staged" : streamArm && engine === "wago" ? "words" : "direct";
     const floatUnaryMemory = process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset;
     const floatBinaryMemory = process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset;
     const ordinaryWindows = windowMode === "stream" || pairedWindows || streamDefault;

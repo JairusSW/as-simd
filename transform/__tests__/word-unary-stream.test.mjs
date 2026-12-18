@@ -19,6 +19,7 @@ const floatOperations = {
   gainBias: "f32x4.add(f32x4.mul(v128.load(src), f32x4.splat(1.0000001192092896)), f32x4.splat(-1.0))",
   reciprocal: "f32x4.div(f32x4.splat(2.0), v128.load(src))",
   zeroGain: "f64x2.mul(v128.load(src), f64x2.splat(-0.0))",
+  negativeMagnitude32: "f32x4.neg(f32x4.abs(v128.load(src)))",
   negativeMagnitude64: "f64x2.neg(f64x2.abs(v128.load(src)))",
   rectifiedGain: "f32x4.abs(f32x4.mul(v128.load(src), f32x4.splat(2.0)))",
 };
@@ -73,7 +74,7 @@ for (const [fn, bytes, expected] of [
 
 const signal = `${out}/signal.wasm`;
 const signalWat = `${out}/signal.wat`;
-for (const mode of ["direct", "words"]) {
+for (const mode of ["direct", "words", "serial"]) {
   execFileSync("node_modules/.bin/asc", ["corpora/float-formats/signal.ts", ...flags.slice(1), "--disable", "simd",
     "--transform", "./transform", "-o", signal, "-t", signalWat], {
     env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_FLOAT_BINARY_STREAM: "4",

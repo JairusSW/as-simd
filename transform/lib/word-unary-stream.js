@@ -299,7 +299,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
     const cursorArithmetic = wordWidth && (cursorSetting === "1" || cursorAll);
     const cursorBulk = wordWidth && specializeEqual && cursorSetting === undefined;
     const engine = process.env["AS_SIMD_ENGINE"];
-    const tunedFloatUnary = simdTarget() === "x64" && process.env["AS_SIMD_WORD_FLOAT_STREAM"] === undefined;
+    const simpleFloatUnary = (simdTarget() === "x64" || engine === undefined) && process.env["AS_SIMD_WORD_FLOAT_STREAM"] === undefined;
     const cursorHalfwordDifference = wordWidth !== 0 && cursorSetting === undefined &&
         simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
     const wideSetting = process.env["AS_SIMD_WORD_WIDE_MAPS"];
@@ -411,11 +411,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
             const gridRounding = binary.type === "f64" && ops.includes("ceil") && ops.includes("floor");
             const mix = binary.type === "f32" && (ops.length === 1 && ops[0] === "sub" ||
                 ops.length === 2 && ops[0] === "mul" && ops[1] === "add");
-            if (!(binaryPreset === "x64" && mix || binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding))
+            if (!(binaryPreset === "arithmetic" && mix || binaryPreset === "v8" && pseudoBounds || binaryPreset === "wago" && gridRounding))
                 continue;
         }
-        const tunedFloatOperation = !tunedFloatUnary || /^(add|mul)<f32>$/.test(lane(expr) ?? "");
-        const float = !shuffle && !clamp && !labels && single && floatWidth && tunedFloatOperation
+        const floatOperationAllowed = !simpleFloatUnary || /^(add|mul)<f32>$/.test(lane(expr) ?? "");
+        const float = !shuffle && !clamp && !labels && single && floatWidth && floatOperationAllowed
             ? floatMap(expr, vector, lane, pointer, resolve, scaleSchedule === "sample") : undefined;
         const unary = shuffle ?? clamp ?? labels ?? float ??
             (single && wordWidth && !predicateOnly ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
@@ -464,6 +464,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
         const packed = memory === "words" && type === "f32";
         const scale = float && scaleSchedule && float.packed?.steps ? float.packed : undefined;
         const sign = float?.packed?.steps === 0 ? float.packed.sign : undefined;
+        const laneBytes = packed || sign ? 8 : stride;
         const floatOperation = float && lane(expr);
         const pairedFloat = packed && !scale && (floatOperation === "add<f32>" || floatOperation === "mul<f32>") &&
             expr.args.map(resolve).every(arg => arg instanceof CallExpression &&
@@ -498,7 +499,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
             const computes = [];
             const stores = [];
             const apply = (args, temp) => multi ? multi.emit(args) : binary ? binary.emit(args, temp, computes) : unary.apply(args[0]);
-            for (let offset = start; offset < start + bytes; offset += packed || sign ? 8 : stride) {
+            for (let offset = start; offset < start + bytes; offset += laneBytes) {
                 const lane = `${name}Lane${offset}`;
                 if (sign) {
                     computes.push(`const ${lane} = ${applySign(`load<u64>(${inputs[0]}, ${offset})`, type, sign)};`);
@@ -533,8 +534,11 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, floatMemory, 
         }
         const cursors = [...params, "dst"];
         const stagedFloat = (binary || float) && memory === "staged";
+        const serialFloat = (binary || float) && memory === "serial";
         const normalLoop = emitWordCursorLoop(cursors, width, layout, addresses => {
             const inputs = addresses.slice(0, -1), dst = addresses.at(-1);
+            if (serialFloat)
+                return Array.from({ length: width * 16 / laneBytes }, (_, i) => emit(inputs, dst, laneBytes, false, i * laneBytes)).join("\n");
             return stagedFloat
                 ? Array.from({ length: width }, (_, i) => emit(inputs, dst, 16, false, i * 16)).join("\n")
                 : emit(inputs, dst, width * 16, false);
