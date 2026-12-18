@@ -151,7 +151,7 @@ for engine in ${AS_SIMD_FLAC_ENGINES:-v8 jsc wago}; do
         "$asc" corpora/flac/pack-frame.ts --config none --enable simd --exportRuntime --use HAND=0 \
         -O3 --transform ./transform -o "$out/default-auto.wasm"
     )
-    if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then
+    if { [ "$arch" = arm64 ] || [ "$arch" = x64 ]; } && [ "$engine" != wago ]; then
       cmp "$out/hand.wasm" "$out/default-auto.wasm"
     else
       cmp "$out/control.wasm" "$out/default-auto.wasm"

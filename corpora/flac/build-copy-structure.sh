@@ -2,7 +2,7 @@
 set -eu
 arch=${1:?pass arm64 or x64}
 prior=${2:?pass the reference transform entry point}
-root=build/flac-pack-crc-copy
+root=${AS_SIMD_FLAC_COPY_BUILD_DIR:-build/flac-pack-crc-copy}
 fixture=build/crc-structure-independent
 asc=node_modules/.bin/asc
 
@@ -31,8 +31,16 @@ for engine in v8 jsc wago; do
   fi
   unset AS_SIMD_FLAC_COPY_CRC
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+    "$asc" "$fixture/pack-frame.ts" --config none --enable simd --exportRuntime -O3 \
+    --transform ./transform -o "$dir/renamed-default.wasm"
+  expected=hand
+  if [ "$engine" = wago ]; then expected=control; fi
+  cmp "$dir/$expected.wasm" "$dir/renamed-default.wasm"
+  if [ "$arch" = x64 ] && [ "$engine" != wago ]; then export AS_SIMD_FLAC_COPY_CRC=1; fi
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
     "$asc" corpora/flac/pack-frame.ts --config none --enable simd --exportRuntime --use HAND=0 -O3 \
     --transform "$prior" -o "$dir/prior-default.wasm"
+  unset AS_SIMD_FLAC_COPY_CRC
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
     "$asc" corpora/flac/pack-frame.ts --config none --enable simd --exportRuntime --use HAND=0 -O3 \
     --transform ./transform -o "$dir/default.wasm"
@@ -49,4 +57,4 @@ cmp "$root/$arch/prior-portable.wasm" "$root/$arch/portable.wasm"
 if command -v wasm-tools >/dev/null; then
   wasm-tools validate --features all,-simd,-relaxed-simd "$root/$arch/portable.wasm"
 fi
-echo "Default SIMD profiles and the portable build match the prior transform byte for byte."
+echo "Default SIMD profiles select the tested modules; the SIMD-free fallback is byte-identical."

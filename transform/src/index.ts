@@ -122,6 +122,7 @@ export default class AsSimdTransform extends Transform {
     const engine = process.env["AS_SIMD_ENGINE"];
     const arm64 = simdTarget() === "arm64";
     const armJs = arm64 && (engine === "v8" || engine === "jsc");
+    const x64Js = simdTarget() === "x64" && (engine === "v8" || engine === "jsc");
     const serialMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
         !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
@@ -131,7 +132,7 @@ export default class AsSimdTransform extends Transform {
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     const flacAliases = !options.globalAliases?.size ||
       (options.globalAliases.size === 1 && options.globalAliases.get("HAND") === "0");
-    const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs ? "1" : "0");
+    const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs || x64Js ? "1" : "0");
     if (serialMemory && options.hasFeature(Feature.Simd) && flacAliases && speedProfile &&
         (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split" || flacCopy === "entry"))
       this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy, options.globalAliases?.get("HAND") === "0");
