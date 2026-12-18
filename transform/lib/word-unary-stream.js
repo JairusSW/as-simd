@@ -30,12 +30,11 @@ function uniformBound(expr, bits, operation) {
 }
 const identity = (expr) => expr;
 function selectedPermutation(lanes, profile) {
-    if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8))
-        return;
-    if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
+    const sameHalves = lanes.slice(8).every((source, i) => source === lanes[i] + 8);
+    if (sameHalves && lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
         return profile === "arm64" ? "8" : profile === "x64-wago" ? "4" : undefined;
     const channels = lanes.slice(0, 4);
-    const repeated32 = new Set(channels).size === 4 && channels.every(source => source >= 0 && source < 4) &&
+    const repeated32 = sameHalves && new Set(channels).size === 4 && channels.every(source => source >= 0 && source < 4) &&
         channels.every((source, i) => lanes[i + 4] === source + 4);
     if (repeated32) {
         if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4))
@@ -43,12 +42,12 @@ function selectedPermutation(lanes, profile) {
         if (channels.filter((source, i) => source !== i).length === 2)
             return profile === "arm64" ? "4" : "4-serial";
     }
-    const first = lanes.slice(0, 8);
+    const first = lanes.slice(0, 8), second = lanes.slice(8).map(lane => lane - 8);
     if ([2, 4, 8].some(width => lanes.every((source, i) => source === (i ^ (width - 1)))))
         return;
-    const cost = wordPermutationCost(first);
+    const cost = Math.min(wordPermutationCost(first) ?? -1, wordPermutationCost(second) ?? -1);
     const minimum = profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? 13 : 7;
-    if (cost === undefined || cost < minimum)
+    if (cost < minimum)
         return;
     return profile === "arm64" ? "4" : "4-serial";
 }

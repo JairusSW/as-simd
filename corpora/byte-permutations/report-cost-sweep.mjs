@@ -6,7 +6,7 @@ const root = process.argv[3] ?? `build/word-cost-sweep/${arch}`;
 assert.ok(arch === "arm64" || arch === "x64");
 const maps = JSON.parse(readFileSync(`${root}/maps.json`, "utf8"));
 const costs = new Map(maps.map(({ name, cost }) => [name, cost]));
-assert.equal(costs.size, 127);
+assert.equal(costs.size, maps.length);
 const read = (baseline, engine, order) =>
   readFileSync(`${root}/results/${baseline}-${engine}-${order}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
 const groups = [
@@ -37,7 +37,7 @@ for (const engine of ["v8", "jsc"]) {
     });
     for (const [label, select] of groups) {
       const values = ratios.filter(row => select(row.cost)).map(row => row.ratio);
-      assert.ok(values.length > 0);
+      if (!values.length) continue;
       const geometric = Math.exp(values.reduce((sum, ratio) => sum + Math.log(ratio), 0) / values.length);
       console.log(`| ${arch} | ${engine} | ${baseline} | ${label} | ${values.length} | ${geometric.toFixed(3)}× | ${Math.min(...values).toFixed(3)}× |`);
     }
@@ -69,6 +69,7 @@ for (const baseline of ["control", "plain"]) {
   });
   for (const [label, select] of groups) {
     const values = ratios.filter(row => select(row.cost)).map(row => row.ratio);
+    if (!values.length) continue;
     const geometric = Math.exp(values.reduce((sum, ratio) => sum + Math.log(ratio), 0) / values.length);
     console.log(`| ${arch} | wago | ${baseline} | ${label} | ${values.length} | ${geometric.toFixed(3)}× | ${Math.min(...values).toFixed(3)}× |`);
   }

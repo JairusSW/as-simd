@@ -6,7 +6,9 @@ import { wordPermutationCost } from "../../transform/lib/word-byte-routing.js";
 
 const arch = process.argv[2] ?? "arm64";
 assert.ok(arch === "arm64" || arch === "x64");
-const root = `build/word-cost-sweep/${arch}`;
+const asymmetric = process.argv[3] === "asymmetric";
+assert.ok(process.argv[3] === undefined || asymmetric);
+const root = `build/${asymmetric ? "word-asymmetric-sweep" : "word-cost-sweep"}/${arch}`;
 mkdirSync(root, { recursive: true });
 
 function* permutations(lanes, first = 0) {
@@ -29,7 +31,9 @@ function covered(lanes) {
   return moved.length === 2 && lanes[moved[0]] === moved[1] && lanes[moved[1]] === moved[0];
 }
 
-const requested = new Map([
+const requested = new Map(asymmetric ? [
+  [7, 4], [8, 4], [10, 4], [11, 4], [13, 4], [14, 4], [19, 4], [23, 4],
+] : [
   [5, 7], [7, 12], [8, 12], [10, 16], [11, 16],
   [13, 8], [14, 8], [16, 8], [17, 8], [19, 8], [20, 8], [22, 8], [23, 8],
 ]);
@@ -45,11 +49,14 @@ for (const [cost, count] of requested) {
   assert.ok(bucket.length >= count, `${cost}: only ${bucket.length} maps available`);
   for (let i = 0; i < count; i++) {
     const lanes = bucket[Math.floor((i + 0.5) * bucket.length / count)];
-    chosen.push({ name: `map${String(cost).padStart(2, "0")}_${String(i).padStart(2, "0")}`, cost, lanes });
+    const second = asymmetric ? bucket[Math.floor((i + 1.5) * bucket.length / count) % bucket.length] : lanes;
+    assert.ok(!asymmetric || second.join("") !== lanes.join(""));
+    chosen.push({ name: `map${String(cost).padStart(2, "0")}_${String(i).padStart(2, "0")}`,
+      cost, lanes, ...(asymmetric ? { second } : {}) });
   }
 }
-const source = chosen.flatMap(({ name, lanes }) => {
-  const bytes = [...lanes, ...lanes.map(lane => lane + 8)];
+const source = chosen.flatMap(({ name, lanes, second }) => {
+  const bytes = [...lanes, ...(second ?? lanes).map(lane => lane + 8)];
   return [`export function ${name}(dst: usize, src: usize, unused: usize, blocks: u32): void {`,
     "  while (blocks--) {", "    const x = v128.load(src);",
     `    v128.store(dst, i8x16.shuffle(x, x, ${bytes.join(", ")}));`,

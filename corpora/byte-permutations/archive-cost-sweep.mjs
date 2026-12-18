@@ -3,18 +3,20 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const source = "build/word-cost-sweep";
-const destination = "corpora/byte-permutations/results/word-cost-sweep";
+const suite = process.argv[2] ?? "word-cost-sweep";
+assert.ok(suite === "word-cost-sweep" || suite === "word-asymmetric-sweep");
+const source = `build/${suite}`;
+const destination = `corpora/byte-permutations/results/${suite}`;
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const asc = execFileSync("node_modules/.bin/asc", ["--version"], { encoding: "utf8" }).trim();
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 mkdirSync(destination, { recursive: true });
 
 for (const arch of ["arm64", "x64"]) {
-  execFileSync(process.execPath, ["corpora/byte-permutations/report-cost-sweep.mjs", arch], { stdio: "pipe" });
+  execFileSync(process.execPath, ["corpora/byte-permutations/report-cost-sweep.mjs", arch, `${source}/${arch}`], { stdio: "pipe" });
   const root = `${source}/${arch}`;
   const maps = JSON.parse(readFileSync(`${root}/maps.json`, "utf8"));
-  assert.equal(maps.length, 127);
+  assert.equal(maps.length, suite === "word-cost-sweep" ? 127 : 32);
   const modules = Object.fromEntries(["v8", "jsc", "wago"].map(engine => [engine,
     Object.fromEntries(["plain", "control", "trial", "auto"].map(profile =>
       [profile, hash(`${root}/${engine}/${profile}.wasm`)]))]));

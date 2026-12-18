@@ -40,11 +40,11 @@ type ShuffleSchedule = { reverse?: string; permutation?: string; indexed?: boole
 export type CursorMapSchedule = "selected" | "portable" | "word" | "tile";
 
 function selectedPermutation(lanes: readonly number[], profile: string): string | undefined {
-  if (lanes.slice(8).some((source, i) => source !== lanes[i] + 8)) return;
-  if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
+  const sameHalves = lanes.slice(8).every((source, i) => source === lanes[i] + 8);
+  if (sameHalves && lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
     return profile === "arm64" ? "8" : profile === "x64-wago" ? "4" : undefined;
   const channels = lanes.slice(0, 4);
-  const repeated32 = new Set(channels).size === 4 && channels.every(source => source >= 0 && source < 4) &&
+  const repeated32 = sameHalves && new Set(channels).size === 4 && channels.every(source => source >= 0 && source < 4) &&
     channels.every((source, i) => lanes[i + 4] === source + 4);
   if (repeated32) {
     if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4))
@@ -52,17 +52,17 @@ function selectedPermutation(lanes: readonly number[], profile: string): string 
     if (channels.filter((source, i) => source !== i).length === 2)
       return profile === "arm64" ? "4" : "4-serial";
   }
-  // Group a word-local map when its scalar move plan is substantial enough
-  // to amortize the loop. Identical halves let one plan serve every word.
-  const first = lanes.slice(0, 8);
+  // Group word-local maps when both scalar move plans are substantial enough
+  // to amortize the loop. The two words may use different plans.
+  const first = lanes.slice(0, 8), second = lanes.slice(8).map(lane => lane - 8);
   // Reversals have their own packed lowering and engine-specific stream
   // schedules. Do not make them enter through the generic permutation rule.
   if ([2, 4, 8].some(width => lanes.every((source, i) => source === (i ^ (width - 1))))) return;
-  const cost = wordPermutationCost(first);
+  const cost = Math.min(wordPermutationCost(first) ?? -1, wordPermutationCost(second) ?? -1);
   // ARM64 Wago needs a higher threshold for the shorter maps. Complex
   // shuffles otherwise retain a boxed allocation without grouping.
   const minimum = profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? 13 : 7;
-  if (cost === undefined || cost < minimum) return;
+  if (cost < minimum) return;
   return profile === "arm64" ? "4" : "4-serial";
 }
 
