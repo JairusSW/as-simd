@@ -311,6 +311,23 @@ relative to its current profile. The Mac was on AC power with a VM active.
 The build used AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Go 1.27.1
 for the Wago runner. [Per-input rates and timing samples](nibble-parity-results/arm64).
 
+On the Ryzen 9 5950X guest, the six-input geometric means were within
+0.8% of the respective handwritten schedules. Both schedules slowed
+JavaScriptCore on mixed text by about 27% compared with the current
+profile. Wago gained 3.4% on Canada with automatic nibble sharing.
+The rates below are MiB/s.
+
+| Runtime | Plain SIMD | Current profile | Automatic nibbles | Handwritten nibbles | Automatic lookup | Handwritten lookup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 20,828 | 22,198 | 21,772 | 21,784 | 21,251 | 21,268 |
+| JavaScriptCore | 17,134 | 30,223 | 27,438 | 27,453 | 28,008 | 27,805 |
+| Wago | 20,279 | 25,073 | 25,139 | 25,063 | 24,847 | 24,897 |
+
+The run used guest CPU 2, AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.5,
+and Go 1.27.4 for the pinned Wago runner. The default builds for all three
+runtime profiles matched the previous transform byte for byte on both
+hosts. [Per-input rates and timing samples](nibble-parity-results/x64).
+
 The archived ARM64 receipts in `nibble-results` reproduce the historical
 capture at commit `87e3d223` with AssemblyScript 0.28.20.
 
