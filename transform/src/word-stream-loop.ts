@@ -16,7 +16,8 @@ type WordStream = {
   aliases: ReadonlyMap<string, Expression>;
 };
 type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
-  loop: ForStatement; index: string; first: string | undefined; type: "i32" | "u32" | "usize"; byteStride: boolean;
+  loop: ForStatement; parent: BlockStatement; index: string; first: string | undefined;
+  type: "i32" | "u32" | "usize"; byteStride: boolean;
   pointer: (expr: Expression) => string | undefined;
   locals: readonly { name: string; initializer: Expression; statement: VariableStatement }[];
 };
@@ -143,15 +144,16 @@ export function wordStreamSetup({ loop, dst, blocks, cursors }: WordStream, sour
 }
 
 export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false, allowRange = false,
-  allowByteStride = false, allowSignedZero = false): IndexedWordStream[] {
-  if (!(fn.body instanceof BlockStatement)) return [];
+  allowByteStride = false, allowSignedZero = false,
+  body: Statement | null = fn.body): IndexedWordStream[] {
+  if (!(body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
   const result: IndexedWordStream[] = [];
   const unwrap = (expr: Expression): Expression => {
     while (expr instanceof ParenthesizedExpression) expr = expr.expression;
     return expr;
   };
-  for (const loop of fn.body.statements) {
+  for (const loop of body.statements) {
     if (!(loop instanceof ForStatement)) continue;
     const form = wordFor(loop, true, allowRange, allowByteStride, allowSignedZero);
     if (!form || !simpleType(params.get(form.blocks), form.type) || params.has(form.i) ||
@@ -209,7 +211,7 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false,
     };
     const dst = pointer(call.args[0]);
     if (dst) result.push({
-      loop, index: form.i, first: form.first, type: form.type, byteStride: form.byteStride,
+      loop, parent: body, index: form.i, first: form.first, type: form.type, byteStride: form.byteStride,
       call, dst, blocks: form.blocks, pointer, locals,
     });
   }

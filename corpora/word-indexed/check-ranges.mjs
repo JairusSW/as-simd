@@ -11,7 +11,8 @@ function instantiate(module) {
 }
 assert.equal(modules.length, 2);
 
-const unsigned = new Set(["rangePcmMagnitude", "rangeLumaBrightness", "rangeVectorGain", "rangeBitmapDifference"]);
+const unsigned = new Set(["rangePcmMagnitude", "rangeLumaBrightness", "rangeVectorGain", "rangeBitmapDifference",
+  "rangeGuardedDifference", "rangeShadowedMagnitude"]);
 const arithmetic = new Set(["rangeByteResidual", "rangeDepthBlend", "rangePixelBlend", "rangeCounterAdd", "rangeTimestampDelta"]);
 for (const { name } of WebAssembly.Module.exports(modules[0]).filter(({ name }) => name.startsWith(byteStride ? "bytes" : "range"))) {
   const zeroStart = name === "bytesSignedZero";

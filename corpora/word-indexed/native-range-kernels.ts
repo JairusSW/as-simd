@@ -71,6 +71,28 @@ export function rangeBitmapDifference(dst: usize, a: usize, b: usize, first: u32
   }
 }
 
+export function rangeGuardedDifference(dst: usize, a: usize, b: usize, first: u32, end: u32): void {
+  if (first < end) {
+    for (let i: u32 = first; i < end; ++i) {
+      const offset = usize(i) << 4;
+      const included = v128.load(a + offset);
+      const excluded = v128.load(b + offset);
+      v128.store(dst + offset, v128.andnot(included, excluded));
+    }
+  }
+}
+
+export function rangeShadowedMagnitude(dst: usize, src: usize, _: usize, first: u32, end: u32): void {
+  const shifted = src + 1;
+  if (first < end) {
+    const src = shifted;
+    for (let i: u32 = first; i < end; ++i) {
+      const offset = usize(i) << 4;
+      v128.store(dst + offset, i16x8.abs(v128.load(src + offset)));
+    }
+  }
+}
+
 @inline
 export function rangeRaidParity(dst: usize, a: usize, b: usize, first: i32, end: i32): void {
   for (let i: i32 = first; i < end; ++i) {

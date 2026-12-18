@@ -1,5 +1,5 @@
 import {
-  BlockStatement, CallExpression, DeclarationStatement, Expression, FloatLiteralExpression,
+  BlockStatement, CallExpression, DeclarationStatement, Expression, FloatLiteralExpression, ForStatement,
   FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, Node, ParameterNode,
   ParenthesizedExpression, PropertyAccessExpression, Source, Statement, Token, UnaryPrefixExpression, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -36,6 +36,26 @@ function contiguousTaps(root: string, reads: readonly IndexedLoad[]): number {
     offsets.length === taps && offsets.sort((a, b) => a - b).every((offset, i) => offset === i * bytes)) ? taps : 0;
 }
 
+function indexedBodies(fn: FunctionDeclaration, root: BlockStatement): BlockStatement[] {
+  const blocks = [root];
+  const parameters = new Set(fn.signature.parameters.map(parameter => parameter.name.text));
+  const nestedFunctions = new WeakSet<Node>();
+  let shadowed = false;
+  walk(root, (node, parent) => {
+    const insideNestedFunction = parent !== null && nestedFunctions.has(parent);
+    if (!insideNestedFunction && node instanceof DeclarationStatement && parameters.has(node.name.text)) shadowed = true;
+    if (insideNestedFunction || node instanceof FunctionDeclaration) {
+      nestedFunctions.add(node);
+      return;
+    }
+    if (node instanceof BlockStatement && node !== root &&
+        node.statements.some(statement => statement instanceof ForStatement)) blocks.push(node);
+  });
+  // The stream matcher binds addresses and bounds to function parameters.
+  // Leave nested scopes alone when a local can hide one of those names.
+  return shadowed ? [root] : blocks;
+}
+
 /** Expose indexed vector maps to the native backend's existing cursor schedulers. */
 export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexedProfile,
   statement: (text: string) => Statement): void {
@@ -59,8 +79,10 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
-    for (const stream of wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation" || wagoSaturation)) {
-      const { loop, call, dst, blocks, pointer, locals } = stream;
+    const streams = indexedBodies(fn, fn.body).flatMap(block =>
+      wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation" || wagoSaturation, block));
+    for (const stream of streams) {
+      const { parent, loop, call, dst, blocks, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
       const loads = new Map<CallExpression, IndexedLoad>();
@@ -169,7 +191,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
         guard.ifFalse = loop;
         replacement = guard;
       }
-      fn.body.statements[fn.body.statements.indexOf(loop)] = replacement;
+      parent.statements[parent.statements.indexOf(loop)] = replacement;
     }
   }
 }

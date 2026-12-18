@@ -112,3 +112,19 @@ for (const name of ["copyStreams", "movingBase"]) {
 console.log(
   "Stream cursors preserved wrapping offsets, moving bases, overlap and writes before traps.",
 );
+
+const indexedSource = "corpora/word-indexed/native-range-kernels.ts";
+const indexedFlags = [indexedSource, "--config", "none", "--enable", "simd", "--runtime", "stub",
+  "--initialMemory", "8", "--maximumMemory", "8", "-O3"];
+const indexedPlain = dir + "/indexed-plain.wasm";
+const indexedAuto = dir + "/indexed-auto.wasm";
+const indexedWat = dir + "/indexed-auto.wat";
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
+execFileSync("node_modules/.bin/asc", [...indexedFlags, "-o", indexedPlain], { env });
+execFileSync("node_modules/.bin/asc", [...indexedFlags, "--transform", "./transform", "-o", indexedAuto, "-t", indexedWat],
+  { env: { ...env, AS_SIMD_NATIVE_INDEXED_STREAMS: "1" } });
+const indexedFunctions = readFileSync(indexedWat, "utf8").split(/^ \(func /m);
+const indexedBody = name => indexedFunctions.find(part => part.startsWith(`$${indexedSource.slice(0, -3)}/${name} `));
+assert.match(indexedBody("rangeGuardedDifference"), /\bloop \$[^\n]*while-/);
+assert.match(indexedBody("rangeShadowedMagnitude"), /\bloop \$[^\n]*for-loop/);
+execFileSync(process.execPath, ["corpora/word-indexed/check-ranges.mjs", indexedPlain, indexedAuto], { stdio: "inherit" });

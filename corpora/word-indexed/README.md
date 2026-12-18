@@ -221,6 +221,14 @@ and measurement commands above. For replay,
 set `AS_SIMD_UNARY_MODULES="$root/native-ranges"` and pass the directory
 containing the extracted samples to the reporter.
 
+The native matcher also visits indexed loops in nested statement
+blocks, including loops inside a range check. It replaces the loop
+in its enclosing block so the original condition still controls
+whether the loop runs. When a local can hide a function parameter,
+the matcher limits itself to the function body. The range fixture
+checks both forms and compares exact memory after overlapping writes
+and traps.
+
 ### Byte offsets
 
 The ARM64 Wago speed profile schedules

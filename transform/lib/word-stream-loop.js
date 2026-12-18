@@ -129,8 +129,8 @@ export function wordStreamSetup({ loop, dst, blocks, cursors }, sources, helper,
     setup.ifFalse = advance;
     return { loop, setup, replace: true };
 }
-export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, allowByteStride = false, allowSignedZero = false) {
-    if (!(fn.body instanceof BlockStatement))
+export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, allowByteStride = false, allowSignedZero = false, body = fn.body) {
+    if (!(body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
     const result = [];
@@ -139,7 +139,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
             expr = expr.expression;
         return expr;
     };
-    for (const loop of fn.body.statements) {
+    for (const loop of body.statements) {
         if (!(loop instanceof ForStatement))
             continue;
         const form = wordFor(loop, true, allowRange, allowByteStride, allowSignedZero);
@@ -212,7 +212,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false, 
         const dst = pointer(call.args[0]);
         if (dst)
             result.push({
-                loop, index: form.i, first: form.first, type: form.type, byteStride: form.byteStride,
+                loop, parent: body, index: form.i, first: form.first, type: form.type, byteStride: form.byteStride,
                 call, dst, blocks: form.blocks, pointer, locals,
             });
     }
