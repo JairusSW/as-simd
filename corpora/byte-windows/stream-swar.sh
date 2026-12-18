@@ -11,13 +11,30 @@ asc=node_modules/.bin/asc
 case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
   *-ordered) root=build/word-window-ordered; profiles="native control hand pairs ordered shift" ;;
+  *-portable) root=build/word-window-portable; profiles="native control hand ordered shift loads" ;;
   *-cutoff) root=build/word-window-cutoff ;;
   *-indexed) root=build/word-window-indexed; wago_round_bytes=16777216 ;;
   *-indexed-tail) root=build/word-window-indexed-tail; wago_round_bytes=16777216; profiles="native stream ordered" ;;
 esac
 
 case "$action" in
-  build|build-pairs|build-ordered|build-indexed|build-indexed-tail)
+  verify-portable)
+    unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_WORD_WINDOWS AS_SIMD_WORD_WINDOW_PAIR_LOADS
+    unset AS_SIMD_WORD_EXTREMA_BORROW AS_SIMD_WORD_INDEXED_WINDOWS AS_SIMD_WORD_INDEXED_WINDOW_TAIL
+    for suite in three live; do
+      src=index
+      if [ "$suite" = live ]; then src=stream-swar-live; fi
+      dir="$root/$suite/$arch-v8"
+      "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 \
+        --exportRuntime --transform ./transform -o "$dir/default.wasm"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$dir/default.wasm"
+      if [ "$suite" = three ]; then cmp "$dir/loads.wasm" "$dir/default.wasm"; fi
+      for bounds in --bands --large; do
+        node corpora/byte-windows/check-native.mjs "$bounds" "$dir/native.wasm" "$dir/default.wasm"
+      done
+    done
+    ;;
+  build|build-pairs|build-ordered|build-portable|build-indexed|build-indexed-tail)
     suites="three wide live"
     lowering="control hand stream"
     if [ "$action" = build-pairs ]; then
@@ -26,6 +43,7 @@ case "$action" in
     fi
     case "$action" in
       build-ordered) suites="three live"; lowering="control hand pairs ordered shift" ;;
+      build-portable) suites="three live"; lowering="control hand ordered shift loads" ;;
       build-indexed) suites=wide ;;
       build-indexed-tail) suites=wide; lowering="stream ordered" ;;
     esac
@@ -46,6 +64,7 @@ case "$action" in
           schedule=0
           indexed=0
           ordered=0
+          pair_loads=0
           borrow=${AS_SIMD_WORD_EXTREMA_BORROW-}
           case "$profile:$suite" in
             hand:live) continue ;;
@@ -53,16 +72,24 @@ case "$action" in
             stream:*) schedule=stream ;;
             pairs:*) schedule=pairs ;;
             ordered:*)
-              if [ "$action" = build-ordered ]; then schedule=ordered-pairs; else schedule=stream; ordered=1; fi ;;
+              if [ "$action" = build-ordered ] || [ "$action" = build-portable ]; then schedule=ordered-pairs; else schedule=stream; ordered=1; fi ;;
             shift:*) schedule=ordered-pairs; borrow=shift ;;
+            loads:*) schedule=ordered-pairs; borrow=shift; pair_loads=1 ;;
           esac
           case "$action:$profile" in build-indexed*:stream|build-indexed-tail:ordered) indexed=1 ;; esac
           set --
           if [ -n "$borrow" ]; then set -- "AS_SIMD_WORD_EXTREMA_BORROW=$borrow"; fi
-          env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
-            AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" AS_SIMD_WORD_INDEXED_WINDOW_TAIL="$ordered" "$@" \
-            "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
-              --exportRuntime --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+          (
+            if [ "$action" = build-portable ]; then
+              unset AS_SIMD_TARGET AS_SIMD_ENGINE
+            else
+              export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+            fi
+            env AS_SIMD_WORD_WINDOWS="$schedule" AS_SIMD_WORD_INDEXED_WINDOWS="$indexed" \
+              AS_SIMD_WORD_INDEXED_WINDOW_TAIL="$ordered" AS_SIMD_WORD_WINDOW_PAIR_LOADS="$pair_loads" "$@" \
+              "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
+                --exportRuntime --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+          )
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         done
         if [ "$action" = build-ordered ]; then
@@ -71,6 +98,13 @@ case "$action" in
           for bounds in --bands --large; do
             node corpora/byte-windows/check-native.mjs "$bounds" "$dir/native.wasm" "$dir/control.wasm" \
               "$dir/pairs.wasm" "$dir/ordered.wasm" "$dir/shift.wasm"
+          done
+          continue
+        fi
+        if [ "$action" = build-portable ]; then
+          for bounds in --bands --large; do
+            node corpora/byte-windows/check-native.mjs "$bounds" "$dir/native.wasm" "$dir/control.wasm" \
+              "$dir/ordered.wasm" "$dir/shift.wasm" "$dir/loads.wasm"
           done
           continue
         fi
@@ -178,7 +212,7 @@ case "$action" in
       done
     done
     ;;
-  check|measure|check-pairs|measure-pairs|check-ordered|measure-ordered|check-indexed|measure-indexed|check-indexed-tail|measure-indexed-tail)
+  check|measure|check-pairs|measure-pairs|check-ordered|measure-ordered|check-portable|measure-portable|check-indexed|measure-indexed|check-indexed-tail|measure-indexed-tail)
     input=${3:?payload}
     wago=${4:?Wago window runner}
     suites="three wide"
@@ -188,6 +222,7 @@ case "$action" in
     case "$action" in
       *-pairs) suites=three; trial=pairs; controls="$controls stream" ;;
       *-ordered) suites=three; trial=ordered; controls="$controls pairs"; sizes="1024 65536 1048576" ;;
+      *-portable) suites=three; trial="ordered shift loads"; sizes="1024 65536 1048576" ;;
       *-indexed) suites=wide ;;
       *-indexed-tail) suites=wide; trial=ordered; controls="native stream"; sizes="112 1008 1048576" ;;
     esac

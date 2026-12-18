@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "wide-swar-ordered", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-indexed", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-indexed", "wide-swar-indexed-tail", "wide-swar-pairs", "wide-swar-cutoff", "wide-swar-ordered", "wide-swar-portable", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-wide-swar", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads", "rows-gradient-horizontal-wide", "rows-gradient-rectangular", "rows-gradient-rectangular-words"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -28,6 +28,19 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 const captures = new Set(readdirSync(receipts));
+if (mode === "wide-swar-portable") {
+  const architectures = ["arm64", "x64"].filter(arch => [...captures].some(file => file.startsWith(arch + "-")));
+  assert.ok(architectures.length, "missing portable window captures");
+  const comparisons = ["v8", "jsc"].flatMap(engine =>
+    ["native", "control", "hand"].flatMap(baseline =>
+      ["ordered", "shift", "loads"].map(profile => `${engine}-${baseline}-to-${profile}`)));
+  for (const arch of architectures) for (const size of [1024, 65536, 1048576]) {
+    for (const order of ["forward", "reverse"]) for (const comparison of ["wago", ...comparisons]) {
+      const file = `${arch}-${comparison}-${order}-${size}.jsonl`;
+      assert.ok(captures.has(file) || captures.has(file + ".gz"), `missing capture ${file}`);
+    }
+  }
+}
 if (wordGradients) {
   const arch = /^(arm64|x64)-/.exec([...captures].find(name => /^(arm64|x64)-/.test(name)) ?? "")?.[1];
   assert.ok(arch, "missing packed gradient captures");
@@ -84,6 +97,7 @@ for (const file of captures) {
       "wide-swar-indexed-tail": ["native", "stream", "ordered"],
       "wide-swar-pairs": ["native", "control", "hand", "stream", "pairs"],
       "wide-swar-ordered": ["native", "control", "hand", "pairs", "ordered", "shift"],
+      "wide-swar-portable": ["native", "control", "hand", "ordered", "shift", "loads"],
       "binary-morphology": ["native", "control", "hand", "one", "two", "four"],
       "native-binary-morphology": ["native", "control", "hand", "roll4", "stream4", "stream8", "mask4"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],

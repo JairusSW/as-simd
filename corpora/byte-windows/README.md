@@ -1581,6 +1581,64 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR extrema' -- \
 node corpora/byte-windows/report-native.mjs "$root/three" "$input" "$root/three/results" wide-swar-pairs
 ```
 
+### Portable paired byte extrema
+
+The SIMD-free default recognizes three adjacent unsigned byte minima or
+maxima in pointer loops. It carries the extrema of disjoint adjacent
+pairs and loads the remaining candidates with unaligned 64-bit reads.
+This replaces the shifts and ORs used to assemble those candidates in
+the earlier paired schedule. The fast path requires private memory,
+in-bounds spans, and forward-safe overlap. The ordered tail reads only
+the original span and preserves writes before a trap.
+
+Both hosts ran identical Wasm built without an engine or target hint.
+The capture used AssemblyScript 0.28.21 and covers the maximum and
+minimum filters at 1 MiB. Rates are
+input MiB/s in the prior-SWAR comparison. The handwritten baseline
+uses packed GP words and the stock baseline uses AssemblyScript SIMD.
+
+| Host | Runtime | Maximum / minimum MiB/s | vs. prior SWAR | vs. handwritten SWAR | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 6,760 / 6,335 | 1.46× / 1.37× | 1.34× / 1.29× | 0.14× / 0.14× |
+| M4 Max | JavaScriptCore | 7,138 / 6,780 | 1.38× / 1.31× | 1.28× / 1.22× | 0.16× / 0.15× |
+| M4 Max | Wago | 5,910 / 5,760 | 1.49× / 1.47× | 1.28× / 1.25× | 0.47× / 0.45× |
+| Ryzen 5950X | V8 | 2,879 / 2,360 | 1.57× / 1.33× | 1.36× / 1.26× | 0.10× / 0.09× |
+| Ryzen 5950X | JavaScriptCore | 3,453 / 3,069 | 1.47× / 1.28× | 1.43× / 1.26× | 0.19× / 0.14× |
+| Ryzen 5950X | Wago | 2,206 / 2,432 | 1.21× / 1.35× | 1.01× / 1.10× | 0.18× / 0.20× |
+
+Across 1 KiB, 64 KiB, and 1 MiB, the new schedule reached
+1.12–1.60× prior portable SWAR. The shift-based variant reached
+1.42× prior SWAR for the 1 MiB maximum on Ryzen Wago, where the
+load-based variant reached 1.21×. The load-based variant improved
+both filters at every tested size and on every host and runtime pair.
+
+The build checked exact output, live cursors, shifted and exact aliases,
+unaligned spans, and writes before traps. Wago also checked against its
+independent scalar oracle. The portable 24-program cohort changed only
+`morphologyHorizontalMax` in the SIMD-free module. The shared-memory
+build matched the previous schedule byte for byte. Set
+`AS_SIMD_WORD_WINDOWS=0` to restore the prior lowering.
+[Wasm and paired samples](stream-swar-results/portable-swar-windows.tar.gz).
+
+```sh
+arch=arm64
+root=build/word-window-portable
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/window-twitter.json
+atock -t build -- npm run build:transform
+atock -t test -- sh corpora/byte-windows/stream-swar.sh "$arch" build-portable
+atock -t test -- sh corpora/byte-windows/stream-swar.sh "$arch" verify-portable
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/byte-windows/wago.go
+AS_SIMD_BUFFER_PHASE=0 atock -t bench -d 'as-simd: portable byte extrema' -- \
+  sh corpora/byte-windows/stream-swar.sh "$arch" measure-portable build/window-twitter.json "$root/runner/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/byte-windows/report-native.mjs "$root/three" \
+  build/window-twitter.json "$root/three/results" wide-swar-portable
+```
+
+Replay the archived comparison by extracting it into a directory and
+passing that directory and its `results` subdirectory to the report
+command with the pinned Twitter fixture.
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.
