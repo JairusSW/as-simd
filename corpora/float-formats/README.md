@@ -1870,6 +1870,41 @@ handles smaller requests, modified tables, output that overlaps the
 table, and spans that can trap. The independent palette fixture exercises
 these cases with `node corpora/float-formats/check-nibble-decode.mjs`.
 
+The structural FP4 schedule versus the previous source-specific lookup,
+in packed input MiB/s. Both builds use SIMD-free Wasm and the existing
+`fp4` setting, which isolates the FP4 change.
+
+| Host | Runtime | 8 KiB packed input | 128 KiB packed input |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 3,076 → 3,007 (0.98×) | 3,045 → 3,065 (1.01×) |
+| M4 Max | JavaScriptCore | 3,291 → 3,109 (0.94×) | 3,181 → 2,394 (0.75×) |
+| M4 Max | Wago | 1,509 → 1,461 (0.97×) | 1,733 → 1,815 (1.05×) |
+| Ryzen 5950X | V8 | 2,415 → 2,346 (0.97×) | 2,210 → 2,172 (0.98×) |
+| Ryzen 5950X | JavaScriptCore | 1,414 → 1,495 (1.06×) | 1,477 → 1,582 (1.07×) |
+| Ryzen 5950X | Wago | 1,147 → 1,294 (1.13×) | 563 → 565 (1.00×) |
+
+A fully unrolled verifier added 4,904 bytes to the module and slowed
+JavaScriptCore on both hosts. Checking one row per iteration reduced
+the increase to 615 bytes. On the M4 Max, JavaScriptCore's larger run
+reached 1,862 MiB/s in forward order and 3,078 MiB/s in reverse order.
+[Per-kernel rates](results/nibble-decode.jsonl) and
+[raw samples, host snapshots and hashes](results/nibble-decode.tar.gz).
+
+Use as-simd revision `6b4a7c5f`, AssemblyScript 0.28.21, and a Wago
+checkout with the pinned revision available to the runner build script.
+
+```sh
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/float-formats/build-nibble-comparison.sh 9ea7d394
+  sh corpora/json-as/digit-runs/build-wago.sh build/nibble-wago
+'
+atock -t bench -d 'as-simd: structural FP4 comparison' -e 2m -- \
+  sh corpora/float-formats/measure.sh ./build/nibble-wago/wago pair-lookup-default
+node corpora/float-formats/report.mjs build/float-formats/pair-lookup-default-results \
+  "$(node -p 'process.arch')" pair-lookup-default
+```
+
 The experimental `all` setting also selects FP6 and FP8. Select
 individual widths with `fp4`, `fp6`, `fp8`, or a comma-separated list.
 FP6 and FP8 combine two magnitude lookups into one packed
