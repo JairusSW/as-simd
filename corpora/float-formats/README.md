@@ -1856,18 +1856,28 @@ and desktop activity. [Both sizes and all schedules](results/arm64-decode-schedu
 
 ### Decoding two compact values per lookup
 
-The ARM64 V8, JavaScriptCore, and Wago speed profiles select FP4 pair
-lookup and signed FP6/FP8 lookups when Wasm SIMD is disabled and memory
-is private. FP4 reads both signed FP32 results from a 2 KiB table. Set
-`AS_SIMD_COMPACT_DECODE_PAIRS=0` to restore the previous schedule.
+The ARM64 and AMD64 V8, JavaScriptCore, and Wago speed profiles select
+FP4 pair lookup and signed FP6/FP8 lookups for SIMD-free builds with
+private memory. Set `AS_SIMD_COMPACT_DECODE_PAIRS=0` to disable the
+pair lookups.
+
+The transform derives the FP4 pair table from a matched unsigned nibble
+decoder and its two-word store. It also recognizes the same pattern in
+unrelated code, including decoders renamed on import. For requests of
+at least 256 values, it checks the output span and the contents of the
+2 KiB table before reading both results in one load. The original loop
+handles smaller requests, modified tables, output that overlaps the
+table, and spans that can trap. The independent palette fixture exercises
+these cases with `node corpora/float-formats/check-nibble-decode.mjs`.
 
 The experimental `all` setting also selects FP6 and FP8. Select
 individual widths with `fp4`, `fp6`, `fp8`, or a comma-separated list.
 FP6 and FP8 combine two magnitude lookups into one packed
 word, restore both signs in integer registers, and widen into a single
 64-bit store. The shared tables occupy 4 KiB per FP6 format and 64 KiB
-per FP8 format. The transform checks the matching library source before
-generating table entries. Scaled MX decoding keeps its existing arithmetic.
+per FP8 format. The FP6 and FP8 schedules check the matching library
+source before generating table entries. Scaled MX decoding keeps its
+existing arithmetic.
 
 The bit oracle checks every possible adjacent pair per format, including
 signed zeros, subnormals, NaN payloads, and infinities. The build also checks

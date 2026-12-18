@@ -21,6 +21,7 @@ import { isolateSourceFunctions } from "./function-isolation.js";
 import { specializeMulAddHigh } from "./mul-add-high.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { specializeFloatDecodePairs } from "./float-decode-pairs.js";
+import { specializeNibbleDecodePairs } from "./nibble-decode-pairs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
@@ -520,7 +521,9 @@ export default class AsSimdTransform extends Transform {
         if (speedProfile && privateMemory && !canSpecialize && decodePairs) {
             const formats = decodePairs.split(",");
             const signed = decodePairs === "signed" || decodePairs === "signed-padded" ? decodePairs : undefined;
-            const widths = [4, 6, 8].filter(width => signed !== undefined || decodePairs === "all" || formats.includes(`fp${width}`));
+            if (signed !== undefined || decodePairs === "all" || formats.includes("fp4"))
+                specializeNibbleDecodePairs(parser);
+            const widths = [6, 8].filter(width => signed !== undefined || decodePairs === "all" || formats.includes(`fp${width}`));
             if (widths.length)
                 specializeFloatDecodePairs(parser, new Set(widths), signed);
         }

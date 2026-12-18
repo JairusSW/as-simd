@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer } from "assemblyscript/dist/assemblyscript.js";
 
-type Width = 4 | 6 | 8;
+type Width = 6 | 8;
 type DecodeTable = "pair" | "signed" | "signed-padded";
 const libraryFunction = (source: Source | undefined, name: string, ...fingerprints: string[]) => {
   const decl = source?.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
@@ -56,24 +56,6 @@ export function specializeFloatDecodePairs(parser: Parser, widths: ReadonlySet<W
   if (!owner) return false;
   const replacements = new Map<FunctionDeclaration, string>();
   const additions = new Map<string, string>();
-  if (widths.has(4)) {
-    const fp4 = libraryFunction(owner, "decodeFP4", "1f38fd00b30c76f05b3f015b9bc64f4a3a82fd528ec38acc2fd500a4d16ae500");
-    const decode = libraryFunction(find("formats"), "fp4FloatBits", "4d2cdcad8fd5f85dea9954ef741c68e44653439e55bf3e080bc0f44e273a5d41");
-    if (!fp4 || !decode) return false;
-    const magnitudes = [0, 0.5, 1, 1.5, 2, 3, 4, 6];
-    const scratch = new DataView(new ArrayBuffer(4));
-    const bits = (code: number) => {
-      scratch.setFloat32(0, magnitudes[code & 7] * (code & 8 ? -1 : 1));
-      return BigInt(scratch.getUint32(0));
-    };
-    const table = Array.from({ length: 256 }, (_, i) => `0x${(bits(i) | (bits(i >> 4) << 32n)).toString(16)}`);
-    additions.set("fp4DecodePairs", `function fp4DecodePairs(): usize { return memory.data<u64>([${table.join(", ")}]); }`);
-    replacements.set(fp4.decl, fp4.text
-      .replace("while (count >= 2)", "const pairs: usize = scaled ? 0 : fp4DecodePairs();\n  while (count >= 2)")
-      .replace("storeFloatPair(dst, fp4FloatBits(word), fp4FloatBits(word >> 4), scaled, factor);", `
-        if (scaled) storeFloatPair(dst, fp4FloatBits(word), fp4FloatBits(word >> 4), true, factor);
-        else store<u64>(dst, load<u64>(pairs + usize(word) * 8));`));
-  }
   if (widths.has(6) || widths.has(8)) {
     const tables = find("tables");
     const magnitudes = libraryFunction(tables, "smallFloatTable", "f32d441236b80906cfa9650178e5b505f8b59110d7627f99267f5f3bb5e6eed8");
