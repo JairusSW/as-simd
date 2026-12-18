@@ -9,7 +9,8 @@ dot_capture=${AS_SIMD_FIR_DOT_CAPTURE:-0}
 sparse_capture=${AS_SIMD_FIR_SPARSE_CAPTURE:-0}
 portable_capture=${AS_SIMD_FIR_PORTABLE_CAPTURE:-0}
 in_place_capture=${AS_SIMD_FIR_IN_PLACE_CAPTURE:-0}
-if [ "$in_place_capture" = 1 ]; then portable_capture=1; fi
+weights_capture=${AS_SIMD_FIR_WEIGHTS_CAPTURE:-0}
+if [ "$in_place_capture" = 1 ] || [ "$weights_capture" = 1 ]; then portable_capture=1; fi
 profiles="plain hand control auto roll2 roll4"
 source=corpora/integer-fir/index.ts
 if [ "$dot_capture" = 1 ]; then
@@ -29,9 +30,11 @@ if [ "$portable_capture" = 1 ]; then
   source=corpora/integer-fir/portable.ts
 fi
 if [ "$in_place_capture" = 1 ]; then
+  test "$weights_capture" = 0
   out=build/integer-fir-in-place/$arch
   source=corpora/integer-fir/in-place.ts
 fi
+if [ "$weights_capture" = 1 ]; then out=build/integer-fir-weights/$arch; fi
 compile() (
   engine=$1
   shift
@@ -67,9 +70,15 @@ case "$action" in
         if [ "$in_place_capture" = 1 ] && [ "$profile" = control ]; then roll=2; forward=0; fi
         sparse=1
         if [ "$profile" = control ] && [ "$in_place_capture" != 1 ]; then sparse=0; fi
+        weights=${AS_SIMD_FIR_ROLLING_WEIGHTS:-0}
+        if [ "$weights_capture" = 1 ]; then
+          weights=${AS_SIMD_FIR_WEIGHT_POLICY:-lanes}
+          if [ "$profile" = control ]; then weights=0; roll=2; sparse=1; fi
+        fi
         (
           export AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_FIR_DOT="$dot" \
-            AS_SIMD_SPARSE_FIR="$sparse" AS_SIMD_FIR_FORWARD_OVERLAP="$forward"
+            AS_SIMD_SPARSE_FIR="$sparse" AS_SIMD_FIR_FORWARD_OVERLAP="$forward" AS_SIMD_FIR_ROLLING_WEIGHTS="$weights"
+          if [ "$weights_capture" = 1 ]; then unset AS_SIMD_FACTOR_WEIGHTED_SUMS; fi
           compile "$engine" --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         )
         wasm-tools validate "$dir/$profile.wasm"
@@ -78,7 +87,7 @@ case "$action" in
           if [ "$portable_capture" = 1 ] && [ "$in_place_capture" != 1 ]; then expected=5; fi
           case "$profile" in
             roll2|roll4) test "$(rg -c 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat")" = "$expected" ;;
-            control) if [ "$in_place_capture" != 1 ] && rg -q 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat"; then exit 1; fi ;;
+            control) if [ "$in_place_capture:$weights_capture" = 0:0 ] && rg -q 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat"; then exit 1; fi ;;
           esac
         fi
         if [ "$dot" != 0 ]; then
@@ -125,7 +134,7 @@ JS
     ;;
   verify)
     unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR AS_SIMD_FIR_DOT AS_SIMD_SPARSE_FIR
-    unset AS_SIMD_FIR_FORWARD_OVERLAP
+    unset AS_SIMD_FIR_FORWARD_OVERLAP AS_SIMD_FIR_ROLLING_WEIGHTS
     if [ "$dot_capture" = 0 ]; then
       export AS_SIMD_FIR_DOT=0
     fi
@@ -140,7 +149,10 @@ JS
         case "$arch-$engine" in x64-jsc|x64-wago) selected=roll4 ;; esac
       fi
       if [ "$portable_capture" = 1 ]; then selected=roll2; fi
-      compile "$engine" --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+      (
+        if [ "$portable_capture" = 1 ] && [ "$weights_capture" = 0 ]; then export AS_SIMD_FIR_ROLLING_WEIGHTS=0; fi
+        compile "$engine" --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+      )
       if [ "$dot_capture" = 1 ]; then
         for profile in default control zip2 split4; do
           wasm-tools print "$dir/$profile.wasm" > "$dir/verify-$profile.wat"

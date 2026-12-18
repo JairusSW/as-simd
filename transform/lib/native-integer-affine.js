@@ -246,7 +246,7 @@ function independentVector(expr, depth = 0) {
     const unary = node;
     return widening.has(unary.op) && independentVector(unary.value, depth + 1);
 }
-export function factorWeightedSum(m, expr) {
+export function factorWeightedSum(m, expr, laneWeightsOnly = false) {
     if (b.getExpressionId(expr) !== b.BinaryId)
         return expr;
     const root = b.getExpressionInfo(expr);
@@ -295,6 +295,8 @@ export function factorWeightedSum(m, expr) {
         return expr;
     const scaledGroups = [...groups.values()].filter(({ weights }) => weights.some(weight => weight !== 1n));
     if (products - scaledGroups.length < 2)
+        return expr;
+    if (laneWeightsOnly && scaledGroups.some(({ weights, terms }) => terms.length > 1 && weights.every(weight => weight === weights[0])))
         return expr;
     if (m.hasMemory() && m.getMemoryInfo().shared)
         return expr;

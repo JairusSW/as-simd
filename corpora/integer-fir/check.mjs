@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
 const sparse = process.env.AS_SIMD_FIR_SPARSE_CAPTURE === "1";
-const portable = process.env.AS_SIMD_FIR_PORTABLE_CAPTURE === "1";
+const portable = process.env.AS_SIMD_FIR_PORTABLE_CAPTURE === "1" || process.env.AS_SIMD_FIR_WEIGHTS_CAPTURE === "1";
 const inPlace = process.env.AS_SIMD_FIR_IN_PLACE_CAPTURE === "1";
 const sparseFilters = {
   sparseEchoPcm: { step: 8, tap: 16, weights: [19841, 5123, -3097, 1421], rounded: true },
@@ -48,6 +48,12 @@ for (const profile of profiles.filter(({ file }) => !inPlace && !sparse && !port
   const auto = profiles.find(({ file }) => file.endsWith("/auto.wasm"));
   for (const [name, count] of Object.entries(profile.loads))
     assert.ok(count < auto.loads[name], `${profile.file} ${name}: ${count} vector loads per vector store`);
+}
+if (process.env.AS_SIMD_FIR_WEIGHTS_CAPTURE === "1" && process.env.AS_SIMD_FIR_WEIGHT_POLICY !== "all") {
+  const control = profiles.find(({ file }) => file.endsWith("/control.wasm"));
+  const selected = profiles.find(({ file }) => file.endsWith("/roll2.wasm"));
+  if (control && selected) assert.ok(selected.multiplies.channelFir < control.multiplies.channelFir,
+    "The guarded interleaved filter groups repeated lane coefficients");
 }
 
 let state = 0x791ac903;

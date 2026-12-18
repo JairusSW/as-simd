@@ -7,5 +7,5 @@ export declare class QwordConstantProducts extends ExpressionRewriter {
     runLoop(expr: number, func: number): number;
     protected rewrite(expr: number): number;
 }
-export declare function factorWeightedSum(m: b.Module, expr: number): number;
+export declare function factorWeightedSum(m: b.Module, expr: number, laneWeightsOnly?: boolean): number;
 export declare function fuseIntegerAffine(m: b.Module, expr: number, factorProducts?: IntegerProductFactoring): number;

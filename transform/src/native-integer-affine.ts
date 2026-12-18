@@ -272,7 +272,7 @@ type SignedTerm = { value: number; negative: boolean };
 
 /** Group repeated and opposite weights across a wrapping sum. Loads may
  * move past one another only when all terms are independent reads. */
-export function factorWeightedSum(m: b.Module, expr: number): number {
+export function factorWeightedSum(m: b.Module, expr: number, laneWeightsOnly = false): number {
   if (b.getExpressionId(expr) !== b.BinaryId) return expr;
   const root = b.getExpressionInfo(expr) as b.BinaryInfo;
   const family = operations.get(root.op);
@@ -313,6 +313,8 @@ export function factorWeightedSum(m: b.Module, expr: number): number {
   if (!collect(expr, false)) return expr;
   const scaledGroups = [...groups.values()].filter(({ weights }) => weights.some(weight => weight !== 1n));
   if (products - scaledGroups.length < 2) return expr;
+  if (laneWeightsOnly && scaledGroups.some(({ weights, terms }) =>
+    terms.length > 1 && weights.every(weight => weight === weights[0]))) return expr;
   if (m.hasMemory() && m.getMemoryInfo().shared) return expr;
 
   const lanes = width === 16 ? m.i16x8 : width === 32 ? m.i32x4 : m.i64x2;

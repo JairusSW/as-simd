@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { factorWeightedSum } from "./native-integer-affine.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -72,6 +73,68 @@ class FilterLoads extends ExpressionRewriter {
   }
 
   protected rewrite(expr: number): number { return expr; }
+}
+
+class RollingWeights extends ExpressionRewriter {
+  constructor(m: b.Module, private readonly laneWeightsOnly: boolean) {
+    super(m);
+  }
+
+  fold(expr: number): number {
+    return this.visit(expr);
+  }
+
+  protected visit(expr: number): number {
+    // Group the whole sum before looking at smaller subexpressions.
+    const folded = factorWeightedSum(this.module, expr, this.laneWeightsOnly);
+    return folded === expr ? super.visit(expr) : folded;
+  }
+
+  protected rewrite(expr: number): number { return expr; }
+}
+
+export function firRollingWeightMode(): "all" | "lanes" | undefined {
+  if (process.env["AS_SIMD_FACTOR_WEIGHTED_SUMS"] === "0") return;
+  const setting = process.env["AS_SIMD_FIR_ROLLING_WEIGHTS"];
+  if (setting !== undefined) return setting === "1" || setting === "all" ? "all" : setting === "lanes" ? "lanes" : undefined;
+  if (process.env["AS_SIMD_ENGINE"] === undefined) return "lanes";
+  return;
+}
+
+/** Let Binaryen propagate invariant coefficients before the FIR matcher
+ * sees a full-width vector filter with multiple weighted taps. */
+export function exposeFirWeights(m: b.Module): void {
+  class FirFunctions extends ExpressionRewriter {
+    readonly functions = new Set<number>();
+    private loopDepth = 0;
+
+    protected visit(expr: number): number {
+      if (!expr || this.functions.has(this.currentFunction)) return expr;
+      const id = b.getExpressionId(expr);
+      if (this.loopDepth && id === b.StoreId) {
+        const store = b.getExpressionInfo(expr) as b.StoreInfo;
+        if (store.bytes !== 16 || store.isAtomic || store.offset || local(store.ptr) === undefined) return expr;
+        const filter = new FilterLoads(this.module);
+        filter.collect(store.value);
+        if (filter.valid && filter.products >= 4 && filter.loads.length >= 4 &&
+            filter.loads.every(load => load.op === -1 && load.base === filter.loads[0].base))
+          this.functions.add(this.currentFunction);
+        return expr;
+      }
+      if (id !== b.LoopId) return super.visit(expr);
+      this.loopDepth++;
+      const result = super.visit(expr);
+      this.loopDepth--;
+      return result;
+    }
+
+    protected rewrite(expr: number): number { return expr; }
+  }
+  if (!m.hasMemory() || m.getMemoryInfo().shared ||
+      m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes | b.Features.SharedEverything)) return;
+  const firs = new FirFunctions(m);
+  firs.run();
+  for (const func of firs.functions) m.runPassesOnFunction(func, ["precompute-propagate", "simplify-locals", "vacuum"]);
 }
 
 const key = (op: number, offset: number) => `${op}:${offset}`;
@@ -176,9 +239,13 @@ export function rollFirLoads(m: b.Module, func: number, body: readonly number[],
     }
     for (let i = 0; i < carry; ++i) rotate.push(m.local.set(slots[i], vector(slots[width + i])));
   }
-  for (let i = 0; i < width; ++i)
-    steps.push(m.v128.store(16 * i, store.align, at(dst),
-      filter.replace(store.value, load => vector(lanes.get(key(load.op, load.offset))![i]))));
+  const weightMode = firRollingWeightMode();
+  const weights = weightMode ? new RollingWeights(m, weightMode === "lanes") : undefined;
+  for (let i = 0; i < width; ++i) {
+    // Factor only the guarded copy, whose inputs are already in locals.
+    const value = filter.replace(store.value, load => vector(lanes.get(key(load.op, load.offset))![i]));
+    steps.push(m.v128.store(16 * i, store.align, at(dst), weights ? weights.fold(value) : value));
+  }
   const labelName = label + "-as-simd-fir-rolling";
   steps.push(...rotate,
     m.local.set(src, i32.add(at(src), i32.const(width * stride))),

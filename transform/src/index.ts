@@ -32,8 +32,9 @@ import { QwordConstantProducts } from "./native-integer-affine.js";
 import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-count.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, qwordConstantSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
+import { firRollingWidth, i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, qwordConstantSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
 import { exposeProductInputs, mixedRuntimeShiftMode } from "./mixed-lanes.js";
+import { exposeFirWeights, firRollingWeightMode } from "./fir-stream.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
 import { fuseExposedIntervals } from "./lane-intervals.js";
@@ -710,6 +711,8 @@ export default class AsSimdTransform extends Transform {
           process.env["AS_SIMD_PORTABLE_MIXED"] !== "0" && process.env["AS_SIMD_MIXED_LANES"] !== "0") {
         exposeProductInputs(module, false, true);
       }
+      if (!exposeAllProducts && firRollingWidth(speedBuild) && firRollingWeightMode() &&
+          process.env["AS_SIMD_UNROLL"] !== "0") exposeFirWeights(module);
     }
     const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
     if (speedBuild && (recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||
