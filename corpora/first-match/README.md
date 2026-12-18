@@ -12,6 +12,14 @@ an unreadable next page, or an unproven interval keeps the existing
 scan. The native and shared-memory checks compare results and traps
 at every lane position and at page seams.
 
+The same matcher recognizes the experimental schedules used by the
+[json-as digit corpus](../json-as/digit-runs). The single-vector
+schedules cover all three lane widths. The paired schedule only
+narrows a halfword interval whose upper endpoint is
+below 255, so unsigned saturation cannot turn an out-of-range value
+into a match. The checks exercise each schedule on the independent
+fixture and validate the scalar fallback for an interval ending at 255.
+
 On M4 Max V8, the three scans ran 1.23–1.31× as fast on complete
 4 KiB runs and 1.21–1.27× as fast when the first failing lane was
 halfway through. The 32-byte cases ranged from 0.95× to 1.06×.

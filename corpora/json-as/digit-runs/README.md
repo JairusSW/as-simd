@@ -8,6 +8,11 @@ eight more digits with SIMD. It extracts the lane mask only on a hit.
 The handwritten alternative tries SIMD first. All three schedules
 retain the original scalar handling at the end of the span.
 
+The optimizer matches the packed subtraction, bias, first failing lane,
+and cursor updates directly. These schedules also apply to independent
+AssemblyScript scans with the same arithmetic and access pattern.
+[Buildable interval fixtures](../../first-match#packed-interval-scans).
+
 ## Complete-document syntax validation
 
 The following rates are MiB/s of UTF-16 input. JavaScript comparisons
@@ -95,7 +100,7 @@ node corpora/json-as/digit-runs/fixtures.mjs
 node corpora/json-as/digit-runs/check.mjs "build/json-digits/$arch/v8"
 sh corpora/json-as/digit-runs/build-wago.sh build/json-digits
 out=build/json-digits/results/$arch
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON digit runs' -- \
+atock -t bench -d 'as-simd: JSON digit runs' -- \
   sh corpora/json-as/digit-runs/measure.sh "$arch" "$out" build/json-digits/wago
 node corpora/json-as/digit-runs/report.mjs "$arch" "$out"
 ```

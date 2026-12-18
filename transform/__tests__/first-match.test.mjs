@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = "build/first-match-tests";
 mkdirSync(out, { recursive: true });
@@ -109,5 +109,43 @@ for (const [name, op] of [["channelRun", /i8x16\.gt_u/], ["codeUnitRun", /i16x8\
   assert.match(interval(name), op);
 assert.doesNotMatch(interval("wrappedInterval"), /v128\.load/);
 assert.doesNotMatch(readFileSync(intervalsShared + ".wat", "utf8"), /v128\.load/);
+
+const scheduled = [];
+for (const mode of ["hybrid", "hybrid-mask", "stream", "narrow-run", "page", "page-pair", "page-pair-once"]) {
+  const path = compile(intervals, "interval-" + mode, flags, { ...intervalProfile, AS_SIMD_JSON_DIGITS: mode });
+  const bodies = readFileSync(path + ".wat", "utf8").split(/^ \(func /m);
+  const findBody = name => bodies.find(part => part.startsWith(`$${intervals.slice(0, -3)}/${name} `));
+  const narrow = mode === "narrow-run" || mode.startsWith("page-pair");
+  assert.match(findBody("codeUnitRun"), /v128\.load/);
+  if (narrow) {
+    assert.match(findBody("codeUnitRun"), /i8x16\.narrow_i16x8_u/);
+    assert.doesNotMatch(findBody("taggedRun"), /v128\.load/);
+  } else {
+    assert.match(findBody("channelRun"), /i8x16\.gt_u/);
+    assert.match(findBody("taggedRun"), /i32x4\.gt_u/);
+  }
+  assert.doesNotMatch(findBody("wrappedInterval"), /v128\.load/);
+  scheduled.push(path + ".wasm");
+}
+
+const nearSaturation = out + "/interval-saturation.ts";
+writeFileSync(nearSaturation, readFileSync(intervals, "utf8").replace(/\bcursor\b/g, "mask")
+  .replace("0x0030_0030_0030_0030", "0x00f6_00f6_00f6_00f6")
+  .replace("load<u16>(mask) - 48", "load<u16>(mask) - 246"));
+const saturated = compile(nearSaturation, "interval-saturated-pair", flags,
+  { ...intervalProfile, AS_SIMD_JSON_DIGITS: "page-pair" });
+assert.doesNotMatch(readFileSync(saturated + ".wat", "utf8"), /i8x16\.narrow_i16x8_u/);
+const namedMask = compile(nearSaturation, "interval-mask-cursor", flags,
+  { ...intervalProfile, AS_SIMD_JSON_DIGITS: "hybrid-mask" });
+const { instance: { exports: maskApi } } = await WebAssembly.instantiate(readFileSync(namedMask + ".wasm"));
+const maskStart = maskApi.memory.grow(1) * 65536 + 1;
+const maskData = new DataView(maskApi.memory.buffer);
+for (let lane = 0; lane < 24; lane++) maskData.setUint16(maskStart + 2 * lane, 255, true);
+maskData.setUint16(maskStart + 14, 256, true);
+assert.equal(maskApi.codeUnitRun(maskStart, maskStart + 48), maskStart + 14);
+maskData.setUint16(maskStart + 14, 255, true);
+maskData.setUint16(maskStart + 30, 256, true);
+assert.equal(maskApi.codeUnitRun(maskStart, maskStart + 48), maskStart + 30);
+
 execFileSync(process.execPath, ["corpora/first-match/check-intervals.mjs",
-  intervalsPlain + ".wasm", intervalsAuto + ".wasm", intervalsShared + ".wasm"], { stdio: "inherit" });
+  intervalsPlain + ".wasm", intervalsAuto + ".wasm", intervalsShared + ".wasm", ...scheduled], { stdio: "inherit" });

@@ -1,8 +1,12 @@
-import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, ParameterNode, ParenthesizedExpression, ReturnStatement, Source, Tokenizer, TypeParameterNode, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, ParameterNode, ParenthesizedExpression, ReturnStatement, Source, Tokenizer, TypeParameterNode, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 const lanes = new Set(["i8x16", "i16x8", "i32x4"]);
-const reserved = new Set(["usize", "u64", "v128", "load", "ctz", ...lanes]);
+const reserved = new Set(["usize", "u64", "v128", "memory", "load", "ctz", ...lanes]);
 const word = 0xffffffffffffffffn;
+export function isPackedIntervalSchedule(value) {
+    return value === "hybrid" || value === "hybrid-mask" || value === "stream" || value === "narrow-run" ||
+        value === "page" || value === "page-once" || value === "page-pair" || value === "page-pair-once";
+}
 function unwrap(expr) {
     while (expr instanceof ParenthesizedExpression)
         expr = expr.expression;
@@ -49,7 +53,7 @@ function scan(loop, previous, pointers) {
     const remaining = declaration(previous);
     const range = remaining && binary(remaining.initializer, 82);
     const ptr = range && name(range.right), end = range && name(range.left);
-    if (!remaining || !(remaining.flags & 16) ||
+    if (!remaining || remaining.flags !== 16 || remaining.decorators?.length ||
         (remaining.type && !simpleType(remaining.type, "usize")) ||
         !ptr || !end || ptr === end || !pointers.has(ptr) || !pointers.has(end))
         return;
@@ -62,8 +66,7 @@ function scan(loop, previous, pointers) {
     if (!update(advance, 102, ptr) || !update(consume, 103, rest))
         return;
     const difference = declaration(wordDecl), stop = declaration(stopDecl);
-    if (!difference || !stop || !(difference.flags & 8) || !(stop.flags & 8) ||
-        [difference, stop].some(local => local.type && !simpleType(local.type, "u64")))
+    if (!difference || !stop || [difference, stop].some(local => local.flags !== 8 || local.decorators?.length || (local.type && !simpleType(local.type, "u64"))))
         return;
     const delta = binary(difference.initializer, 82);
     const read = delta && call(delta.left, "load");
@@ -99,8 +102,57 @@ function scan(loop, previous, pointers) {
         return;
     return { ...interval, ptr, rest, byteShift };
 }
-export function schedulePackedIntervals(parser) {
+function probe(plan, schedule) {
+    const { bits, low, limit, ptr, rest, byteShift } = plan;
+    const canNarrow = bits === 16 && BigInt.asUintN(bits, low) + limit < 255n;
+    const pair = schedule === "page-pair" || schedule === "page-pair-once";
+    if ((pair || schedule === "narrow-run") && !canNarrow)
+        return;
+    const invalid = ptr === "invalid" || rest === "invalid" ? "__asSimdInvalid" : "invalid";
+    const ascii = ptr === "ascii" || rest === "ascii" ? "__asSimdAscii" : "ascii";
+    const maskName = ptr === "mask" || rest === "mask" ? "__asSimdMask" : "mask";
+    if ([ptr, rest].some(name => name === invalid || name === ascii || name === maskName))
+        return;
+    const vector = `i${bits}x${128 / bits}`;
+    const block = (narrow, maskFirst = false) => {
+        const lane = narrow ? "i8x16" : vector;
+        const width = narrow ? 32 : 16;
+        const input = narrow ? ascii : `v128.load(${ptr})`;
+        const mask = `${lane}.bitmask(${invalid})`;
+        const offset = byteShift ? ` << ${byteShift}` : "";
+        const exit = maskFirst
+            ? `const ${maskName} = ${mask}; if (${maskName}) return ${ptr} + usize(ctz(${maskName})${offset});`
+            : `if (v128.any_true(${invalid})) return ${ptr} + usize(ctz(${mask})${offset});`;
+        return `
+      ${narrow ? `const ${ascii} = i8x16.narrow_i16x8_u(v128.load(${ptr}), v128.load(${ptr}, 16));` : ""}
+      const ${invalid} = ${lane}.gt_u(${lane}.sub(${input}, ${lane}.splat(${low})), ${lane}.splat(${limit}));
+      ${exit}
+      ${ptr} += ${width};
+      ${rest} -= ${width};`;
+    };
+    if (schedule.startsWith("page")) {
+        const inPage = (bytes) => `${rest} >= ${bytes} && ((${ptr} - 1) & 65535) < ${65536 - bytes}`;
+        const once = schedule.endsWith("once");
+        return `
+      ${pair ? `${once ? "if" : "while"} (${inPage(32)}) { ${block(true)} }` : ""}
+      ${pair && once ? "else " : ""}${pair || once ? "if" : "while"} (${inPage(16)}) { ${block(false)} }`;
+    }
+    const stream = schedule === "stream" || schedule === "narrow-run";
+    const narrow = schedule === "narrow-run";
+    const width = narrow ? 32 : 16;
+    return `
+    if (${rest} >= 16 && u64(${ptr}) + 16 <= (u64(memory.size()) << 16)) {
+      ${block(false, schedule === "hybrid-mask")}
+      ${stream ? `if (${rest} >= ${width} && u64(${ptr}) + ${rest} <= (u64(memory.size()) << 16)) {
+        while (${rest} >= ${width}) { ${block(narrow)} }
+      }` : ""}
+    }`;
+}
+export function schedulePackedIntervals(parser, schedule) {
     let count = 0;
+    if (parser.sources.some(source => source.statements.some(stmt => (stmt instanceof VariableStatement ? stmt.declarations : [stmt]).some(decl => decl instanceof DeclarationStatement && reserved.has(decl.name.text) &&
+        decl.decorators?.some(decorator => decorator.decoratorKind === DecoratorKind.Global)))))
+        return count;
     for (const owner of parser.sources) {
         if (!owner.text.includes("ctz") || !owner.text.includes("u64"))
             continue;
@@ -128,22 +180,10 @@ export function schedulePackedIntervals(parser) {
                 const matched = scan(loop, fn.body.statements[index - 1], pointers);
                 if (!matched || !(loop.body instanceof BlockStatement))
                     continue;
-                const { bits, low, limit, ptr, rest, byteShift } = matched;
-                const vector = `i${bits}x${128 / bits}`;
-                const invalid = ptr === "invalid" || rest === "invalid" ? "__asSimdInvalid" : "invalid";
-                if (ptr === invalid || rest === invalid)
+                const text = probe(matched, schedule);
+                if (!text)
                     continue;
-                const laneOffset = `ctz(${vector}.bitmask(${invalid}))${byteShift ? ` << ${byteShift}` : ""}`;
-                const source = new Source(0, owner.normalizedPath, `
-          function __asSimdInterval(): void {
-            if (${rest} >= 16 && ((${ptr} - 1) & 65535) < 65520) {
-              const ${invalid} = ${vector}.gt_u(${vector}.sub(v128.load(${ptr}), ${vector}.splat(${low})), ${vector}.splat(${limit}));
-              if (v128.any_true(${invalid})) return ${ptr} + usize(${laneOffset});
-              ${ptr} += 16;
-              ${rest} -= 16;
-            }
-          }
-        `);
+                const source = new Source(0, owner.normalizedPath, `function __asSimdInterval(): void { ${text} }`);
                 const previous = parser.currentSource;
                 parser.currentSource = owner;
                 try {
