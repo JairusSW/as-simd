@@ -26,7 +26,9 @@ const variants = await Promise.all(files.map(async file => {
   return { call, hash: hash(bytes) };
 }));
 const host = hostSnapshot();
-const calls = Math.floor(16777216 / input.length);
+const sampleBytes = Number(process.env.UTF_LENGTH_SAMPLE_BYTES ?? "16777216");
+assert.ok(Number.isSafeInteger(sampleBytes) && sampleBytes >= input.length);
+const calls = Math.floor(sampleBytes / input.length);
 const samples = [];
 for (let round = -2; round < 9; round++) {
   const elapsed = [];

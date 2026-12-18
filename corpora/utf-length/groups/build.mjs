@@ -42,6 +42,32 @@ function build(input, output, env, args, simd = true, cwd = process.cwd()) {
     ...args, "-o", output + ".wasm",
   ], { stdio: "inherit", env, cwd });
 }
+if (stage === "defaults") {
+  const previous = out + "/previous";
+  const entry = "installed.ts";
+  const previousRevision = "eaec43309d00a90a4bfa3a934060ad23e63472b5";
+  const utfAs = out + "/node_modules/utf-as";
+  mkdirSync(out + "/node_modules", { recursive: true });
+  if (!existsSync(utfAs)) symlinkSync(dir, utfAs);
+  else assert.equal(realpathSync(utfAs), realpathSync(dir));
+  writeFileSync(out + "/" + entry,
+    'export { utf16_length_from_utf8, utf8_length_from_utf16 } from "utf-as/assembly/utf/length";\n');
+  mkdirSync(previous, { recursive: true });
+  const tar = execFileSync("git", ["archive", previousRevision, "transform/lib", "transform/package.json"], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  execFileSync("tar", ["-xf", "-", "-C", previous], { input: tar });
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const base = out + "/" + arch + "/" + engine;
+    mkdirSync(base, { recursive: true });
+    const profile = { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
+    build(entry, base + "/previous", profile, ["--transform", previous + "/transform"], true, out);
+    build(entry, base + "/default", profile, ["--transform", resolve("transform")], true, out);
+    build(entry, base + "/plain", clean, [], true, out);
+    assert.deepEqual(functionBodies(base + "/default.wasm")[0], functionBodies(base + "/previous.wasm")[0]);
+  }
+  process.exit(0);
+}
 if (stage === "outlined-preset") {
   assert.equal(arch, "x64");
   for (const [engine, expected] of [["v8", "resume"], ["jsc", "outlined"], ["wago", "control"]]) {
@@ -111,12 +137,12 @@ if (stage === "auto" || stage === "preset") {
     'export { utf16_length_from_utf8, utf8_length_from_utf16 } from "utf-as/assembly/utf/length";\n');
   writeFileSync(out + "/api.ts", readFileSync("corpora/utf-length/groups/api.ts"));
   const changed = out + "/different-length.ts";
-  writeFileSync(changed, source.replace("if (len <= 0)", "if (len <= 1)"));
+  writeFileSync(changed, source.replace("if (w2 < 0xDC00 || w2 >= 0xE000)", "if (w2 < 0xDC00 || w2 > 0xE000)"));
   const transform = ["--transform", resolve("transform")];
   const trailing = "    // Trailing 8–31 units.";
   assert.equal(source.split(trailing).length, 2);
   writeFileSync(out + "/hand-resume.ts", (source + "\n" + hand).replace(trailing, `
-    if (len - i >= 256 &&
+    if (len - i >= 256 && len <= 0x7fffffdf &&
         <u64>src + (<u64><u32>len << 1) <= (<u64>memory.size() << 16)) {
       const prefix = __lengthSeams(src + (<usize>i << 1), len - i);
       i += <i32>(prefix >> 32);

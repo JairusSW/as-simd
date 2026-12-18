@@ -137,12 +137,12 @@ node corpora/utf-length/groups/build.mjs "$arch" auto
 node corpora/utf-length/groups/fixtures.mjs
 node corpora/utf-length/groups/check.mjs "$out/plain.wasm" "$out"/hand*.wasm "$out/$arch"/*/auto.wasm "$out/$arch"/*/swar.wasm
 export UTF_LENGTH_SWEEP=auto
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-16 sizing' -- \
+atock -t bench -d 'as-simd: UTF-16 sizing' -- \
   sh corpora/utf-length/groups/measure.sh "$arch" "$out/input" "$out/results" "$WAGO_STREAM_RUNNER"
 node corpora/utf-length/groups/report.mjs "$arch" "$out/input" "$out/results"
 ```
 
-Use `arch=x64` for Hub. Set `UTF_LENGTH_SWEEP` to `group` or `seams`
+Use `arch=x64` for Ryzen. Set `UTF_LENGTH_SWEEP` to `group` or `seams`
 and choose a fresh output directory to rerun either handwritten sweep.
 The reporter checks the input and Wasm hashes and matches the nine
 samples in both module orders. Throughput counts UTF-16 input bytes.
@@ -153,3 +153,56 @@ defaults emit the qualified Wasm and verify the public
 and an optional null terminator. Set `AS_SIMD_UTF16_LENGTH=0` to isolate
 the prior profile, `ascii` to force the leading-ASCII schedule, or
 `resume` to force the AMD64 experiment.
+
+## Structural default qualification
+
+The captured builds compare the structural pass at `358206b7` with the
+source-pinned default at `eaec4330` and stock SIMD. They use AssemblyScript
+0.28.21, utf-as `ed2a0b277ac90850c644b6d5f99c4f6c139a0345`, and the
+Canada and Twitter fixtures from json-as
+`4bbe5d86a339419289c652954e5c192b98e537f6`. Both captures use aligned
+input and both module orders. The ratios below compare throughput against
+the stock SIMD build. Throughput counts MiB/s of UTF-16 input.
+
+| Host | Runtime | Twitter MiB/s | Twitter vs. stock | BMP vs. stock |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 67,574 | 12.75× | 3.12× |
+| M4 Max | JavaScriptCore | 76,025 | 15.19× | 4.02× |
+| M4 Max | Wago | 41,641 | 8.47× | 2.36× |
+| Ryzen 5950X | V8 | 34,190 | 8.90× | 2.01× |
+| Ryzen 5950X | JavaScriptCore | 34,029 | 8.77× | 1.44× |
+| Ryzen 5950X | Wago | 2,220 | 0.98× | 1.51× |
+
+Across the four M4 inputs, the structural default measured 0.988–1.021×
+the previous default. AMD64 Wago keeps its existing sizing profile.
+[ARM64 samples and summary](structural-results/arm64) ·
+[AMD64 samples and summary](structural-results/x64).
+
+The first Ryzen sweep had short, variable samples for JavaScriptCore on
+Twitter and V8 on Canada. With 128 MiB of work per sample, the current
+default was 1.008× and 1.012× as fast as the previous default,
+respectively. The Ryzen archive includes those longer samples.
+
+```sh
+arch=arm64
+out=build/utf-length-groups
+atock -t build -- sh -ec '
+  npm run build:transform
+  node corpora/utf-length/groups/build.mjs "$1" defaults
+  node corpora/utf-length/groups/fixtures.mjs "$2/input"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh "$2/runner"
+' sh "$arch" "$out"
+atock -t bench -d 'as-simd: UTF-16 sizing defaults' -- env UTF_LENGTH_SWEEP=defaults \
+  sh corpora/utf-length/groups/measure.sh "$arch" "$out/input" "$out/refresh/$arch" \
+  "$out/runner/wago" bmp crossing canada twitter
+UTF_LENGTH_SWEEP=defaults node corpora/utf-length/groups/report.mjs \
+  "$arch" "$out/input" "$out/refresh/$arch"
+```
+
+For Ryzen, use `arch=x64` and stage the Wasm, fixtures, shell and JS
+runners, and AMD64 Wago runner under the same relative paths. Run the
+measurement through `atock --on remote -t bench`. The Ryzen capture
+pinned the measurement to CPU 2 and used the baseline x64 Bun build.
+For longer JavaScriptCore or V8 samples, run the stock pair runner
+with `UTF_LENGTH_SAMPLE_BYTES=134217728 AS_SIMD_BUFFER_PHASE=0`,
+using `previous.wasm` and `default.wasm` in both orders.
