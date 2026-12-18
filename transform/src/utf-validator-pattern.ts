@@ -75,7 +75,7 @@ type DriverNames = {
 };
 export type Validator = {
   source: Source; fn: FunctionDeclaration; loop: WhileStatement; dispatch: IfStatement;
-  last: VariableStatement; names: DriverNames;
+  last: VariableStatement; names: DriverNames; scratch: string;
 };
 
 class Proof {
@@ -443,7 +443,7 @@ class Proof {
         }`) || !shape(result, `return !v128.any_true(${status})`) ||
         !this.ascii(source, ascii) || !this.dirty(source, dirty) ||
         !this.incomplete(source, incomplete) || !this.tailAscii(source, tailAscii)) return;
-    return { source, fn, loop, dispatch: branch, last, names };
+    return { source, fn, loop, dispatch: branch, last, names, scratch };
   }
 }
 

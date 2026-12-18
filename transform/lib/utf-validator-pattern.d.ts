@@ -20,6 +20,7 @@ export type Validator = {
     dispatch: IfStatement;
     last: VariableStatement;
     names: DriverNames;
+    scratch: string;
 };
 export declare function matchedValidators(parser: Parser): Iterable<Validator>;
 export {};

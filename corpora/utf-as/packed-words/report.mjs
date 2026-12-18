@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "nibble-parity", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "chunk-carry", "two-byte", "two-byte-entry"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "nibble-parity", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "chunk-carry", "two-byte", "two-byte-entry", "page-edge"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -40,6 +40,7 @@ for (const file of readdirSync(receipts)) {
     ? [`${arch}-plain`, ...["previous", "default", "offset8", "offset16", "boolean4", "boolean8"]
       .map(profile => `${arch}-${hint}-${profile}`)]
     : suite === "chunk-carry" ? [`${arch}-plain`, `${arch}-${hint}-carry-off`, `${arch}-${hint}`]
+    : suite === "page-edge" ? [`${arch}-${hint}-prior`, `${arch}-${hint}-bounded`]
     : suite === "native"
     ? [`${arch}-plain`, `${arch}-current-${hint}`, ...[
       "off", "clean2", "clean4", "offset4", "merged", "merged2", "mergedOffset4",

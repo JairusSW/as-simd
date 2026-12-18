@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,6 +65,51 @@ func (v variant) test(length int) bool {
 	result, err := v.instance.Invoke("validateUtf8", uint64(v.base), uint64(length))
 	must(err)
 	return result[0] != 0
+}
+
+func checkPageEdge(v variant) {
+	memory, err := v.instance.ExportedMemory("memory")
+	must(err)
+	pointer, err := v.instance.Invoke("scratchPointer")
+	must(err)
+	scratch := uint32(pointer[0])
+	cases := []struct {
+		available, length, lead int
+		cleared                 bool
+	}{
+		{0, 1, -1, false}, {7, 8, 0, false}, {8, 9, 0, true}, {12, 17, -1, true},
+		{63, 64, -1, false}, {64, 65, -1, false}, {64, 65, 63, true}, {128, 148, -1, true},
+	}
+	for range 256 {
+		for _, test := range cases {
+			data := memory.UnsafeBytes()
+			size := len(data)
+			start := size - test.available
+			for i := start; i < size; i++ {
+				data[i] = 65
+			}
+			if test.lead >= 0 {
+				data[start+test.lead] = 0xc2
+			}
+			for i := range data[scratch : scratch+64] {
+				data[scratch+uint32(i)] = 0x9c
+			}
+			_, err := v.instance.Invoke("validateUtf8", uint64(start), uint64(test.length))
+			var trap *wago.TrapError
+			if !errors.As(err, &trap) || trap.Code != wago.TrapLinMemOutOfBounds || len(memory.UnsafeBytes()) != size {
+				panic(fmt.Sprintf("%s: expected a page-edge trap without growth: %+v, %v", v.profile, test, err))
+			}
+			want := byte(0x9c)
+			if test.cleared {
+				want = 0
+			}
+			for _, byte := range data[scratch : scratch+64] {
+				if byte != want {
+					panic(fmt.Sprintf("%s: wrong scratch contents after %+v", v.profile, test))
+				}
+			}
+		}
+	}
 }
 
 func main() {
@@ -145,6 +191,13 @@ func main() {
 			base = uint32(ptr[0]) + 3
 		}
 		variants = append(variants, variant{profile, hash, instance, base})
+	}
+	if order == "check" && os.Getenv("AS_SIMD_UTF8_PAGE_EDGE") == "1" {
+		for _, v := range variants {
+			checkPageEdge(v)
+		}
+		fmt.Println("Wago preserved page-edge traps and scratch writes across 2048 calls per module.")
+		return
 	}
 	out := json.NewEncoder(os.Stdout)
 	for _, input := range inputs {

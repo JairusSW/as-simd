@@ -252,13 +252,55 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
 }
 `;
 }
-function wordDispatch(scan, names) {
+const wordBounds = `
+function __asSimdUtfTailIsAscii(tail: usize, remaining: i32): bool {
+  let pos: i32 = 0;
+  while (pos + 8 <= remaining) {
+    if (load<u64>(tail + <usize>pos) & 0x8080808080808080) return false;
+    pos += 8;
+  }
+  while (pos < remaining) {
+    if (load<u8>(tail + <usize>pos) & 0x80) return false;
+    ++pos;
+  }
+  return true;
+}
+
+function __asSimdUtfPadBeforeTrap(buf: usize, len: i32, limit: u64): bool {
+  // The original driver touches no writable memory while loading full
+  // blocks. Its signed loop also traps before the tail when pos + 64 wraps.
+  const prefix = len & ~63;
+  const end = <u64>buf + <u32>prefix;
+  if (len > 0x7fffffbf || (prefix != 0 && end > limit)) return false;
+
+  // For short ASCII tails, the source probes before clearing scratch.
+  // Incomplete leads and a dirty probe take the zero-pad-and-copy route.
+  const tail = <usize>end;
+  const remaining = len - prefix;
+  return !(remaining <= 16 && (prefix == 0 ||
+      (load<u8>(tail - 3) < 0xf0 && load<u8>(tail - 2) < 0xe0 && load<u8>(tail - 1) < 0xc0)) &&
+      __asSimdUtfTailIsAscii(tail, remaining));
+}
+`;
+function wordDispatch(scan, names, scratch) {
     return useNames(`
+function __asSimdUtfValidateWordBody(buf: usize, len: i32, __asSimdUtfFits: bool): bool { return false; }
+
+function __asSimdUtfEntryBounds(buf: usize, len: i32): bool {
+  const __asSimdUtfLimit = <u64>memory.size() << 16;
+  const __asSimdUtfFits = <u64>buf + <u32>len <= __asSimdUtfLimit;
+  // At 4 GiB, the source can wrap between vector blocks. Leave that
+  // case to the original driver instead of assuming a linear-span trap.
+  if (!__asSimdUtfFits && len > 0 && __asSimdUtfLimit < 0x100000000) {
+    if (__asSimdUtfPadBeforeTrap(buf, len, __asSimdUtfLimit))
+      memory.fill(__asSimdUtfScratchBinding, 0, 64);
+    return load<u8>(<usize>__asSimdUtfLimit) == 0;
+  }
+  return __asSimdUtfValidateWordBody(buf, len, __asSimdUtfFits);
+}
+
 function __asSimdUtfDispatchWords(): void {
-  // Preserve the original out-of-bounds behavior and keep the signed bound
-  // of its loop representable after adjusting the cursor.
-  if (len >= 64 && len <= 0x7fffffbf &&
-      <u64>buf + <u32>len <= (<u64>memory.size() << 16)) {
+  if (len >= 64 && len <= 0x7fffffbf && __asSimdUtfFits) {
     pos = len & ~63;
     const __asSimdUtfFailed = ${scan};
     prevInput = v128.load(buf + <usize>pos - 16);
@@ -266,7 +308,7 @@ function __asSimdUtfDispatchWords(): void {
     error = v128.splat<u8>(__asSimdUtfFailed ? 1 : 0);
   }
 }
-`, names);
+`, names).replace("__asSimdUtfScratchBinding", scratch);
 }
 function twoByteEntry() {
     const words = Array.from({ length: 8 }, (_, i) => `word${i}`);
@@ -567,10 +609,10 @@ function parseValidatorFunctions(parser, owner, text, count, slot) {
 export function lowerUtfValidatorWords(parser, mode, foldPrefixPair, fallback = "adaptive") {
     const gated = mode === "two-byte-entry";
     const general = gated ? fallback : mode;
-    const helpers = (general === "two-byte" ? 5 : general === "classify" ? 4 : 3) + (gated ? 7 : 0);
+    const helpers = (general === "two-byte" ? 5 : general === "classify" ? 4 : 3) + (gated ? 7 : 0) + 2;
     let rewrites = 0;
     const rewritten = new Map();
-    for (const { source: owner, fn, loop, names } of [...matchedValidators(parser)]) {
+    for (const { source: owner, fn, loop, names, scratch } of [...matchedValidators(parser)]) {
         if (!(fn.body instanceof BlockStatement))
             continue;
         const slot = rewritten.get(owner) ?? 0;
@@ -579,13 +621,15 @@ export function lowerUtfValidatorWords(parser, mode, foldPrefixPair, fallback = 
             twoByteEntry() : "";
         const scan = gated ? "__asSimdUtfUseTwoByte(buf, len) ? __asSimdUtfShortWords(buf, pos) : __asSimdUtfWords(buf, pos)"
             : "__asSimdUtfWords(buf, pos)";
-        const body = words(general, foldPrefixPair) + candidate + wordDispatch(scan, names);
-        const declarations = parseValidatorFunctions(parser, owner, body, helpers + 1, slot);
-        const entry = declarations[helpers]?.body;
-        if (!(entry instanceof BlockStatement))
+        const body = words(general, foldPrefixPair) + candidate + wordBounds + wordDispatch(scan, names, scratch);
+        const declarations = parseValidatorFunctions(parser, owner, body, helpers + 3, slot);
+        const [ordinary, bounds, entry] = declarations.slice(helpers);
+        if (!ordinary || !(bounds?.body instanceof BlockStatement) || !(entry?.body instanceof BlockStatement))
             continue;
-        owner.statements.push(...declarations.slice(0, helpers));
-        fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...entry.statements);
+        ordinary.body = fn.body;
+        fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...entry.body.statements);
+        fn.body = bounds.body;
+        owner.statements.push(...declarations.slice(0, helpers + 1));
         rewrites++;
     }
     return rewrites;

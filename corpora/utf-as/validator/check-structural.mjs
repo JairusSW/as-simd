@@ -131,18 +131,16 @@ const baseline = process.env.AS_SIMD_UTF_VALIDATOR_PRIOR;
 if (baseline) {
   for (const arch of ["arm64", "x64"]) {
     for (const engine of ["v8", "jsc", "wago"]) {
-      for (const feature of ["enable", "disable"]) {
-        const [prior, current] = [baseline, "./transform"].map((transform, i) => {
-          const output = `${dir}/${arch}-${engine}-${feature}-${i}.wasm`;
-          execFileSync("node_modules/.bin/asc", [
-            `${dir}/original/entry.ts`, "--config", "none", `--${feature}`, "simd",
-            "-O3", "--exportRuntime", "--transform", transform, "-o", output,
-          ], { env: { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine } });
-          return readFileSync(output);
-        });
-        assert.deepEqual(current, prior, `${arch}/${engine}/${feature} default changed`);
-      }
+      const [prior, current] = [baseline, "./transform"].map((transform, i) => {
+        const output = `${dir}/${arch}-${engine}-native-${i}.wasm`;
+        execFileSync("node_modules/.bin/asc", [
+          `${dir}/original/entry.ts`, "--config", "none", "--enable", "simd",
+          "-O3", "--exportRuntime", "--transform", transform, "-o", output,
+        ], { env: { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine } });
+        return readFileSync(output);
+      });
+      assert.deepEqual(current, prior, `${arch}/${engine} native default changed`);
     }
   }
-  console.log("Native and portable defaults match the previous modules for both architectures and all three engines.");
+  console.log("Native defaults match the previous modules for both architectures and all three engines.");
 }

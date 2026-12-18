@@ -451,7 +451,7 @@ class Proof {
             !this.ascii(source, ascii) || !this.dirty(source, dirty) ||
             !this.incomplete(source, incomplete) || !this.tailAscii(source, tailAscii))
             return;
-        return { source, fn, loop, dispatch: branch, last, names };
+        return { source, fn, loop, dispatch: branch, last, names, scratch };
     }
 }
 export function* matchedValidators(parser) {
