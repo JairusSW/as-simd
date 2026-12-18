@@ -1676,6 +1676,50 @@ Use the portable commands above with
 also checks the range fixtures in V8 and JavaScriptCore. Set
 `AS_SIMD_WORD_INDEXED_WINDOWS=0` to restore the prior indexed lowering.
 
+#### Pointer loops with named intermediates
+
+The portable three-tap byte schedule now recognizes straight-line vector
+locals and advancing cursors initialized from the input and output
+pointers. The matcher requires each vector initializer to feed the
+stored result exactly once. It keeps a loop with an unused load intact
+because that load can trap even when all three filter taps are readable.
+The tests also compare live cursor values and the postdecrement count.
+
+The [named fixture](cursor-locals.ts) uses ordinary SIMD builtins. The
+default fallback emits the same Wasm as for the equivalent inline tree.
+The previous boxed path called the allocator three times per vector
+for these min and max loops. The new bodies make no calls. At 1 MiB,
+the benches pair stock SIMD and the prior SIMD-free lowering with the
+new default, at aligned and one-byte-offset placements.
+
+The [handwritten sweep](split-three-tap.ts) compares two alternatives
+against the existing allocation-free SWAR schedule. Each replaces the
+three full-width byte neighborhoods with two loads. Two adjacent
+outputs share the extremum of their two middle pixels. One variant uses
+the high bit of each widened lane to select the extremum. The other
+guards each subtraction and uses its masked difference to form the
+result. Both read the original spans and use an ordered path for
+overlap that affects later reads or may trap.
+
+```sh
+root=build/word-window-cursor-capture
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/window-twitter.json
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/byte-windows/cursor-locals.sh build build/window-twitter.json
+'
+atock -t bench -d 'as-simd: named windows and split-lane schedules' -e 2m -- \
+  sh corpora/byte-windows/cursor-locals.sh measure "$root/runner/wago" mac
+node corpora/byte-windows/report-cursor-locals.mjs "$root" mac
+```
+
+For Ryzen, stage the modules, input, measurement scripts, and
+`runner-amd64/wago` with the same relative paths. Run the measure
+command through `atock --on remote -t bench` with the AMD64 runner
+and `ryzen` as the host label. The reporter verifies Wasm and input hashes
+and recomputes paired medians from both module orders.
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.
