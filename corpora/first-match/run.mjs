@@ -4,8 +4,10 @@ import { cpus } from "node:os";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 const verify = process.argv.includes("--verify");
+const intervals = process.argv.includes("--intervals");
+assert.ok(!intervals || !verify, "use check-intervals.mjs for interval verification");
 const variants = [];
-for (const file of process.argv.slice(2).filter((x) => x !== "--verify")) {
+for (const file of process.argv.slice(2).filter((x) => x !== "--verify" && x !== "--intervals")) {
   const wasm = readFileSync(file);
   const {
     instance: { exports: api },
@@ -22,16 +24,22 @@ for (const file of process.argv.slice(2).filter((x) => x !== "--verify")) {
 }
 assert.ok(variants.length >= 2);
 const modules = variants.map((v) => v.hash);
-for (const name of ["findQuote", "findNonAscii", "findUtf16Zero"]) {
-  const unit = name === "findUtf16Zero" ? 2 : 1;
+const scans = intervals ? [
+  ["channelRun", 1, 192, 191],
+  ["codeUnitRun", 2, 48, 47],
+  ["taggedRun", 4, 0xffffff00, 0xfffffeff],
+] : [
+  ["findQuote", 1, 65, 34],
+  ["findNonAscii", 1, 65, 128],
+  ["findUtf16Zero", 2, 0x4141, 0],
+];
+for (const [name, unit, valid, invalid] of scans) {
   function setup(v, p, end, hit) {
-    v.bytes.fill(65, p, Math.min(v.bytes.length, end + 16));
-    if (hit >= 0)
-      v.bytes.fill(
-        name === "findQuote" ? 34 : name === "findNonAscii" ? 128 : 0,
-        p + hit,
-        p + hit + unit,
-      );
+    const data = new DataView(v.bytes.buffer);
+    const write = (at, value) => data[`setUint${unit * 8}`](at, value, true);
+    for (let at = p; at + unit <= Math.min(v.bytes.length, end + 16); at += unit)
+      write(at, valid);
+    if (hit >= 0) write(p + hit, invalid);
     return () => v.api[name](p, end);
   }
   if (verify) {
@@ -56,7 +64,7 @@ for (const name of ["findQuote", "findNonAscii", "findUtf16Zero"]) {
     continue;
   }
   assert.equal(variants.length, 2);
-  for (const length of [64, 65536]) {
+  for (const length of intervals ? [32, 256, 4096] : [64, 65536]) {
     for (const hit of [0, Math.floor(length / 2), -1]) {
       const calls = variants.map((v) => setup(v, v.base, v.base + length, hit));
       calls.forEach((f, i) =>

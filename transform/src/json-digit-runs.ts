@@ -7,7 +7,7 @@ import {
 const signature = "87919a4d1fa6fca7357928e5994281e38e344655fe8c9e90bb02131d91bd8863";
 
 export type JsonDigitSchedule = "hybrid" | "hybrid-mask" | "stream" | "narrow-run" |
-  "page" | "page-pair" | "page-once" | "page-pair-once";
+  "page" | "page-pair" | "page-pair-once";
 
 function inPage(bytes: number): string {
   // The previously consumed byte proves this entire Wasm page is mapped.

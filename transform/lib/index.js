@@ -8,6 +8,7 @@ import { scheduleJsonEscapeResume, schedulePackedJsonStrings } from "./packed-js
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
+import { schedulePackedIntervals } from "./packed-interval-scans.js";
 import { scheduleJsonNumberPrefix } from "./json-number-prefix.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleJsonSpaceExit } from "./json-space-exit.js";
@@ -166,10 +167,13 @@ export default class AsSimdTransform extends Transform {
         }
         const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
             (speedProfile && armJs && engine === "v8" ? "page-once" : undefined);
+        if (canSpecialize && jsonDigits === "page-once" && schedulePackedIntervals(parser) &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] scheduled SIMD checks after packed interval scans");
         if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask" ||
             jsonDigits === "stream" || jsonDigits === "narrow-run" ||
             jsonDigits === "page" || jsonDigits === "page-pair" ||
-            jsonDigits === "page-once" || jsonDigits === "page-pair-once") &&
+            jsonDigits === "page-pair-once") &&
             scheduleJsonDigitRuns(parser, jsonDigits) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
         const jsonNumberPrefix = process.env["AS_SIMD_JSON_NUMBER_PREFIX"];

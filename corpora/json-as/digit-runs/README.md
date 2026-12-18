@@ -179,10 +179,22 @@ node corpora/json-as/digit-runs/report-classic-v8.mjs "$out"
 
 ### Classic models with the single page probe
 
-The V8 ARM64 speed profile selects `page-once` for the pinned
-json-as scanner. The classic build validates, parses, and serializes
-the actual typed models. Validation rates below count source UTF-8
-bytes. Each arrow gives a separately paired comparison.
+The V8 ARM64 speed profile selects `page-once` by matching the
+packed interval scan's operations and repeated lane constants. The
+matcher also handles renamed byte, halfword, and word scans. It probes
+one SIMD vector only after a successful packed-word read proves that
+the next 16 bytes fit in a mapped page.
+
+The pinned scanner and all three Classic model modules rebuilt
+byte for byte against the preceding filename-based implementation
+with the same toolchain. The models passed validation, the typed
+oracle, and exact serialized output checks for all four layouts.
+[General scan fixtures and checks](../../first-match/README.md).
+
+The earlier performance capture below ran the Classic validation,
+parse, and serialization entry points on the actual typed models.
+Validation rates count source UTF-8 bytes. Each arrow gives a
+separately paired comparison.
 
 | Layout | json-as main → page probe | Hybrid → page probe |
 | --- | ---: | ---: |
