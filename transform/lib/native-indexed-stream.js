@@ -68,7 +68,8 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
     while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`)))
         prefix += "_";
     const wagoSaturation = profile === "arm64-wago" || profile === "x64-wago";
-    const saturationOnly = profile === "saturation" || profile === "x64-wago";
+    const saturationOnly = profile === "saturation";
+    const x64Pointwise = profile === "x64-pointwise" || profile === "x64-wago";
     const byteStrideMode = process.env["AS_SIMD_NATIVE_BYTE_STRIDE"];
     const allowByteStride = byteStrideMode === "1" ||
         byteStrideMode === undefined && (profile === "wago" || profile === "saturation" || wagoSaturation);
@@ -84,6 +85,8 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             const loads = new Map();
             const declared = new Map();
             let budget = 56;
+            let operations = 0;
+            let divides = false;
             function closed(expr) {
                 if (--budget < 0)
                     return false;
@@ -112,6 +115,9 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
                     loads.set(expr, { base: from, offset });
                     return true;
                 }
+                if (method !== "splat")
+                    operations++;
+                divides ||= method === "div";
                 return (ns === "v128" ? bitwise.has(method) : lanes.has(ns) &&
                     (arithmetic.test(method) || extrema.test(method))) && expr.args.every(closed);
             }
@@ -136,7 +142,13 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
                     const operand = resolve(arg);
                     return operand instanceof CallExpression && loads.has(operand);
                 });
-            if ((profile === "saturation" && !signedSaturation) || (profile === "x64-wago" && !tunedSaturation))
+            if (saturationOnly && !signedSaturation)
+                continue;
+            const pointwise = x64Pointwise && !stream.byteStride && !divides && reads.length <= 3 &&
+                operations > 0 && operations <= Math.max(1, reads.length - 1) &&
+                reads.every(({ offset }) => offset === 0) && new Set(reads.map(({ base }) => base)).size === reads.length &&
+                (reads.length < 3 || reads.some(({ base }) => base === dst)) && indexedWordLocals(stream);
+            if (x64Pointwise && !pointwise && !tunedSaturation)
                 continue;
             if (!tunedSaturation && wagoSaturation && stream.type === "i32" &&
                 stream.first === undefined && !stream.byteStride)
@@ -151,7 +163,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             }
             else if (loads.size > 3 || budget < 32)
                 continue;
-            else if (profile !== "all" && !saturationOnly && !tunedSaturation) {
+            else if (profile !== "all" && !saturationOnly && !tunedSaturation && !pointwise) {
                 const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
                     root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
                 const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s" ||

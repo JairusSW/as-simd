@@ -465,9 +465,11 @@ export default class AsSimdTransform extends Transform {
             floatMemory === undefined && speedProfile && (armJs || armWago) ? "profile" : undefined;
         const nativeIndex = process.env["AS_SIMD_NATIVE_INDEXED_STREAMS"];
         const wagoSaturation = engine === "wago" && process.env["AS_SIMD_NATIVE_INDEXED_SATURATION"] !== "0";
+        const x64Indexed = scalarTarget === "x64" && (engine === undefined || engine === "v8" || engine === "jsc");
         const measuredNativeIndex = wagoSaturation && scalarTarget === "x64" ? "x64-wago" :
-            wagoSaturation && arm64 ? "arm64-wago" :
-                arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? engine : undefined;
+            x64Indexed ? "x64-pointwise" :
+                wagoSaturation && arm64 ? "arm64-wago" :
+                    arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? engine : undefined;
         const nativeIndexProfile = canSpecialize && speedProfile
             ? nativeIndex === "1" ? "all" : nativeIndex === "saturation" ? "saturation" :
                 nativeIndex === undefined ? measuredNativeIndex : undefined
