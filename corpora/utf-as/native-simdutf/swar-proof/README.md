@@ -6,5 +6,10 @@ functions. The isolated fixture lets the transform test run without a sibling
 
 Run `node corpora/utf-as/native-simdutf/check-swar-scope.mjs` after building the
 transform. The check changes both unrelated and dependent declarations and
-verifies that only the latter disable this rewrite. The full runtime corpus
-still uses the pinned `utf-as` checkout and `check-swar-transcode.mjs`.
+verifies that only the latter disable this rewrite. Run
+`node corpora/utf-as/native-simdutf/check-swar-alpha-runtime.mjs` to compile a
+renamed source inside a differently named package and compare output bytes,
+overlap, and traps against the same source without the rewrite. The parser
+check also covers two copies of the transcoder in one program. The full
+runtime corpus still uses the pinned `utf-as` checkout and
+`check-swar-transcode.mjs`.

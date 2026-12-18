@@ -5,7 +5,6 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { wordCodePoints } from "./utf-supplementary.js";
 
-const path = "~lib/utf-as/assembly/utf/";
 // Only the operations in this call graph justify replacing the entry point.
 // Fingerprinting whole modules disabled the schedule after unrelated changes
 // to the SIMD coder, even though the strict scalar and SWAR paths were intact.
@@ -23,18 +22,51 @@ const operations = {
   },
 };
 
-function provenOperations(parser: Parser): Source | undefined {
-  const utf = parser.sources.find(source => source.internalPath === path + "utf8");
-  const swar = parser.sources.find(source => source.internalPath === path + "utf8_swar");
-  if (!utf || !swar) return;
+// Binding order follows parameters, then the first declaration of each local.
+// Canonicalizing just these bindings admits harmless local renames while the
+// complete operation fingerprint still guards control flow, stores and traps.
+const bindings: Record<string, string[]> = {
+  scalar_encode: ["src", "len", "dst", "i", "out", "w", "w2", "cp"],
+  scalar_decode_one: ["src", "remaining", "dst", "b0", "b1", "cp", "b2", "b3", "v", "hi", "lo"],
+  widenLo: ["x", "w"],
+  packLo: ["x"],
+  decode2Word: ["w", "validLeads"],
+  utf8_to_utf16le_swar: ["src", "len", "dst", "pos", "out", "w0", "w1", "decoded", "k", "j", "b0", "ret", "w"],
+  utf16le_to_utf8_swar: ["src", "len", "dst", "i", "out", "base", "w0", "w1", "w", "w2", "cp", "written"],
+};
+const identifier = /^[A-Za-z_$][\w$]*$/;
+const external = new Set(["HI", "HI16", "widenLo", "packLo", "decode2Word", "scalar_encode", "scalar_decode_one",
+  "load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
+
+function operationText(fn: FunctionDeclaration, name: string, entry: boolean): string | undefined {
+  const printed = ASTBuilder.build(fn);
+  // The in-loop schedules inject statements referring to these exact locals.
+  if (!entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar")) return printed;
+  const expected = bindings[name];
+  if (!expected) return;
+  const args = fn.signature.parameters?.map(arg => arg.name.text) ?? [];
+  if (entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar") &&
+      args.join(",") !== "src,len,dst") return;
+  const locals = [...new Set([...printed.matchAll(/\b(?:let|const)\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]))];
+  const actual = [...args, ...locals];
+  if (actual.length !== expected.length || new Set(actual).size !== actual.length ||
+      actual.some(name => !identifier.test(name) || external.has(name) || name.startsWith("__asSimdUtf"))) return;
+  const renamed = new Map(actual.map((name, i) => [name, expected[i]]));
+  return printed.replace(/[A-Za-z_$][\w$]*/g, token => renamed.get(token) ?? token);
+}
+
+function proveOperations(utf: Source, swar: Source, entry: boolean): boolean {
   const imported = swar.statements.filter(stmt => stmt instanceof ImportStatement);
   if (!imported.some(stmt => ASTBuilder.build(stmt) ===
-      'import {\n  scalar_decode_one,\n  scalar_encode\n} from "./utf8"')) return;
+      'import {\n  scalar_decode_one,\n  scalar_encode\n} from "./utf8"')) return false;
   for (const [source, signatures] of [[utf, operations.utf8], [swar, operations.utf8_swar]] as const) {
     for (const [name, hash] of Object.entries(signatures)) {
-      const declarations = source.statements.filter(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === name);
-      if (declarations.length !== 1 || createHash("sha256").update(ASTBuilder.build(declarations[0])).digest("hex") !== hash)
-        return;
+      const declarations = source.statements.filter(
+        (stmt): stmt is FunctionDeclaration => stmt instanceof FunctionDeclaration && stmt.name.text === name,
+      );
+      const text = declarations.length === 1 ? operationText(declarations[0], name, entry) : undefined;
+      if (!text || createHash("sha256").update(text).digest("hex") !== hash)
+        return false;
     }
   }
   const constants = new Map<string, string>([
@@ -44,19 +76,36 @@ function provenOperations(parser: Parser): Source | undefined {
   for (const [name, expected] of constants) {
     const matches = swar.statements.filter(stmt => stmt instanceof VariableStatement &&
       stmt.declarations.some(decl => decl.name.text === name));
-    if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected) return;
+    if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected) return false;
   }
   // A new module-level binding could redirect an intrinsic used by the proven
   // functions without changing their own ASTs.
   const intrinsics = new Set(["load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
+  const blocked = (name: string) => intrinsics.has(name) || name.startsWith("__asSimdUtf");
   for (const source of [utf, swar]) {
     for (const stmt of source.statements) {
-      if (stmt instanceof FunctionDeclaration && intrinsics.has(stmt.name.text)) return;
-      if (stmt instanceof VariableStatement && stmt.declarations.some(decl => intrinsics.has(decl.name.text))) return;
-      if (stmt instanceof ImportStatement && stmt.declarations?.some(decl => intrinsics.has(decl.name.text))) return;
+      const named = (stmt as { name?: { text: string } }).name?.text;
+      if (named && blocked(named)) return false;
+      if (stmt instanceof VariableStatement && stmt.declarations.some(decl => blocked(decl.name.text))) return false;
+      if (stmt instanceof ImportStatement &&
+          (!stmt.declarations || stmt.declarations.some(decl => blocked(decl.name.text)))) return false;
     }
   }
-  return swar;
+  return true;
+}
+
+function provenOperations(parser: Parser, entry: boolean): Source[] {
+  const matched: Source[] = [];
+  for (const swar of parser.sources) {
+    if (!swar.statements.some(stmt => stmt instanceof FunctionDeclaration &&
+      stmt.name.text === "utf8_to_utf16le_swar")) continue;
+    const separator = swar.internalPath.lastIndexOf("/");
+    if (separator < 0) continue;
+    const utf = parser.sources.find(source => source.internalPath ===
+      swar.internalPath.slice(0, separator + 1) + "utf8");
+    if (utf && proveOperations(utf, swar, entry)) matched.push(swar);
+  }
+  return matched;
 }
 
 const disjoint = `
@@ -327,9 +376,7 @@ function firstLoop(body: BlockStatement): BlockStatement | undefined {
   return undefined;
 }
 
-export function scheduleUtfSwarTranscode(parser: Parser, mode: "supplementary" | "bmp" | "bmp-entry" | "bmp-heading"): boolean {
-  const owner = provenOperations(parser);
-  if (!owner) return false;
+function scheduleSource(parser: Parser, mode: "supplementary" | "bmp" | "bmp-entry" | "bmp-heading", owner: Source): boolean {
   const find = (name: string) => owner.statements.find(
     (stmt): stmt is FunctionDeclaration => stmt instanceof FunctionDeclaration && stmt.name.text === name,
   );
@@ -373,4 +420,11 @@ export function scheduleUtfSwarTranscode(parser: Parser, mode: "supplementary" |
   encodeLoop.statements.splice(5, 0, ...encodeDispatch.statements);
   owner.statements.push(...declarations.slice(0, 6));
   return true;
+}
+
+export function scheduleUtfSwarTranscode(parser: Parser, mode: "supplementary" | "bmp" | "bmp-entry" | "bmp-heading"): boolean {
+  const owners = provenOperations(parser, mode === "bmp-entry" || mode === "bmp-heading");
+  let changed = false;
+  for (const owner of owners) changed = scheduleSource(parser, mode, owner) || changed;
+  return changed;
 }

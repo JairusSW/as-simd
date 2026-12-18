@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { wordCodePoints } from "./utf-supplementary.js";
-const path = "~lib/utf-as/assembly/utf/";
 const operations = {
     utf8: {
         scalar_encode: "072f025aeccb4eb66dec0b261d92152548a047e0502c59306bbaeebd15bb6680",
@@ -15,20 +14,48 @@ const operations = {
         utf16le_to_utf8_swar: "250852d07b7105f90510019008b458806cb44260aa3dfac1bb5fbdcad35a01e8",
     },
 };
-function provenOperations(parser) {
-    const utf = parser.sources.find(source => source.internalPath === path + "utf8");
-    const swar = parser.sources.find(source => source.internalPath === path + "utf8_swar");
-    if (!utf || !swar)
+const bindings = {
+    scalar_encode: ["src", "len", "dst", "i", "out", "w", "w2", "cp"],
+    scalar_decode_one: ["src", "remaining", "dst", "b0", "b1", "cp", "b2", "b3", "v", "hi", "lo"],
+    widenLo: ["x", "w"],
+    packLo: ["x"],
+    decode2Word: ["w", "validLeads"],
+    utf8_to_utf16le_swar: ["src", "len", "dst", "pos", "out", "w0", "w1", "decoded", "k", "j", "b0", "ret", "w"],
+    utf16le_to_utf8_swar: ["src", "len", "dst", "i", "out", "base", "w0", "w1", "w", "w2", "cp", "written"],
+};
+const identifier = /^[A-Za-z_$][\w$]*$/;
+const external = new Set(["HI", "HI16", "widenLo", "packLo", "decode2Word", "scalar_encode", "scalar_decode_one",
+    "load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
+function operationText(fn, name, entry) {
+    const printed = ASTBuilder.build(fn);
+    if (!entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar"))
+        return printed;
+    const expected = bindings[name];
+    if (!expected)
         return;
+    const args = fn.signature.parameters?.map(arg => arg.name.text) ?? [];
+    if (entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar") &&
+        args.join(",") !== "src,len,dst")
+        return;
+    const locals = [...new Set([...printed.matchAll(/\b(?:let|const)\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]))];
+    const actual = [...args, ...locals];
+    if (actual.length !== expected.length || new Set(actual).size !== actual.length ||
+        actual.some(name => !identifier.test(name) || external.has(name) || name.startsWith("__asSimdUtf")))
+        return;
+    const renamed = new Map(actual.map((name, i) => [name, expected[i]]));
+    return printed.replace(/[A-Za-z_$][\w$]*/g, token => renamed.get(token) ?? token);
+}
+function proveOperations(utf, swar, entry) {
     const imported = swar.statements.filter(stmt => stmt instanceof ImportStatement);
     if (!imported.some(stmt => ASTBuilder.build(stmt) ===
         'import {\n  scalar_decode_one,\n  scalar_encode\n} from "./utf8"'))
-        return;
+        return false;
     for (const [source, signatures] of [[utf, operations.utf8], [swar, operations.utf8_swar]]) {
         for (const [name, hash] of Object.entries(signatures)) {
-            const declarations = source.statements.filter(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === name);
-            if (declarations.length !== 1 || createHash("sha256").update(ASTBuilder.build(declarations[0])).digest("hex") !== hash)
-                return;
+            const declarations = source.statements.filter((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === name);
+            const text = declarations.length === 1 ? operationText(declarations[0], name, entry) : undefined;
+            if (!text || createHash("sha256").update(text).digest("hex") !== hash)
+                return false;
         }
     }
     const constants = new Map([
@@ -39,20 +66,39 @@ function provenOperations(parser) {
         const matches = swar.statements.filter(stmt => stmt instanceof VariableStatement &&
             stmt.declarations.some(decl => decl.name.text === name));
         if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected)
-            return;
+            return false;
     }
     const intrinsics = new Set(["load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
+    const blocked = (name) => intrinsics.has(name) || name.startsWith("__asSimdUtf");
     for (const source of [utf, swar]) {
         for (const stmt of source.statements) {
-            if (stmt instanceof FunctionDeclaration && intrinsics.has(stmt.name.text))
-                return;
-            if (stmt instanceof VariableStatement && stmt.declarations.some(decl => intrinsics.has(decl.name.text)))
-                return;
-            if (stmt instanceof ImportStatement && stmt.declarations?.some(decl => intrinsics.has(decl.name.text)))
-                return;
+            const named = stmt.name?.text;
+            if (named && blocked(named))
+                return false;
+            if (stmt instanceof VariableStatement && stmt.declarations.some(decl => blocked(decl.name.text)))
+                return false;
+            if (stmt instanceof ImportStatement &&
+                (!stmt.declarations || stmt.declarations.some(decl => blocked(decl.name.text))))
+                return false;
         }
     }
-    return swar;
+    return true;
+}
+function provenOperations(parser, entry) {
+    const matched = [];
+    for (const swar of parser.sources) {
+        if (!swar.statements.some(stmt => stmt instanceof FunctionDeclaration &&
+            stmt.name.text === "utf8_to_utf16le_swar"))
+            continue;
+        const separator = swar.internalPath.lastIndexOf("/");
+        if (separator < 0)
+            continue;
+        const utf = parser.sources.find(source => source.internalPath ===
+            swar.internalPath.slice(0, separator + 1) + "utf8");
+        if (utf && proveOperations(utf, swar, entry))
+            matched.push(swar);
+    }
+    return matched;
 }
 const disjoint = `
 @inline function __asSimdUtfDisjoint(src: usize, read: u64, dst: usize, write: u64): bool {
@@ -316,10 +362,7 @@ function firstLoop(body) {
         return loop.body;
     return undefined;
 }
-export function scheduleUtfSwarTranscode(parser, mode) {
-    const owner = provenOperations(parser);
-    if (!owner)
-        return false;
+function scheduleSource(parser, mode, owner) {
     const find = (name) => owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === name);
     const decode = find("utf8_to_utf16le_swar"), encode = find("utf16le_to_utf8_swar");
     if (!(decode?.body instanceof BlockStatement) || !(encode?.body instanceof BlockStatement))
@@ -364,4 +407,11 @@ export function scheduleUtfSwarTranscode(parser, mode) {
     encodeLoop.statements.splice(5, 0, ...encodeDispatch.statements);
     owner.statements.push(...declarations.slice(0, 6));
     return true;
+}
+export function scheduleUtfSwarTranscode(parser, mode) {
+    const owners = provenOperations(parser, mode === "bmp-entry" || mode === "bmp-heading");
+    let changed = false;
+    for (const owner of owners)
+        changed = scheduleSource(parser, mode, owner) || changed;
+    return changed;
 }
