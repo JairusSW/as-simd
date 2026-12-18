@@ -1,7 +1,8 @@
 import {
   ArrayLiteralExpression, ASTBuilder, BlockStatement, CallExpression, CommonFlags, DeclarationStatement, DecoratorKind, EnumDeclaration,
-  FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression, Node, Parser,
-  PropertyAccessExpression, ReturnStatement, Source, SourceKind, SwitchStatement, Tokenizer, VariableStatement, WhileStatement,
+  ExpressionStatement, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, IntegerLiteralExpression,
+  NamedTypeNode, Node, Parser, PropertyAccessExpression, ReturnStatement, Source, SourceKind, SwitchStatement,
+  TernaryExpression, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
 
@@ -12,11 +13,21 @@ const intrinsics = new Set(["ASC_FEATURE_SIMD", "memory", "load", "store", "u8",
   "usize", "i32", "f32", "bool", "void"]);
 const reserved = (name: string) => intrinsics.has(name) || name.startsWith(helper);
 
-function importPath(source: Source, name: string): string | undefined {
+function resolve(source: Source, name: string, sources: Map<string, Source>) {
   for (const stmt of source.statements) {
-    if (stmt instanceof ImportStatement &&
-        stmt.declarations?.some(binding => binding.name.text === name && binding.foreignName.text === name))
-      return stmt.internalPath;
+    if (stmt instanceof FunctionDeclaration || stmt instanceof EnumDeclaration) {
+      if (stmt.name.text === name) return { source, declaration: stmt };
+    } else if (stmt instanceof ImportStatement) {
+      const binding = stmt.declarations?.find(binding => binding.name.text === name);
+      if (!binding) continue;
+      const origin = sources.get(stmt.internalPath);
+      const declaration = origin?.statements.find(node =>
+        (node instanceof FunctionDeclaration || node instanceof EnumDeclaration) &&
+        !!(node.flags & CommonFlags.Export) && node.name.text === binding.foreignName.text);
+      if (origin && (declaration instanceof FunctionDeclaration || declaration instanceof EnumDeclaration))
+        return { source: origin, declaration };
+      return;
+    }
   }
   return;
 }
@@ -32,8 +43,7 @@ function shadowsIntrinsic(source: Source, globalOnly: boolean): boolean {
       (!globalOnly || decl.decorators?.some(decorator => decorator.decoratorKind === DecoratorKind.Global)));
   });
 }
-function functionBody(source: Source, name: string, types: string[], result: string, allowDefaults = false) {
-  const fn = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
+function functionBody(fn: Node, types: string[], result: string, allowDefaults = false) {
   if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
       fn.flags & ~CommonFlags.Export || fn.typeParameters?.length ||
       fn.decorators?.some(d => d.decoratorKind !== DecoratorKind.Inline || d.args?.length) ||
@@ -49,11 +59,23 @@ function safeNames(names: string[]): boolean {
   return new Set(names).size === names.length && names.every(name => /^[A-Za-z_$][\w$]*$/.test(name) && !reserved(name));
 }
 
-function constName(stmt: unknown): string | undefined {
+function constBinding(stmt: Node | undefined, type: string) {
   if (!(stmt instanceof VariableStatement) || stmt.declarations.length !== 1) return;
   const [decl] = stmt.declarations;
-  if (decl.flags === CommonFlags.Const && !decl.type && !decl.decorators?.length) return decl.name.text;
+  if (decl.flags === CommonFlags.Const && (!decl.type || simpleType(decl.type, type)) &&
+      !decl.decorators?.length && decl.initializer) return { name: decl.name.text, initializer: decl.initializer };
   return;
+}
+
+function callName(node: Node | null | undefined): string | undefined {
+  return node instanceof CallExpression && node.expression instanceof IdentifierExpression &&
+    !node.typeArguments?.length ? node.expression.text : undefined;
+}
+
+function namedType(node: Node | null | undefined): string | undefined {
+  if (!(node instanceof NamedTypeNode)) return;
+  const name = node.name.identifier.text;
+  return simpleType(node, name) ? name : undefined;
 }
 
 function sameShape(nodes: Node[], expected: string[]): boolean {
@@ -61,8 +83,8 @@ function sameShape(nodes: Node[], expected: string[]): boolean {
     ASTBuilder.build(node).replace(/\s+/g, "") === expected[i].replace(/\s+/g, ""));
 }
 
-function readsUnpackedGroups(source: Source): boolean {
-  const fn = functionBody(source, "loadFourCodes", ["usize", "i32"], "u64");
+function readsUnpackedGroups(declaration: Node): boolean {
+  const fn = functionBody(declaration, ["usize", "i32"], "u64");
   if (!fn) return false;
   const [ptr, width] = fn.params;
   return sameShape(fn.statements, [
@@ -73,65 +95,100 @@ function readsUnpackedGroups(source: Source): boolean {
   ]);
 }
 
-function readsSignedHalfword(source: Source): boolean {
-  const fn = functionBody(source, "lookupFloatBits", ["u32", "i32", "usize"], "u32");
+function readsSignedHalfword(declaration: Node): boolean {
+  const fn = functionBody(declaration, ["u32", "i32", "usize"], "u32");
   if (!fn) return false;
   const [code, width, table] = fn.params;
-  const [signBit, magnitude, sign] = fn.statements.slice(0, 3).map(constName);
-  return !!signBit && !!magnitude && !!sign && safeNames([...fn.params, signBit, magnitude, sign]) &&
-    sameShape(fn.statements, [
-      `const ${signBit} = 1 << (${width} - 1)`,
-      `const ${magnitude} = ${code} & (${signBit} - 1)`,
-      `const ${sign} = (${code} & ${signBit}) << (32 - ${width})`,
-      `return (u32(load<u16>(${table} + 2 * usize(${magnitude}))) << 16) | ${sign}`,
+  const [first, second, third, result] = fn.statements;
+  const signBit = constBinding(first, "i32"), magnitude = constBinding(second, "u32"), sign = constBinding(third, "u32");
+  return fn.statements.length === 4 && !!signBit && !!magnitude && !!sign &&
+    safeNames([...fn.params, signBit.name, magnitude.name, sign.name]) &&
+    sameShape([signBit.initializer, magnitude.initializer, sign.initializer, result], [
+      `1 << (${width} - 1)`,
+      `${code} & (${signBit.name} - 1)`,
+      `(${code} & ${signBit.name}) << (32 - ${width})`,
+      `return (u32(load<u16>(${table} + 2 * usize(${magnitude.name}))) << 16) | ${sign.name}`,
     ]);
 }
 
-function packsTwoHalfwords(source: Source): boolean {
-  const fn = functionBody(source, "decodePair", ["u32", "i32", "usize"], "u64");
-  if (!fn) return false;
+function pairLookup(declaration: Node): string | undefined {
+  const fn = functionBody(declaration, ["u32", "i32", "usize"], "u64");
+  if (!fn) return;
   const [codes, width, table] = fn.params;
-  const [lo, hi] = fn.statements.slice(0, 2).map(constName);
-  return !!lo && !!hi && safeNames([...fn.params, lo, hi, "lookupFloatBits"]) &&
-    sameShape(fn.statements, [
-      `const ${lo} = lookupFloatBits(${codes}, ${width}, ${table})`,
-      `const ${hi} = lookupFloatBits(${codes} >> ${width}, ${width}, ${table})`,
-      `return u64(${lo}) | (u64(${hi}) << 32)`,
-    ]);
+  const [first, second, result] = fn.statements;
+  const lo = constBinding(first, "u32"), hi = constBinding(second, "u32");
+  const lookup = callName(lo?.initializer);
+  if (fn.statements.length === 3 && lo && hi && lookup && safeNames([...fn.params, lo.name, hi.name, lookup]) &&
+      sameShape([lo.initializer, hi.initializer, result], [
+        `${lookup}(${codes}, ${width}, ${table})`,
+        `${lookup}(${codes} >> ${width}, ${width}, ${table})`,
+        `return u64(${lo.name}) | (u64(${hi.name}) << 32)`,
+      ])) return lookup;
+  return;
 }
 
 /** The guarded loop executes only the unscaled, sub-16-bit arm. */
-function matchGroupLoop(source: Source, name: string) {
-  const fn = functionBody(source, name, ["usize", "usize", "usize", "FloatFormat", "bool", "f32"],
-    "void", true);
+function matchGroupLoop(declaration: FunctionDeclaration) {
+  const params = declaration.signature.parameters;
+  const formatType = namedType(params[3]?.type);
+  if (!formatType || !safeNames([formatType])) return;
+  const scaledLoop = params.length === 6;
+  const expected = ["usize", "usize", "usize", formatType];
+  if (scaledLoop) expected.push("bool", "f32");
+  const fn = functionBody(declaration, expected, "void", true);
   if (!fn) return;
   const [dst, src, count, format, scaled] = fn.params;
   const [widthDecl, byteDecl, feature] = fn.statements;
-  if (fn.statements.slice(3).some(stmt => stmt instanceof VariableStatement || stmt instanceof DeclarationStatement))
-    return;
-  const width = constName(widthDecl), bytes = constName(byteDecl);
-  if (!width || !bytes || !(feature instanceof IfStatement) || !(feature.ifFalse instanceof BlockStatement) ||
-      !sameShape([widthDecl, byteDecl, feature.condition], [
-        `const ${width} = floatBits(${format})`, `const ${bytes} = usize(${width} >> 1)`, "ASC_FEATURE_SIMD",
+  const packedWidth = constBinding(widthDecl, "i32"), groupBytes = constBinding(byteDecl, "usize");
+  if (!packedWidth || !groupBytes) return;
+  const width = packedWidth.name, bytes = groupBytes.name;
+  const getWidth = callName(packedWidth.initializer);
+  if (!getWidth || !sameShape([packedWidth.initializer, groupBytes.initializer], [
+    `${getWidth}(${format})`, `usize(${width} >> 1)`,
+  ])) return;
+  const fallback = feature instanceof IfStatement && feature.ifFalse instanceof BlockStatement &&
+    sameShape([feature.condition], ["ASC_FEATURE_SIMD"]) ? feature.ifFalse : undefined;
+  const scalar = fallback?.statements ?? fn.statements;
+  const start = fallback ? 0 : 2;
+  const tail = fallback ? fn.statements.slice(3) : scalar.slice(4);
+  if ((fallback && scalar.length !== 2) ||
+      tail.some(stmt => stmt instanceof VariableStatement || stmt instanceof DeclarationStatement)) return;
+  const [tableDecl, loop] = scalar.slice(start, start + 2);
+  const binding = constBinding(tableDecl, "usize");
+  const choice = binding?.initializer;
+  if (!binding || !(choice instanceof TernaryExpression) || !(loop instanceof WhileStatement) ||
+      !(loop.body instanceof BlockStatement)) return;
+  const table = binding.name;
+  const getTable = callName(choice.ifThen);
+  if (!getTable) return;
+  const statements = loop.body.statements;
+  const load = constBinding(statements[0], "u64");
+  const readGroup = callName(load?.initializer);
+  if (!load || !readGroup) return;
+  const word = load.name;
+  let stores = statements.slice(1, 3);
+  if (scaledLoop) {
+    const scale = statements[1], compact = scale instanceof IfStatement && scale.ifFalse;
+    if (!(scale instanceof IfStatement) || !(compact instanceof IfStatement) || !(compact.ifTrue instanceof BlockStatement) ||
+        !sameShape([scale.condition, compact.condition], [scaled, `${width} < 16`])) return;
+    stores = compact.ifTrue.statements;
+  }
+  const first = stores[0];
+  const store = first instanceof ExpressionStatement && first.expression;
+  const packPair = store instanceof CallExpression ? callName(store.args[1]) : undefined;
+  if (!packPair ||
+      !safeNames([...fn.params, width, bytes, table, word, getWidth, getTable, packPair, readGroup]) ||
+      !sameShape([choice, loop.condition, load.initializer], [
+        `${width} < 16 ? ${getTable}(${format}) : 0`, `${count} >= 4`,
+        `${readGroup}(${src}, ${width})`,
+      ]) || !sameShape(stores, [
+        `store<u64>(${dst}, ${packPair}(u32(${word}), ${width}, ${table}))`,
+        `store<u64>(${dst}, ${packPair}(u32(${word}) >> (2 * ${width}), ${width}, ${table}), 8)`,
+      ]) || !sameShape(statements.slice(scaledLoop ? 2 : 3), [
+        `${src} += ${bytes}`, `${dst} += 16`, `${count} -= 4`,
       ])) return;
-  const scalar = feature.ifFalse.statements;
-  const [tableDecl, loop] = scalar;
-  const table = constName(tableDecl);
-  if (scalar.length !== 2 || !table || !(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return;
-  const [load, scale, ...advance] = loop.body.statements;
-  const word = constName(load);
-  if (!word || !(scale instanceof IfStatement) || !(scale.ifFalse instanceof IfStatement) ||
-      !(scale.ifFalse.ifTrue instanceof BlockStatement) ||
-      !safeNames([...fn.params, width, bytes, table, word, "floatBits", "smallFloatTable", "decodePair", "loadFourCodes",
-        "expanded", "size", "end", "limit"]) ||
-      !sameShape([tableDecl, loop.condition, load, scale.condition, scale.ifFalse.condition], [
-        `const ${table} = ${width} < 16 ? smallFloatTable(${format}) : 0`, `${count} >= 4`,
-        `const ${word} = loadFourCodes(${src}, ${width})`, scaled, `${width} < 16`,
-      ]) || !sameShape(scale.ifFalse.ifTrue.statements, [
-        `store<u64>(${dst}, decodePair(u32(${word}), ${width}, ${table}))`,
-        `store<u64>(${dst}, decodePair(u32(${word}) >> (2 * ${width}), ${width}, ${table}), 8)`,
-      ]) || !sameShape(advance, [`${src} += ${bytes}`, `${dst} += 16`, `${count} -= 4`])) return;
-  return { scalar, dst, src, count, format, scaled, width, bytes, table, word };
+  return { scalar, insert: start + 1, dst, src, count, format, formatType, scaled: scaledLoop ? scaled : undefined,
+    width, bytes, table, word, getWidth, getTable, readGroup, packPair };
 }
 
 /** Pair two exact magnitude lookups. Restore the two sign bits in the packed word. */
@@ -151,16 +208,18 @@ function signedTable(entries: number[], padded: boolean): string {
   return padded ? signed.map(bits => `0, ${bits}`).concat("0").join(", ") : signed.join(", ");
 }
 
-function literalTables(source: Source, widths: ReadonlySet<Width>, layout: DecodeTable): string[] {
-  const provider = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "smallFloatTable");
-  if (!(provider instanceof FunctionDeclaration) || !(provider.body instanceof BlockStatement)) return [];
-  const cases = provider.body.statements[0];
+function literalTables(provider: Node, tableType: string, formatType: string, format: EnumDeclaration,
+  widths: ReadonlySet<Width>, layout: DecodeTable, widthParameter: string): string[] {
+  const fn = functionBody(provider, [tableType], "usize");
+  if (!fn) return [];
+  const cases = fn.statements[0];
+  const members = new Set(format.values.map(member => member.name.text));
   if (!(cases instanceof SwitchStatement) || !(cases.condition instanceof IdentifierExpression) ||
-      cases.condition.text !== provider.signature.parameters[0]?.name.text) return [];
+      cases.condition.text !== fn.params[0]) return [];
   const declarations: string[] = [];
   for (const { label, statements } of cases.cases) {
     if (!(label instanceof PropertyAccessExpression) || !(label.expression instanceof IdentifierExpression) ||
-        label.expression.text !== "FloatFormat" || statements.length !== 1) continue;
+        label.expression.text !== tableType || !members.has(label.property.text) || statements.length !== 1) continue;
     const result = statements[0];
     const value = result instanceof ReturnStatement && result.value;
     if (!(value instanceof CallExpression) || !(value.expression instanceof PropertyAccessExpression)) continue;
@@ -177,8 +236,8 @@ function literalTables(source: Source, widths: ReadonlySet<Width>, layout: Decod
       entry instanceof IntegerLiteralExpression ? Number(i64_to_string(entry.value, true)) : -1);
     if (entries.some(entry => entry < 0 || entry > 0xffff)) continue;
     const words = layout === "pair" ? compactTable(entries) : signedTable(entries, layout === "signed-padded");
-    declarations.push(`case FloatFormat.${label.property.text}:
-      return width == ${width} ? memory.data<u32>([${words}]) : 0;`);
+    declarations.push(`case ${formatType}.${label.property.text}:
+      return ${widthParameter} == ${width} ? memory.data<u32>([${words}]) : 0;`);
   }
   return declarations;
 }
@@ -231,27 +290,30 @@ function tableValidator(layout: DecodeTable): string {
     return diff == 0${padded ? " && load<u32>(negative + size * 8) == 0" : ""};`;
 }
 
-function guardedLoop(plan: NonNullable<ReturnType<typeof matchGroupLoop>>, layout: DecodeTable): string {
-  const { dst, src, count, format, scaled, width, bytes, table, word } = plan;
-  const expandedBytes = layout === "pair" ? "4 * size * size" : layout === "signed-padded" ? "16 * size + 4" : "8 * size";
+type GroupPlan = NonNullable<ReturnType<typeof matchGroupLoop>>;
+function guardedLoop(plan: GroupPlan, layout: DecodeTable, helper: string): string {
+  const { dst, src, count, format, scaled, width, bytes, table, word, readGroup } = plan;
+  const expanded = helper + "Expanded", size = helper + "Size", end = helper + "End", limit = helper + "Limit";
+  const expandedBytes = layout === "pair" ? `4 * ${size} * ${size}` :
+    layout === "signed-padded" ? `16 * ${size} + 4` : `8 * ${size}`;
   // Pay the validation cost only on work that can amortize it. The regular
   // loop still owns all scaled inputs, short loops, and unsafe destinations.
   const minimum = layout === "pair" ? `usize(4) << (2 * ${width} - 2)` : `usize(8) << ${width}`;
   return `
-    if (!${scaled} && (${width} == 6 || ${width} == 8) && ${count} >= (${minimum})) {
-      const expanded = ${helper}(${format}, ${width});
-      if (expanded != 0) {
-        const size = usize(1) << (${width} - 1);
-        const end = u64(${dst}) + ((u64(${count}) & ~u64(3)) << 2);
-        const limit = u64(memory.size()) << 16;
-        if (end <= limit && u64(${table}) + 2 * size <= limit &&
-            (end <= u64(${table}) || u64(${table}) + 2 * size <= u64(${dst})) &&
-            (end <= u64(expanded) || u64(expanded) + (${expandedBytes}) <= u64(${dst})) &&
-            ${helper}Valid(${table}, expanded, size)) {
+    if (${scaled ? `!${scaled} && ` : ""}(${width} == 6 || ${width} == 8) && ${count} >= (${minimum})) {
+      const ${expanded} = ${helper}(${format}, ${width});
+      if (${expanded} != 0) {
+        const ${size} = usize(1) << (${width} - 1);
+        const ${end} = u64(${dst}) + ((u64(${count}) & ~u64(3)) << 2);
+        const ${limit} = u64(memory.size()) << 16;
+        if (${end} <= ${limit} && u64(${table}) + 2 * ${size} <= ${limit} &&
+            (${end} <= u64(${table}) || u64(${table}) + 2 * ${size} <= u64(${dst})) &&
+            (${end} <= u64(${expanded}) || u64(${expanded}) + (${expandedBytes}) <= u64(${dst})) &&
+            ${helper}Valid(${table}, ${expanded}, ${size})) {
           do {
-            const ${word} = u32(loadFourCodes(${src}, ${width}));
-            store<u64>(${dst}, ${helper}Pair(${word}, ${width}, expanded));
-            store<u64>(${dst}, ${helper}Pair(${word} >> (2 * ${width}), ${width}, expanded), 8);
+            const ${word} = u32(${readGroup}(${src}, ${width}));
+            store<u64>(${dst}, ${helper}Pair(${word}, ${width}, ${expanded}));
+            store<u64>(${dst}, ${helper}Pair(${word} >> (2 * ${width}), ${width}, ${expanded}), 8);
             ${src} += ${bytes};
             ${dst} += 16;
             ${count} -= 4;
@@ -261,42 +323,75 @@ function guardedLoop(plan: NonNullable<ReturnType<typeof matchGroupLoop>>, layou
     }`;
 }
 
+function proveGroup(owner: Source, sources: Map<string, Source>, plan: GroupPlan) {
+  const format = resolve(owner, plan.formatType, sources);
+  const width = resolve(owner, plan.getWidth, sources);
+  const provider = resolve(owner, plan.getTable, sources);
+  const load = resolve(owner, plan.readGroup, sources);
+  const pair = resolve(owner, plan.packPair, sources);
+  if (!format || !(format.declaration instanceof EnumDeclaration) || format.declaration.decorators?.length ||
+      format.declaration.values.some(member => member.initializer && !(member.initializer instanceof IntegerLiteralExpression)) ||
+      !width || !(width.declaration instanceof FunctionDeclaration) ||
+      !provider || !(provider.declaration instanceof FunctionDeclaration) || !load || !pair) return;
+  const widthType = namedType(width.declaration.signature.parameters[0]?.type);
+  const tableType = namedType(provider.declaration.signature.parameters[0]?.type);
+  const lookupName = pairLookup(pair.declaration);
+  const lookup = lookupName && resolve(pair.source, lookupName, sources);
+  if (!widthType || !tableType || !lookup ||
+      [format, width, provider, load, pair, lookup].some(binding => shadowsIntrinsic(binding.source, false)) ||
+      resolve(width.source, widthType, sources)?.declaration !== format.declaration ||
+      resolve(provider.source, tableType, sources)?.declaration !== format.declaration ||
+      !functionBody(width.declaration, [widthType], "i32") ||
+      !readsSignedHalfword(lookup.declaration) || !readsUnpackedGroups(load.declaration)) return;
+  return { provider: provider.declaration, format: format.declaration, tableType };
+}
+
 function specializeOwner(parser: Parser, owner: Source, sources: Map<string, Source>, widths: ReadonlySet<Width>,
   layout: DecodeTable): boolean {
-  const formatsPath = importPath(owner, "FloatFormat");
-  const tablesPath = importPath(owner, "smallFloatTable");
-  const tables = tablesPath && sources.get(tablesPath), formats = formatsPath && sources.get(formatsPath);
-  if (!tables || !formats || [owner, tables, formats].some(source => shadowsIntrinsic(source, false)) ||
-      tables !== formats && importPath(tables, "FloatFormat") !== formatsPath || importPath(owner, "lookupFloatBits") !== tablesPath ||
-      importPath(owner, "loadFourCodes") !== formatsPath || importPath(owner, "floatBits") !== formatsPath) return false;
-  const format = formats.statements.find(stmt => stmt instanceof EnumDeclaration && stmt.name.text === "FloatFormat");
-  if (!(format instanceof EnumDeclaration) || format.decorators?.length ||
-      format.values.some(member => member.initializer && !(member.initializer instanceof IntegerLiteralExpression))) return false;
-  const plans = owner.statements.flatMap(node => {
-    const plan = node instanceof FunctionDeclaration && matchGroupLoop(owner, node.name.text);
-    return plan ? [plan] : [];
-  });
-  if (!plans.length || !functionBody(formats, "floatBits", ["FloatFormat"], "i32") ||
-      !packsTwoHalfwords(owner) || !readsSignedHalfword(tables) || !readsUnpackedGroups(formats)) return false;
-  const cases = literalTables(tables, widths, layout);
-  if (!cases.length) return false;
-  const table = `function ${helper}(format: FloatFormat, width: i32): usize {
-    switch (format) { ${cases.join("\n")} }
-    return 0;
-  }`;
-  const valid = `function ${helper}Valid(original: usize, expanded: usize, size: usize): bool {
-    ${tableValidator(layout)}
-  }`;
-  const decode = `@inline function ${helper}Pair(codes: u32, width: i32, table: usize): u64 {
-    ${decodePairBody(layout)}
-  }`;
-  const dispatch = plans.map(plan => `function ${helper}Dispatch(): void {${guardedLoop(plan, layout)}}`);
-
-  const previous = parser.currentSource;
+  if (shadowsIntrinsic(owner, false)) return false;
+  const groups = new Map<FunctionDeclaration, Map<string, { helper: string; definitions: string[] }>>();
+  const pending: { plan: GroupPlan; dispatch: string }[] = [];
+  let next = 0;
+  for (const node of owner.statements) {
+    if (!(node instanceof FunctionDeclaration)) continue;
+    const plan = matchGroupLoop(node);
+    const proof = plan && proveGroup(owner, sources, plan);
+    if (!plan || !proof) continue;
+    let aliases = groups.get(proof.provider);
+    let group = aliases?.get(plan.formatType);
+    if (!group) {
+      const name = next === 0 ? helper : helper + next;
+      const formatParameter = name + "Format", widthParameter = name + "Width";
+      const cases = literalTables(proof.provider, proof.tableType, plan.formatType, proof.format, widths, layout, widthParameter);
+      if (!cases.length) continue;
+      next++;
+      group = {
+        helper: name,
+        definitions: [
+          `function ${name}(${formatParameter}: ${plan.formatType}, ${widthParameter}: i32): usize {
+            switch (${formatParameter}) { ${cases.join("\n")} }
+            return 0;
+          }`,
+          `function ${name}Valid(original: usize, expanded: usize, size: usize): bool {
+            ${tableValidator(layout)}
+          }`,
+          `@inline function ${name}Pair(codes: u32, width: i32, table: usize): u64 {
+            ${decodePairBody(layout)}
+          }`,
+        ],
+      };
+      if (!aliases) groups.set(proof.provider, aliases = new Map());
+      aliases.set(plan.formatType, group);
+    }
+    pending.push({ plan, dispatch: `function ${group.helper}Dispatch(): void {${guardedLoop(plan, layout, group.helper)}}` });
+  }
+  if (!pending.length) return false;
   const generated: FunctionDeclaration[] = [];
+  const definitions = [...groups.values()].flatMap(aliases => [...aliases.values()].flatMap(group => group.definitions));
+  const previous = parser.currentSource;
   parser.currentSource = owner;
   try {
-    for (const text of [...dispatch, table, valid, decode]) {
+    for (const text of [...pending.map(entry => entry.dispatch), ...definitions]) {
       const node = parser.parseTopLevelStatement(new Tokenizer(new Source(SourceKind.User, owner.normalizedPath, text)));
       if (!(node instanceof FunctionDeclaration)) return false;
       generated.push(node);
@@ -304,9 +399,12 @@ function specializeOwner(parser: Parser, owner: Source, sources: Map<string, Sou
   } finally {
     parser.currentSource = previous;
   }
-  const bodies = generated.splice(0, plans.length).map(node => node.body);
+  const bodies = generated.splice(0, pending.length).map(node => node.body);
   if (!bodies.every(body => body instanceof BlockStatement)) return false;
-  for (const [i, body] of bodies.entries()) plans[i].scalar.splice(1, 0, ...body.statements);
+  for (const [i, body] of bodies.entries()) {
+    const { plan } = pending[i];
+    plan.scalar.splice(plan.insert, 0, ...body.statements);
+  }
   owner.statements.push(...generated);
   return true;
 }

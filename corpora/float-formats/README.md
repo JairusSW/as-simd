@@ -1911,11 +1911,12 @@ FP6 and FP8 combine two magnitude lookups into one packed
 word, restore both signs in integer registers, and widen into a single
 64-bit store. The shared tables occupy 4 KiB per FP6 format and 64 KiB
 per FP8 format. The transform matches the scalar loop, packed loads,
-halfword expansion, and paired stores. It reads the table literals from
-the imported provider, independent of source path and format member
-names. The six-bit palette fixture qualifies the same schedule in
-unrelated AssemblyScript code. Scaled MX decoding keeps its existing
-arithmetic.
+halfword expansion, and paired stores. It resolves those calls and the
+format enum through local declarations and named imports, including
+aliases. The six-bit palette fixture uses an ordinary scalar loop with
+explicit types and renamed imports. A second run adds a write to the
+reader and verifies that the original decoder handles it. Scaled MX
+decoding keeps its existing arithmetic.
 
 The optimized loop verifies that the live magnitude table and expanded
 table still produce the same bits. It uses the original loop for short
@@ -1938,6 +1939,8 @@ The largest loss was E4M3FN at the larger size on ARM64 Wago,
 3,408 → 3,151 packed input MiB/s. The conformance checks cover the
 signed, signed-padded and experimental pair layouts, including input
 and output traps in loops large enough to select the fast path.
+The matcher for renamed bindings produces the same Wasm hashes for
+all six measured architecture and runtime combinations.
 [Per-kernel rates](results/compact-decode-guards.jsonl) and
 [raw samples, host snapshots and hashes](results/compact-decode-guards.tar.gz).
 
