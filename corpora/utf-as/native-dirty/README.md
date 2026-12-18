@@ -283,6 +283,34 @@ node corpora/utf-as/packed-words/report.mjs build/utf-nibble-sharing "$payloads"
   build/utf-nibble-sharing/results/"$arch" nibbles
 ```
 
+To compare with the handwritten schedules, extract their tracked transform
+build from `67ec827a`. Use the same AssemblyScript compiler for all profiles.
+
+```sh
+mkdir -p build/nibble-handwritten
+git archive 67ec827a transform/lib | tar -xf - -C build/nibble-handwritten
+reference=./build/nibble-handwritten/transform/lib/index.js
+atock -t build -- sh corpora/utf-as/native-dirty/build-nibbles.sh "$arch" "$payloads" "$reference"
+atock -t bench -d 'as-simd: handwritten nibble schedule comparison' -e 5m -- \
+  sh corpora/utf-as/native-dirty/measure-nibbles.sh "$arch" "$payloads" "$UTF_WAGO_RUNNER" nibble-parity
+node corpora/utf-as/packed-words/report.mjs build/utf-nibble-sharing "$payloads" \
+  build/utf-nibble-sharing/results/"$arch" nibble-parity
+```
+
+The structural matcher and the handwritten schedules were within 0.8% of
+each other in the six-input geometric means on M4 Max. The rates are MiB/s.
+
+| Runtime | Plain SIMD | Current profile | Automatic nibbles | Handwritten nibbles | Automatic lookup | Handwritten lookup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 30,567 | 41,371 | 41,169 | 41,285 | 40,586 | 40,673 |
+| JavaScriptCore | 32,660 | 50,104 | 49,948 | 49,552 | 49,717 | 49,904 |
+| Wago | 21,552 | 32,418 | 32,381 | 32,183 | 32,676 | 32,475 |
+
+Automatic lookup improved Wago on dense text by 3.2% and Twitter by 3.0%
+relative to its current profile. The Mac was on AC power with a VM active.
+The build used AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and Go 1.27.1
+for the Wago runner. [Per-input rates and timing samples](nibble-parity-results/arm64).
+
 The archived ARM64 receipts in `nibble-results` reproduce the historical
 capture at commit `87e3d223` with AssemblyScript 0.28.20.
 

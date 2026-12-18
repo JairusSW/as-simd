@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../../.."
 
 arch=${1:?pass x64 or arm64}
 payloads=${2:-../json-as/assembly/__benches__/payloads}
+reference=${3:-}
 out=build/utf-nibble-sharing
 src="$out/source"
 mkdir -p "$src"
@@ -41,5 +42,14 @@ for engine in v8 jsc wago; do
     fi
     set -- "$@" "$stem"
   done
+  if [ -n "$reference" ]; then
+    for mode in nibbles lookup; do
+      stem="$arch-$engine-handwritten-$mode"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF8_DIRTY_BLOCKS="shared-$mode" \
+        "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform "$reference" \
+        -o "$out/$stem.wasm"
+      set -- "$@" "$stem"
+    done
+  fi
   AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check "$@"
 done

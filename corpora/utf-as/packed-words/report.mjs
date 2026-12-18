@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "chunk-carry", "two-byte", "two-byte-entry"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "nibble-parity", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "chunk-carry", "two-byte", "two-byte-entry"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -44,8 +44,10 @@ for (const file of readdirSync(receipts)) {
     ? [`${arch}-plain`, `${arch}-current-${hint}`, ...[
       "off", "clean2", "clean4", "offset4", "merged", "merged2", "mergedOffset4",
     ].map(profile => `${arch}-${hint}-${profile}`)]
-    : suite === "nibbles"
-    ? [`${arch}-plain`, ...["current", "shared-nibbles", "shared-lookup"].map(profile => `${arch}-${hint}-${profile}`)]
+    : suite === "nibbles" || suite === "nibble-parity"
+    ? [`${arch}-plain`, ...["current", "shared-nibbles", "shared-lookup",
+      ...(suite === "nibble-parity" ? ["handwritten-nibbles", "handwritten-lookup"] : []),
+    ].map(profile => `${arch}-${hint}-${profile}`)]
     : suite === "fixed"
     ? [`${arch}-plain`, `${arch}-${hint}-current`, `${arch}-${hint}-fixed`, `${arch}-${hint}-latin`]
     : suite === "fixed-entry"
