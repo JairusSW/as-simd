@@ -15,10 +15,12 @@ flag and verifies that the original validator handles it.
 The structural check compares UTF-8 verdicts, exported scratch bytes,
 and memory traps against the original loop under the same Wasm feature
 setting. It covers every adjacent byte pair, complete lead cases, and
-all Unicode scalar values. Native and SIMD-free default builds of the
-pinned utf-as validator emit the same bytes as as-simd revision
-`f08a0cce` for V8, JavaScriptCore, and Wago on ARM64 and AMD64.
-[Default module hashes](structural-defaults.json).
+all Unicode scalar values. The structural recognizer originally
+preserved the native and portable modules from as-simd revision
+`f08a0cce` byte for byte. The page-edge guard below changes the
+portable entry point. The current structural check also verifies native
+module identity on ARM64 and AMD64 for all three engine profiles.
+[Hashes from the structural recognizer comparison](structural-defaults.json).
 
 ```sh
 atock -t test -- sh -ec '
@@ -28,6 +30,43 @@ atock -t test -- sh -ec '
   AS_SIMD_UTF_VALIDATOR_PRIOR=./build/utf-validator-prior/transform \
     node corpora/utf-as/validator/check-structural.mjs
 '
+```
+
+## Portable page-edge traps
+
+The packed-word driver checks a positive-length span in a scalar
+wrapper before the vector fallback can allocate or reserve GC stack
+space. For a span that exceeds the entry memory size, it reproduces the
+native driver's scratch behavior and raises a Wasm bounds trap. A
+missing full block leaves the scratch alone. A trailing copy first
+zeroes the scratch. Short ASCII tails still probe before clearing it.
+At the wasm32 4 GiB ceiling the wrapper leaves possible address
+wrapping to the original driver.
+
+V8 checked 4,608 consecutive page-edge calls on one instance per
+profile. The prior portable validator aborted on the eighth call.
+The bounded modules matched the native trap and scratch contents on
+every call and kept memory size constant. Wago checks 2,048 calls per
+module on a separate instance from the throughput fixtures.
+
+Across six text and JSON fixtures, geometric-mean throughput stayed
+within 1% of the prior portable validator in five host and engine
+combinations. Ryzen Wago improved 3.1% overall. Individual workloads
+varied more. Ryzen Wago's Canada fixture fell from 43,734 to 37,849 MiB/s,
+while mixed text rose from 3,153 to 3,717 MiB/s.
+[Per-fixture rates](page-edge-results.jsonl) and
+[raw samples, module hashes, and trap checks](page-edge-samples.tar.gz).
+
+```sh
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/utf-as/validator/build-page-edge.sh 793545ee
+  sh corpora/json-as/digit-runs/build-wago.sh build/utf-page-edge/wago-build corpora/utf-as/validator/wago.go
+'
+inputs=../json-as/assembly/__benches__/payloads
+atock -t bench -d 'as-simd: portable UTF-8 page edges' -e 2m -- \
+  sh corpora/utf-as/validator/measure-page-edge.sh "$inputs" ./build/utf-page-edge/wago-build/wago
+node corpora/utf-as/packed-words/report.mjs build/utf-page-edge "$inputs" build/utf-page-edge/results page-edge
 ```
 
 ## Grouped ASCII scanning
