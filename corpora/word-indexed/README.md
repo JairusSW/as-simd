@@ -144,6 +144,37 @@ AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root/nat
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/native/results/arm64"
 ```
 
+### Portable indexed builds
+
+The portable sweep builds all eight [named-value kernels](native-locals.ts)
+with the same Wasm for both hosts. The control keeps the indexed
+addresses. The `cursor` candidate applies
+`AS_SIMD_NATIVE_INDEXED_STREAMS=1`. The `grouped` candidate also sets
+`AS_SIMD_PORTABLE_STREAMS=1` so the unroller can group multi-input maps.
+Both candidates process complete groups in original load and store order.
+The stock and handwritten controls use the same [corpus fixtures](native-hand.ts)
+as the earlier native measurements.
+
+```sh
+root=build/portable-native-indexed
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/indexed-twitter.json
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/word-indexed/portable-native.sh build build/indexed-twitter.json
+  GOTOOLCHAIN=go1.27.1 sh corpora/word-indexed/portable-native.sh runner
+'
+atock -t bench -d 'as-simd: portable indexed SIMD' -e 3m -- \
+  sh corpora/word-indexed/portable-native.sh measure arm64 "$root/runner/wago"
+for profile in cursor grouped; do
+  sh corpora/word-indexed/portable-native.sh report arm64 "$profile"
+done
+```
+
+On Ryzen, stage the same modules, input, scripts, and
+`runner-amd64/wago` with their relative paths. Use `x64` as the
+architecture and run the measure command through `atock --on remote`.
+
 ### Indexed SIMD with named values
 
 The native rewrite also accepts immutable temporaries inside the loop.

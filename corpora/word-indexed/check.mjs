@@ -75,6 +75,11 @@ if (native) {
     const source = multi || fixture !== "native" ? fixture : "index";
     const start = `$corpora/word-indexed/${source}/${name} `;
     assert.match(control.find(part => part.startsWith(start)), /loop \$[^\n]*for-loop/);
+    if (arch === "portable") {
+      assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]*while-/);
+      assert.doesNotMatch(auto.find(part => part.startsWith(start)), /loop \$[^\n]*for-loop/);
+      continue;
+    }
     assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);
     const selected = arch === "arm64" && (fixture === "native-bytes" ? ordered === "wago" :
       !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias"));
