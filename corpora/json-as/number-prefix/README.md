@@ -4,8 +4,9 @@ The Classic cursor checks up to four UTF-16 units after a nonzero
 leading digit, then calls `scanDigits` for longer runs. The `word`
 schedule classifies that prefix in one GP word. The `peel` schedule
 keeps the first ordered scalar check for one-digit integers and classifies
-the remaining three units from a word that starts at the already loaded
-unit. If either packed check finds a terminator, it computes the cursor and
+the next three units, ignoring the final lane of the packed word. If the
+first load was already scheduled outside the four checks, both modes
+keep that read and its scalar check. If either packed check finds a terminator, it computes the cursor and
 recovers the terminator from that same word, so the shared fraction and
 exponent logic receives the original inputs.
 
@@ -15,13 +16,21 @@ cannot carry or borrow into adjacent units. Only the earliest marked unit
 is used. The packed path keeps the original load sequence near a page
 boundary, where looking beyond a terminator could introduce a trap.
 
-The experiment targets the SIMD cursor at json-as revisions `05a114f0`
-and `4bbe5d86`. Try it with `AS_SIMD_JSON_NUMBER_PREFIX=word` or `peel`.
-Both retain the existing as-simd long-run schedule.
+The transform recognizes the four advancing loads and unsigned range
+tests after inlining. It supports arbitrary contiguous ranges of up to 16
+halfword values, including a two-unit load for the last two tests. Both
+modes preserve the cursor, the last code unit, and the saved pair on every
+exit. The same rule works in SIMD-free builds with private Wasm32 memory.
 
-## Full Classic results on M4 Max
+The json-as cursor at revisions `05a114f0` and `4bbe5d86` exercises the
+decimal range. Try either schedule with
+`AS_SIMD_JSON_NUMBER_PREFIX=word` or `peel`. The long-run scanner and
+fraction and exponent handling use the existing code.
 
-All 16 layouts passed the output checks on V8, JavaScriptCore, and Wago.
+## Historical Classic results on M4 Max
+
+The original source-matched implementation passed the output checks for
+all 16 layouts on V8, JavaScriptCore, and Wago.
 These geometric means compare each schedule with its matched as-simd
 control across the full layouts and both module orders.
 
@@ -36,17 +45,20 @@ with the word schedule. Minified Canada validation fell from 2,202
 to 1,651 MiB/s on V8 and from 1,992 to 1,503 MiB/s on Wago.
 Both schedules remain opt-in. The capture ran on AC power with
 background virtualization. Wago used alternate code generation.
-[Raw timings and verified per-layout rates](arm64.tar.gz).
+[Raw timings and verified per-layout rates at 048b38cb](arm64.tar.gz).
 
 ## Reproduce
 
 Run from the as-simd checkout with a sibling json-as checkout. The
 differential check compares scanner endpoints and traps against the
 matched control, tests all UTF-16 values in each prefix position, and
-checks JSON number syntax against JavaScript on complete arrays.
+checks JSON number syntax against JavaScript on complete arrays. The
+standalone halfword fixture checks a non-decimal range, both read forms,
+live pair values, and traps without requiring json-as.
 
 ```sh
 atock -t build -- sh -ec 'npm run build:transform && sh corpora/json-as/classic.sh prepare'
+atock -t test -- node corpora/json-as/number-prefix/check-range-prefix.mjs
 atock -t test -- node corpora/json-as/number-prefix/check.mjs
 atock -t test -- env AS_SIMD_JSON_NUMBER_REVISION=4bbe5d86 node corpora/json-as/number-prefix/check.mjs
 export AS_SIMD_JSON_STRING_EVENTS_CORPUS=number-prefix

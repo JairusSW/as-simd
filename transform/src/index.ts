@@ -9,7 +9,7 @@ import { scheduleBoundedCopies } from "./clean-copy-runs.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { isPackedIntervalSchedule, schedulePackedIntervals } from "./packed-interval-scans.js";
-import { scheduleJsonNumberPrefix } from "./json-number-prefix.js";
+import { packShortRangePrefixes } from "./packed-range-prefix.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleRepeatedScanExits } from "./repeated-scan-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
@@ -186,10 +186,6 @@ export default class AsSimdTransform extends Transform {
         schedulePackedIntervals(parser, packedIntervalSchedule) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
       console.error("[as-simd] scheduled SIMD checks after packed interval scans");
-    const jsonNumberPrefix = process.env["AS_SIMD_JSON_NUMBER_PREFIX"];
-    if (canSpecialize && (jsonNumberPrefix === "word" || jsonNumberPrefix === "peel") &&
-        scheduleJsonNumberPrefix(parser, jsonNumberPrefix) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-      console.error("[as-simd] packed the short JSON number prefix");
     if (canSpecialize && process.env["AS_SIMD_JSON_SHORT_KEYS"] === "1" &&
         scheduleJsonShortKeys(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
       console.error("[as-simd] packed common short JSON keys");
@@ -717,6 +713,11 @@ export default class AsSimdTransform extends Transform {
       module.runPasses(["simplify-locals", "vacuum"]);
     } else {
       module.runPasses(EXPOSE_PASSES);
+    }
+    const rangePrefix = process.env["AS_SIMD_JSON_NUMBER_PREFIX"];
+    if (speedBuild && (rangePrefix === "word" || rangePrefix === "peel")) {
+      const packed = packShortRangePrefixes(module, rangePrefix);
+      if (packed && debug) console.error(`[as-simd] packed the short JSON number prefix at ${packed} bounded scans`);
     }
     const i64Product = i64ProductProfile(speedBuild);
     const factoring = integerProductFactoring(speedBuild);
