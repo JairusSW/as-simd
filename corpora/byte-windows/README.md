@@ -1692,6 +1692,22 @@ for these min and max loops. The new bodies make no calls. At 1 MiB,
 the benches pair stock SIMD and the prior SIMD-free lowering with the
 new default, at aligned and one-byte-offset placements.
 
+| Host | Runtime | Default MiB/s | vs. prior SWAR | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 5,849–6,608 | 54–57× | 0.14–0.15× |
+| M4 Max | JavaScriptCore | 6,331–6,799 | 48–50× | 0.15–0.17× |
+| M4 Max | Wago | 5,189–5,727 | 60–63× | 0.44–0.46× |
+| Ryzen 5950X | V8 | 2,380–2,859 | 57–69× | 0.09–0.12× |
+| Ryzen 5950X | JavaScriptCore | 2,578–2,754 | 55–59× | 0.11–0.13× |
+| Ryzen 5950X | Wago | 1,669–1,715 | 55–57× | 0.16–0.22× |
+
+Ranges cover both filters and placements. Rates come from the stock
+SIMD pairs. Both hosts ran identical modules built with AssemblyScript
+0.28.21, with Node 26.4.0, Bun 1.4.0, and Wago `227dfd64`.
+The Ryzen process was pinned to logical CPU 2. The shared-memory
+fixture matched its opt-out build byte for byte. All four modules in
+the earlier 24-program paired capture rebuilt byte for byte.
+
 The [handwritten sweep](split-three-tap.ts) compares two alternatives
 against the existing allocation-free SWAR schedule. Each replaces the
 three full-width byte neighborhoods with two loads. Two adjacent
@@ -1700,6 +1716,13 @@ the high bit of each widened lane to select the extremum. The other
 guards each subtraction and uses its masked difference to form the
 result. Both read the original spans and use an ordered path for
 overlap that affects later reads or may trap.
+
+The high-bit selection variant reached 1.06–1.28× the portable SWAR
+default on Ryzen Wago at 1 MiB. On M4 Max Wago it reached 0.78–0.79×.
+The guarded subtraction variant reached up to 1.36× on Ryzen, with
+slowdowns to 0.85× on M4 Max and 0.90× on Ryzen across the captured
+sizes and placements. The portable default keeps the earlier
+paired schedule. [Modules, input, and paired samples for both hosts](stream-swar-results/cursor-locals-capture.tar.gz).
 
 ```sh
 root=build/word-window-cursor-capture
