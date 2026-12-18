@@ -6,11 +6,13 @@ import { hostSnapshot } from "../host-snapshot.mjs";
 
 const [dir, inputDir, order] = process.argv.slice(2);
 assert.ok(order === "forward" || order === "reverse");
-const profiles = order === "forward" ? ["native", "polyfill", "packed"] : ["packed", "polyfill", "native"];
+const profiles = process.env.COPY_RUNS_BULK === "tiles" ? ["packed", "bulk", "tiled"] :
+  process.env.COPY_RUNS_BULK === "1" ? ["packed", "bulk"] : ["native", "polyfill", "packed"];
+if (order === "reverse") profiles.reverse();
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const host = hostSnapshot();
 for (const fixture of JSON.parse(readFileSync(join(inputDir, "manifest.json"), "utf8"))) {
-  const { name, kernel, units, length, sha256 } = fixture;
+  const { name, kernel, units, want, length, sha256 } = fixture;
   const input = readFileSync(join(inputDir, fixture.file));
   assert.equal(input.length, length);
   assert.equal(hash(input), sha256);
@@ -23,8 +25,10 @@ for (const fixture of JSON.parse(readFileSync(join(inputDir, "manifest.json"), "
     const base = api.__pin(api.__new(length + 16, 1)) + 3;
     new Uint8Array(api.memory.buffer, base, length).set(input);
     const run = () => api[kernel](base, units);
-    assert.equal(run(), units);
-    assert.equal(hash(new Uint8Array(api.memory.buffer, base + units, units)), hash(input.subarray(0, units)));
+    assert.equal(run(), want);
+    const output = new Uint8Array(api.memory.buffer, base + units, units);
+    assert.equal(hash(output.subarray(0, want)), hash(input.subarray(0, want)));
+    assert.ok(output.subarray(want).every(byte => byte === 0));
     return { profile, run, moduleSha256: hash(bytes), samples: [] };
   }));
   for (let round = -2; round < 9; round++) {

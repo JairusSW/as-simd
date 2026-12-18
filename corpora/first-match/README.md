@@ -46,6 +46,14 @@ classifier and the copies to 64-bit words. The ordinary SIMD-free speed
 profile enables this on ARM64 and when no target is specified. The x64
 comparison selects it with `AS_SIMD_JSON_STRING_WORDS=escape-tiered`.
 
+The x64 V8 and JavaScriptCore speed profiles also group bounded,
+disjoint copies into windows of up to 64 KiB when WebAssembly
+Bulk Memory is enabled. They scan each window with packed words and
+copy its clean prefix with `memory.copy`. A guard checks both spans
+against the current memory size and checks that neither cursor can wrap.
+Short, overlapping, and potentially trapping spans use the interleaved
+packed loop.
+
 The two loads still complete before the first store. Each split store
 checks the upper half first, so an out-of-bounds vector leaves no bytes
 from that vector written. The differential tests cover all UTF-16
@@ -97,3 +105,29 @@ For Ryzen, use `arch=x64` and build the Wago runner with
 runner, and benchmark scripts at their existing relative paths and
 run the measurement through `atock --on remote -t bench`. The capture
 used CPU 2 and the baseline x64 Bun build.
+
+### Copy window sweep on Ryzen 5950X
+
+The three schedules use SIMD-free Wasm compiled with Bulk Memory. The
+two-pass full-span scan lost throughput on the 1 MiB ASCII input.
+The 64 KiB windows improved all six V8 and JavaScriptCore cases.
+Wago retained the interleaved schedule after the windows reduced
+throughput across its six cases. These 1 MiB rates are in MiB/s.
+
+| Runtime | Input | Interleaved | Full span | 64 KiB windows |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Mixed BMP | 4,239 | 3,948 | 4,546 |
+| V8 | ASCII | 6,379 | 5,497 | 6,682 |
+| JavaScriptCore | Mixed BMP | 3,237 | 3,304 | 3,472 |
+| JavaScriptCore | ASCII | 4,490 | 4,171 | 4,760 |
+| Wago | Mixed BMP | 3,212 | 2,810 | 3,045 |
+| Wago | ASCII | 5,135 | 3,958 | 4,682 |
+
+To reproduce the sweep, use the x64 build above with
+`node corpora/first-match/build-copy-runs.mjs x64 --tiles`. Set
+`COPY_RUNS_BULK=tiles` for the measurement and report. For replay,
+extract the sample archive and pass its directory as the final
+argument to the report script. It checks the input and Wasm hashes
+before computing rates. The sweep includes 64 KiB and 1 MiB clean
+spans and 1 MiB spans with a stop marker halfway through.
+[Ryzen sweep samples and report](copy-run-results/x64/bulk-windows).

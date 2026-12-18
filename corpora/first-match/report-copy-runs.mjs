@@ -7,7 +7,9 @@ const [arch, dir, inputDir, results] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const manifest = JSON.parse(readFileSync(join(inputDir, "manifest.json"), "utf8"));
-const profiles = ["native", "polyfill", "packed"];
+const tiled = process.env.COPY_RUNS_BULK === "tiles";
+const bulk = process.env.COPY_RUNS_BULK === "1" || tiled;
+const profiles = bulk ? tiled ? ["packed", "bulk", "tiled"] : ["packed", "bulk"] : ["native", "polyfill", "packed"];
 const modules = new Map(profiles.map(profile => [profile, hash(readFileSync(join(dir, profile + ".wasm")))]));
 const median = samples => {
   assert.equal(samples.length, 9);
@@ -22,7 +24,7 @@ for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wa
   for (const items of rows) assert.equal(items.length, manifest.length * profiles.length);
   for (const fixture of manifest) {
     const data = readFileSync(join(inputDir, fixture.file));
-    const { name, units, length, sha256 } = fixture;
+    const { name, units, want, length, sha256 } = fixture;
     assert.equal(data.length, length);
     assert.equal(units * 2, length);
     assert.equal(hash(data), sha256);
@@ -42,12 +44,14 @@ for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wa
         else assert.equal(row.engine, engine);
         const time = median(row.samplesNS ?? row.samples);
         assert.equal(time, row.medianNS ?? row.median);
-        return units * calls * (runtime === "wago" ? 1e9 : 1000) / (1048576 * time);
+        return want * calls * (runtime === "wago" ? 1e9 : 1000) / (1048576 * time);
       });
       return [profile, Math.sqrt(rates[0] * rates[1])];
     }));
     console.log(JSON.stringify({
-      arch, engine, name, ...values, versusPolyfill: values.packed / values.polyfill, versusNative: values.packed / values.native,
+      arch, engine, name, ...values, ...(bulk ? { versusPacked: values.bulk / values.packed,
+        ...(tiled ? { tiledVersusPacked: values.tiled / values.packed } : {}) } :
+        { versusPolyfill: values.packed / values.polyfill, versusNative: values.packed / values.native }),
     }));
   }
 }
