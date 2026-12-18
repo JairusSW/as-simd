@@ -47,9 +47,30 @@ Both schedules remain opt-in. The capture ran on AC power with
 background virtualization. Wago used alternate code generation.
 [Raw timings and verified per-layout rates at 048b38cb](arm64.tar.gz).
 
+## Structural matcher comparison
+
+Canada minified, Twitter minified, and GitHub Events pretty-printed were
+built with AssemblyScript 0.28.21. The comparison rebuilt the handwritten
+schedule from `cbd8dd00` and used the same control modules in both captures.
+The figures below are geometric means of the structural schedules divided
+by their common as-simd control on M4 Max.
+
+| Runtime | Word parse | Word validate | Peel parse | Peel validate |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.024× | 0.895× | 0.980× | 0.898× |
+| JavaScriptCore | 0.986× | 0.938× | 0.994× | 0.917× |
+| Wago | 1.006× | 0.912× | 1.011× | 0.882× |
+
+All six parse and six validation averages were within 3% of their
+respective handwritten schedules. Both modes remain opt-in.
+[Paired ARM64 measurements](arm64-structural.tar.gz).
+
 ## Reproduce
 
-Run from the as-simd checkout with a sibling json-as checkout. The
+Run from the as-simd checkout with a sibling json-as checkout. For the
+three-layout comparison, keep those entries in the prepared
+`bench/simdjson/workloads.json`, build the three named models, and repeat
+with the transform at `cbd8dd00` for the handwritten profiles. The
 differential check compares scanner endpoints and traps against the
 matched control, tests all UTF-16 values in each prefix position, and
 checks JSON number syntax against JavaScript on complete arrays. The
