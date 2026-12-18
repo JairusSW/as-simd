@@ -29,11 +29,15 @@ uses the outlined resume schedule described below. The profiles apply at
 `-O3` and use the original UTF-16 code for short input, malformed text,
 and memory-edge cases.
 
-The compiler applies this specialization to the normalized source of
-the pinned utf-as module. The build confirms that the automatic and
-handwritten versions have the same function bodies when both go through
-the transform. It also confirms that the opposite conversion keeps the
-same body and that a changed source bypasses the specialization.
+The compiler matches the SIMD width counter and the scalar surrogate
+validation loop by structure. Function and local names can vary, and
+the vector constants can be inline or declared in the module. The
+[standalone corpus](structural.ts) checks all enabled profiles with
+independent names and inline masks. It also checks that different width
+rules, different validation rules, shadowed intrinsics, and shared memory
+keep their original code. The upstream build checks that automatic and
+handwritten versions emit the same function bodies under the transform
+and that UTF-8-to-UTF-16 sizing keeps its original function body.
 
 ## Complete Twitter JSON
 

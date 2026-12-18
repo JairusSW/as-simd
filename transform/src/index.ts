@@ -262,9 +262,9 @@ export default class AsSimdTransform extends Transform {
     if (canSpecialize && (utfLength === "seams" || utfLength === "ascii" || utfLength === "resume" ||
         utfLength === "outlined" || utfLength === "outlined-ascii")) {
       const sized = scheduleUtf16Length(parser, utfLength);
-      if (sized && (utfLength === "outlined" || utfLength === "outlined-ascii"))
-        this.outlinedHelpers.push(sized.internalPath + "/__lengthSeams");
-      if (sized && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+      if (utfLength === "outlined" || utfLength === "outlined-ascii")
+        this.outlinedHelpers.push(...sized);
+      if (sized.length && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] batched UTF-16 sizing across surrogate boundaries");
     }
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||

@@ -127,7 +127,7 @@ function __lengthCarry(a: v128, b: v128): i32 {
 
 @inline
 function __lengthSeams(src: usize, len: i32): u64 {
-  if (len < 256 || <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
+  if (len < 256 || len > 0x7fffffdf || <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
   let pos = 0;
   if (UTF_LENGTH_MODE == 6) {
     while (pos <= len - 32) {

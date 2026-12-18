@@ -20,7 +20,7 @@ function check(words, length = words.length, atEnd = false) {
     for (const [index, word] of words.entries()) view.setUint16(index * 2, word, true);
     let result;
     try {
-      result = api.utf8_length_from_utf16(pointer, length);
+      result = (api.utf8_length_from_utf16 ?? api.measureEncoded)(pointer, length);
     } catch (error) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       result = "trap";

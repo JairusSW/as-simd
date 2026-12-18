@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
-const signature = "971dfcb98ac2dddff63b7522e11a2a4676ad16c3244c2968d868f638abb17700";
+import { BlockStatement, FunctionDeclaration, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { matchUtfLengthCounters } from "./utf-length-pattern.js";
 const asciiPrefix = `
   while (pos <= len - 32) {
     const p = src + (<usize>pos << 1);
@@ -18,7 +17,7 @@ const entryDispatch = (outline) => `
   }
 `;
 const resumeDispatch = `
-  if (len - i >= 256 &&
+  if (len - i >= 256 && len <= 0x7fffffdf &&
       <u64>src + (<u64><u32>len << 1) <= (<u64>memory.size() << 16)) {
     const prefix = __lengthSeams(src + (<usize>i << 1), len - i);
     i += <i32>(prefix >> 32);
@@ -78,7 +77,9 @@ function __lengthSeams(src: usize, len: i32${resume ? ", first: i32" : ""}): u64
   // A valid pair crossing the original vector boundary can keep this scan
   // running after the source would enter its scalar tail. Check the whole
   // span so a later wide access cannot introduce a trap before validation.
-  if (${resume ? "len - first" : "len"} < 256 || <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
+  // Keep the original signed i + 32 behavior when that bound could wrap.
+  if (${resume ? "len - first" : "len"} < 256 || len > 0x7fffffdf ||
+      <u64>src + (<u64><u32>len << 1) > (<u64>memory.size() << 16)) return 0;
   let pos = ${resume ? "first" : "0"};
 ${mode === "ascii" || mode === "outlined-ascii" ? asciiPrefix : ""}  let total = ${resume ? "0" : "pos"};
   while (pos <= len - 32) {
@@ -120,47 +121,49 @@ ${mode === "ascii" || mode === "outlined-ascii" ? asciiPrefix : ""}  let total =
   }
   return (<u64><u32>${resume ? "(pos - first)" : "pos"} << 32) | <u32>total;
 }
-function __lengthDispatch(): void {
-  ${resume ? outlinedDispatch : mode === "resume" ? resumeDispatch : entryDispatch(outline)}
-}
 `;
 };
 export function scheduleUtf16Length(parser, mode) {
-    for (const owner of parser.sources) {
-        const entry = owner.statements.find(statement => statement instanceof FunctionDeclaration && statement.name.text === "utf8_length_from_utf16");
-        if (!(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement) ||
-            !(entry.body.statements[3] instanceof IfStatement))
-            continue;
-        if (createHash("sha256").update(ASTBuilder.build(owner)).digest("hex") !== signature)
-            continue;
-        const wide = entry.body.statements[3];
-        if (!(wide.ifTrue instanceof BlockStatement))
-            return;
-        const source = new Source(0, owner.normalizedPath, kernel(mode));
-        const tokenizer = new Tokenizer(source);
+    const helpers = new Map();
+    const candidates = [...matchUtfLengthCounters(parser)];
+    for (const { owner, body, wide, src, len, cursor, total } of candidates) {
+        const resume = mode === "resume" || mode === "outlined";
+        const dispatch = mode === "outlined" ? outlinedDispatch : mode === "resume" ? resumeDispatch :
+            entryDispatch(mode === "outlined-ascii");
+        const names = new Map([["src", src], ["len", len], ["i", cursor], ["total", total]]);
+        let local = "prefix";
+        while ([src, len, cursor, total].includes(local))
+            local += "_";
+        names.set("prefix", local);
+        const existing = helpers.has(owner);
+        const text = (existing ? "" : kernel(mode)) + "function __lengthDispatch(): void {\n" +
+            dispatch.replace(/[A-Za-z_$][\w$]*/g, name => names.get(name) ?? name) + "\n}";
+        const tokenizer = new Tokenizer(new Source(0, owner.normalizedPath, text));
         const previous = parser.currentSource;
         const declarations = [];
         parser.currentSource = owner;
         try {
-            for (let i = 0; i < 7; i++) {
+            for (let i = 0; i < (existing ? 1 : 7); i++) {
                 const declaration = parser.parseTopLevelStatement(tokenizer);
                 if (!(declaration instanceof FunctionDeclaration))
-                    return;
+                    break;
                 declarations.push(declaration);
             }
         }
         finally {
             parser.currentSource = previous;
         }
-        const dispatch = declarations.pop()?.body;
-        if (!(dispatch instanceof BlockStatement))
-            return;
+        if (declarations.length !== (existing ? 1 : 7))
+            continue;
+        const fragment = declarations.pop()?.body;
+        if (!(fragment instanceof BlockStatement))
+            continue;
         owner.statements.push(...declarations);
-        if (mode === "resume" || mode === "outlined")
-            wide.ifTrue.statements.splice(1, 0, ...dispatch.statements);
+        if (resume)
+            wide.statements.splice(1, 0, ...fragment.statements);
         else
-            entry.body.statements.splice(3, 0, ...dispatch.statements);
-        return owner;
+            body.statements.splice(3, 0, ...fragment.statements);
+        helpers.set(owner, owner.internalPath + "/__lengthSeams");
     }
-    return undefined;
+    return [...helpers.values()];
 }
