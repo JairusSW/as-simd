@@ -495,10 +495,10 @@ export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borro
 export function streamIndexedWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression, resolve: (expr: Expression) => Expression,
     pointer: (expr: Expression) => string | undefined) => WordWindow | undefined,
-  definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule, ordered = false,
+  definitions: string[], statement: (text: string) => Statement, paired?: PairSchedule, ordered = false, indexedPairs = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
-  for (const stream of wordIndexedStreams(fn, true)) {
+  for (const stream of wordIndexedStreams(fn, true, indexedPairs, indexedPairs, indexedPairs)) {
     const resolve = indexedWordLocals(stream);
     if (!resolve) continue;
     const window = match(stream.call, resolve, stream.pointer);

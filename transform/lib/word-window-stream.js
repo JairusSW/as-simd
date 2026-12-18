@@ -442,9 +442,9 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
     }
     return result;
 }
-export function streamIndexedWordWindows(fn, prefix, borrow, match, definitions, statement, paired, ordered = false) {
+export function streamIndexedWordWindows(fn, prefix, borrow, match, definitions, statement, paired, ordered = false, indexedPairs = false) {
     const result = [];
-    for (const stream of wordIndexedStreams(fn, true)) {
+    for (const stream of wordIndexedStreams(fn, true, indexedPairs, indexedPairs, indexedPairs)) {
         const resolve = indexedWordLocals(stream);
         if (!resolve)
             continue;
