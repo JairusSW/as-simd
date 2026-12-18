@@ -136,6 +136,15 @@ function firstMask(
       return firstMask((n as b.BlockInfo).children[0], vector, inspectRaw, (x) =>
         raw._BinaryenBlockSetChildAt(expr, 0, x),
       );
+    case b.IfId: {
+      const branch = n as b.IfInfo;
+      const check = b.getExpressionInfo(branch.condition) as b.BinaryInfo;
+      const safeOperand = (x: number) => [b.LocalGetId, b.ConstId].includes(b.getExpressionId(x));
+      if (!inspectRaw || branch.ifFalse || check.id !== b.BinaryId || check.op !== b.LeUInt32 ||
+          !safeOperand(check.left) || !safeOperand(check.right)) return;
+      // A range check does not change the vector's reaching definition.
+      return firstMask(branch.ifTrue, vector, inspectRaw, x => raw._BinaryenIfSetIfTrue(expr, x));
+    }
     case b.BreakId:
       return firstMask((n as b.BreakInfo).value, vector, inspectRaw, (x) =>
         raw._BinaryenBreakSetValue(expr, x),

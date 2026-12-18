@@ -1,0 +1,41 @@
+# Repeated-value scan exits
+
+The optimizer recognizes vector, packed integer, and scalar scans
+that consume consecutive lanes equal to a constant. On a mismatch
+it reuses the loaded value to find the first different byte,
+halfword, or word. It can do this when subsequent stages use the
+same constant and their reads fit within the failed probe. The
+original suffix handles short spans and wrapping pointer arithmetic.
+The matcher works on the compiled Wasm, including literal splats and
+vector equality or inequality tests.
+
+`AS_SIMD_JSON_SPACE_EXIT=mask` uses a SIMD lane mask for the exit.
+`AS_SIMD_JSON_SPACE_EXIT=word` finds the offset in integer registers.
+[Independent AssemblyScript fixture](scan.ts) ·
+[Pinned json-as validation](../../json-as/space-exit).
+
+## Reproduce
+
+```sh
+arch=x64
+root=build/repeated-scans
+source=corpora/first-match/repeated
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh "$1/bench.sh" "$2" build
+  node "$1/fixtures.mjs"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh \
+    "$3/wago-$2" corpora/utf-length/swar-runs/wago.go
+' sh "$source" "$arch" "$root"
+dir="$root/$arch/v8"
+atock -t test -- node "$source/check.mjs" "$dir/control.wasm" "$dir/mask.wasm" "$dir/word.wasm"
+atock -t bench -d 'as-simd: repeated-value scans' -- \
+  sh "$source/bench.sh" "$arch" measure "$root/wago-$arch/wago"
+SWAR_RUNS_MODULES_DIR="$root/$arch" node corpora/utf-length/swar-runs/report.mjs \
+  "$arch" "$root/input" "$root/$arch/results" control mask word hand
+```
+
+Pass `--wrap` to the check to exercise the 4 GiB wasm32 boundary.
+For ARM64 builds use `arch=arm64`. For the Ryzen results, build the
+Wago runner for Linux AMD64 and stage the files at the same paths on
+`remote`. Run the measurement through `atock --on remote`.

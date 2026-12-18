@@ -11,7 +11,7 @@ import { scheduleJsonStructural } from "./json-structural.js";
 import { isPackedIntervalSchedule, schedulePackedIntervals } from "./packed-interval-scans.js";
 import { scheduleJsonNumberPrefix } from "./json-number-prefix.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
-import { scheduleJsonSpaceExit } from "./json-space-exit.js";
+import { scheduleRepeatedScanExits } from "./repeated-scan-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
 import { scheduleJsonStringEvents } from "./json-string-events.js";
 import { scheduleJsonCloseRuns } from "./json-close-runs.js";
@@ -192,10 +192,6 @@ export default class AsSimdTransform extends Transform {
     if (canSpecialize && process.env["AS_SIMD_JSON_SHORT_KEYS"] === "1" &&
         scheduleJsonShortKeys(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
       console.error("[as-simd] packed common short JSON keys");
-    const jsonSpaceExit = process.env["AS_SIMD_JSON_SPACE_EXIT"];
-    if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
-        scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-      console.error("[as-simd] located JSON indentation ends from existing loads");
     const jsonCloseRuns = process.env["AS_SIMD_JSON_CLOSE_RUNS"];
     if (canSpecialize && (jsonCloseRuns === "run" || jsonCloseRuns === "word") &&
         scheduleJsonCloseRuns(parser, jsonCloseRuns === "word") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
@@ -687,6 +683,10 @@ export default class AsSimdTransform extends Transform {
     const options = this.program?.options;
     const speedBuild = options !== undefined &&
       options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+    const repeatedExits = process.env["AS_SIMD_JSON_SPACE_EXIT"];
+    const scanExits = (repeatedExits === "mask" || repeatedExits === "word")
+      ? scheduleRepeatedScanExits(module, repeatedExits) : 0;
+    if (debug && scanExits) console.error(`[as-simd] reused failed loads in ${scanExits} repeated-value scans`);
     let wideKernels = 0;
     // Preserve domain-specific calls with dynamic loop bounds before the
     // generic inliner expands their portable fallback bodies.
@@ -1202,6 +1202,7 @@ export default class AsSimdTransform extends Transform {
     }
     return laneComparisons + laneIntervals + scalarFloatComparisons + mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + nanMasks + modularLanes + stats.rewrites + loops + constants +
       byteReductions + recordBatches + nativeByteMaps +
-      wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
+      wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + scanExits +
+      (interleaved?.size ?? 0) > 0;
   }
 }

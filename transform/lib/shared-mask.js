@@ -111,6 +111,15 @@ function firstMask(expr, vector, inspectRaw, set) {
     switch (n.id) {
         case b.BlockId:
             return firstMask(n.children[0], vector, inspectRaw, (x) => raw._BinaryenBlockSetChildAt(expr, 0, x));
+        case b.IfId: {
+            const branch = n;
+            const check = b.getExpressionInfo(branch.condition);
+            const safeOperand = (x) => [b.LocalGetId, b.ConstId].includes(b.getExpressionId(x));
+            if (!inspectRaw || branch.ifFalse || check.id !== b.BinaryId || check.op !== b.LeUInt32 ||
+                !safeOperand(check.left) || !safeOperand(check.right))
+                return;
+            return firstMask(branch.ifTrue, vector, inspectRaw, x => raw._BinaryenIfSetIfTrue(expr, x));
+        }
         case b.BreakId:
             return firstMask(n.value, vector, inspectRaw, (x) => raw._BinaryenBreakSetValue(expr, x));
         case b.ReturnId:

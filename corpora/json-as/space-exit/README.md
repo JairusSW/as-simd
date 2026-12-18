@@ -9,14 +9,17 @@ Both profiles use the original 64-bit load for a short run after a
 newline. The word XOR identifies the first non-space without a second
 load.
 
-The transform matches the pinned `skipCursorSpaces` body before
-rewriting it. It preserves the bounds tests and their load widths.
-The remaining scalar tail still handles spans shorter than a word.
-Both profiles are opt-in.
+The transform recognizes the compiled equality scans and scalar
+cleanup. It reuses a failed load when every skipped cleanup read
+would stay within that load. It preserves the original suffix
+if address arithmetic wraps. Both profiles are opt-in.
+[Independent byte and word fixtures](../../first-match/repeated).
 
 ```sh
-npm run build:transform
-node corpora/json-as/space-exit/check.mjs
+atock -t test -- sh -ec '
+  npm run build:transform
+  node corpora/json-as/space-exit/check.mjs
+'
 ```
 
 The focused fixture checks all UTF-16 values in each of eight lanes,
@@ -24,8 +27,7 @@ both callers that specialize their vector and word loops, and
 truncated spans at the end of linear memory.
 It also builds the mask version with
 `AS_SIMD_FIRST_LANE_WORDS=branch`. The general optimizer can replace a
-guarded comparison-to-zero and bitmask with the GP lane search, without
-the JSON-specific `word` profile.
+guarded comparison-to-zero and bitmask with the GP lane search.
 
 ## Allocation-free splats in the json-as whitespace scanner
 
