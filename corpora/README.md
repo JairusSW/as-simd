@@ -2142,8 +2142,8 @@ The host was on AC with background VM and indexing activity.
 
 FFmpeg verified decoded PCM, and differential checks cover mutable
 CRC tables, overlaps in either direction, late odd samples, and
-writes before a trap. The build also checks a changed encoder
-declaration and compares the automatic binaries with the timed
+writes before a trap. The build also checks an alternate checksum
+polynomial and compares the automatic binaries with the timed
 handwritten builds byte for byte.
 [Raw samples, host snapshots, and module hashes](flac/crc-copy-results).
 
@@ -2166,6 +2166,55 @@ done
 Use `AS_SIMD_FLAC_COPY_CRC=0` to retain separate passes in an ARM64
 JavaScript build. For replay, extract `flac/crc-copy-results/samples.tar.gz`
 and pass its `results-12` or `results-16` directory to the reporter.
+
+#### Recognizing the encoder by its copy and CRC operations
+
+The transform matches the byte-swapped PCM copy, the CRC-16 table
+initialization and recurrence, and the final checksum write. Function and
+local names and header field literals can vary. The entry and outlined
+schedules also match the header's writes because their guards run before
+the header. The inline schedule checks spans after the header and confirms
+the live table before fusing.
+
+The results below use an independently renamed encoder with the same
+16-bit FLAC format. The control uses the prior transform, which does not
+find the renamed encoder. Rates are paired MiB/s of PCM at 32,768 samples.
+
+| Host | Runtime | Prior transform | Structural fusion | Ratio |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 7,233 | 10,956 | 1.51× |
+| M4 Max | JavaScriptCore | 7,101 | 11,528 | 1.62× |
+| M4 Max | Wago | 5,357 | 3,222 | 0.60× |
+| Ryzen 9 5950X | V8 | 5,219 | 10,131 | 1.94× |
+| Ryzen 9 5950X | JavaScriptCore | 4,832 | 9,116 | 1.89× |
+| Ryzen 9 5950X | Wago | 6,048 | 4,505 | 0.74× |
+
+Explicit x64 V8 and JavaScriptCore speed profiles now select fusion by
+default. The Ryzen run gained 26–27% at the 256-sample cutoff and
+remained within 4.2% on the 12-bit fallback at the two larger sizes.
+Wago retains the two-pass default. The JavaScript defaults were checked
+byte for byte against the timed modules. The original ARM64 builds and
+SIMD-free builds matched the previous transform.
+[ARM64 receipts](flac/crc-copy-structure-results/arm64.tar.gz),
+[Ryzen receipts, including the cutoff and 12-bit fallback](flac/crc-copy-structure-results/x64.tar.gz).
+
+```sh
+arch=arm64
+root=build/flac-pack-crc-copy
+mkdir -p build/crc-prior
+git archive 3f69f078 assembly transform/lib transform/package.json | tar -xf - -C build/crc-prior
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/flac/build-copy-structure.sh "$arch" ./build/crc-prior/transform/lib/index.js
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+AS_SIMD_HALFWORD_SUITE=flac-pack-crc-copy atock -t bench -d 'as-simd: renamed FLAC copy and CRC' -e 2m -- \
+  sh corpora/dot/measure-halfword.sh "$arch" "$root/pcm-16.bin" "$root/results" "$root/wago-runner/wago" 4000 65536
+node corpora/stream-cursors/report-tiles.mjs "$root/pcm-16.bin" "$root/results"
+```
+
+The receipt profile named `hand` is the automatically fused module.
+Use `arch=x64` for Ryzen. The cutoff comparison passes `512 1024`
+as the size arguments. The fallback comparison uses PCM from
+`samples(wav, 32768, 4)` in [the fixture generator](flac/input.mjs).
 
 #### GP words and deferred stores for the one-pass encoder
 
