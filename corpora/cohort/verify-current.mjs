@@ -205,10 +205,7 @@ function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, 
   }
 }
 
-if (!prebuilt && !against) {
-  const version = execFileSync(join(dependencies, ".bin", "asc"), ["--version"], { encoding: "utf8" }).trim();
-  assert.equal(version, "Version 0.28.20", "use AssemblyScript 0.28.20 to reproduce the archived modules");
-}
+let installedCompiler;
 function verify([key, runs]) {
   if (against) {
     for (const run of runs) replay(run, resolve(against, run.arch));
@@ -218,10 +215,15 @@ function verify([key, runs]) {
     for (const run of runs) replay(run, resolve(prebuilt, key));
     return;
   }
+  const { commit, arch } = runs[0];
+  const compilers = new Set(runs.flatMap(run => run.manifest?.asc ? [run.manifest.asc] : []));
+  assert.ok(compilers.size <= 1, `conflicting compiler versions for ${key}`);
+  const compiler = [...compilers][0] ?? "Version 0.28.20";
+  installedCompiler ??= execFileSync(join(dependencies, ".bin", "asc"), ["--version"], { encoding: "utf8" }).trim();
+  assert.equal(installedCompiler, compiler, `use AssemblyScript ${compiler.replace(/^Version /, "")} to rebuild ${commit.slice(0, 8)}/${arch}`);
   const temporary = mkdtempSync(join(tmpdir(), "as-simd-cohort-"));
   const source = join(temporary, "source");
   const modules = join(temporary, "modules");
-  const { commit, arch } = runs[0];
   let checkedOut = false;
   try {
     git("worktree", "add", "--quiet", "--detach", source, commit);
