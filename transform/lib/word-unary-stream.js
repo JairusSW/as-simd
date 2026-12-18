@@ -309,15 +309,17 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
     const stageMulti = engine === "wago";
     const packedWidth = wordWidth || (predicateStreams ? 4 : 0);
     const multiWidth = stageMulti ? Math.min(packedWidth, 2) : packedWidth;
+    const cursorLocals = cursorMaps === "word" || cursorMaps === "tile" || cursorMaps === "portable";
+    const selectedCursorMaps = cursorMaps === "selected" || cursorMaps === "portable";
     const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
     const loops = wordWidth || floatWidth || hasShuffle || clampWidth || channelLabels
         ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth || !!channelLabels || floatWidth !== 0) : [];
     if (clampWidth)
         loops.push(...wordStreamLoops(fn, 1, true));
     if (binaryWidth || cursorArithmetic || cursorBulk || cursorHalfwordDifference || cursorMaps || predicateStreams || equalRuns)
-        loops.push(...wordStreamLoops(fn, 3, !!predicateStreams || binaryWidth !== 0));
+        loops.push(...wordStreamLoops(fn, 3, !!predicateStreams || binaryWidth !== 0 || cursorLocals));
     if (wide || cursorBulk || predicateStreams || cursorArithmetic && (cursorAll || specializeEqual))
-        loops.push(...wordStreamLoops(fn, 4, !!predicateStreams));
+        loops.push(...wordStreamLoops(fn, 4, !!predicateStreams || cursorLocals));
     if (wide)
         loops.push(...wordStreamLoops(fn, 5));
     const indexedCandidates = indexed || (hasShuffle || clampWidth) && shuffleStreams.indexed;
@@ -353,7 +355,8 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
             ? clampMap(expr, prefix, vector, lane, pointer, resolve, injected, clampSchedule.perChannelOnly) : undefined;
         const predicateOnly = !regularResolve || !!aliases?.size || !!forLoop && indexed === "predicate";
         const floatAliases = !!regularResolve && !!aliases?.size && (floatWidth !== 0 || binaryWidth !== 0);
-        if (!shuffle && !clamp && !labels && (predicateOnly && !predicateStreams && !floatAliases || forLoop && !indexed ||
+        const cursorAliases = cursorLocals && !!regularResolve && !!aliases?.size;
+        if (!shuffle && !clamp && !labels && (predicateOnly && !predicateStreams && !floatAliases && !cursorAliases || forLoop && !indexed ||
             "cursors" in stream && stream.cursors.length === 1))
             continue;
         const tryMulti = multiSetting === "1" || multiSetting === undefined && (indexed === "all" || named);
@@ -362,7 +365,11 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
             expr.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
         const mapOperation = cursorMaps && lane(expr);
         const mapMethod = cursorMaps && vector(expr);
-        const directLoads = (call) => call.args.every(arg => arg instanceof CallExpression && vector(arg) === "load");
+        const directLoad = (arg) => {
+            const value = resolve(arg);
+            return value instanceof CallExpression && vector(value) === "load";
+        };
+        const directLoads = (call) => call.args.every(directLoad);
         const operation = lane(expr) ?? "";
         const tunedResidual = tunedEqualRuns &&
             (/^sub<[iu]8>$/.test(operation) || engine === "jsc" && operation === "sub_sat<i16>");
@@ -370,22 +377,24 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
             (tunedResidual ||
                 equalRuns && (vector(expr) === "xor" || /^(sub<[iu](8|16|32|64)>|sub_sat<i(8|16)>)$/.test(operation)));
         const halfwordSub = mapOperation === "sub<i16>" || mapOperation === "sub<u16>";
-        const xorTree = cursorMaps === "selected" && mapMethod === "xor" &&
-            expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "load") &&
-            expr.args.some(arg => arg instanceof CallExpression && vector(arg) === "xor" && directLoads(arg));
-        const cursorMap = equalRun ? "word" : !forLoop && (cursorMaps === "selected"
+        const xorTree = selectedCursorMaps && mapMethod === "xor" && expr.args.some(directLoad) &&
+            expr.args.some(arg => {
+                const value = resolve(arg);
+                return value instanceof CallExpression && vector(value) === "xor" && directLoads(value);
+            });
+        const cursorMap = equalRun ? "word" : !forLoop && (selectedCursorMaps
             ? (xorTree || (mapMethod === "andnot" || halfwordSub) && directLoads(expr)) && "word"
             : cursorMaps);
         const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap || predicateStreams;
         const multiCandidate = !shuffle && !clamp && !labels && (packedWidth || cursorMap) && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)
             ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide, predicateStreams) : undefined;
         const wideCandidate = multiCandidate?.sources.length === 4;
-        const scheduledMap = cursorMap && multiCandidate && (equalRun ? multiCandidate.sources.length === 2 : cursorMaps === "selected"
+        const scheduledMap = cursorMap && multiCandidate && (equalRun ? multiCandidate.sources.length === 2 : selectedCursorMaps
             ? xorTree ? multiCandidate.sources.length === 3 && multiCandidate.sources.includes(stream.dst)
                 : multiCandidate.sources.length === 2
             : multiCandidate.bitwiseOnly ||
                 (halfwordSub || /^avgr<u(?:8|16)>$/.test(mapOperation ?? "")) && directLoads(expr));
-        const multi = multiCandidate && (!(predicateOnly || !wordWidth && !cursorMap) || multiCandidate.hasPredicate) &&
+        const multi = multiCandidate && (!(predicateOnly && !cursorAliases || !wordWidth && !cursorMap) || multiCandidate.hasPredicate) &&
             (!selectedWide || !wideCandidate || multiCandidate.bitwiseOnly) && (!("cursors" in stream) ||
             (scheduledMap || cursorArithmetic || halfwordDifference || wideCandidate || multiCandidate.hasPredicate ||
                 multiCandidate.sources.length === 3 && multiCandidate.alternatives.length > 0) &&
