@@ -1,5 +1,5 @@
 import { simdTarget } from "./target.js";
-import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, } from "./word-stream-loop.js";
+import { indexedWordLocals, resolveWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, } from "./word-stream-loop.js";
 export function qualifiedPairedWindow(window) {
     return window.taps === 3 && window.lane === "u8" && window.start === 0 && window.tapStride === window.laneBytes;
 }
@@ -423,16 +423,19 @@ function orderedWindowBody(window, helper, prefix, borrow, counted = false) {
 }
 export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired, tunedHalfRange = false, ordered = false) {
     const result = [];
-    const streams = wordStreamLoops(fn, 2);
+    const streams = wordStreamLoops(fn, 2, ordered, ordered);
     if (ordered)
-        streams.push(...wordStreamLoops(fn, 3));
+        streams.push(...wordStreamLoops(fn, 3, true, true));
     for (const stream of streams) {
-        const window = match(stream.call);
+        const resolve = resolveWordLocals(stream.call.args[1], stream.aliases);
+        if (!resolve)
+            continue;
+        const window = match(stream.call, resolve);
         if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
             Math.floor(window.taps / 2) * window.tapStride > 8)
             continue;
         const complete = ordered && qualifiedPairedWindow(window);
-        if (stream.cursors.length === 3 && !complete)
+        if ((stream.aliases.size || stream.cursors.length === 3) && !complete)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));

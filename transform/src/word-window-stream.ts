@@ -1,7 +1,7 @@
 import type { CallExpression, Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
 import { simdTarget } from "./target.js";
 import {
-  indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, type WordStreamSetup,
+  indexedWordLocals, resolveWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamSetup, type WordStreamSetup,
 } from "./word-stream-loop.js";
 
 export type WordWindow = {
@@ -472,18 +472,20 @@ function orderedWindowBody(window: WordWindow, helper: string, prefix: string, b
 
 /** Carry intermediate extrema between pairs of output words. */
 export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
-  match: (call: CallExpression) => WordWindow | undefined, definitions: string[],
+  match: (call: CallExpression, resolve: (expr: Expression) => Expression) => WordWindow | undefined, definitions: string[],
   statement: (text: string) => Statement, paired?: PairSchedule, tunedHalfRange = false, ordered = false,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
-  const streams = wordStreamLoops(fn, 2);
-  if (ordered) streams.push(...wordStreamLoops(fn, 3));
+  const streams = wordStreamLoops(fn, 2, ordered, ordered);
+  if (ordered) streams.push(...wordStreamLoops(fn, 3, true, true));
   for (const stream of streams) {
-    const window = match(stream.call);
+    const resolve = resolveWordLocals(stream.call.args[1], stream.aliases);
+    if (!resolve) continue;
+    const window = match(stream.call, resolve);
     if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
         Math.floor(window.taps / 2) * window.tapStride > 8) continue;
     const complete = ordered && qualifiedPairedWindow(window);
-    if (stream.cursors.length === 3 && !complete) continue;
+    if ((stream.aliases.size || stream.cursors.length === 3) && !complete) continue;
     const helper = `${prefix}Window${definitions.length}`;
     definitions.push(streamBody(window, helper, prefix, borrow, paired, tunedHalfRange));
     if (complete) definitions.push(orderedWindowBody(window, helper, prefix, borrow, true));

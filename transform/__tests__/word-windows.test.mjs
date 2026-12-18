@@ -14,6 +14,69 @@ execFileSync("node_modules/.bin/asc", [binarySource, "--config", "none", "--disa
 { env: { ...process.env, AS_SIMD_WORD_BINARY_MORPHOLOGY: "2" } });
 assert.equal(new Set(readFileSync(packedBinaryWat, "utf8").match(/BinaryMorphology\d+/g)).size, 2);
 execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", nativeBinary, packedBinary], { stdio: "inherit" });
+
+const cursorSource = dir + "/cursor-locals.ts";
+writeFileSync(cursorSource, `
+export function namedByteMinimum(dst: usize, src: usize, count: u32): u32 {
+  let input = src;
+  let output = dst;
+  while (count--) {
+    const first = v128.load(input);
+    const middle = v128.load(input, 1);
+    const last = v128.load(input, 2);
+    const pair = i8x16.min_u(last, middle);
+    v128.store(output, i8x16.min_u(first, pair));
+    input += 16;
+    output += 16;
+  }
+  return u32(output) * 59 + u32(input) * 23 + count;
+}
+`);
+const cursorNative = dir + "/cursor-native.wasm";
+const cursorPacked = dir + "/cursor-packed.wasm";
+const cursorWat = dir + "/cursor-packed.wat";
+execFileSync("node_modules/.bin/asc", [cursorSource, "--config", "none", "--enable", "simd", "-O3", "-o", cursorNative]);
+const cursorEnv = { ...process.env };
+for (const key of ["AS_SIMD_TARGET", "AS_SIMD_ENGINE", "AS_SIMD_WORD_WINDOWS"]) delete cursorEnv[key];
+execFileSync("node_modules/.bin/asc", [cursorSource, "--config", "none", "--disable", "simd", "-O3",
+  "--transform", "./transform", "-o", cursorPacked, "-t", cursorWat], { env: cursorEnv });
+const cursorFunctions = readFileSync(cursorWat, "utf8").split(/\n \(func /);
+const namedCursor = cursorFunctions.find(form => form.startsWith(`$${cursorSource.slice(0, -3)}/namedByteMinimum `));
+assert.ok(namedCursor);
+assert.match(namedCursor, /__as_simd_wordsWindow\d+/);
+assert.doesNotMatch(namedCursor, /\bcall\b/);
+for (const bounds of ["--bands", "--large"])
+  execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", bounds, cursorNative, cursorPacked],
+    { stdio: "inherit" });
+
+const unused = dir + "/unused-window-load.ts";
+writeFileSync(unused, `
+export function run(dst: usize, src: usize, count: u32): void {
+  while (count--) {
+    const unused = v128.load(src, 3);
+    const first = v128.load(src);
+    const middle = v128.load(src, 1);
+    const last = v128.load(src, 2);
+    v128.store(dst, i8x16.max_u(first, i8x16.max_u(last, middle)));
+    src += 16;
+    dst += 16;
+  }
+}
+`);
+const unusedWat = dir + "/unused-window-load.wat";
+const unusedWasm = dir + "/unused-window-load.wasm";
+execFileSync("node_modules/.bin/asc", [unused, "--config", "none", "--runtime", "stub", "--disable", "simd", "-O3",
+  "--transform", "./transform", "-o", unusedWasm, "-t", unusedWat], { env: cursorEnv });
+assert.doesNotMatch(readFileSync(unusedWat, "utf8"), /__as_simd_wordsWindow\d+/);
+const { instance: { exports: unusedLoad } } = await WebAssembly.instantiate(readFileSync(unusedWasm), {
+  env: { abort() { throw Error("AssemblyScript abort"); } },
+});
+const unusedBase = unusedLoad.memory.grow(1) * 65536;
+const unusedBytes = new Uint8Array(unusedLoad.memory.buffer, unusedBase, 16);
+unusedBytes.fill(42);
+assert.throws(() => unusedLoad.run(unusedBase, unusedLoad.memory.buffer.byteLength - 18, 1), WebAssembly.RuntimeError);
+assert.ok(unusedBytes.every(byte => byte === 42));
+
 for (const [input, mode] of [
   [binarySource, "mask4"],
   ["corpora/byte-windows/binary-morphology-hand.ts", "stream4"],

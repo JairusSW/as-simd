@@ -1933,13 +1933,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
                     ? window : undefined;
             };
-            const matchCursorWindow = (call) => {
-                const previous = matchWindow(call);
+            const matchCursorWindow = (call, resolve) => {
+                const previous = matchWindow(call, resolve);
                 if (previous || !streamArm)
                     return previous;
                 if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
                     return undefined;
-                const window = widerWordWindow(call.args[1], injected, 3, undefined, undefined, true);
+                const window = widerWordWindow(call.args[1], injected, 3, resolve, undefined, true);
                 return window && selectedChannelWindow(window) ? window : undefined;
             };
             const windowBorrow = portablePairs && borrowMode === undefined ? "bool" : borrow;
