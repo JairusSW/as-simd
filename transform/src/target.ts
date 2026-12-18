@@ -132,7 +132,13 @@ function nativeFloatComparisons(): boolean {
 export function firRollingWidth(speedBuild: boolean): 2 | 4 | undefined {
   if (!speedBuild) return;
   const setting = process.env["AS_SIMD_ROLLING_FIR"];
-  return setting === undefined ? tunedFirWidth() : setting === "2" ? 2 : setting === "4" ? 4 : undefined;
+  if (setting !== undefined) return setting === "2" ? 2 : setting === "4" ? 4 : undefined;
+  const tuned = tunedFirWidth();
+  if (tuned) return tuned;
+  const target = simdTarget();
+  if (process.env["AS_SIMD_ENGINE"] === undefined &&
+      (target === undefined || target === "portable" || target === "arm64" || target === "x64")) return 2;
+  return;
 }
 
 export function integerProductFactoring(speedBuild: boolean): IntegerProductFactoring | undefined {

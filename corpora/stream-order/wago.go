@@ -1291,6 +1291,9 @@ func main() {
 		case "integer-fir-sparse":
 			profiles = []string{"plain", "control", "hand", "roll2", "roll4"}
 			kernels = []string{"sparseEchoPcm", "dilatedChannels"}
+		case "integer-fir-portable":
+			profiles = []string{"plain", "control", "hand", "roll2", "roll4"}
+			kernels = []string{"smoothPcm", "slopePcm", "channelFir", "sparseEchoPcm", "dilatedChannels"}
 		case "affine-products-portable":
 			profiles = []string{"plain", "polyfill", "word-control", "word-factored"}
 			kernels = []string{"counterMerge", "counterResidual", "sensorSum", "pcmDifference"}

@@ -3,18 +3,21 @@ import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
 const sparse = process.env.AS_SIMD_FIR_SPARSE_CAPTURE === "1";
-const filters = sparse ? {
+const portable = process.env.AS_SIMD_FIR_PORTABLE_CAPTURE === "1";
+const sparseFilters = {
   sparseEchoPcm: { step: 8, tap: 16, weights: [19841, 5123, -3097, 1421], rounded: true },
   dilatedChannels: {
     step: 16, tap: 32, weights: [[3, 5, -7, 13], [-5, 11, 17, -3], [7, -13, 3, 19], [23, 3, -11, 5]],
   },
-} : {
+};
+const denseFilters = {
   smoothPcm: { step: 8, tap: 2, weights: [211, 1129, 4081, 21926, 4081, 1129, 211], rounded: true },
   slopePcm: { step: 8, tap: 2, weights: [29, -177, 729, -4512, 4512, -729, 177, -29] },
   channelFir: {
     step: 16, tap: 16, weights: [[3, -5, 7, -2147483648], [19, 23, -29, 31], [19, 23, -29, 31], [-3, 5, -7, -2147483648]],
   },
 };
+const filters = portable ? { ...denseFilters, ...sparseFilters } : sparse ? sparseFilters : denseFilters;
 const [plainFile, ...files] = process.argv.slice(2);
 assert.ok(plainFile && files.length);
 const profiles = await Promise.all([plainFile, ...files].map(async file => {
@@ -39,7 +42,7 @@ for (const profile of profiles.filter(({ file }) => file.endsWith("/auto.wasm"))
   for (const [name, count] of Object.entries(profile.multiplies))
     assert.ok(count < profiles[0].multiplies[name], `${profile.file} ${name}: ${count} multiplies`);
 }
-for (const profile of profiles.filter(({ file }) => !sparse && /\/roll[24]\.wasm$/.test(file))) {
+for (const profile of profiles.filter(({ file }) => !sparse && !portable && /\/roll[24]\.wasm$/.test(file))) {
   const auto = profiles.find(({ file }) => file.endsWith("/auto.wasm"));
   for (const [name, count] of Object.entries(profile.loads))
     assert.ok(count < auto.loads[name], `${profile.file} ${name}: ${count} vector loads per vector store`);
