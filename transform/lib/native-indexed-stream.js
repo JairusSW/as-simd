@@ -2,7 +2,7 @@ import { BlockStatement, CallExpression, DeclarationStatement, FloatLiteralExpre
 import { walk } from "./source-tree.js";
 import { indexedWordLocals, wordIndexedSpan, wordIndexedStreams } from "./word-stream-loop.js";
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
-const reserved = new Set(["v128", "u32", "usize", ...lanes]);
+const reserved = new Set(["v128", "i32", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
 const arithmetic = /^(?:abs|neg|splat|add|sub|mul|div|avgr_u|(?:add|sub)_sat_[su]|(?:lt|le|gt|ge)(?:_[su])?|eq|ne)$/;
 const extrema = /^(?:min|max)_[su]$/;
