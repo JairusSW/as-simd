@@ -19,6 +19,51 @@ in-place, and overlapping buffers, including exact boundaries and
 traps after partial writes. A second fixture checks the loop indices and
 offsets that remain live after the pair.
 
+## Constant byte maps inside one loop
+
+At `-O3`, a byte permutation can absorb surrounding constant bit masks
+within one SIMD expression. The transform tracks the source byte and the
+preserved and flipped bits for every output lane. It reuses a single
+captured input and requires a lower operation count after accounting for
+adjacent swizzles that the existing optimizer already combines. A load or
+call still executes even when the output becomes constant.
+
+The default emits a strict single-table swizzle. In the first M4 trial, a
+two-input shuffle that supplied constant lanes cut the operation count but
+slowed the camera and preview loops by up to 48% on V8. The single-table
+schedule kept the camera loop at parity and improved the two rewritten
+loops. These paired measurements used 64 KiB inputs and report MiB/s.
+
+| M4 Max runtime | Stereo PCM before | Stereo PCM after | Alpha preview before | Alpha preview after |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 52,744 | 55,739 | 54,929 | 58,163 |
+| JavaScriptCore | 56,890 | 63,393 | 57,136 | 62,343 |
+| Wago | 28,465 | 29,767 | 30,296 | 31,595 |
+
+The same run compares stock SIMD and an independent handwritten SIMD loop
+at 64 KiB and 1 MiB. The build compares full memory contents for all profiles
+on overlapping, unaligned, and trapping spans.
+[ARM64 rates and samples](byte-map-expression-results/arm64).
+
+Use AssemblyScript 0.28.21 and the Twitter input from json-as commit
+`05a114f0f7223ee59513ea6c56a856933496fa58`. Build the
+[Wago stream runner](../stream-order#reproduce) at revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+```sh
+arch=arm64
+export AS_SIMD_MAP_BUILD_DIR=build/byte-map-expressions AS_SIMD_MAP_SUITE=channel-chain
+root=$AS_SIMD_MAP_BUILD_DIR
+mkdir -p "$root/prior"
+git archive eb59c985 transform/lib transform/package.json | tar -xf - -C "$root/prior"
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/map-fusion/build-byte-map-expressions.sh \
+  "$arch" "./$root/prior/transform/lib/index.js"
+atock -t bench -d 'as-simd: byte-map expressions' -e 3m -- \
+  sh corpora/map-fusion/measure.sh "$arch" "$TWITTER_PAYLOAD" "$root/results/$arch" "$WAGO_STREAM_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs "$TWITTER_PAYLOAD" "$root/results/$arch"
+```
+
 ### Adjacent passes with unequal bounds
 
 The common-prefix schedule applies both pointwise operations while both
