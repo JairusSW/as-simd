@@ -1,0 +1,14 @@
+{
+  "previous": "b9fc997f7cd4bbcae714e7eb3a6e0801888277cc",
+  "current": "54a74be9",
+  "blakeAs": "1b4ce1f73a82524a6a8c42975de998621a0eb56d",
+  "asc": "0.28.21",
+  "equalWasmSha256": {
+    "arm64-jsc": "2e3cec68d87a85df7b8ea3d57d848610af7abc21dd227d5a3de9961e0eec78ed",
+    "arm64-v8": "48158646255c3e5afe1c00e11a1393abedc80e6d722bafa4259e35fb7e1cec5f",
+    "arm64-wago": "6698de7858e0c939756bf9efe81ad9c420ca0b3202be5cc2b172f3041e6095cb",
+    "x64-jsc": "2bda2753e5ce6a82da41d9918762fa1aa85cbb1faf583ef43ee597446e71d55b",
+    "x64-v8": "93a866e7a4a5ed84d0e2fa4c0d5b115c56acdf21f04463a0442de95d289b5e8f",
+    "x64-wago": "95e0b08e5841983daf650cf75945ac6f65c1b8a1e51b0b3d63171dc4b206c56d"
+  }
+}

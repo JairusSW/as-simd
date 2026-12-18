@@ -61,6 +61,64 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 column and tail comp
 node corpora/blake3/report.mjs build/blake-columns corpora/results/hub-blake-columns-auto-bun
 ```
 
+## Structural column qualification
+
+The standalone [AssemblyScript mixer](arx.ts) uses different rotations,
+message operands, and lane permutations from BLAKE3. The optimizer keeps
+a row in its current lane order across consecutive mixers when their
+dependencies agree. The corpus checks complete outputs, overlapping
+buffers, traps, and partially written destinations. It rejects a mixer
+with a cross-lane dependency or a changed output stride and validates
+the SIMD-free build separately.
+
+At `54a74be9`, the pinned BLAKE3 hasher rebuilt to the same Wasm as
+`b9fc997f` with AssemblyScript 0.28.21 for V8, JavaScriptCore, and Wago
+on ARM64 and AMD64. The [Wasm hashes](structural-results/defaults.json)
+cover the complete entry and its exported compression function.
+
+| Ryzen 5950X | Baseline MiB/s | Automatic MiB/s | Speedup |
+| --- | ---: | ---: | ---: |
+| Standalone mixer, V8 | 1,563 | 1,886 | 1.21× |
+| Standalone mixer, JavaScriptCore | 1,145 | 1,629 | 1.42× |
+| BLAKE3 at 4 KiB, JavaScriptCore | 280 | 504 | 1.80× |
+
+The JavaScriptCore BLAKE3 baseline is stock SIMD. The handwritten
+columns and tail ran at 498 MiB/s. Under V8 and Wago, the same JavaScriptCore
+Wasm ran at 725 and 689 MiB/s versus stock SIMD at 778 and 688 MiB/s.
+The diagnostic runs use the JavaScriptCore profile. The V8 and Wago
+defaults select other schedules.
+[Raw samples and reports](structural-results).
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  node corpora/blake3/columns/check-structural.mjs
+  wasm-tools validate --features all,-simd,-relaxed-simd build/arx-structural/portable.wasm
+  python3 corpora/blake3/columns/build.py ../blake-as
+'
+atock -t build -- env GOTOOLCHAIN=go1.27.4 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  sh corpora/json-as/digit-runs/build-wago.sh build/arx/wago-amd64 corpora/blake3/wago.go
+```
+
+Stage the built modules, Wago runner, and the referenced benchmark
+scripts on Ryzen at their existing relative paths. Run both commands
+in one `atock --on remote -t bench` hold. The capture used CPU 2 and
+the baseline x64 Bun build.
+
+```sh
+results=build/arx/results/ryzen
+taskset -c 2 sh corpora/blake3/columns/measure.sh build/blake-columns \
+  "$results" ryzen build/arx/wago-amd64/wago columns-auto
+for runtime in node bun; do
+  for order in forward reverse; do
+    taskset -c 2 "$runtime" corpora/blake3/columns/measure-arx.mjs build/arx-structural "$order" \
+      > "$results/arx-$runtime-$order.jsonl"
+  done
+done
+node corpora/blake3/columns/report-arx.mjs build/arx-structural "$results"
+node corpora/blake3/report.mjs build/blake-columns "$results/ryzen-blake-columns-auto-bun"
+```
+
 ## Exact whole-chunk batches
 
 For the pinned one-shot blake-as entry point, the stock streaming logic
