@@ -11,6 +11,46 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Current ARM64 SIMD-free baseline at `4e0e7e75`
+
+AssemblyScript 0.28.21 rebuilt all nine profiles and checked their exact
+outputs, tails, unaligned addresses, and overlapping spans. The five native
+module hashes match the verified ARM deployment at `1d3b0e0d`, so its native
+measurements still describe this build. The three optimized SIMD-free module
+hashes changed; the older SIMD-free rates do not describe this build.
+
+The M4 Max ran fresh paired 1 MiB V8 and JavaScriptCore SIMD-free comparisons,
+in both module orders, under `atock`. Geometric means below combine the two
+order medians per program, then the 24 programs.
+
+| Runtime | Optimized SWAR / direct polyfill | Optimized SWAR / stock SIMD | Optimized SWAR / handwritten SIMD | At least 1.5× stock |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 145.02× | 0.88× | 0.67× | 10/24 |
+| JavaScriptCore | 121.59× | 0.86× | 0.55× | 11/24 |
+
+The weakest SIMD-free cases are pointwise arithmetic and byte permutation.
+For example, the V8 aligned forward ratios against stock SIMD are 0.29× for
+`pcmMix`, 0.14× for `morphologyHorizontalMax`, and 0.34× for
+`packedByteSwap`. The JavaScriptCore capture had heavy concurrent CPU load
+(`java` and a virtual machine); use its result as a diagnostic baseline until
+a quiet repeat is available. The [manifest and raw paired samples](results/deployment/4e0e7e75-swar-refresh/arm64)
+preserve module and input hashes and host snapshots for rechecking.
+
+To reproduce the build and comparison, recover the pinned Twitter input shown
+in the command block below, then run:
+
+```sh
+atock -t test -- env AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIR=build/cohort-current/arm64 node corpora/cohort/build.mjs arm64
+for engine in v8 jsc; do
+  atock -t bench -d "as-simd: ARM64 $engine SIMD-free cohort" -e 8m -- env \
+    AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIRECT_SWAR=1 \
+    AS_SIMD_COHORT_ROUND_BYTES=1048576 AS_SIMD_COHORT_SWAR_ROUND_BYTES=1048576 \
+    AS_SIMD_COHORT_DIR=build/cohort-current/arm64 \
+    sh corpora/cohort/measure.sh arm64 build/twitter.min.json \
+      build/cohort-current/arm64/results "$engine" /dev/null 1048576
+done
+```
+
 ## Ryzen SIMD-free refresh at `52343dff`
 
 AssemblyScript 0.28.21 rebuilt the nine profiles and validated all
