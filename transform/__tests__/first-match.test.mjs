@@ -127,6 +127,12 @@ for (const mode of ["hybrid", "hybrid-mask", "stream", "narrow-run", "page", "pa
   assert.doesNotMatch(findBody("wrappedInterval"), /v128\.load/);
   scheduled.push(path + ".wasm");
 }
+const wagoProfile = { AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "wago" };
+const wagoAuto = compile(intervals, "interval-wago-auto", flags, { ...wagoProfile, AS_SIMD_JSON_DIGITS: undefined });
+const wagoPair = compile(intervals, "interval-wago-pair", flags, { ...wagoProfile, AS_SIMD_JSON_DIGITS: "page-pair-once" });
+assert.deepEqual(readFileSync(wagoAuto + ".wasm"), readFileSync(wagoPair + ".wasm"));
+assert.match(readFileSync(wagoAuto + ".wat", "utf8"), /i8x16\.narrow_i16x8_u/);
+scheduled.push(wagoAuto + ".wasm");
 
 const nearSaturation = out + "/interval-saturation.ts";
 writeFileSync(nearSaturation, readFileSync(intervals, "utf8").replace(/\bcursor\b/g, "mask")

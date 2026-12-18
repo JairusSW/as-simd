@@ -172,8 +172,11 @@ export default class AsSimdTransform extends Transform {
       if (openMode) console.error(`[as-simd] scheduled ChaCha20-Poly1305 open with ${openMode} work`);
       if (sealMode) console.error(`[as-simd] scheduled ChaCha20-Poly1305 seal with ${sealMode} work`);
     }
-    const packedIntervalSchedule = process.env["AS_SIMD_JSON_DIGITS"] ??
-      (speedProfile && armJs && engine === "v8" ? "page-once" : undefined);
+    const defaultIntervalSchedule = speedProfile
+      ? armJs && engine === "v8" ? "page-once"
+        : simdTarget() === "x64" && engine === "wago" ? "page-pair-once" : undefined
+      : undefined;
+    const packedIntervalSchedule = process.env["AS_SIMD_JSON_DIGITS"] ?? defaultIntervalSchedule;
     if (canSpecialize && isPackedIntervalSchedule(packedIntervalSchedule) &&
         schedulePackedIntervals(parser, packedIntervalSchedule) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
