@@ -44,6 +44,13 @@ function moveCost(moves: ByteMoves): number {
   return cost;
 }
 
+/** Conservative scalar instruction estimate for a single-word byte permutation. */
+export function wordPermutationCost(lanes: readonly number[]): number | undefined {
+  if (lanes.length !== 8 || new Set(lanes).size !== 8 ||
+      lanes.some(lane => !Number.isInteger(lane) || lane < 0 || lane >= 8)) return;
+  return moveCost(byteMoves(lanes, 0, 8, 0));
+}
+
 function emitMoves(moves: ByteMoves, words: string[]): string[] {
   return [...moves].map(([key, mask]) => {
     const word = words[key >> 4], shift = ((key & 15) - 7) * 8;

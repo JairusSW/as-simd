@@ -35,6 +35,12 @@ function moveCost(moves) {
         cost += Number(mask !== fullWord) + Number((key & 15) !== 7);
     return cost;
 }
+export function wordPermutationCost(lanes) {
+    if (lanes.length !== 8 || new Set(lanes).size !== 8 ||
+        lanes.some(lane => !Number.isInteger(lane) || lane < 0 || lane >= 8))
+        return;
+    return moveCost(byteMoves(lanes, 0, 8, 0));
+}
 function emitMoves(moves, words) {
     return [...moves].map(([key, mask]) => {
         const word = words[key >> 4], shift = ((key & 15) - 7) * 8;

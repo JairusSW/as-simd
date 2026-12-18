@@ -13,7 +13,7 @@ import { simpleType } from "./source-tree.js";
 import { equalWordInputBody, indexedMultiWordMap, type WordPredicateMode } from "./word-multi-stream.js";
 import { matchWordSaturation, wordSaturationBody, type Saturation, type SaturationSchedule } from "./word-saturation-stream.js";
 import type { WordHelper } from "./word-helpers.js";
-import { permuteWordBytes, shuffleLaneBytes } from "./word-byte-routing.js";
+import { permuteWordBytes, shuffleLaneBytes, wordPermutationCost } from "./word-byte-routing.js";
 import { channelLabelWord, wordChannelLabel } from "./word-channel-label.js";
 import { wordEqualRunScanner } from "./word-equal-runs.js";
 
@@ -44,13 +44,31 @@ function selectedPermutation(lanes: readonly number[], profile: string): string 
   if (lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
     return profile === "arm64" ? "8" : profile === "x64-wago" ? "4" : undefined;
   const channels = lanes.slice(0, 4);
-  if (new Set(channels).size !== 4 || channels.some(source => source < 0 || source >= 4) ||
-      channels.some((source, i) => lanes[i + 4] !== source + 4)) return;
-  if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4))
-    return profile === "x64-wago" ? "4-serial" : profile === "x64-jsc" ? "8-shifts" : "8";
-  if (channels.filter((source, i) => source !== i).length === 2)
-    return profile === "arm64" ? "4" : "4-serial";
-  return;
+  const repeated32 = new Set(channels).size === 4 && channels.every(source => source >= 0 && source < 4) &&
+    channels.every((source, i) => lanes[i + 4] === source + 4);
+  if (repeated32) {
+    if (channels[0] && channels.every((source, i) => source === (i + channels[0]) % 4))
+      return profile === "x64-wago" ? "4-serial" : profile === "x64-jsc" ? "8-shifts" : "8";
+    if (channels.filter((source, i) => source !== i).length === 2)
+      return profile === "arm64" ? "4" : "4-serial";
+  }
+  // Other word-local maps are profitable when their shift-and-mask plan is
+  // short enough to amortize a grouped loop. Require identical halves so a
+  // single plan applies to every word in the stream.
+  const first = lanes.slice(0, 8);
+  const moved = first.map((source, i) => source === i ? -1 : i).filter(i => i !== -1);
+  const singleSwap = moved.length === 2 && first[moved[0]] === moved[1] && first[moved[1]] === moved[0];
+  if (!repeated32 && !singleSwap) return;
+  // The new grouping threshold is qualified on V8 and JavaScriptCore.
+  if (profile === "x64-wago" || profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago") return;
+  // Reversals have their own packed lowering and engine-specific stream
+  // schedules. Do not make them enter through the generic permutation rule.
+  if ([2, 4, 8].some(width => lanes.every((source, i) => source === (i ^ (width - 1))))) return;
+  const cost = wordPermutationCost(first);
+  // A single rotate or nearly identity map is already cheap in the scalar
+  // fallback; grouping only adds loop setup for those plans.
+  if (cost === undefined || cost < 6 || cost > 12) return;
+  return profile === "arm64" ? "4" : "4-serial";
 }
 
 function shuffleMap(expr: CallExpression, prefix: string, injected: readonly string[],
