@@ -20,6 +20,29 @@ unaligned inputs, memory-page boundaries, overlapping spans, and partial
 writes before traps. Set `AS_SIMD_PACKED_JSON_STRINGS=gp|simd|both` to
 select the corresponding transform schedule.
 
+## Structural copy qualification
+
+The clean copy loops after an escape now have a structural proof that
+also applies to independent AssemblyScript code. The pinned writer's
+entry shortcut and escape expansion still use their existing matching
+rules. The [guarded copy fixture](../../first-match#guarded-simd-free-copies)
+checks exact copy bytes and trap behavior separately.
+
+We compared nine SIMD-free builds with the preceding transform using
+AssemblyScript 0.28.21. Both builds used the same import root so the
+polyfill paths and Wasm function ordering matched. The raw range
+exports were checked with escaped and malformed inputs and near page
+edges. The [hashes](structural-copy-defaults.json) include Canada,
+CITM Catalog, and Twitter Classic model builds.
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  node corpora/first-match/check-copy-runs.mjs
+  node corpora/json-as/packed-strings/qualify-copy-runs.mjs
+'
+```
+
 ## M4 Max measurements
 
 | Workload | Runtime | Current transform → packed SIMD | Speedup |

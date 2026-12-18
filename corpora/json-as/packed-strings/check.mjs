@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const range = args.includes("--range");
 const resume = args.includes("--resume");
+const managedOnly = args.includes("--managed-only");
 function createInstance(module) {
   const { exports: api } = new WebAssembly.Instance(module, {
     env: { abort() { throw Error("abort"); } },
@@ -11,7 +12,7 @@ function createInstance(module) {
   api.memory.grow(range ? 3 : 2);
   return api;
 }
-const variants = args.filter(file => file !== "--range" && file !== "--resume").map(file => {
+const variants = args.filter(file => !["--range", "--resume", "--managed-only"].includes(file)).map(file => {
   const module = new WebAssembly.Module(readFileSync(file));
   return { api: createInstance(module), module, file };
 });
@@ -59,6 +60,7 @@ if (resume) {
 }
 
 function emit(srcOffset, size, dstOffset, text) {
+  if (managedOnly) return;
   const outcomes = variants.map(variant => {
     // Raw addresses at the current limit must not overlap allocations made by
     // the managed-string checks or an earlier trapping call.

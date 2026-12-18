@@ -1,0 +1,70 @@
+{
+  "baseline": "daefa8a7d6cd217702b91d79791edf248d2567c7",
+  "upstream": "05a114f0f7223ee59513ea6c56a856933496fa58",
+  "assemblyscript": "Version 0.28.21",
+  "rows": [
+    {
+      "entry": "range",
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "default",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "range",
+      "arch": "x64",
+      "engine": "v8",
+      "mode": "escape-tiered",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "range",
+      "arch": "arm64",
+      "engine": "jsc",
+      "mode": "default",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "range",
+      "arch": "x64",
+      "engine": "jsc",
+      "mode": "escape-tiered",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "range",
+      "arch": "arm64",
+      "engine": "wago",
+      "mode": "default",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "range",
+      "arch": "x64",
+      "engine": "wago",
+      "mode": "escape-tiered",
+      "sha256": "684bd4b4779b21ea06be4c6c84bba08a0bf6760808104a4b59e39980ad518fe4"
+    },
+    {
+      "entry": "canada",
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "default",
+      "sha256": "c838d46e4b2e36e1f6d53f41c94467f20b3619dafb46be5a5d721244864ef91c"
+    },
+    {
+      "entry": "citm_catalog",
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "default",
+      "sha256": "da0aa5f02dad98d92ad3f5f23855d59988ac016563728a2a00538517af2324ed"
+    },
+    {
+      "entry": "twitter",
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "default",
+      "sha256": "207f0b47ecef13905761a83b6a5664c13491d10df5943339736307759e3f978c"
+    }
+  ]
+}

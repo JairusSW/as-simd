@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   ASTBuilder, BlockStatement, DoStatement, FunctionDeclaration, ImportStatement, Parser,
-  Source, SourceKind, Tokenizer, VariableStatement,
+  Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
+import { cleanCopyRuns, lowerCleanCopy } from "./clean-copy-runs.js";
 
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
@@ -224,6 +225,10 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
     schedule === "escape-unicode" || tiered;
   const packedResume = schedule === "escape" || schedule === "escape-copy" ||
     schedule === "escape-resume" || tiered;
+  const copies = packedUnicode || packedResume ? [...cleanCopyRuns(parser)] : [];
+  const replaced = new Set<WhileStatement>();
+  const byLoop = new Map(copies.map(({ plan }) => [plan.loop, plan]));
+  let changed = false;
   for (const source of parser.sources) {
     if (!source.normalizedPath.endsWith(suffix)) continue;
     const declarations = new Map<string, FunctionDeclaration>();
@@ -293,18 +298,30 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
           parsed.push(node);
         }
         if (packedMask) rangeBody.statements.splice(6, 1, ...replacement);
-        if (packedUnicode) unicode.statements.splice(1, 1, ...unicodeLoop);
-        if (packedResume) afterEscape.statements.splice(1, 1, ...escapedLoop);
+        const unicodeCopy = byLoop.get(unicode.statements[1] as WhileStatement);
+        const resumeCopy = byLoop.get(afterEscape.statements[1] as WhileStatement);
+        if (packedUnicode && unicodeCopy && !unicodeCopy.signed && unicodeCopy.reject) {
+          unicode.statements.splice(1, 1, ...unicodeLoop);
+          replaced.add(unicodeCopy.loop);
+        }
+        if (packedResume && resumeCopy?.signed && !resumeCopy.reject) {
+          afterEscape.statements.splice(1, 1, ...escapedLoop);
+          replaced.add(resumeCopy.loop);
+        }
       }
       mediumBody.statements.unshift(...mediumStatements);
       rangeBody.statements.splice(2, 0, ...prefixStatements);
       rangeBody.statements.unshift(...entryStatements);
       if (loopStatements.length) loop.body.statements.splice(1, 2, ...loopStatements);
       source.statements.push(...parsed);
-      return true;
+      changed = true;
     } finally {
       parser.currentSource = previous;
     }
   }
-  return false;
+  for (const { owner, plan } of copies) {
+    if (replaced.has(plan.loop) || (plan.signed ? !packedResume : !packedUnicode)) continue;
+    changed = lowerCleanCopy(parser, owner, plan) || changed;
+  }
+  return changed;
 }
