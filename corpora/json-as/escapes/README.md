@@ -1,5 +1,78 @@
 # Packed JSON string escapes
 
+## Automatic hexadecimal word fusion
+
+Speed builds recognize four consecutive UTF-16 hexadecimal reads in
+ordinary AssemblyScript functions. The transform follows named imports
+to prove the scalar decoder only classifies ASCII hex and has no side
+effects. Validation uses one 64-bit load and checks all four lanes in
+general-purpose registers. Decoding also gathers the four nibbles.
+Both preserve traps on unreadable spans, and the original paths handle
+unmatched expressions.
+
+Rates below are MiB/s of the 64 KiB UTF-16 input. Each rate is the
+geometric mean of the median rates from opposite module orders. The
+comparison uses as-simd revision `482a9013` as the control.
+
+| Host | Runtime | Validate | Decode |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 2,871 → 6,073 (2.12×) | 2,903 → 4,570 (1.57×) |
+| M4 Max | JavaScriptCore | 2,996 → 10,532 (3.52×) | 2,962 → 8,024 (2.71×) |
+| M4 Max | Wago | 2,404 → 6,181 (2.57×) | 2,341 → 3,705 (1.58×) |
+| Ryzen 5950X | V8 | 2,973 → 5,408 (1.82×) | 2,187 → 3,162 (1.45×) |
+| Ryzen 5950X | JavaScriptCore | 2,808 → 5,185 (1.85×) | 2,422 → 3,156 (1.30×) |
+| Ryzen 5950X | Wago | 1,884 → 2,587 (1.37×) | 1,027 → 2,515 (2.45×) |
+
+Through the json-as cursor, Ryzen V8 validated the escape-heavy
+fixture at 854 → 954 MiB/s (1.12×) and materialized it at 424 →
+443 MiB/s (1.04×), counting UTF-8 source bytes in both cases.
+On the M4 Max, the same fixture ran at 0.97–1.02× across V8 and
+JavaScriptCore. The native x64 JavaScriptCore profile keeps hexadecimal
+assignments in the original scalar code. The full rewrite ran at
+0.91× for clean-string materialization in the first capture and 0.99×
+in the repeat. The selected profile ran at 0.99× on that fixture.
+Validation and direct returns use the packed form.
+
+[Per-kernel rates](hex-quartets-results.jsonl) and
+[raw samples, host snapshots and hashes](hex-quartets-samples.tar.gz).
+
+Build the comparison with AssemblyScript 0.28.21 and a Wago checkout
+containing `227dfd64`. Run these commands from the repository root on
+each host.
+
+```sh
+atock -t build -- sh -ec '
+  npm run build:transform
+  sh corpora/json-as/escapes/build-hex-quartets.sh 482a9013
+  sh corpora/json-as/digit-runs/build-wago.sh build/hex-quartets/wago-build
+'
+atock -t bench -d 'as-simd: hexadecimal word fusion' -e 2m -- \
+  sh corpora/json-as/escapes/measure-hex-quartets.sh ./build/hex-quartets/wago-build/wago
+node corpora/json-as/escapes/report-hex-quartets.mjs
+```
+
+For the json-as cursor comparison, use a sibling json-as checkout with
+its dependencies, including xjb-as 1.0.0. Build these additional modules
+before timing. The check extracts json-as revision `05a114f`.
+
+```sh
+atock -t test -- sh -ec '
+  root=build/hex-quartets
+  arch=$(node -p "process.arch")
+  mkdir -p "$root/prior"
+  git archive 482a9013 transform/lib transform/package.json assembly | tar -xf - -C "$root/prior"
+  for engine in v8 jsc; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      AS_SIMD_JSON_ESCAPE_PRIOR_TRANSFORM="./$root/prior/transform" \
+      AS_SIMD_JSON_ESCAPE_CHECK="$root/$arch/json-$engine" node corpora/json-as/escapes/check.mjs
+  done
+'
+```
+
+## Optional cursor scheduling
+
+The optional schedules below were measured before automatic quartet fusion.
+
 The optional `AS_SIMD_JSON_ESCAPES=1` transform specializes the json-as
 UTF-16 cursor. The scanner still uses SIMD for clean spans. Escape
 handling uses one 64-bit load to classify the four hex digits in a

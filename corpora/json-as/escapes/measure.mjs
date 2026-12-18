@@ -50,7 +50,7 @@ for (const [fixture, text] of Object.entries(documents)) {
     const median = values => values.toSorted((a, b) => a - b)[5];
     const sourceBytes = Buffer.byteLength(quoted);
     const mibps = i => sourceBytes * calls * 1000 / (1048576 * median(samples.map(pair => pair[i])));
-    console.log(JSON.stringify({ fixture, method, ...hostSnapshot(), calls, sourceBytes, inputSha256: digest(input), profiles,
+    console.log(JSON.stringify({ fixture, method, arch: process.arch, ...hostSnapshot(), calls, sourceBytes, inputSha256: digest(input), profiles,
       moduleSha256: binaries.map(digest), baselineMiBps: mibps(0), packedMiBps: mibps(1),
       pairedRatio: median(samples.map(([oldMs, newMs]) => oldMs / newMs)), samples }));
   }
