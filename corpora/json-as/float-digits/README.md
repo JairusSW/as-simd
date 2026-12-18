@@ -45,15 +45,17 @@ traps against the existing formatter. [V8 mixed](../../results/hub-json-float-no
 
 ## Final decimal digit
 
-`AS_SIMD_XJB_DECIMAL_CARRY=1` specializes the final digit's high-word
-multiply-add by ten in the recognized xjb-as sources. It uses two
-32-bit limbs with one carry between them and preserves the exact
-unsigned 64-bit result. The transform checks the sources and rewrites
-both matching calls in the binary64 formatter. This option is an
-experiment with performance measurements pending. Both typed Lottie
-layouts matched the control in V8 and JavaScriptCore. On Wago ARM64
-revision `40aa8e2f`, the candidate still exhausted GP registers when
-compiling Lottie's serializer with RailIR and X8 pinning disabled.
+The x64 V8, JavaScriptCore, and Wago speed profiles specialize the
+final digit's high-word multiply-add by ten. The matcher proves the
+limb arithmetic and works on independent AssemblyScript code.
+`AS_SIMD_XJB_DECIMAL_CARRY=1` enables the wider constant-multiplier
+experiment. The formatter check compares exact strings and writes
+at the memory boundary. The Ryzen results cover numbers from Canada
+and Lottie. [General matcher and rates](../../integer-affine/mul-add-high).
+
+The earlier full-model Lottie build matched its control in V8 and
+JavaScriptCore. ARM64 Wago revision `40aa8e2f` exhausted GP registers
+compiling that serializer with RailIR and X8 pinning disabled.
 
 ```sh
 npm run build:transform

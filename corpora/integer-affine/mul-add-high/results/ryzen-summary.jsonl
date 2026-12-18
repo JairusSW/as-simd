@@ -1,0 +1,9 @@
+{"arch":"x64","runtime":"node","name":"carry-65536","dir":"","mibPerSecond":{"control":11059.794668200933,"candidate":14346.685246921845}}
+{"arch":"x64","runtime":"node","name":"canada","dir":"","mibPerSecond":{"control":262.1821303568895,"candidate":261.83102717641896}}
+{"arch":"x64","runtime":"node","name":"lottie","dir":"","mibPerSecond":{"control":287.90702128501346,"candidate":290.472873917369}}
+{"arch":"x64","runtime":"bun","name":"carry-65536","dir":"","mibPerSecond":{"control":12523.336187502347,"candidate":14369.319248542633}}
+{"arch":"x64","runtime":"bun","name":"canada","dir":"","mibPerSecond":{"control":270.4574018109807,"candidate":276.24826265319297}}
+{"arch":"x64","runtime":"bun","name":"lottie","dir":"","mibPerSecond":{"control":294.50100673121017,"candidate":296.6046097421995}}
+{"arch":"x64","runtime":"wago","name":"carry-65536","dir":"","mibPerSecond":{"control":10276.211894477767,"candidate":11983.661979394068}}
+{"arch":"x64","runtime":"wago","name":"canada","dir":"","mibPerSecond":{"control":110.99278413348345,"candidate":112.89712184771186}}
+{"arch":"x64","runtime":"wago","name":"lottie","dir":"","mibPerSecond":{"control":130.5609230265913,"candidate":132.43832946524213}}
