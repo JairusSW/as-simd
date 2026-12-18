@@ -111,8 +111,8 @@ used CPU 2 and the baseline x64 Bun build.
 The three schedules use SIMD-free Wasm compiled with Bulk Memory. The
 two-pass full-span scan lost throughput on the 1 MiB ASCII input.
 The 64 KiB windows improved all six V8 and JavaScriptCore cases.
-Wago retained the interleaved schedule after the windows reduced
-throughput across its six cases. These 1 MiB rates are in MiB/s.
+Interleaving was fastest for all six Wago cases. These 1 MiB rates
+are in MiB/s.
 
 | Runtime | Input | Interleaved | Full span | 64 KiB windows |
 | --- | --- | ---: | ---: | ---: |

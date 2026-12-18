@@ -33,7 +33,7 @@ export { serializeStringRangeReservedAt_SIMD as emit };
 export function stringify(text: string): string { return JSON.stringify<string>(text); }
 `);
 
-function build(entry, output, arch, engine, mode, transform, extra = []) {
+function build(entry, output, arch, engine, mode, transform, extra = [], overrides = {}) {
   execFileSync(compiler, [
     json + "/models/" + entry + ".ts", "--config", "none", "-O3", "--exportRuntime", ...extra,
     "--transform", resolve(json, "upstream/transform"), ...(transform ? ["--transform", resolve(transform)] : []),
@@ -44,6 +44,7 @@ function build(entry, output, arch, engine, mode, transform, extra = []) {
       ...profile, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
       AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
       ...(mode ? { AS_SIMD_JSON_STRING_WORDS: mode } : {}),
+      ...overrides,
     },
   });
   return createHash("sha256").update(readFileSync(dir + "/" + output + ".wasm")).digest("hex");
@@ -85,6 +86,20 @@ for (const phase of ["prior", "current"]) {
     if (entry === "range") checked.push(path);
   }
 }
+const windows = [];
+for (const engine of ["v8", "jsc", "wago"]) {
+  const name = "range-x64-" + engine + "-bulk-memory";
+  const features = ["--enable", "bulk-memory"];
+  const sha256 = build("range", name, "x64", engine, "", "transform", features);
+  const control = build("range", name + "-control", "x64", engine, "", "transform", features,
+    { AS_SIMD_WORD_COPY_BULK: "0" });
+  if (engine === "wago") assert.equal(sha256, control);
+  else assert.notEqual(sha256, control);
+  const path = dir + "/" + name + ".wasm";
+  execFileSync("wasm-tools", ["validate", "--features", "all,-simd,-relaxed-simd", path]);
+  windows.push({ engine, sha256, control });
+  checked.push(path);
+}
 execFileSync(process.execPath, [
   "corpora/json-as/packed-strings/check.mjs", "--range", "--resume", "--managed-only", dir + "/range-native.wasm", ...checked,
 ], { stdio: "inherit" });
@@ -93,6 +108,6 @@ for (const name of ["range-arm64-v8-default", "range-x64-wago-escape-tiered"]) {
     dir + "/" + name + "-prior.wasm", dir + "/" + name + ".wasm"], { stdio: "inherit" });
 }
 writeFileSync(dir + "/json-wasm-identity.json", JSON.stringify({
-  baseline, upstream, assemblyscript: execFileSync(compiler, ["--version"], { encoding: "utf8" }).trim(), rows,
+  baseline, upstream, assemblyscript: execFileSync(compiler, ["--version"], { encoding: "utf8" }).trim(), rows, windows,
 }, null, 2) + "\n");
 console.log(`Matched the prior serializer Wasm for all ${rows.length} builds.`);

@@ -66,5 +66,22 @@
       "mode": "default",
       "sha256": "207f0b47ecef13905761a83b6a5664c13491d10df5943339736307759e3f978c"
     }
+  ],
+  "windows": [
+    {
+      "engine": "v8",
+      "sha256": "d62d29d196ae83f6986769e6abdb024673b43a228889d58081e82a8a1b07c62e",
+      "control": "088a0d010f5474f268cf3c2b987f04656008450a3d3f478935ae6f08e7e39314"
+    },
+    {
+      "engine": "jsc",
+      "sha256": "d62d29d196ae83f6986769e6abdb024673b43a228889d58081e82a8a1b07c62e",
+      "control": "088a0d010f5474f268cf3c2b987f04656008450a3d3f478935ae6f08e7e39314"
+    },
+    {
+      "engine": "wago",
+      "sha256": "088a0d010f5474f268cf3c2b987f04656008450a3d3f478935ae6f08e7e39314",
+      "control": "088a0d010f5474f268cf3c2b987f04656008450a3d3f478935ae6f08e7e39314"
+    }
   ]
 }

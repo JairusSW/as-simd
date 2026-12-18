@@ -35,6 +35,13 @@ exports were checked with escaped and malformed inputs and near page
 edges. The [hashes](structural-copy-defaults.json) include Canada,
 CITM Catalog, and Twitter Classic model builds.
 
+The qualification also builds the pinned serializer with Bulk Memory
+for x64. V8 and JavaScriptCore select the bounded copy windows, and
+the Wago build matches its control byte for byte. All three profiles
+are compared with stock SIMD on managed strings across the 512-byte
+guard and 64 KiB window boundaries. The [copy window sweep](../../first-match#copy-window-sweep-on-ryzen-5950x)
+reports kernel throughput separately from this serializer correctness check.
+
 ```sh
 atock -t test -- sh -ec '
   npm run build:transform

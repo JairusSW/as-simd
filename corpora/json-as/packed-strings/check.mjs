@@ -124,5 +124,16 @@ if (range) {
       emit(-65536, text.length * 2, -65535, text);
     }
   }
+  if (resume) {
+    for (const length of [255, 256, 257, 32767, 32768, 32769, 65553]) {
+      for (const unit of ["Q", "雪"]) {
+        const clean = unit.repeat(length);
+        output(clean);
+        output("\\" + clean);
+        output(clean.slice(0, length - 16) + "\ud800" + clean.slice(-16));
+      }
+    }
+  }
 }
-console.log("Packed strings matched all escape positions, overlap, and writes through memory traps.");
+console.log(managedOnly ? "Managed strings matched across escape positions and copy windows." :
+  "Packed strings matched across escape positions, copy windows, overlaps, and writes before traps.");
