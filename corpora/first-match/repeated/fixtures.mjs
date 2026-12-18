@@ -12,7 +12,7 @@ for (const length of [32, 128, 4096]) {
     const name = `${shape}-${length}`, file = name + ".bin";
     writeFileSync(input + "/" + file, bytes);
     manifest.push({
-      name, file, dir: "", units: length, length, kernel: "tagBatch", want,
+      name, file, dir: "", units: length, length, kernel: "tagBatch", want, work: want,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }

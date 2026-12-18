@@ -50,11 +50,13 @@ for (const runtime of ["node", "bun", "wago"]) {
   const forward = readOrder(runtime, "forward");
   const reverse = readOrder(runtime, "reverse");
   for (const f of manifest) {
+    const work = f.work ?? f.length;
+    assert.ok(Number.isSafeInteger(work) && work > 0 && work <= f.length);
     const mibPerSecond = Object.fromEntries(profiles.map(profile => {
       const id = key(f.name, f.dir, profile);
       const a = forward.get(id);
       const b = reverse.get(id);
-      return [profile, a.length * a.calls * 1e9 / (1048576 * Math.sqrt(a.medianNS * b.medianNS))];
+      return [profile, work * a.calls * 1e9 / (1048576 * Math.sqrt(a.medianNS * b.medianNS))];
     }));
     console.log(JSON.stringify({ arch, runtime, name: f.name, dir: f.dir, mibPerSecond }));
   }
