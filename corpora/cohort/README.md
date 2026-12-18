@@ -2844,3 +2844,66 @@ For a new timing capture, build `corpora/cohort/build.mjs` with
 `AS_SIMD_COHORT_PORTABLE=1` for `measure-deployment.sh` and
 `archive-deployment.sh`. Cross-built AMD64 modules and the Wago
 runner can be staged together and timed on the Ryzen host.
+
+### Portable scalar FP streams
+
+The SIMD-free default now lowers FP32 gain and bias, two-input
+subtraction, and multiply-then-add maps to typed scalar memory.
+It processes groups of four vectors, storing a complete 16-byte
+result before starting the next vector. The transform checks span
+bounds and forward overlap before grouping. Its ordered tail
+preserves exact aliases, shifted overlap, and writes before traps.
+
+This also removes the temporary vectors in a mixer that names the
+product before adding the second input. Each FP32 multiply still
+rounds before the add. Checks covered finite values, signed zero,
+subnormals, NaNs, and inputs that distinguish separate rounding from
+fused multiply-add. Both hosts ran identical Wasm compiled without
+engine or architecture hints.
+
+The 1 MiB results below span aligned and one-byte-offset buffers.
+Rates are input MiB/s measured against stock SIMD. Speedups over the
+prior SIMD-free default come from separate paired comparisons.
+
+| Host | Runtime | Input MiB/s across four kernels | Gain, bias, and difference vs. prior | Mixer vs. prior | Four kernels vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 14,341–23,958 | 1.58–1.88× | 122–126× | 0.40–0.44× |
+| M4 Max | JavaScriptCore | 14,595–23,754 | 1.34–2.59× | 106× | 0.32–0.45× |
+| M4 Max | Wago | 8,819–12,619 | 1.22–1.29× | 91–93× | 0.41–0.46× |
+| Ryzen 5950X | V8 | 11,547–16,332 | 2.35–2.51× | 166–182× | 0.49–0.71× |
+| Ryzen 5950X | JavaScriptCore | 12,056–17,179 | 1.64–2.18× | 132–144× | 0.50–0.58× |
+| Ryzen 5950X | Wago | 6,822–15,051 | 2.44–2.69× | 123–208× | 0.68–1.36× |
+
+The capture also compares loading a whole group before storing it,
+storing each computed scalar immediately, and using packed 64-bit
+memory with scalar FP arithmetic. Packed memory led for gain and
+bias on M4 Wago. Vector-sized staging improved all four kernels at
+both measured sizes on all six host and runtime pairs. The default
+matches the staged Wasm byte for byte. In the existing 24-program
+corpus, only gain and bias changed, both in the SIMD-free build.
+[Wasm, input, and paired samples](results/portable-fp-streams-capture.tar.gz).
+
+```sh
+export AS_SIMD_PORTABLE_FP_CAPTURE=1
+root=build/portable-fp-streams
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/cohort/amd64-streams.sh build
+atock -t test -- sh corpora/cohort/amd64-streams.sh verify
+atock -t bench -d 'as-simd: portable scalar FP schedules' -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$1/phase-$phase" \
+      sh corpora/cohort/amd64-streams.sh measure
+  done
+' sh "$root"
+for phase in 0 1; do
+  node corpora/cohort/report-amd64-streams.mjs "$root/phase-$phase" "$root" "$phase"
+done
+```
+
+For Ryzen measurements, stage the same Wasm and input with the
+cross-built `runner-amd64/wago` in place of `runner/wago`.
+To replay the archived samples, pass the extracted
+`arm64-phase-0`, `arm64-phase-1`, `x64-phase-0`, or `x64-phase-1`
+directory to the report, using the extracted root for the module
+argument. Set `AS_SIMD_WORD_FLOAT_STREAM=0` and
+`AS_SIMD_WORD_FLOAT_BINARY_STREAM=0` to restore the prior lowering.

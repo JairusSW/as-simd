@@ -240,7 +240,7 @@ func main() {
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
 	wideLaneCounts := len(os.Args) == 6 && os.Args[5] == "wide-lane-count"
-	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float" || os.Args[5] == "dyadic-float" || os.Args[5] == "fractional-q15" || os.Args[5] == "boost-q15" || os.Args[5] == "float-blend" || os.Args[5] == "byte-float-blend" || os.Args[5] == "amd64-streams")
+	floatStreams := len(os.Args) == 6 && (os.Args[5] == "float-sign" || os.Args[5] == "float-sign-experiment" || os.Args[5] == "float-extrema" || os.Args[5] == "integer-float" || os.Args[5] == "dyadic-float" || os.Args[5] == "fractional-q15" || os.Args[5] == "boost-q15" || os.Args[5] == "float-blend" || os.Args[5] == "byte-float-blend" || os.Args[5] == "amd64-streams" || os.Args[5] == "portable-fp-streams")
 	projectedByteSets := len(os.Args) == 6 && os.Args[5] == "projected-byte-sets"
 	floatReciprocal := len(os.Args) == 6 && (os.Args[5] == "float-reciprocal" || os.Args[5] == "float-reciprocal-runtime")
 	morphologyStages := stencilRows || len(os.Args) == 6 && (os.Args[5] == "morphology-stages" || os.Args[5] == "morphology-stages-swar" || os.Args[5] == "morphology-stencil-masks" || os.Args[5] == "morphology-stencil-mixed" || os.Args[5] == "morphology-stencil-roll" || os.Args[5] == "morphology-stencil-packing")
@@ -484,8 +484,11 @@ func main() {
 		case "boost-q15":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"makeupGain", "invertAndBoost", "sensorBoost", "invertSensor"}
-		case "amd64-streams":
+		case "amd64-streams", "portable-fp-streams":
 			profiles = []string{"plain", "control", "typed2", "typed4", "staged4", "staged8", "words4"}
+			if suite == "portable-fp-streams" {
+				profiles = []string{"plain", "control", "typed4", "staged4", "serial4", "words4"}
+			}
 			kernels = []string{"audioDifference", "audioMix", "lumaBrightness", "pcmMagnitude", "thresholdImage", "vectorBias", "vectorGain"}
 		case "float-blend":
 			profiles = []string{"plain", "control", "hand", "half-up", "ceil"}

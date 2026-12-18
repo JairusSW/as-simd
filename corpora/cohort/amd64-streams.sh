@@ -2,13 +2,21 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=build/amd64-streams
+suite=amd64-streams
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+portable=${AS_SIMD_PORTABLE_FP_CAPTURE:-0}
+candidates="typed2 typed4 staged4 staged8 words4"
+if [ "$portable" = 1 ]; then
+  out=build/portable-fp-streams
+  suite=portable-fp-streams
+  candidates="typed4 staged4 serial4 words4"
+fi
 case "${1:?build, verify, or measure}" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain control typed2 typed4 staged4 staged8 words4; do
+      for profile in plain control $candidates; do
         set -- --disable simd --transform ./transform
         width=0
         memory=direct
@@ -17,23 +25,31 @@ case "${1:?build, verify, or measure}" in
           control) ;;
           typed*) width=${profile#typed} ;;
           staged*) width=${profile#staged}; memory=staged ;;
+          serial*) width=${profile#serial}; memory=serial ;;
           words4) width=4; memory=words ;;
         esac
-        AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" \
+        (
+          if [ "$portable" = 1 ]; then
+            unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_WORD_UNARY_STREAM
+          else
+            export AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNARY_STREAM="$width"
+          fi
           AS_SIMD_WORD_FLOAT_STREAM="$width" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$memory" \
-          AS_SIMD_WORD_FLOAT_BINARY_STREAM="$width" AS_SIMD_WORD_FLOAT_BINARY_MEMORY="$memory" \
-          AS_SIMD_WORD_UNARY_STREAM="$width" \
-          node_modules/.bin/asc corpora/cohort/amd64-streams.ts --config none --exportRuntime -O3 \
-            "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+            AS_SIMD_WORD_FLOAT_BINARY_STREAM="$width" AS_SIMD_WORD_FLOAT_BINARY_MEMORY="$memory" \
+            node_modules/.bin/asc corpora/cohort/amd64-streams.ts --config none --exportRuntime -O3 \
+              "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        )
         if [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         fi
       done
-      node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir"/typed?.wasm "$dir"/staged?.wasm "$dir/words4.wasm"
-      node corpora/stream-order/traps.mjs --prime-heap \
-        "$dir/plain.wasm" "$dir/control.wasm" "$dir"/typed?.wasm "$dir"/staged?.wasm "$dir/words4.wasm"
-      node corpora/cohort/check-amd64-floats.mjs "$dir"/*.wasm
-      for profile in typed2 typed4 staged4 staged8; do
+      set -- "$dir/plain.wasm" "$dir/control.wasm"
+      for profile in $candidates; do set -- "$@" "$dir/$profile.wasm"; done
+      node corpora/check.mjs "$@"
+      node corpora/stream-order/traps.mjs --prime-heap "$@"
+      node corpora/cohort/check-amd64-floats.mjs "$@"
+      for profile in $candidates; do
+        if [ "$profile" = words4 ]; then continue; fi
         awk '/^ \(func .*\/audioMix /{hot=1;next} /^ \(func /{hot=0}
           hot && /f32\.load/ {found=1}
           END {if (!found) exit 1}' "$dir/$profile.wat"
@@ -52,15 +68,28 @@ for (let i = 0; i < bytes.length; i += 4) {
 }
 writeFileSync(process.argv[2], bytes);
 JS
+    if [ "$portable" = 1 ]; then
+      sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go "$revision"
+    fi
+    runner="$out/runner"
+    if [ "$portable" = 1 ]; then runner="$out/runner-amd64"; fi
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 sh corpora/json-as/digit-runs/build-wago.sh \
-      "$out/runner" corpora/stream-order/wago.go "$revision"
+      "$runner" corpora/stream-order/wago.go "$revision"
     ;;
   verify)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
-      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" \
+      (
+        if [ "$portable" = 1 ]; then
+          unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_WORD_FLOAT_STREAM AS_SIMD_WORD_FLOAT_STREAM_MEMORY
+          unset AS_SIMD_WORD_FLOAT_BINARY_STREAM AS_SIMD_WORD_FLOAT_BINARY_MEMORY
+        else
+          export AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine"
+        fi
         node_modules/.bin/asc corpora/cohort/amd64-streams.ts --config none --disable simd --exportRuntime -O3 \
           --transform ./transform -o "$dir/selected.wasm"
+      )
+      if [ "$portable" = 1 ]; then cmp "$dir/staged4.wasm" "$dir/selected.wasm"; fi
       wasm-tools validate --features all,-simd,-relaxed-simd "$dir/selected.wasm"
       node corpora/cohort/check-amd64-floats.mjs "$dir/selected.wasm"
       node corpora/stream-order/traps.mjs --prime-heap "$dir/plain.wasm" "$dir/selected.wasm"
@@ -86,8 +115,7 @@ JS
     done
     ;;
   measure)
-    AS_SIMD_PAIRED_BASELINES="plain control" sh corpora/measure-paired-streams.sh "$out" amd64-streams "$revision" \
-      typed2 typed4 staged4 staged8 words4
+    AS_SIMD_PAIRED_BASELINES="plain control" sh corpora/measure-paired-streams.sh "$out" "$suite" "$revision" $candidates
     ;;
   *) exit 2 ;;
 esac
