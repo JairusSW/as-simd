@@ -23,3 +23,6 @@ jobs:
 
       - name: Fuzz (5x)
         run: npm run fuzz -- --runs 5x
+
+      - name: SIMD and SWAR parity
+        run: npm run fuzz:simd-parity

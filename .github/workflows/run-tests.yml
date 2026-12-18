@@ -41,6 +41,9 @@ jobs:
         with:
           version: "1.260.0"
 
+      - name: General permutation parity
+        run: npm run test:permutations
+
       - name: Floating-point conformance
         env:
           AS_SIMD_FLOAT_VECTORS: build/float-formats/conversions.json

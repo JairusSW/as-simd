@@ -115,13 +115,25 @@ fuzz("i32x4_swar parity vs i32x4", (words: u32[]): bool => {
     return false;
   if (!checkV128(pair(i32x4_swar.ge_s(aLo, aHi, bLo, bHi)), i32x4.ge_s(a, b)))
     return false;
-  if (
-    !checkV128(
-      pair(i32x4_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, aLo, aHi)),
-      i32x4.relaxed_laneselect(a, b, a),
-    )
-  )
-    return false;
+  // The relaxed SIMD spec permits bitselect or sign-bit selection per lane
+  // for noncanonical masks. A canonical mask makes the result deterministic.
+  const mask = i32x4.shr_s(a, 31);
+  const selected = pair(i32x4_swar.relaxed_laneselect(
+    aLo, aHi, bLo, bHi, lo64(mask), hi64(mask)));
+  if (!checkV128(selected, i32x4.relaxed_laneselect(a, b, mask))) return false;
+  const native = i32x4.relaxed_laneselect(a, b, a);
+  const signSelected = v128.bitselect(a, b, mask);
+  const bitSelected = v128.bitselect(a, b, a);
+  if (!checkV128(pair(i32x4_swar.relaxed_laneselect(aLo, aHi, bLo, bHi, aLo, aHi)),
+      signSelected)) return false;
+  if (!checkBool(i32x4.extract_lane(native, 0) == i32x4.extract_lane(signSelected, 0) ||
+      i32x4.extract_lane(native, 0) == i32x4.extract_lane(bitSelected, 0), true)) return false;
+  if (!checkBool(i32x4.extract_lane(native, 1) == i32x4.extract_lane(signSelected, 1) ||
+      i32x4.extract_lane(native, 1) == i32x4.extract_lane(bitSelected, 1), true)) return false;
+  if (!checkBool(i32x4.extract_lane(native, 2) == i32x4.extract_lane(signSelected, 2) ||
+      i32x4.extract_lane(native, 2) == i32x4.extract_lane(bitSelected, 2), true)) return false;
+  if (!checkBool(i32x4.extract_lane(native, 3) == i32x4.extract_lane(signSelected, 3) ||
+      i32x4.extract_lane(native, 3) == i32x4.extract_lane(bitSelected, 3), true)) return false;
   return true;
 }).generate((seed: FuzzSeed, run: (words: u32[]) => bool): void => {
   run(seed.array<u32>((s: FuzzSeed): u32 => s.u32(), { min: 10, max: 10 }));
