@@ -65,6 +65,22 @@ All six parse and six validation averages were within 3% of their
 respective handwritten schedules. Both modes remain opt-in.
 [Paired ARM64 measurements](arm64-structural.tar.gz).
 
+The same three layouts on the Ryzen 9 5950X guest gave the following
+ratios against the as-simd control.
+
+| Runtime | Word parse | Word validate | Peel parse | Peel validate |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 0.994× | 0.955× | 1.011× | 0.952× |
+| JavaScriptCore | 0.868× | 0.971× | 1.032× | 0.951× |
+| Wago | 1.018× | 0.981× | 1.018× | 0.970× |
+
+The structural schedules raised Wago validation throughput by 5.3%
+for `word` and 7.1% for `peel` versus their respective handwritten
+schedules. JavaScriptCore's `word` parse average was 25.5% lower than
+handwritten. GitHub Events in particular varied substantially between
+execution orders, so these results support keeping both modes opt-in.
+[Paired AMD64 measurements](x64-structural.tar.gz).
+
 ## Reproduce
 
 Run from the as-simd checkout with a sibling json-as checkout. For the
