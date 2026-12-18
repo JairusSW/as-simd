@@ -18,7 +18,7 @@ import { scheduleJsonCloseRuns } from "./json-close-runs.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
 import { isolateSourceFunctions } from "./function-isolation.js";
-import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
+import { specializeMulAddHigh } from "./mul-add-high.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { specializeFloatDecodePairs } from "./float-decode-pairs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
@@ -135,8 +135,8 @@ export default class AsSimdTransform extends Transform {
         (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split" || flacCopy === "entry"))
       this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy);
     if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
-        specializeXjbDecimalCarry(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
-      console.error("[as-simd] specialized the final xjb-as decimal digit");
+        specializeMulAddHigh(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] specialized high-word multiply-adds by small constants");
     }
     const x64Aead = speedProfile && simdTarget() === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
     const defaultPoly = x64Aead ? "1" : speedProfile && armJs ? (engine === "v8" ? "pair" : "pair-large") : "0";
