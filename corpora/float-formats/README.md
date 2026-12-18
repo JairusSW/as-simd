@@ -1925,6 +1925,27 @@ check. The corpus verifies writes into both tables and mutations to
 both encodings, including the padding word at the end of the expanded
 layout.
 
+With default speed profiles, the guarded decoder ran at these ratios
+to the previous unguarded lookup. Each range covers all four FP6 and
+FP8 formats and both decoded output sizes, 64 KiB and 1 MiB.
+
+| Host | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| M4 Max | 0.95–1.01× | 0.98–1.01× | 0.92–1.02× |
+| Ryzen 5950X | 0.98–1.00× | 0.99–1.05× | 1.01–1.09× |
+
+The largest loss was E4M3FN at the larger size on ARM64 Wago,
+3,408 → 3,151 packed input MiB/s. The conformance checks cover the
+signed, signed-padded and experimental pair layouts, including input
+and output traps in loops large enough to select the fast path.
+[Per-kernel rates](results/compact-decode-guards.jsonl) and
+[raw samples, host snapshots and hashes](results/compact-decode-guards.tar.gz).
+
+To reproduce the guard experiment, use `ce5f288a` and build the
+comparison with `sh corpora/float-formats/build-nibble-comparison.sh b6d16445 default`.
+Use the same Wago runner, measurement command and report command as
+the FP4 experiment above.
+
 The bit oracle checks every possible adjacent pair per format, including
 signed zeros, subnormals, NaN payloads, and infinities. The build also checks
 overlapping buffers, tail lengths, and writes before memory-boundary traps.
