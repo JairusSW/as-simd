@@ -247,3 +247,51 @@ atock -t bench -d 'as-simd: in-place and disjoint FIR' -- sh -ec '
 AS_SIMD_OUTPUT_ALIAS=first-input node corpora/integer-fir/report.mjs "$out/alias" "$out"
 node corpora/integer-fir/report.mjs "$out/disjoint" "$out"
 ```
+
+## Per-lane coefficients in portable rolling filters
+
+When an integer FIR loop repeats a vector coefficient or its negative,
+as-simd groups the corresponding tap values before multiplying. The
+portable default applies this to coefficients that vary across lanes.
+It can expose loop-invariant coefficients kept in locals in filters
+with at least four full-width input loads. Factoring uses the
+vectors already loaded by the guarded rolling loop and preserves
+the bounds and alias checks and the original fallback loop.
+
+The same Wasm ran on both hosts. These are median paired results for
+the interleaved four-channel FIR with a 1 MiB output span. Prior
+as-simd uses the two-output rolling loop with coefficient grouping
+disabled. Throughput comes from the stock SIMD pairs.
+
+| Host | Runtime | Output MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 48,302 | 3.67× | 2.97× | 2.25× |
+| M4 Max | JavaScriptCore | 47,466 | 1.59× | 1.29× | 1.57× |
+| M4 Max | Wago | 30,208 | 2.94× | 1.78× | 1.78× |
+| Ryzen 5950X | V8 | 34,789 | 4.67× | 4.14× | 2.81× |
+| Ryzen 5950X | JavaScriptCore | 31,354 | 1.59× | 1.25× | 1.49× |
+| Ryzen 5950X | Wago | 23,817 | 2.43× | 1.31× | 1.46× |
+
+At 64 KiB, the largest gain over prior as-simd was 4.97× on
+Ryzen V8. The other four filter bodies were identical in the portable
+control and optimized builds. An experiment grouping uniform
+coefficients as well reduced throughput by up to 7% on two M4 V8
+filters, so the portable default is limited to per-lane coefficients.
+Existing engine-specific profiles retain their schedules. Set
+`AS_SIMD_FIR_ROLLING_WEIGHTS=0` to disable grouping in the rolling
+loop or `AS_SIMD_FIR_ROLLING_WEIGHTS=all` to include uniform
+coefficients. `AS_SIMD_FACTOR_WEIGHTED_SUMS=0` also disables the pass.
+
+[M4 samples and modules](results/fir-weights-arm64-samples.tar.gz) ·
+[Ryzen samples and modules](results/fir-weights-x64-samples.tar.gz).
+
+```sh
+export AS_SIMD_FIR_WEIGHTS_CAPTURE=1
+arch=arm64
+out=build/integer-fir-weights/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/integer-fir/run.sh build "$arch"
+atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
+atock -t bench -d 'as-simd: portable FIR weights' -- sh corpora/integer-fir/run.sh measure "$arch"
+node corpora/integer-fir/report.mjs "$out/results" "$out"
+```
