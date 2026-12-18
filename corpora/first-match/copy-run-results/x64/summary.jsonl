@@ -1,0 +1,12 @@
+{"arch":"x64","engine":"V8","name":"unicode-65536","native":9466.099526605676,"polyfill":19.2412429413741,"packed":3515.1030404547546,"versusPolyfill":182.6858613637839,"versusNative":0.37133594788171315}
+{"arch":"x64","engine":"V8","name":"unicode-1048576","native":8694.695753361944,"polyfill":18.983956892151717,"packed":3395.4232418171277,"versusPolyfill":178.857509059181,"versusNative":0.390516625093435}
+{"arch":"x64","engine":"V8","name":"ascii-65536","native":19254.075086969762,"polyfill":36.35833977376568,"packed":5689.426591765679,"versusPolyfill":156.48202385387464,"versusNative":0.2954920745902778}
+{"arch":"x64","engine":"V8","name":"ascii-1048576","native":14367.592303855048,"polyfill":36.11317146714184,"packed":5600.810476718188,"versusPolyfill":155.09051820093333,"versusNative":0.38982248091876903}
+{"arch":"x64","engine":"JavaScriptCore","name":"unicode-65536","native":21577.439142575204,"polyfill":21.947277392945576,"packed":3060.387806092687,"versusPolyfill":139.4427086011304,"versusNative":0.14183276272364165}
+{"arch":"x64","engine":"JavaScriptCore","name":"unicode-1048576","native":15019.739930757156,"polyfill":21.955017191966945,"packed":3024.108004430372,"versusPolyfill":137.74109024778417,"versusNative":0.20134223484373773}
+{"arch":"x64","engine":"JavaScriptCore","name":"ascii-65536","native":26320.217530151713,"polyfill":42.0386040060666,"packed":4324.069733627851,"versusPolyfill":102.85949868848745,"versusNative":0.1642870059365701}
+{"arch":"x64","engine":"JavaScriptCore","name":"ascii-1048576","native":17444.62340889399,"polyfill":41.87114997623933,"packed":4205.956190319971,"versusPolyfill":100.44998030163322,"versusNative":0.2411032953669611}
+{"arch":"x64","engine":"Wago","name":"unicode-65536","native":10795.894695435889,"polyfill":14.731205361171254,"packed":2994.8427994675417,"versusPolyfill":203.29923628390898,"versusNative":0.2774057068872348}
+{"arch":"x64","engine":"Wago","name":"unicode-1048576","native":9208.659936320822,"polyfill":14.826655763635074,"packed":3169.2433610930257,"versusPolyfill":213.75308172097317,"versusNative":0.34415901803397986}
+{"arch":"x64","engine":"Wago","name":"ascii-65536","native":14685.498807495764,"polyfill":27.73166828889454,"packed":4484.724160949195,"versusPolyfill":161.71851308149223,"versusNative":0.3053845306677703}
+{"arch":"x64","engine":"Wago","name":"ascii-1048576","native":11729.924233606089,"polyfill":28.032139208456393,"packed":4441.619552209119,"versusPolyfill":158.44739922200534,"versusNative":0.3786571391044397}

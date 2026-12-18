@@ -59,3 +59,41 @@ path. Managed strings are checked against stock SIMD. The raw
 allocation and trapping cases are compared against the matching prior
 portable profile.
 [Serializer hashes and reproduction](../json-as/packed-strings/README.md#structural-copy-qualification).
+
+At 1 MiB on Ryzen 5950X, these are the rates in MiB/s. The ranges
+cover the mixed BMP and ASCII fixtures.
+
+| Runtime | Native SIMD | Direct polyfill | Packed words |
+| --- | ---: | ---: | ---: |
+| V8 | 8,695–14,368 | 19–36 | 3,395–5,601 |
+| JavaScriptCore | 15,020–17,445 | 22–42 | 3,024–4,206 |
+| Wago | 9,209–11,730 | 15–28 | 3,169–4,442 |
+
+[Raw Ryzen samples and report](copy-run-results/x64).
+
+The paired timings count input bytes copied. Each test uses a disjoint,
+unaligned destination and processes either ASCII or mixed BMP text.
+The native build uses stock SIMD, and the direct polyfill build disables
+as-simd optimization. The Wago comparison uses
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+```sh
+arch=arm64
+dir=build/clean-copy-runs
+atock -t build -- sh -ec '
+  npm run build:transform
+  node corpora/first-match/build-copy-runs.mjs "$1"
+  GOTOOLCHAIN=go1.27.4 sh corpora/json-as/digit-runs/build-wago.sh \
+    "$2/wago-$1" corpora/utf-length/swar-runs/wago.go
+' sh "$arch" "$dir"
+atock -t bench -d 'as-simd: guarded copies' -- \
+  sh corpora/first-match/measure-copy-runs.sh "$arch" "$dir/wago-$arch/wago"
+node corpora/first-match/report-copy-runs.mjs "$arch" "$dir/$arch" \
+  "$dir/input" "$dir/$arch/results"
+```
+
+For Ryzen, use `arch=x64` and build the Wago runner with
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`. Stage the modules, fixtures,
+runner, and benchmark scripts at their existing relative paths and
+run the measurement through `atock --on remote -t bench`. The capture
+used CPU 2 and the baseline x64 Bun build.
