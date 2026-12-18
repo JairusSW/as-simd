@@ -128,7 +128,7 @@ export default class AsSimdTransform extends Transform {
         const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs ? "1" : "0");
         if (serialMemory && options.hasFeature(16) && flacAliases && speedProfile &&
             (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split" || flacCopy === "entry"))
-            this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy);
+            this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy, options.globalAliases?.get("HAND") === "0");
         const mulAddHigh = process.env["AS_SIMD_XJB_DECIMAL_CARRY"];
         const tunedMulAddHigh = mulAddHigh === undefined && simdTarget() === "x64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");

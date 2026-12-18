@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { matchFlacCopy, substituteCopyRoles } from "./flac-copy-pattern.js";
 
 const table = Buffer.alloc(512);
 for (let index = 0; index < 256; ++index) {
@@ -53,36 +53,31 @@ ${writeFrame}      }
 
 export const flacCrcTableCheck = check;
 
-// The fast path hoists table initialization and replaces the complete
-// no-wasted-bits subframe. Require the known bodies and declarations
-// together, including the table storage and its initialization.
-const encoders = new Set([
-  "bfd7081259a78fb2fd2530edbaacef851243f97d502bd3c70c898bd03f40857b",
-  "73e2d0ff7a4a274ee7252c01b9cc31f8a8fad146b4444ca6a26e57fe93ecb5c8",
-]);
-
-export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late" | "split" | "entry"): string[] {
+export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late" | "split" | "entry",
+  handAlias: boolean): string[] {
   const outlined: string[] = [];
-  for (const source of parser.sources) {
-    if (!source.text.includes("frameChecksum") || !source.text.includes("wastedBits") ||
-        !encoders.has(createHash("sha256").update(ASTBuilder.build(source)).digest("hex"))) continue;
-    const encode = source.statements.find(
-      stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "encode",
-    );
-    if (!(encode instanceof FunctionDeclaration) || !(encode.body instanceof BlockStatement)) continue;
-    const before = encode.body.statements.findIndex(stmt => ASTBuilder.build(stmt).includes("= subframe("));
-    if (before < 0) continue;
+  for (const { source, match } of matchFlacCopy(parser, handAlias)) {
+    const { fn: encode, before, roles } = match;
     const split = schedule === "split";
     const entry = schedule === "entry";
     const outlinedCopy = split || entry;
+    if (outlinedCopy && !match.outlined) continue;
+    const substitute = (text: string) => substituteCopyRoles(text, roles);
     const path = outlinedCopy || schedule === "words" ? "crc-copy-words.ts" : "crc-copy.ts";
     const helper = readFileSync(new URL("../../assembly/v128/" + path, import.meta.url), "utf8")
       .replace("export function copyCrc16", "function copyCrc16");
-    const dispatchText = schedule === "late" ? flacCopyPrefix.replace("copyCrc16(", "copyCrc16<bool>(") : flacCopyPrefix;
-    const original = split ? ASTBuilder.build(encode).replace("export function encode", "function ordinaryFlacEncode") : "";
-    const fused = outlinedCopy ? fusedEncoder(encode.body.statements.slice(0, before).map(stmt => ASTBuilder.build(stmt))) : "";
-    const text = helper + flacCrcTableCheck + original + fused +
-      (split ? splitDispatch : entry ? entryDispatch : "\nfunction dispatch(): void {\n" + dispatchText + "\n}");
+    const prefix = flacCopyPrefix.replace("u64(dst) + 53", `u64(dst) + ${match.frameOffset + match.headerOffset + 3}`)
+      .replace("store<u8>(frame + 8", `store<u8>(frame + ${match.headerOffset}`)
+      .replace("const start = frame + 9", `const start = frame + ${match.headerOffset + 1}`);
+    const dispatchText = schedule === "late" ? prefix.replace("copyCrc16(", "copyCrc16<bool>(") : prefix;
+    const original = split ? ASTBuilder.build(encode).replace(
+      `export function ${encode.name.text}(`, "function ordinaryFlacEncode(",
+    ) : "";
+    const fused = outlinedCopy ? fusedEncoder(
+      encode.body.statements.slice(0, before).map(stmt => ASTBuilder.build(stmt)), substitute,
+    ) : "";
+    const text = helper + substitute(flacCrcTableCheck) + original + fused +
+      substitute(split ? splitDispatch : entry ? entryDispatch : "\nfunction dispatch(): void {\n" + dispatchText + "\n}");
     const tokens = new Tokenizer(new Source(SourceKind.User, source.normalizedPath, text));
     const previous = parser.currentSource;
     parser.currentSource = source;
@@ -110,14 +105,10 @@ export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"
   return outlined;
 }
 
-function fusedEncoder(header: string[]): string {
+function fusedEncoder(header: string[], substitute: (text: string) => string): string {
   // The caller has checked the spans, low-bit probe, and mutable table.
-  return `
-function fusedFlacEncode(p: usize, n: u32, dst: usize): u32 {
-  ${header.join(";\n  ")};
-  if (!initialized) frameChecksum(frame, frame);
-${writeFrame}}
-`;
+  return substitute(`\nfunction fusedFlacEncode(p: usize, n: u32, dst: usize): u32 {\n  `) +
+    header.join(";\n  ") + substitute(`;\n  if (!initialized) frameChecksum(frame, frame);\n${writeFrame}}\n`);
 }
 
 const splitDispatch = `

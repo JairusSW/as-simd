@@ -180,8 +180,8 @@ for engine in ${AS_SIMD_FLAC_ENGINES:-v8 jsc wago}; do
   fi
 done
 if [ "$experiment" = copy ]; then
-  # Changing a covered declaration must leave the whole encoder untouched.
-  sed 's/u64(8000)/u64(8001)/' corpora/flac/encode.ts > "$root/near-miss.ts"
+  # A different checksum polynomial must keep the ordinary two-pass encoder.
+  sed 's/0x8005/0x1021/' corpora/flac/encode.ts > "$root/near-miss.ts"
   for mode in 0 1; do
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_FLAC_COPY_CRC="$mode" \
       "$asc" "$root/near-miss.ts" --config none --enable simd --use HAND=0 -O3 \

@@ -52,7 +52,12 @@ for (const [count, test] of cases) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       result = "trap";
     }
-    return { result, output: memory.slice(output, output + (typeof result === "number" ? result : 64 + 2 * count)) };
+    return {
+      result,
+      output: memory.slice(output, output + (typeof result === "number" ? result : 64 + 2 * count)),
+      input: memory.slice(input, input + 2 * count),
+      table: memory.slice(table, table + 512),
+    };
   }));
   assert.deepEqual(observations[1], observations[0], `${test}, ${count} samples`);
 }
