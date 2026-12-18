@@ -265,6 +265,13 @@ export function mixedLaneStore(
   const armRotates = tunedRotates && target === "arm64";
   const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
   const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
+  const runtimeShiftSetting = process.env["AS_SIMD_MIXED_RUNTIME_SHIFTS"];
+  const tunedRuntimeShifts = (target === "arm64" || target === "x64") &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const runtimeShiftMode = runtimeShiftSetting ?? (tunedRuntimeShifts
+    ? target === "arm64" || engine === "jsc" || process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp" ? "gp" : "mixed"
+    : undefined);
+  const runtimeShiftsEnabled = runtimeShiftMode === "mixed" || runtimeShiftMode === "gp";
   const variableRotates = !tuneRotateMixer &&
     (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
   type Rotate = NonNullable<ReturnType<typeof matchI64LaneRotate>> | VariableRotate;
@@ -289,6 +296,7 @@ export function mixedLaneStore(
     multiplies = 0,
     masks = 0,
     loads = 0;
+  let runtimeShifts = 0;
   let inputXor = false;
   let compoundSeed = false;
   let combinedProductInputs = false;
@@ -402,11 +410,14 @@ export function mixedLaneStore(
       }
       case b.SIMDShiftId: {
         const v = n as b.SIMDShiftInfo;
+        const kind = b.getExpressionId(v.shift);
+        const runtime = runtimeShiftsEnabled && kind === b.LocalGetId && b.getExpressionType(v.shift) === b.i32;
+        if (runtime) runtimeShifts++;
         shifts++;
         if (v.op === b.ShrUVecI64x2) rightShifts++;
         return (
           i64LaneShiftOps.has(v.op) &&
-          b.getExpressionId(v.shift) === b.ConstId &&
+          (kind === b.ConstId || runtime) &&
           supported(v.vec)
         );
       }
@@ -416,6 +427,10 @@ export function mixedLaneStore(
   }
   if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > (maskedInputs || 2))
     return;
+  // A local count can be read for each word without duplicating effects.
+  // Only consider long arithmetic chains where SIMD/GP scheduling can
+  // repay the cost of splitting the vector load and store.
+  if (runtimeShifts && (loads !== 1 || multiplies < 2 || scalarAssignments.size)) return;
   const rotations = rotates.size + byteRotates.size;
   if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations)) return;
   if (productSchedule === "auto" && (productAdds > 1 || productBitwise)) return;
@@ -470,6 +485,7 @@ export function mixedLaneStore(
   if (product) period = product === "gp" ? 1 : 2;
   if (pipelineSeed === "words") period = 1;
   if (maskedSeed) period = maskedSeed.allGp ? 1 : 2;
+  if (runtimeShifts) period = runtimeShiftMode === "gp" ? 1 : 2;
   // Compare using the vector memory path around independent GP arithmetic.
   const combineInputs = tuneTwoInputs && engine === "jsc";
   const composeSeed = (seedSetting === "1" || compoundSeed) &&
@@ -626,9 +642,10 @@ export function mixedLaneStore(
       }
       default: {
         const v = n as b.SIMDShiftInfo;
-        const amount = (b.getExpressionInfo(v.shift) as b.ConstInfo)
-          .value as number;
-        return shiftI64Lane(m, v.op, lane(v.vec, high), amount);
+        const count = b.getExpressionInfo(v.shift);
+        const word = lane(v.vec, high);
+        return count.id === b.ConstId ? shiftI64Lane(m, v.op, word, (count as b.ConstInfo).value as number) :
+          shiftRuntimeI64Lane(m, v.op, word, v.shift);
       }
     }
   }
@@ -645,8 +662,10 @@ export function mixedLaneStore(
     period,
     // The first statement is the low word calculation. An independent
     // SIMD iteration may run after it when the loop proves both spans.
+    // Keep runtime counts in the ordinary unroller, which also checks
+    // that the original loop counter is unobservable within the store.
     interleaveInputs: (productSchedule || pipelineSeed || maskedSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
-      !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
+      !runtimeShifts && !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
     body: m.block(null, [
       // Each half starts from the original scalar state. Publish the
       // equivalent count updates after both halves have finished.

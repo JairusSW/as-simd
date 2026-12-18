@@ -297,6 +297,10 @@ func main() {
 			if byteThreshold < 0 || byteThreshold > 255 {
 				panic("runtime morphology requires a byte threshold")
 			}
+		case "runtime-qword-shifts":
+			profiles = []string{"plain", "control", "hand", "mixed", "gp"}
+			kernels = []string{"configurableHash", "shiftedFingerprint"}
+			byteThreshold = 19
 		case "mixed-two-source", "mixed-two-source-inputs":
 			profiles = []string{"plain", "hand", "gp-loads", "vector-loads"}
 			if suite == "mixed-two-source-inputs" {

@@ -238,6 +238,13 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const armRotates = tunedRotates && target === "arm64";
     const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
+    const runtimeShiftSetting = process.env["AS_SIMD_MIXED_RUNTIME_SHIFTS"];
+    const tunedRuntimeShifts = (target === "arm64" || target === "x64") &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const runtimeShiftMode = runtimeShiftSetting ?? (tunedRuntimeShifts
+        ? target === "arm64" || engine === "jsc" || process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp" ? "gp" : "mixed"
+        : undefined);
+    const runtimeShiftsEnabled = runtimeShiftMode === "mixed" || runtimeShiftMode === "gp";
     const variableRotates = !tuneRotateMixer &&
         (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
     const rotates = new Map();
@@ -257,6 +264,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return reads.get(index) === 1;
     };
     let shifts = 0, rightShifts = 0, multiplies = 0, masks = 0, loads = 0;
+    let runtimeShifts = 0;
     let inputXor = false;
     let compoundSeed = false;
     let combinedProductInputs = false;
@@ -375,11 +383,15 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
             }
             case b.SIMDShiftId: {
                 const v = n;
+                const kind = b.getExpressionId(v.shift);
+                const runtime = runtimeShiftsEnabled && kind === b.LocalGetId && b.getExpressionType(v.shift) === b.i32;
+                if (runtime)
+                    runtimeShifts++;
                 shifts++;
                 if (v.op === b.ShrUVecI64x2)
                     rightShifts++;
                 return (i64LaneShiftOps.has(v.op) &&
-                    b.getExpressionId(v.shift) === b.ConstId &&
+                    (kind === b.ConstId || runtime) &&
                     supported(v.vec));
             }
             default:
@@ -387,6 +399,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         }
     }
     if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > (maskedInputs || 2))
+        return;
+    if (runtimeShifts && (loads !== 1 || multiplies < 2 || scalarAssignments.size))
         return;
     const rotations = rotates.size + byteRotates.size;
     if (productSchedule && (multiplies !== 1 || directLoads !== loads || defined.size || masks || shifts || rotations))
@@ -456,6 +470,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         period = 1;
     if (maskedSeed)
         period = maskedSeed.allGp ? 1 : 2;
+    if (runtimeShifts)
+        period = runtimeShiftMode === "gp" ? 1 : 2;
     const combineInputs = tuneTwoInputs && engine === "jsc";
     const composeSeed = (seedSetting === "1" || compoundSeed) &&
         loads === 2 && directLoads === 2 && multiplies >= 2 && !scalarAssignments.size;
@@ -595,9 +611,10 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
             }
             default: {
                 const v = n;
-                const amount = b.getExpressionInfo(v.shift)
-                    .value;
-                return shiftI64Lane(m, v.op, lane(v.vec, high), amount);
+                const count = b.getExpressionInfo(v.shift);
+                const word = lane(v.vec, high);
+                return count.id === b.ConstId ? shiftI64Lane(m, v.op, word, count.value) :
+                    shiftRuntimeI64Lane(m, v.op, word, v.shift);
             }
         }
     }
@@ -611,7 +628,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     return {
         period,
         interleaveInputs: (productSchedule || pipelineSeed || maskedSeed || period > 1 && (loads === 1 && directLoads === 1 || averagePeriod)) &&
-            !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
+            !runtimeShifts && !hasVariableRotate && !foldedCountAssignment ? [...directInputs] : undefined,
         body: m.block(null, [
             ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),
             m.local.set(low, lowValue),
