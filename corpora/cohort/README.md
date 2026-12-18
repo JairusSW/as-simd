@@ -2907,3 +2907,51 @@ To replay the archived samples, pass the extracted
 directory to the report, using the extracted root for the module
 argument. Set `AS_SIMD_WORD_FLOAT_STREAM=0` and
 `AS_SIMD_WORD_FLOAT_BINARY_STREAM=0` to restore the prior lowering.
+
+### Portable unary SWAR maps
+
+The SIMD-free default groups eight vectors for eligible single-input
+integer magnitude, constant unsigned saturating arithmetic, and
+constant comparisons. Once it has checked the spans and forward
+overlap, it loads, computes, and stores one 64-bit word at a time.
+This reduces the number of live values within the unrolled group.
+The ordered tail reads both halves before storing either one and
+checks the high destination half first to preserve vector-store traps.
+
+The capture compiled the same AssemblyScript SIMD source for both
+hosts, without an architecture or engine hint. It compared the previous
+fallback with four-vector groups that keep the original tail, four-vector
+groups with an ordered tail, and four- and eight-vector groups that
+retire one word at a time. The eight-vector schedule improved every
+measured brightness, magnitude, and threshold case at 64 KiB and 1 MiB
+on both buffer placements. Both four-vector schedules that load a whole
+group before storing fell below the prior fallback in some Ryzen
+JavaScriptCore cases. M4 Wago favored the four-vector ordered schedule
+for magnitude and threshold in the 1 MiB runs.
+
+The selected 1 MiB ranges are input MiB/s against stock SIMD, with ratios
+across all three maps and both buffer placements.
+
+| Host | Runtime | Input MiB/s | vs. prior SIMD-free fallback | vs. stock SIMD |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 22,061–29,412 | 1.42–1.82× | 0.40–0.54× |
+| M4 Max | JavaScriptCore | 23,169–30,715 | 1.35–3.22× | 0.42–0.56× |
+| M4 Max | Wago | 13,494–16,314 | 1.25–1.37× | 0.50–0.60× |
+| Ryzen 5950X | V8 | 9,328–13,371 | 1.31–2.01× | 0.38–0.48× |
+| Ryzen 5950X | JavaScriptCore | 10,888–14,096 | 1.15–1.59× | 0.36–0.46× |
+| Ryzen 5950X | Wago | 6,864–9,715 | 1.25–1.47× | 0.39–0.89× |
+
+The default matches the measured eight-vector build byte for byte.
+Checks covered overlapping buffers, unaligned spans, and writes
+before trapping loads and stores. In the existing 24-program cohort,
+only brightness, magnitude, and threshold changed in the SIMD-free
+build. The shared-memory build was byte-identical before and after, and
+the rebuilt floating-point stream fixture matched its archived Wasm.
+[Exact modules, input, and paired samples](results/portable-unary-maps-capture.tar.gz).
+
+To rebuild or measure, run the commands in the portable scalar FP
+section with `AS_SIMD_PORTABLE_UNARY_CAPTURE=1` in place of
+`AS_SIMD_PORTABLE_FP_CAPTURE=1` and
+`root=build/portable-unary-maps`. Archive replay uses the same report
+command and the corresponding phase directory. Set
+`AS_SIMD_WORD_UNARY_STREAM=0` to restore the prior lowering.
