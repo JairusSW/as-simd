@@ -155,6 +155,24 @@ Both candidates process complete groups in original load and store order.
 The stock and handwritten controls use the same [corpus fixtures](native-hand.ts)
 as the earlier native measurements.
 
+At 1 MiB on Ryzen 5950X, the grouped version improved all eight
+programs across the three engines and both placements. The geometric
+means below give aligned / one-byte-offset results, in paired runs
+with both module orders.
+
+| Runtime | vs. indexed control | vs. stock SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 1.05× / 1.11× | 1.31× / 1.19× | 1.15× / 1.09× |
+| JavaScriptCore | 1.08× / 1.11× | 1.15× / 1.11× | 1.01× / 1.01× |
+| Wago | 1.65× / 1.47× | 1.73× / 1.56× | 1.06× / 1.03× |
+
+Cursor lowering without grouping slowed several AMD64 JavaScriptCore
+and Wago multi-input loops. The slowest Wago map at 1 MiB ran at
+0.65× the control with one-byte-offset buffers. Grouping kept the
+same access order and shared the cursor updates and backedge across
+four stores.
+[Ryzen Wasm, input, and paired samples](results/portable-native-indexed-x64.tar.gz).
+
 ```sh
 root=build/portable-native-indexed
 mkdir -p build
@@ -174,6 +192,9 @@ done
 On Ryzen, stage the same modules, input, scripts, and
 `runner-amd64/wago` with their relative paths. Use `x64` as the
 architecture and run the measure command through `atock --on remote`.
+To replay the archived Ryzen measurements, extract the capture into a
+directory, set `AS_SIMD_PORTABLE_INDEXED_DIR` to that directory, and
+run the two report commands with `x64`.
 
 ### Indexed SIMD with named values
 

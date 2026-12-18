@@ -14,10 +14,11 @@ case "${4:-0}" in
   swar-bytes) root="$root/swar-bytes"; export AS_SIMD_INDEXED_NATIVE=1 ;;
   native|native-locals|native-ranges|native-bytes) root="$root/$4"; export AS_SIMD_INDEXED_NATIVE=1 ;;
 esac
-out="$root/results/$arch"
+root=${AS_SIMD_INDEXED_ROOT:-$root}
+out=${AS_SIMD_INDEXED_RESULTS:-"$root/results/$arch"}
 suite=word-indexed-stream
 mkdir -p "$out"
-export AS_SIMD_COHORT_ROUND_BYTES=4194304 AS_SIMD_BUFFER_PHASE=0
+export AS_SIMD_COHORT_ROUND_BYTES=4194304 AS_SIMD_BUFFER_PHASE=${AS_SIMD_BUFFER_PHASE:-0}
 for size in $sizes; do
   for order in forward reverse; do
     for runtime in node bun; do

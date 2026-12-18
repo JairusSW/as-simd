@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-root=build/portable-native-indexed
+root=${AS_SIMD_PORTABLE_INDEXED_DIR:-build/portable-native-indexed}
 source=corpora/word-indexed/native-locals.ts
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 profiles="cursor grouped"
@@ -75,25 +75,15 @@ case "$action" in
         out="$root/$candidate"
         results="$out/$host-phase-$phase"
         if [ "$action" = report ]; then
+          for order in forward reverse; do
+            set -- "$results"/*-"$order"-*.jsonl
+            test "$#" -eq 14
+          done
           AS_SIMD_UNARY_MODULES="$out" node corpora/stream-cursors/report-tiles.mjs "$root/input.bin" "$results"
           continue
         fi
-        mkdir -p "$results"
-        for size in 65536 1048576; do
-          for order in forward reverse; do
-            for runtime in node bun; do
-              for base in control plain hand; do
-                profile=auto
-                if [ "$base" != control ]; then profile="auto-$base"; fi
-                if [ "$order" = forward ]; then set -- "$base" auto; else set -- auto "$base"; fi
-                "$runtime" corpora/applications/run.mjs "$out/$1.wasm" "$out/$2.wasm" "$root/input.bin" "$size" \
-                  "$AS_SIMD_COHORT_ROUND_BYTES" > "$results/$host-word-indexed-stream-$profile-$runtime-$order-$size.jsonl"
-              done
-            done
-            AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$out" "$root/input.bin" "$order" "$revision" word-indexed-stream \
-              > "$results/$host-word-indexed-stream-wago-$order-$size.jsonl"
-          done
-        done
+        AS_SIMD_INDEXED_ROOT="$out" AS_SIMD_INDEXED_RESULTS="$results" \
+          sh corpora/word-indexed/measure.sh "$host" "$root/input.bin" "$runner" native-locals
       done
     done
     ;;
