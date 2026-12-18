@@ -1,0 +1,30 @@
+{
+  "arch": "arm64",
+  "commit": "f7391e153c05f347efbf4de16f6eea84230cd0da",
+  "asc": "Version 0.28.21",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "mapCount": 127,
+  "mapsSha256": "00364580b75d189ebe3fe8fbcde90e6b7bea9d3a8033a107292505a4947fbab4",
+  "modules": {
+    "v8": {
+      "plain": "b93fb89a323df52fc24b25810fe5644d55e5507cc58e288ae5c2e81b2d2651ad",
+      "control": "25adfafc2381070174a5593ac4371eab327fb4e0383f443e521a6abcda14db93",
+      "trial": "8e0708e9ba11582099260cafa46e011dbc3615888a9e7e6b5836984626cc9731",
+      "auto": "ee30d1ec47fbbbe48967a31ce37ef0be68e0d83e9306bd508acfb01b39ca534f"
+    },
+    "jsc": {
+      "plain": "b93fb89a323df52fc24b25810fe5644d55e5507cc58e288ae5c2e81b2d2651ad",
+      "control": "25adfafc2381070174a5593ac4371eab327fb4e0383f443e521a6abcda14db93",
+      "trial": "8e0708e9ba11582099260cafa46e011dbc3615888a9e7e6b5836984626cc9731",
+      "auto": "ee30d1ec47fbbbe48967a31ce37ef0be68e0d83e9306bd508acfb01b39ca534f"
+    },
+    "wago": {
+      "plain": "b93fb89a323df52fc24b25810fe5644d55e5507cc58e288ae5c2e81b2d2651ad",
+      "control": "25adfafc2381070174a5593ac4371eab327fb4e0383f443e521a6abcda14db93",
+      "trial": "8e0708e9ba11582099260cafa46e011dbc3615888a9e7e6b5836984626cc9731",
+      "auto": "715aa738dd4de7ec3e4024b55111bde0067635035a8b6b567b89dcb7b3d46c61"
+    }
+  },
+  "samplesSha256": "84f82061bcfb4529249f4009adfaa8832804a9071b74982ba830d5414f8748e1"
+}

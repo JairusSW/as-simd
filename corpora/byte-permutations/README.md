@@ -170,9 +170,10 @@ improved alpha relocation similarly. Stereo benefited more from the
 packed gather. Red/blue exchange performed better in four-vector
 groups than in eight-vector groups.
 
-The ARM64 speed profiles select four vectors for two-channel swaps
-within 32-bit records and eight for 32-bit rotations and the measured
-stereo separation pattern. Other in-word permutations are opt-in.
+At this capture, the ARM64 speed profiles selected four vectors for
+two-channel swaps within 32-bit records and eight for 32-bit rotations
+and the measured stereo separation pattern. Other in-word permutations
+were opt-in; the later cost-based rule is described below.
 Set `AS_SIMD_WORD_PERMUTE_STREAM=0` to disable the rule. The tests
 check both emitted plans for every permutation of eight bytes and
 compare generated Wasm against SIMD for overlapping spans, tails,
@@ -259,8 +260,8 @@ selected channel layouts: any permutation repeated within four-byte records,
 and any single byte-pair exchange repeated within each 64-bit word. The
 planner requires identical maps in both 64-bit words and a bounded scalar
 move cost. It leaves identity, cheap rotations, and byte reversals to their
-existing lowerings. The additional default applies to V8 and JavaScriptCore;
-the Wago builds retain their previous schedule.
+existing lowerings. In that capture, the additional default applied to V8 and
+JavaScriptCore; the Wago builds retained their previous schedule.
 
 The sweep builds all 24 permutations of four bytes and all 28 choices of a
 byte pair within one word. It compares the previous committed optimizer
@@ -307,3 +308,63 @@ The `x64` builds run in the same way; transfer the built Wasm modules, payload,
 measurement script, and `corpora/applications/run.mjs` plus
 `corpora/host-snapshot.mjs` to the AMD64 host before measuring there under
 `atock --on remote`. The archived manifests verify the exact modules used.
+
+## General 64-bit word-local shuffles
+
+The default SIMD-free transform now groups any byte permutation confined to
+each 64-bit word when the two words use the same map and the scalar move plan
+has enough work to amortize grouping. The minimum move cost is 7 for V8,
+JavaScriptCore, and AMD64 Wago, and 13 for ARM64 Wago. Byte reversals keep
+their existing packed lowering. The decision uses only the map, target, and
+engine profile; it does not recognize application names or specific kernels.
+
+The [cost sweep](build-cost-sweep.mjs) deterministically samples 127 maps
+across 13 move-cost buckets after excluding the previously selected four-byte
+records and pair swaps. Both emitted word plans were checked over all 40,320
+eight-byte permutations. Every sampled module was checked against native SIMD
+for exact outputs, unaligned spans, overlaps, and trap prefixes on both
+targets, with strict SIMD-free validation for the transformed variants.
+For selected maps, the default function body matches the measured grouped
+trial. The table gives geometric throughput ratios at 1 MiB, combining nine
+paired samples in each module order. `control` disables grouping and `plain`
+uses stock native SIMD. The value in parentheses is the lowest individual
+map ratio in that group.
+
+| Host | Runtime | Trial / control, cost 7–11 | Trial / control, cost 13–23 | Trial / native SIMD, cost 13–23 |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.379× (1.143×) | 60.114× (43.815×) | 0.459× |
+| M4 Max | JavaScriptCore | 1.289× (1.171×) | 58.080× (40.751×) | 0.257× |
+| M4 Max | Wago | 1.094× (0.895×) | 57.951× (44.411×) | 0.424× |
+| Ryzen 9 5950X | V8 | 1.514× (1.092×) | 55.092× (34.448×) | 0.324× |
+| Ryzen 9 5950X | JavaScriptCore | 1.247× (1.001×) | 58.965× (37.346×) | 0.212× |
+| Ryzen 9 5950X | Wago | 1.363× (1.148×) | 65.455× (45.778×) | 0.469× |
+
+ARM64 Wago retains the prior default at costs 7–11 because several sampled
+maps regressed; the table shows the forced trial at these costs. Cost 5 is
+also excluded from the new default. For costs 13–23, the control allocates a
+boxed vector on every iteration, which explains the large SIMD-free gain.
+These shuffles remain slower than stock native SIMD in aggregate; the sweep
+does not establish the 1.5× native-SIMD goal.
+
+[Pinned maps, module hashes, and raw V8, JavaScriptCore, and Wago samples](results/word-cost-sweep)
+are archived with a manifest. Rebuild and recheck the modules with:
+
+```sh
+atock -t test -- npm run test:permutations
+atock -t build -- sh corpora/json-as/digit-runs/build-wago.sh build/word-cost-sweep/wago-runner corpora/stream-order/wago.go
+atock -t bench -d 'as-simd: word shuffle cost sweep' -e 10m -- \
+  sh corpora/byte-permutations/measure-cost-sweep.sh arm64 \
+    build/twitter.min.json build/word-cost-sweep/wago-runner/wago
+node corpora/byte-permutations/report-cost-sweep.mjs arm64
+```
+
+Use `x64` on the AMD64 host with the built modules and runner staged there;
+run its measurement through `atock --on remote`. The report reads the
+archived captures after extracting `samples.tar.gz` in
+`build/word-cost-sweep/<arch>`. The Wago runner uses
+`corpora/stream-order/wago.go` at revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`; use
+`AS_SIMD_STREAM_SWEEP_BYTES=1048576` and `AS_SIMD_COHORT_ROUND_BYTES=4194304`
+with suite `word-cost-sweep`. The input is the pinned Twitter payload from
+the 24-program cohort. Run `archive-cost-sweep.mjs` after collecting both
+architectures to verify the receipt hashes and write the compact archive.
