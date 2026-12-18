@@ -590,35 +590,6 @@ function parseValidatorFunctions(parser: Parser, owner: Source, text: string, co
   return declarations;
 }
 
-const mergedChecks = `
-function __asSimdUtfMergedChecks(): v128 {
-  ${["prevInput", "b0", "b1", "b2"].map((prev, i) => `
-  if (i8x16.bitmask(b${i})) {
-    error = check_chunk(b${i}, ${prev}, error);
-  } else {
-    error = v128.or(error, ${i ? `is_incomplete(${prev})` : "prevIncomplete"});
-  }`).join("")}
-  return error;
-}
-`;
-
-/** In an ASCII lane the incomplete-sequence check is identically zero.
- * Moving it to the next chunk's clean arm preserves every error bit, even
- * when the helper is called separately with arbitrary carry and error masks. */
-export function mergeUtfValidatorChunks(parser: Parser): number {
-  let rewrites = 0;
-  for (const owner of matchedValidators(parser)) {
-    const fn = owner.statements.find(stmt =>
-      stmt instanceof FunctionDeclaration && stmt.name.text === "check_block_subdivided");
-    if (!(fn instanceof FunctionDeclaration)) continue;
-    const body = parseValidatorFunctions(parser, owner, mergedChecks, 1)[0]?.body;
-    if (!(body instanceof BlockStatement)) continue;
-    fn.body = body;
-    rewrites++;
-  }
-  return rewrites;
-}
-
 function sharedNibbleChecks(moveLookup: boolean): string {
   const inputs = ["prevInput", "b0", "b1", "b2", "b3"];
   return `

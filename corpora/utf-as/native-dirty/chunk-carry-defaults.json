@@ -1,0 +1,64 @@
+{
+  "baseline": "3d863f6856d217f6258c98348518183d65c05a22",
+  "upstreamRevision": "ed2a0b277ac90850c644b6d5f99c4f6c139a0345",
+  "compiler": "Version 0.28.21",
+  "maskHash": "5dd87300f31aac670da3f32c6544b1f95b879497d0d53b402804965418468729",
+  "variants": [
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "default",
+      "name": "arm64-v8",
+      "sha256": "ea98a0e85e4b9030c2bfb80db1259f2e7f5b0c9f74b386c07ea577dba88ecff6"
+    },
+    {
+      "arch": "arm64",
+      "engine": "jsc",
+      "mode": "default",
+      "name": "arm64-jsc",
+      "sha256": "1ce32015c28e69d6bea86227f78b2d152967ce7364941de1443b8399d2096f77"
+    },
+    {
+      "arch": "arm64",
+      "engine": "wago",
+      "mode": "default",
+      "name": "arm64-wago",
+      "sha256": "6837bf7ad6ac87729d651c4080a7677e50b4b2369ae6900d6e54b9171b81c146"
+    },
+    {
+      "arch": "x64",
+      "engine": "v8",
+      "mode": "default",
+      "name": "x64-v8",
+      "sha256": "fd45f20080f894dd243f882b4b310f2fab33fdc09d08c1776b63faea34ee6d8d"
+    },
+    {
+      "arch": "x64",
+      "engine": "jsc",
+      "mode": "default",
+      "name": "x64-jsc",
+      "sha256": "e4ae604301a57092f7b030e2f1472e53521d00e4755ea7250d9661d25051c267"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "mode": "default",
+      "name": "x64-wago",
+      "sha256": "36a1acfdfa3a978ce1caaaa417490964be14554fb20e230c7366a04427a28d6b"
+    },
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "mode": "merged",
+      "name": "arm64-v8-merged",
+      "sha256": "bbeba0fd8edc4e2fe30856b0ccb19bb3a8a72ddd7b118f6fdbb5ee55145acc6c"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "mode": "merged",
+      "name": "x64-wago-merged",
+      "sha256": "5313b783b48294de9db5b293c8d558fcd43c5d41ff8d5ef5b0905223e7a45788"
+    }
+  ]
+}

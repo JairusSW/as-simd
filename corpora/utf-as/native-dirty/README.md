@@ -2,15 +2,37 @@
 
 The pinned utf-as validator checks four 16-byte chunks per iteration. Its
 dense and subdivided paths duplicate the same byte checks. The transform
-matches the validator and the imported lookup code, removes the duplicate
-path, and checks an incomplete sequence when the following chunk is ASCII.
-The incomplete-sequence mask is zero for an ASCII predecessor, so the rewrite
-preserves every error bit.
+recognizes this dispatch by its bitmask probes, checker calls, and carry
+conditions. It removes a duplicate dense path when present and checks the
+carry on the following chunk's clean arm. The carry must be pure and
+produce zero in every lane for an ASCII predecessor. These conditions
+preserve error bits and the order of checker calls.
 
 The x64 V8 and JavaScriptCore profiles combine this with the existing
 adaptive ASCII probe. Their probe widths are 128 and 256 bytes respectively.
 Set `AS_SIMD_UTF8_DIRTY_BLOCKS=0` to isolate chunk dispatch or
 `AS_SIMD_ASCII_RUNS=0` to turn off the grouped ASCII probe.
+
+## Structural qualification
+
+The [standalone three-chunk scanner](chunk-carry.ts) uses an independent
+checker that records every call. The differential test covers every dirty
+pattern, exact masks, shared memory, and trapping reads and stores. Matching
+also accepts pure sign masks and unsigned comparisons that are zero on
+clean lanes.
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  node corpora/utf-as/native-dirty/check-chunk-carry.mjs
+  wasm-tools validate --features all,-simd,-relaxed-simd build/chunk-carry/portable.wasm
+  UTF_CHUNK_BUN="$(command -v bun)" node corpora/utf-as/native-dirty/qualify-chunk-carry.mjs
+'
+```
+
+The reproduction check uses AssemblyScript 0.28.21 and compares the native
+defaults and two forced profiles against the previous transform.
+[Verified profile hashes](chunk-carry-defaults.json).
 
 ## Throughput
 
