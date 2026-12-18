@@ -10,11 +10,12 @@
   return i32x4.shr_s(i32x4.add(sum, i32x4.splat(16384)), 15);
 }
 
-@inline function disjoint(dst: usize, src: usize, blocks: u32, stride: u32, extent: u32): bool {
+@inline function safeSpan(dst: usize, src: usize, blocks: u32, stride: u32, extent: u32): bool {
   const readEnd = u64(src) + u64(blocks - 1) * stride + extent;
   const writeEnd = u64(dst) + u64(blocks) * 16;
   const limit = u64(memory.size()) << 16;
-  return readEnd <= limit && writeEnd <= limit && (readEnd <= u64(dst) || writeEnd <= u64(src));
+  return readEnd <= limit && writeEnd <= limit &&
+    (readEnd <= u64(dst) || writeEnd <= u64(src) || (stride == 16 && dst <= src));
 }
 
 @inline function smooth(a: v128, b: v128, c: v128, d: v128, e: v128, f: v128, g: v128): v128 {
@@ -26,7 +27,7 @@
 
 // Symmetric fixed-point FIR. The coefficients sum to one in Q15.
 export function smoothPcm(dst: usize, src: usize, unused: usize, blocks: u32): void {
-  if (HAND && blocks >= 32 && disjoint(dst, src, blocks, 8, 20)) {
+  if (HAND && blocks >= 32 && safeSpan(dst, src, blocks, 8, 20)) {
     let a = pcm(src), b = pcm(src + 2), c = pcm(src + 4);
     while (blocks > 1) {
       const d = pcm(src + 6), e = pcm(src + 8), f = pcm(src + 10), g = pcm(src + 12);
@@ -65,7 +66,7 @@ export function smoothPcm(dst: usize, src: usize, unused: usize, blocks: u32): v
 
 // An antisymmetric FIR uses opposite coefficients on either side.
 export function slopePcm(dst: usize, src: usize, unused: usize, blocks: u32): void {
-  if (HAND && blocks >= 32 && disjoint(dst, src, blocks, 8, 22)) {
+  if (HAND && blocks >= 32 && safeSpan(dst, src, blocks, 8, 22)) {
     let a = pcm(src), b = pcm(src + 2), c = pcm(src + 4), d = pcm(src + 6);
     while (blocks > 1) {
       const e = pcm(src + 8), f = pcm(src + 10), g = pcm(src + 12), h = pcm(src + 14);
@@ -99,7 +100,7 @@ export function slopePcm(dst: usize, src: usize, unused: usize, blocks: u32): vo
 export function channelFir(dst: usize, src: usize, unused: usize, blocks: u32): void {
   const edge = i32x4(3, -5, 7, i32.MIN_VALUE);
   const middle = i32x4(19, 23, -29, 31);
-  if (HAND && blocks >= 32 && disjoint(dst, src, blocks, 16, 64)) {
+  if (HAND && blocks >= 32 && safeSpan(dst, src, blocks, 16, 64)) {
     let a = v128.load(src), b = v128.load(src, 16), c = v128.load(src, 32);
     while (blocks > 1) {
       const d = v128.load(src, 48);

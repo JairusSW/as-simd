@@ -8,6 +8,8 @@ revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 dot_capture=${AS_SIMD_FIR_DOT_CAPTURE:-0}
 sparse_capture=${AS_SIMD_FIR_SPARSE_CAPTURE:-0}
 portable_capture=${AS_SIMD_FIR_PORTABLE_CAPTURE:-0}
+in_place_capture=${AS_SIMD_FIR_IN_PLACE_CAPTURE:-0}
+if [ "$in_place_capture" = 1 ]; then portable_capture=1; fi
 profiles="plain hand control auto roll2 roll4"
 source=corpora/integer-fir/index.ts
 if [ "$dot_capture" = 1 ]; then
@@ -25,6 +27,10 @@ if [ "$portable_capture" = 1 ]; then
   out=build/integer-fir-portable/$arch
   profiles="plain hand control roll2 roll4"
   source=corpora/integer-fir/portable.ts
+fi
+if [ "$in_place_capture" = 1 ]; then
+  out=build/integer-fir-in-place/$arch
+  source=corpora/integer-fir/in-place.ts
 fi
 compile() (
   engine=$1
@@ -57,18 +63,22 @@ case "$action" in
         esac
         if [ "$sparse_capture" = 1 ] && [ "$profile" = control ]; then factor=1; roll=2; fi
         if [ "$portable_capture" = 1 ]; then factor=0; fi
+        forward=${AS_SIMD_FIR_FORWARD_OVERLAP:-1}
+        if [ "$in_place_capture" = 1 ] && [ "$profile" = control ]; then roll=2; forward=0; fi
         sparse=1
-        if [ "$profile" = control ]; then sparse=0; fi
-        AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_FIR_DOT="$dot" \
-          AS_SIMD_SPARSE_FIR="$sparse" compile "$engine" \
-          --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        if [ "$profile" = control ] && [ "$in_place_capture" != 1 ]; then sparse=0; fi
+        (
+          export AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_FIR_DOT="$dot" \
+            AS_SIMD_SPARSE_FIR="$sparse" AS_SIMD_FIR_FORWARD_OVERLAP="$forward"
+          compile "$engine" --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        )
         wasm-tools validate "$dir/$profile.wasm"
         if [ "$portable_capture" = 1 ] || [ "$sparse_capture" = 1 ]; then
           expected=2
-          if [ "$portable_capture" = 1 ]; then expected=5; fi
+          if [ "$portable_capture" = 1 ] && [ "$in_place_capture" != 1 ]; then expected=5; fi
           case "$profile" in
             roll2|roll4) test "$(rg -c 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat")" = "$expected" ;;
-            control) if rg -q 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat"; then exit 1; fi ;;
+            control) if [ "$in_place_capture" != 1 ] && rg -q 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat"; then exit 1; fi ;;
           esac
         fi
         if [ "$dot" != 0 ]; then
@@ -101,7 +111,9 @@ JS
     fi
     ;;
   measure)
-    if [ "$portable_capture" = 1 ]; then
+    if [ "$in_place_capture" = 1 ]; then
+      sh corpora/measure-paired-streams.sh "$out" integer-fir-in-place "$revision" roll2 roll4
+    elif [ "$portable_capture" = 1 ]; then
       sh corpora/measure-paired-streams.sh "$out" integer-fir-portable "$revision" roll2 roll4
     elif [ "$sparse_capture" = 1 ]; then
       sh corpora/measure-paired-streams.sh "$out" integer-fir-sparse "$revision" roll2 roll4
@@ -113,6 +125,7 @@ JS
     ;;
   verify)
     unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR AS_SIMD_FIR_DOT AS_SIMD_SPARSE_FIR
+    unset AS_SIMD_FIR_FORWARD_OVERLAP
     if [ "$dot_capture" = 0 ]; then
       export AS_SIMD_FIR_DOT=0
     fi

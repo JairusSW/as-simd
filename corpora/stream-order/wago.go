@@ -260,8 +260,9 @@ func main() {
 	neutralBitmap := len(os.Args) == 6 && (os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection")
 	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
 	stableAverage := len(os.Args) == 6 && os.Args[5] == "stable-average"
+	firInPlace := len(os.Args) == 6 && os.Args[5] == "integer-fir-in-place"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || neutralCopyResume || fixedPoint || fixedRuns || stableAverage || mapMasks || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || neutralCopyResume || fixedPoint || fixedRuns || stableAverage || mapMasks || firInPlace || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -1294,6 +1295,9 @@ func main() {
 		case "integer-fir-portable":
 			profiles = []string{"plain", "control", "hand", "roll2", "roll4"}
 			kernels = []string{"smoothPcm", "slopePcm", "channelFir", "sparseEchoPcm", "dilatedChannels"}
+		case "integer-fir-in-place":
+			profiles = []string{"plain", "control", "hand", "roll2", "roll4"}
+			kernels = []string{"channelFir", "dilatedChannels"}
 		case "affine-products-portable":
 			profiles = []string{"plain", "polyfill", "word-control", "word-factored"}
 			kernels = []string{"counterMerge", "counterResidual", "sensorSum", "pcmDifference"}

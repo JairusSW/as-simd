@@ -4,6 +4,7 @@ import b from "assemblyscript/binaryen";
 
 const sparse = process.env.AS_SIMD_FIR_SPARSE_CAPTURE === "1";
 const portable = process.env.AS_SIMD_FIR_PORTABLE_CAPTURE === "1";
+const inPlace = process.env.AS_SIMD_FIR_IN_PLACE_CAPTURE === "1";
 const sparseFilters = {
   sparseEchoPcm: { step: 8, tap: 16, weights: [19841, 5123, -3097, 1421], rounded: true },
   dilatedChannels: {
@@ -17,7 +18,8 @@ const denseFilters = {
     step: 16, tap: 16, weights: [[3, -5, 7, -2147483648], [19, 23, -29, 31], [19, 23, -29, 31], [-3, 5, -7, -2147483648]],
   },
 };
-const filters = portable ? { ...denseFilters, ...sparseFilters } : sparse ? sparseFilters : denseFilters;
+const filters = inPlace ? { channelFir: denseFilters.channelFir, dilatedChannels: sparseFilters.dilatedChannels } :
+  portable ? { ...denseFilters, ...sparseFilters } : sparse ? sparseFilters : denseFilters;
 const [plainFile, ...files] = process.argv.slice(2);
 assert.ok(plainFile && files.length);
 const profiles = await Promise.all([plainFile, ...files].map(async file => {
@@ -42,7 +44,7 @@ for (const profile of profiles.filter(({ file }) => file.endsWith("/auto.wasm"))
   for (const [name, count] of Object.entries(profile.multiplies))
     assert.ok(count < profiles[0].multiplies[name], `${profile.file} ${name}: ${count} multiplies`);
 }
-for (const profile of profiles.filter(({ file }) => !sparse && !portable && /\/roll[24]\.wasm$/.test(file))) {
+for (const profile of profiles.filter(({ file }) => !inPlace && !sparse && !portable && /\/roll[24]\.wasm$/.test(file))) {
   const auto = profiles.find(({ file }) => file.endsWith("/auto.wasm"));
   for (const [name, count] of Object.entries(profile.loads))
     assert.ok(count < auto.loads[name], `${profile.file} ${name}: ${count} vector loads per vector store`);
@@ -58,7 +60,9 @@ for (const [name, { step, tap, weights, rounded }] of Object.entries(filters)) {
   for (const blocks of [0, 1, 3, 16, 31, 32, 33, 34, 63, 64, 65, 129]) {
     const src = 8193;
     const ending = input.length - Math.max(0, blocks - 1) * step - footprint;
+    const forwardLimit = src - Math.max(0, blocks - 1) * (16 - step);
     const cases = [[src, 16001], [src, src - 1], [src, src], [src, src + 1],
+      [src, forwardLimit - 1], [src, forwardLimit], [src, forwardLimit + 1],
       [ending, 16001], [ending + 1, 16001], [src, input.length - blocks * 16 + 1]];
     for (const [source, dst] of cases) {
       const expected = input.slice();

@@ -148,8 +148,15 @@ export function rollFirLoads(m: b.Module, func: number, body: readonly number[],
   const savedEnd = (slot: number) => m.local.get(slot, b.i64);
   const extent = Math.max(...filter.loads.map(load => load.offset + load.bytes));
   const start = Math.min(...filter.loads.map(load => load.offset));
+  // At iteration j all earlier stores end at dst + j * 16. They must
+  // leave the first read at src + j * stride + start untouched.
+  // Since stride <= 16, the last iteration is the tightest check.
+  const forwardSafe = process.env["AS_SIMD_FIR_FORWARD_OVERLAP"] === "0"
+    ? i64.le_u(savedEnd(dstEnd), i64.add(wide(src), i64.const(start)))
+    : stride === 16 && start === 0 ? i32.le_u(at(dst), at(src))
+      : i64.le_u(i64.sub(savedEnd(dstEnd), i64.const(16)), i64.sub(savedEnd(srcEnd), i64.const(extent - start)));
   const safe = i32.and(i32.and(i64.le_u(savedEnd(srcEnd), limitValue()), i64.le_u(savedEnd(dstEnd), limitValue())),
-    i32.or(i64.le_u(savedEnd(dstEnd), i64.add(wide(src), i64.const(start))), i64.le_u(savedEnd(srcEnd), wide(dst))));
+    i32.or(forwardSafe, i64.le_u(savedEnd(srcEnd), wide(dst))));
 
   const seed: number[] = [], steps: number[] = [], rotate: number[] = [];
   const lanes = new Map<string, number[]>();

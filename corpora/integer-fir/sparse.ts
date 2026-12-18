@@ -20,7 +20,8 @@
   const readEnd = u64(src) + (u64(blocks) + 6) * step;
   const writeEnd = u64(dst) + u64(blocks) * 16;
   const limit = u64(memory.size()) << 16;
-  if (readEnd > limit || writeEnd > limit || (readEnd > u64(dst) && writeEnd > u64(src))) return 0;
+  if (readEnd > limit || writeEnd > limit) return 0;
+  if (readEnd > u64(dst) && writeEnd > u64(src) && (step != 16 || dst > src)) return 0;
   let a = sample<T>(src, 0), b = sample<T>(src, step);
   let c = sample<T>(src, 2 * step), d = sample<T>(src, 3 * step);
   let e = sample<T>(src, 4 * step), f = sample<T>(src, 5 * step);
