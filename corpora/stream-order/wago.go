@@ -279,6 +279,9 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "hex-quartets":
+			profiles = []string{"prior", "default"}
+			kernels = []string{"validateHex4", "decodeHex4"}
 		case "runtime-morphology", "runtime-morphology-default", "runtime-morphology-swar", "runtime-morphology-native-pairs",
 			"runtime-morphology-rectangular", "runtime-morphology-rectangular-default":
 			profiles = []string{"plain", "control", "hand", "tree", "packed"}

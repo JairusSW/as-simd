@@ -7,6 +7,7 @@ const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const revision = process.env.AS_SIMD_JSON_EVENTS_REVISION ?? "05a114f0f7223ee59513ea6c56a856933496fa58";
 const out = resolve(process.env.AS_SIMD_JSON_ESCAPE_CHECK ?? "build/json-escape-check");
 const checkOwnedRuns = process.env.AS_SIMD_JSON_OWNED_CHECK === "1";
+const priorTransform = process.env.AS_SIMD_JSON_ESCAPE_PRIOR_TRANSFORM;
 mkdirSync(out, { recursive: true });
 const files = execFileSync("git", ["-C", checkout, "ls-tree", "--name-only", revision + ":assembly"], { encoding: "utf8" })
   .trim().split("\n").filter(name => !name.startsWith("__")).map(name => "assembly/" + name);
@@ -36,14 +37,18 @@ const scratchExports = checkOwnedRuns ? ", scratch, scratchOffset" : "";
 writeFileSync(out + "/entry.ts", `export { escape, skip, vector, table, readCursorRootString as owned${scratchExports} } from "./assembly/deserialize/cursor";\n`);
 
 const modules = [];
-for (const mode of checkOwnedRuns ? ["0", "1", "owned"] : ["0", "1"]) {
+const profiles = checkOwnedRuns ? ["0", "1", "owned"] : ["0", "1"];
+if (priorTransform) profiles.unshift("prior");
+for (const mode of profiles) {
   const file = out + "/" + mode + ".wasm";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
-    "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", file],
+    "--transform", out + "/transform", "--transform", mode === "prior" ? priorTransform : "./transform", "-O3", "-o", file],
   { env: { ...process.env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
-    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_JSON_ESCAPES: mode, AS_SIMD_OPTIMIZE_DEBUG: "1" },
+    AS_SIMD_TARGET: process.env.AS_SIMD_TARGET ?? "arm64", AS_SIMD_ENGINE: process.env.AS_SIMD_ENGINE ?? "v8",
+    AS_SIMD_JSON_ESCAPES: mode === "prior" ? "0" : mode, AS_SIMD_OPTIMIZE_DEBUG: "1" },
     encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
   assert.equal(build.status, 0, build.stderr);
+  if (priorTransform && mode === "0") assert.match(build.stderr, /fused adjacent hexadecimal lookups/);
   if (mode === "1") assert.match(build.stderr, /packed JSON cursor escape decoding/);
   if (mode === "owned") assert.match(build.stderr, /batched owned JSON cursor escape decoding/);
   const bytes = readFileSync(file);
@@ -54,6 +59,7 @@ for (const mode of checkOwnedRuns ? ["0", "1", "owned"] : ["0", "1"]) {
   modules.push({ api, base, bytes });
 }
 assert.equal(new Set(modules.map(({ bytes }) => bytes.toString("base64"))).size, modules.length);
+if (process.env.AS_SIMD_JSON_ESCAPE_BUILD_ONLY === "1") process.exit(0);
 
 function decoded(api, pointer) {
   if (!pointer) return null;

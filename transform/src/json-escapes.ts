@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, NamespaceDeclaration, Parser, Source, SourceKind, Tokenizer } from "assemblyscript/dist/assemblyscript.js";
+import { hexWordBody } from "./hex-quartets.js";
 
 const ownedSignatures = [
   "57386859f6da3294caae712bcaad03fbe64bfcd3d15b744a27af86f1a06510d2",
@@ -24,19 +25,7 @@ const helpers = `
   return u8(0x74726e2f6662225c >> ${prefix}Shift(code)) == code;
 }
 @inline function ${prefix}Hex(ptr: usize): i32 {
-  const word = load<u64>(ptr, 2);
-  const top: u64 = 0x8000800080008000;
-  if (word & top) return -1;
-  // A guard bit makes each subtraction independent of neighboring units.
-  // The two subtractions disagree at the guard bit only inside the range.
-  const raw = word | top;
-  const lower = raw | 0x0020002000200020;
-  const digits = (raw - 0x0030003000300030) ^ (raw - 0x003a003a003a003a);
-  const letters = ((lower - 0x0061006100610061) ^ (lower - 0x0067006700670067)) & top;
-  if (((digits | letters) & top) != top) return -1;
-  const nibbles = (word & 0x000f000f000f000f) + (letters >> 15) * 9;
-  // Gather the four nibbles in text order into the highest 16 bits.
-  return u16((nibbles * 0x1000010000100001) >> 48);
+  const word = load<u64>(ptr, 2);${hexWordBody(false)}
 }
 `;
 

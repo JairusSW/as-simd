@@ -13,6 +13,7 @@ import { packShortRangePrefixes } from "./packed-range-prefix.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleRepeatedScanExits } from "./repeated-scan-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
+import { fuseHexQuartets } from "./hex-quartets.js";
 import { scheduleJsonStringEvents } from "./json-string-events.js";
 import { scheduleJsonCloseRuns } from "./json-close-runs.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
@@ -611,6 +612,9 @@ export default class AsSimdTransform extends Transform {
             if (bf16Round === "1" && !options.globalAliases?.has("AS_SIMD_BF16_ROUND_MASK"))
                 (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ROUND_MASK", "1");
         }
+        const quartets = privateMemory && speedProfile ? fuseHexQuartets(parser, !(canSpecialize && x64Jsc)) : 0;
+        if (quartets && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error(`[as-simd] fused adjacent hexadecimal lookups (${quartets})`);
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))
