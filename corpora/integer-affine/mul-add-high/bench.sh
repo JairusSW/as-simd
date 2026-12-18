@@ -12,9 +12,14 @@ if [ "$mode" = build ]; then
     dir=$root/$arch/$engine
     mkdir -p "$dir"
     for profile in control candidate; do
-      enabled=0
-      if [ "$profile" = candidate ]; then enabled=1; fi
-      AS_SIMD_XJB_DECIMAL_CARRY=$enabled node_modules/.bin/asc "$source/suite.ts" \
+      if [ "$profile" = control ]; then
+        export AS_SIMD_XJB_DECIMAL_CARRY=0
+      elif [ "$arch" = x64 ]; then
+        unset AS_SIMD_XJB_DECIMAL_CARRY
+      else
+        export AS_SIMD_XJB_DECIMAL_CARRY=1
+      fi
+      node_modules/.bin/asc "$source/suite.ts" \
         --config none --enable simd -O3 --transform ./transform --exportRuntime \
         -o "$dir/$profile.wasm"
     done

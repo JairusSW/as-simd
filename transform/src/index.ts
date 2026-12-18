@@ -134,8 +134,12 @@ export default class AsSimdTransform extends Transform {
     if (serialMemory && options.hasFeature(Feature.Simd) && flacAliases && speedProfile &&
         (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split" || flacCopy === "entry"))
       this.outlinedHelpers = fuseFlacCopyCrc(parser, flacCopy);
-    if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
-        specializeMulAddHigh(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+    const mulAddHigh = process.env["AS_SIMD_XJB_DECIMAL_CARRY"];
+    const tunedMulAddHigh = mulAddHigh === undefined && simdTarget() === "x64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago");
+    if (privateMemory && speedProfile && (mulAddHigh === "1" || tunedMulAddHigh) &&
+        specializeMulAddHigh(parser, mulAddHigh === "1" ? undefined : 10n) &&
+        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] specialized high-word multiply-adds by small constants");
     }
     const x64Aead = speedProfile && simdTarget() === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");

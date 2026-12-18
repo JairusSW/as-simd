@@ -113,13 +113,13 @@ const helper = `
   return (((a >> 32) * b) + (carry >> 32) + (low >> 32)) >> 32;
 }
 `;
-function small(expr) {
+function small(expr, multiplier) {
     if (!(expr instanceof IntegerLiteralExpression))
         return false;
     const value = BigInt(literal(expr));
-    return value >= 0n && value <= 0xffffffffn;
+    return multiplier === undefined ? value >= 0n && value <= 0xffffffffn : value === multiplier;
 }
-export function specializeMulAddHigh(parser) {
+export function specializeMulAddHigh(parser, multiplier) {
     const globals = parser.sources.flatMap(bindings);
     if (globals.some(binding => reserved.has(binding.name.text) &&
         binding.decorators?.some(d => d.decoratorKind === DecoratorKind.Global)))
@@ -192,7 +192,7 @@ export function specializeMulAddHigh(parser) {
                     shadowed.add(node.name.text);
                 if (node instanceof CallExpression && node.expression instanceof IdentifierExpression &&
                     candidates.has(node.expression.text) && node.args.length === 3 && !node.typeArguments?.length &&
-                    (small(node.args[0]) || small(node.args[1])))
+                    (small(node.args[0], multiplier) || small(node.args[1], multiplier)))
                     localCalls.push(node);
             });
             if (!shadowed.has(helperName) && !shadowed.has("u64"))
@@ -210,7 +210,7 @@ export function specializeMulAddHigh(parser) {
             owner.statements.push(declaration);
             for (const call of calls) {
                 call.expression = Node.createIdentifierExpression(helperName, call.expression.range);
-                if (!small(call.args[1]))
+                if (!small(call.args[1], multiplier))
                     [call.args[0], call.args[1]] = [call.args[1], call.args[0]];
             }
             changed = true;
