@@ -570,44 +570,6 @@ function parseValidatorFunctions(parser, owner, text, count) {
     }
     return declarations;
 }
-function sharedNibbleChecks(moveLookup) {
-    const inputs = ["prevInput", "b0", "b1", "b2", "b3"];
-    return `
-function __asSimdUtfSharedNibbles(): v128 {
-  ${inputs.map((input, i) => `const high${i} = shr4_u8(${input});`).join("\n")}
-  ${moveLookup ? inputs.map((input, i) => `
-  const leading${i} = v128.and(i8x16.swizzle(BYTE_1_HIGH(), high${i}),
-    i8x16.swizzle(BYTE_1_LOW(), v128.and(${input}, MASK_0x0F())));`).join("\n") : ""}
-  ${inputs.slice(1).map((input, i) => `
-  ${moveLookup ? `const lead${i} = prev1(leading${i + 1}, leading${i});` :
-        `const p${i} = prev1(${input}, ${inputs[i]});
-  const b1h${i} = i8x16.swizzle(BYTE_1_HIGH(), prev1(high${i + 1}, high${i}));
-  const b1l${i} = i8x16.swizzle(BYTE_1_LOW(), v128.and(p${i}, MASK_0x0F()));
-  const lead${i} = v128.and(b1h${i}, b1l${i});`}
-  const b2h${i} = i8x16.swizzle(BYTE_2_HIGH(), high${i + 1});
-  const cases${i} = v128.and(lead${i}, b2h${i});
-  const e${i} = check_multibyte_lengths(${input}, ${inputs[i]}, cases${i});`).join("\n")}
-  return v128.or(error, v128.or(v128.or(e0, e1), v128.or(e2, e3)));
-}
-`;
-}
-export function shareUtfValidatorNibbles(parser, moveLookup) {
-    let rewrites = 0;
-    for (const owner of matchedValidators(parser)) {
-        const fn = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "check_block_subdivided");
-        if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
-            continue;
-        const dense = fn.body.statements[8];
-        if (!(dense instanceof IfStatement))
-            continue;
-        const body = parseValidatorFunctions(parser, owner, sharedNibbleChecks(moveLookup), 1)[0]?.body;
-        if (!(body instanceof BlockStatement))
-            continue;
-        dense.ifTrue = body;
-        rewrites++;
-    }
-    return rewrites;
-}
 export function lowerUtfValidatorWords(parser, mode, foldPrefixPair, fallback = "adaptive") {
     const gated = mode === "two-byte-entry";
     const general = gated ? fallback : mode;

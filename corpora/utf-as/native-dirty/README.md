@@ -241,12 +241,14 @@ lookback and extracts the current high nibbles separately. The
 `shared-nibbles` schedule extracts high nibbles before the lookback
 shuffle so adjacent chunks can reuse them. The `shared-lookup` schedule
 also moves both leading-byte lookups ahead of the shuffle and combines
-their results there. The sparse arm and length checks use their original
-operations.
+their results there. The transform recognizes the byte shuffle, nibble masks,
+and literal tables from the program. It rewrites consecutive updates with
+stable vector inputs when its SIMD instruction estimate decreases. The rewrite
+keeps each final check in order, including any side effects or traps.
 
-In the emitted ARM64 V8 validator, both schedules remove six byte
-shifts across the full-block and tail paths. The first adds eight
-fixed shuffles. The second adds four table lookups. The six-input
+In an earlier ARM64 V8 capture, both schedules removed six byte
+shifts across the full-block and tail paths. The first added eight
+fixed shuffles. The second added four table lookups. The six-input
 geometric means on M4 Max, in MiB/s, were:
 
 | Runtime | Plain SIMD | Current profile | Shared nibbles | Shared lookup |
@@ -266,20 +268,23 @@ Use the pinned utf-as source and json-as inputs at
 `05a114f0f7223ee59513ea6c56a856933496fa58` with the same Wago runner
 as above. The build compares exact error masks across all 16 dirty-chunk
 patterns and checks boundary cases and malformed UTF-8 with Node's oracle.
+The independent nibble-window fixture uses other byte permutations and
+tables and checks output bytes, ordered side effects, and memory traps.
 
 ```sh
-npm run build:transform
+atock -t build -- npm run build:transform
 arch=arm64
 payloads=../json-as/assembly/__benches__/payloads
-sh corpora/utf-as/native-dirty/build-nibbles.sh "$arch" "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 nibble sharing' -- \
+atock -t test -- node corpora/utf-as/native-dirty/check-nibble-windows.mjs
+atock -t build -- sh corpora/utf-as/native-dirty/build-nibbles.sh "$arch" "$payloads"
+atock -t bench -d 'as-simd: UTF-8 nibble sharing' -e 5m -- \
   sh corpora/utf-as/native-dirty/measure-nibbles.sh "$arch" "$payloads" "$UTF_WAGO_RUNNER"
 node corpora/utf-as/packed-words/report.mjs build/utf-nibble-sharing "$payloads" \
   build/utf-nibble-sharing/results/"$arch" nibbles
 ```
 
-Pass `corpora/utf-as/native-dirty/nibble-results` in place of the results
-directory to verify the archived hashes and both sample orders.
+The archived ARM64 receipts in `nibble-results` reproduce the historical
+capture at commit `87e3d223` with AssemblyScript 0.28.20.
 
 ### Fixed-width prefix and mixed ASCII validation
 

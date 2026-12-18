@@ -60,7 +60,8 @@ import { PackedByteMaps } from "./nibble-tables.js";
 import { PackedByteStores } from "./packed-byte-stores.js";
 import { BaseByteDots, StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
-import { lowerUtfValidatorWords, matchedValidators, shareUtfValidatorNibbles,
+import { shareNibbleWindows } from "./nibble-windows.js";
+import { lowerUtfValidatorWords, matchedValidators,
   specializeUtfValidatorTiles, utfWordSchedule } from "./utf-validator.js";
 import { mergeChunkCarries } from "./chunk-carry.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
@@ -403,7 +404,7 @@ export default class AsSimdTransform extends Transform {
         console.error(`[as-simd] merged ${merged} SIMD chunk carry dispatches`);
     }
     if (canSpecialize && (dirtyBlocks === "shared-nibbles" || dirtyBlocks === "shared-lookup")) {
-      const shared = shareUtfValidatorNibbles(parser, dirtyBlocks === "shared-lookup");
+      const shared = shareNibbleWindows(parser, dirtyBlocks === "shared-lookup");
       if (shared && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error(`[as-simd] shared high nibbles across ${shared} SIMD chunk carry dispatches`);
     }
