@@ -66,10 +66,16 @@ at least eight vector loads per output. The same Wasm works across
 engines and architectures. The original loop handles short buffers,
 overlap that could affect later loads, and potentially trapping spans.
 
-On M4 Max at 1 MiB per row, one Wasm module across the three wide
-filters reached **6.29–11.62×** stock SIMD and **3.48–4.82×** the
-handwritten rolling implementation across V8, JavaScriptCore, and
-Wago. [Raw samples and modules](results/portable-native-arm64-samples.tar.gz).
+The same Wasm module ran on the M4 Max and Ryzen 5950X. At 1 MiB per
+row the speedups below span the three wide filters. The Ryzen task
+used logical CPU 2.
+[M4 samples and modules](results/portable-native-arm64-samples.tar.gz) ·
+[Ryzen samples and modules](results/portable-native-x64-samples.tar.gz).
+
+| Host | vs. stock SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: |
+| M4 Max | 6.29–11.62× | 3.48–4.82× |
+| Ryzen 5950X | 4.80–8.99× | 1.41–2.31× |
 
 ```sh
 arch=arm64
