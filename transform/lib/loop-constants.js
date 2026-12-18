@@ -87,7 +87,7 @@ class Invariants extends ExpressionRewriter {
         return local === undefined ? expr : this.module.local.get(local, b.v128);
     }
 }
-export function hoistLoopConstants(m) {
+export function hoistLoopConstants(m, existingVectorLimit) {
     if (!m.hasMemory() ||
         m.getFeatures() &
             (b.Features.Memory64 |
@@ -97,9 +97,14 @@ export function hoistLoopConstants(m) {
     let changed = 0;
     for (let i = 0; i < m.getNumFunctions(); i++) {
         const f = m.getFunctionByIndex(i);
-        const { body } = b.getFunctionInfo(f);
+        const { body, params, vars } = b.getFunctionInfo(f);
         if (!body)
             continue;
+        if (existingVectorLimit !== undefined) {
+            const existing = [...b.expandType(params), ...vars].filter(type => type === b.v128).length;
+            if (existing >= existingVectorLimit)
+                continue;
+        }
         const read = new Constants(m);
         read.inspect(body);
         if (!read.eligible || !read.inLoop.size)

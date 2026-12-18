@@ -105,7 +105,7 @@ class Invariants extends ExpressionRewriter {
  * gives an exact runtime zero even at the 4 GiB limit. This lets the JIT
  * choose a local register for each constant instead of rebuilding its bits
  * at every use. No memory contents or function signatures change. */
-export function hoistLoopConstants(m: b.Module): number {
+export function hoistLoopConstants(m: b.Module, existingVectorLimit?: number): number {
   if (
     !m.hasMemory() ||
     m.getFeatures() &
@@ -117,8 +117,12 @@ export function hoistLoopConstants(m: b.Module): number {
   let changed = 0;
   for (let i = 0; i < m.getNumFunctions(); i++) {
     const f = m.getFunctionByIndex(i);
-    const { body } = b.getFunctionInfo(f);
+    const { body, params, vars } = b.getFunctionInfo(f);
     if (!body) continue;
+    if (existingVectorLimit !== undefined) {
+      const existing = [...b.expandType(params), ...vars].filter(type => type === b.v128).length;
+      if (existing >= existingVectorLimit) continue;
+    }
     const read = new Constants(m);
     read.inspect(body);
     if (!read.eligible || !read.inLoop.size) continue;

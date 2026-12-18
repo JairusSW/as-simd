@@ -166,6 +166,14 @@ cancellation of two products outside FP32 range.
 It also checks private FP8 NaNs and infinities in mixed-format dots
 with finite scales, including infinity multiplied by zero.
 
+On ARM64 Wago, the transform skips function-wide SIMD constant hoisting
+when a function has at least 1,024 vector locals and parameters before
+Binaryen coalesces them. The compact encoder dispatches between formats
+in one function and meets that cutoff after inlining. Hoisting constants
+across its format paths exhausted the pinned Wago allocator. The guard
+preserves the other loop optimizations and the existing 24-program Wago
+module byte for byte.
+
 ```sh
 out=build/float-formats
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm" \

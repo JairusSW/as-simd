@@ -1031,7 +1031,11 @@ export default class AsSimdTransform extends Transform {
       process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
       module.getFeatures() & binaryen.Features.SIMD128
     ) {
-      constants = hoistLoopConstants(module);
+      // Very large inlined functions can have thousands of virtual vector
+      // locals before Binaryen coalesces them. Avoid adding function-wide
+      // live ranges in those functions on Wago ARM64.
+      const wagoArm64 = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago";
+      constants = hoistLoopConstants(module, wagoArm64 ? 1024 : undefined);
       if (debug)
         console.error(
           `[as-simd] hoisted vector constants in ${constants} functions`,

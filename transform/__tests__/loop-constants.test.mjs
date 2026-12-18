@@ -24,10 +24,16 @@ for (const feature of [
 }
 const m = b.parseText(wat);
 m.setFeatures(b.Features.SIMD128);
+const withVectorLocal = b.parseText(wat.replace("(loop $again", "(local v128) (loop $again"));
+withVectorLocal.setFeatures(b.Features.SIMD128);
+assert.equal(hoistLoopConstants(withVectorLocal, 1), 0);
+assert.equal(hoistLoopConstants(withVectorLocal, 2), 1);
+assert.ok(withVectorLocal.validate());
+withVectorLocal.dispose();
 const instantiate = async () =>
   (await WebAssembly.instantiate(m.emitBinary())).instance.exports;
 const reference = await instantiate();
-assert.equal(hoistLoopConstants(m), 1);
+assert.equal(hoistLoopConstants(m, 1), 1);
 assert.ok(m.validate());
 const optimized = await instantiate();
 m.dispose();

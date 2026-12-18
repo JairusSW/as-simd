@@ -1035,7 +1035,8 @@ export default class AsSimdTransform extends Transform {
         let constants = 0;
         if (process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
             module.getFeatures() & binaryen.Features.SIMD128) {
-            constants = hoistLoopConstants(module);
+            const wagoArm64 = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago";
+            constants = hoistLoopConstants(module, wagoArm64 ? 1024 : undefined);
             if (debug)
                 console.error(`[as-simd] hoisted vector constants in ${constants} functions`);
         }
