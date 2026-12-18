@@ -12,9 +12,9 @@ The rolling schedules also retain overlapping loads between output
 groups. In the streaming loop, this reduces the seven-tap and
 eight-tap mono PCM filters to four new narrow loads per output vector.
 The interleaved four-channel filter uses one new vector load per
-output vector. The rolling loop checks both spans and requires them
-to be disjoint. The original loop handles aliasing, short spans,
-potential traps, and the tail.
+output vector. The rolling loop checks both spans and whether an
+overlapping write could affect a later read. The original loop
+handles unsafe overlap, short spans, potential traps, and the tail.
 
 The handwritten baseline also groups coefficients and keeps overlapping
 taps live. The scalar tests cover full-range integer input, Q15
@@ -126,7 +126,7 @@ Rolling loads can share a bounded interval even when the filter skips
 some tap positions. The transform groups loads with the same stride
 phase and widening operation. It splits long gaps into separate
 intervals and requires at least three fewer loads per output within a
-14-vector storage budget. Both bounds and disjointness are checked
+14-vector storage budget. Bounds and overlap safety are checked
 before preloading any interval.
 
 The corpus covers a fixed-point PCM echo and a dilated convolution on
@@ -166,7 +166,7 @@ node corpora/integer-fir/report.mjs "$out/results" "$out"
 
 A build with no engine setting uses the two-output rolling schedule
 for eligible dense and sparse FIRs. It uses standard Wasm SIMD and
-preserves the original loop for overlapping or potentially trapping
+preserves the original loop for unsafe overlap and potentially trapping
 spans. The same module ran on M4 Max and Ryzen 5950X.
 
 The table shows the range across all five filters at 1 MiB per output
@@ -200,4 +200,50 @@ atock -t build -- sh corpora/integer-fir/run.sh build "$arch"
 atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
 atock -t bench -d 'as-simd: portable FIR' -- sh corpora/integer-fir/run.sh measure "$arch"
 node corpora/integer-fir/report.mjs "$out/results" "$out"
+```
+
+## In-place rolling filters
+
+The fast path checks that earlier stores end at or before the first tap
+of each later iteration. The last iteration gives the tightest bound
+when output advances at least as fast as input. For the common case
+where both advance 16 bytes and the first tap is at offset zero,
+the overlap check uses a direct pointer comparison. Exact in-place
+operation can use the same rolling loop as disjoint buffers.
+
+The capture compares an interleaved FIR and a dilated channel filter
+using the portable two-output schedule. The prior as-simd comparison
+uses the same rolling schedule with the previous disjoint-only guard.
+Both hosts ran identical Wasm. The ranges cover both filters at 1 MiB.
+
+| Host | Runtime | In-place output MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 16,117–46,377 | 1.25–3.84× | 1.26–1.51× | 0.76–3.78× |
+| M4 Max | JavaScriptCore | 33,455–35,477 | 1.14–1.23× | 1.14–1.23× | 1.23–1.35× |
+| M4 Max | Wago | 16,763–25,488 | 1.64–2.48× | 1.68–2.43× | 1.01–2.42× |
+| Ryzen 5950X | V8 | 7,872–24,494 | 1.13–3.31× | 1.16–1.24× | 0.66–3.34× |
+| Ryzen 5950X | JavaScriptCore | 22,478–24,289 | 1.26–1.57× | 1.42–1.49× | 1.13–1.44× |
+| Ryzen 5950X | Wago | 16,038–16,430 | 1.67–1.72× | 1.63–1.75× | 1.03–1.30× |
+
+Across 64 KiB and 1 MiB, disjoint output reached 0.97–1.03× the
+prior as-simd schedule. The direct pointer check recovered Ryzen
+Wago throughput after an earlier guard based on end addresses ran
+at 0.88× on disjoint 1 MiB dilated convolution. Set
+`AS_SIMD_FIR_FORWARD_OVERLAP=0` to restore the disjoint-only guard.
+[M4 samples and modules](results/fir-in-place-arm64-samples.tar.gz) ·
+[Ryzen samples and modules](results/fir-in-place-x64-samples.tar.gz).
+
+```sh
+export AS_SIMD_FIR_IN_PLACE_CAPTURE=1
+arch=arm64
+out=build/integer-fir-in-place/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/integer-fir/run.sh build "$arch"
+atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
+atock -t bench -d 'as-simd: in-place and disjoint FIR' -- sh -ec '
+  AS_SIMD_OUTPUT_ALIAS=first-input AS_SIMD_PAIRED_RESULTS="$2/alias" sh corpora/integer-fir/run.sh measure "$1"
+  AS_SIMD_PAIRED_RESULTS="$2/disjoint" sh corpora/integer-fir/run.sh measure "$1"
+' sh "$arch" "$out"
+AS_SIMD_OUTPUT_ALIAS=first-input node corpora/integer-fir/report.mjs "$out/alias" "$out"
+node corpora/integer-fir/report.mjs "$out/disjoint" "$out"
 ```
