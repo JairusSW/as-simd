@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
+import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, portableBoxSums, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
@@ -484,6 +484,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         offsets.get(source).push(offset);
     }
     const sources = [...offsets.keys()];
+    if (sum && portableBoxSums() && inputs.length - sources.length < 8)
+        return 0;
     if (rectangularGradient && sources.length > schedule.rectangularGradientRows)
         return 0;
     const firstRow = offsets.get(sources[0]);

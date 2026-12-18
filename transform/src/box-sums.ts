@@ -8,10 +8,17 @@ const lanes = [
   { bytes: 4, add: b.AddVecI32x4, sub: b.SubVecI32x4, mul: b.MulVecI32x4, logical: b.ShrUVecI32x4, arithmetic: b.ShrSVecI32x4 },
 ];
 
+export function portableBoxSums(): boolean {
+  const target = simdTarget();
+  return process.env["AS_SIMD_NATIVE_BOX_SUM"] === undefined && process.env["AS_SIMD_ENGINE"] === undefined &&
+    (target === undefined || target === "portable" || target === "arm64" || target === "x64");
+}
+
 export function boxSumWidth(): string | undefined {
   const width = process.env["AS_SIMD_NATIVE_BOX_SUM"];
   if (width !== undefined) return /^[124](?:-index)?$/.test(width) ? width : undefined;
   if (process.env["AS_SIMD_NATIVE_WINDOWS"] !== undefined) return;
+  if (portableBoxSums()) return "2";
   const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
   if (engine !== "v8" && engine !== "jsc" && engine !== "wago") return;
   if (target === "arm64") return "4-index";
@@ -23,7 +30,7 @@ export function groupedBoxSumsEnabled(): boolean {
   const setting = process.env["AS_SIMD_NATIVE_GROUPED_BOX"];
   if (setting === "0") return false;
   if (setting === "1" || process.env["AS_SIMD_NATIVE_BOX_SUM"] !== undefined) return true;
-  return simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] !== "jsc";
+  return !portableBoxSums() && (simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] !== "jsc");
 }
 
 export function isBoxSumArithmetic(op: number): boolean {

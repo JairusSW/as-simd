@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
+import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, portableBoxSums, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
@@ -480,6 +480,9 @@ export function reuseNativeWindows(
     offsets.get(source)!.push(offset);
   }
   const sources = [...offsets.keys()];
+  // The shared columns replace this many vector loads per steady-state
+  // output. Use a conservative cutoff when the engine is unknown.
+  if (sum && portableBoxSums() && inputs.length - sources.length < 8) return 0;
   // The measured five-row gradient was throughput-neutral on AMD64 Wago.
   if (rectangularGradient && sources.length > schedule.rectangularGradientRows) return 0;
   const firstRow = offsets.get(sources[0])!;

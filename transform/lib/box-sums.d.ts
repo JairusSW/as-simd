@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+export declare function portableBoxSums(): boolean;
 export declare function boxSumWidth(): string | undefined;
 export declare function groupedBoxSumsEnabled(): boolean;
 export declare function isBoxSumArithmetic(op: number): boolean;

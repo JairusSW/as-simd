@@ -7,6 +7,7 @@ out=build/box-sums/$arch
 source=corpora/box-sums/index.ts
 if [ "$action" = build-wide ] || [ "$action" = measure-wide ]; then
   out=build/wide-box-sums/$arch
+  if [ "${AS_SIMD_BOX_PORTABLE:-0}" = 1 ]; then out=build/portable-native-box-sums/$arch; fi
   source=corpora/box-sums/wide.ts
 fi
 if [ "$action" = build-weighted ] || [ "$action" = measure-weighted ]; then
@@ -39,6 +40,9 @@ case "$action" in
         esac
         (
           export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+          if [ "$action" = build-wide ] && [ "${AS_SIMD_BOX_PORTABLE:-0}" = 1 ] && [ "$profile" = auto ]; then
+            unset AS_SIMD_TARGET AS_SIMD_ENGINE
+          fi
           if [ "$profile" = auto ]; then unset AS_SIMD_NATIVE_BOX_SUM; else export AS_SIMD_NATIVE_BOX_SUM="$profile"; fi
           node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime --use "HAND=$hand" \
             -O3 "$@" -o "$dir/$profile.wasm"
@@ -60,6 +64,10 @@ case "$action" in
         node corpora/box-sums/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/1.wasm" "$dir/2.wasm" "$dir/4.wasm" "$dir/4-index.wasm"
       fi
     done
+    if [ "$action" = build-wide ] && [ "${AS_SIMD_BOX_PORTABLE:-0}" = 1 ]; then
+      cmp "$out/v8/auto.wasm" "$out/jsc/auto.wasm"
+      cmp "$out/v8/auto.wasm" "$out/wago/auto.wasm"
+    fi
     node --input-type=module - "$out/input.bin" <<'JS'
 import { writeFileSync } from "node:fs";
 let state = 0x7513a4e9;

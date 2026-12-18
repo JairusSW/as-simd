@@ -58,6 +58,28 @@ node corpora/box-sums/report.mjs "$out/phase-1" "$out" 1
 Use `AS_SIMD_NATIVE_BOX_SUM=0` to disable the optimization or
 `1`, `2`, `4`, and `4-index` to set a schedule explicitly.
 
+### Default native SIMD build
+
+With the transform enabled and no engine setting, dense rectangular
+and separable filters get a two-output rolling schedule when it removes
+at least eight vector loads per output. The same Wasm works across
+engines and architectures. The original loop handles short buffers,
+overlap that could affect later loads, and potentially trapping spans.
+
+On M4 Max at 1 MiB per row, one Wasm module across the three wide
+filters reached **6.29–11.62×** stock SIMD and **3.48–4.82×** the
+handwritten rolling implementation across V8, JavaScriptCore, and
+Wago. [Raw samples and modules](results/portable-native-arm64-samples.tar.gz).
+
+```sh
+arch=arm64
+out=build/portable-native-box-sums/$arch
+atock -t build -- npm run build:transform
+AS_SIMD_BOX_PORTABLE=1 atock -t build -- sh corpora/box-sums/run.sh build-wide "$arch"
+AS_SIMD_BOX_PORTABLE=1 atock -t bench -d 'as-simd: default native box filters' -- sh corpora/box-sums/run.sh measure-wide "$arch"
+node corpora/box-sums/report.mjs "$out/results" "$out" 0 wide
+```
+
 ## Sparse integer stencils
 
 The [sparse stencil corpus](grouped.ts) includes a 3×3 Laplacian, a
