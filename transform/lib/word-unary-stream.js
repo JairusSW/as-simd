@@ -44,16 +44,11 @@ function selectedPermutation(lanes, profile) {
             return profile === "arm64" ? "4" : "4-serial";
     }
     const first = lanes.slice(0, 8);
-    const moved = first.map((source, i) => source === i ? -1 : i).filter(i => i !== -1);
-    const singleSwap = moved.length === 2 && first[moved[0]] === moved[1] && first[moved[1]] === moved[0];
-    if (!repeated32 && !singleSwap)
-        return;
-    if (profile === "x64-wago" || profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago")
-        return;
     if ([2, 4, 8].some(width => lanes.every((source, i) => source === (i ^ (width - 1)))))
         return;
     const cost = wordPermutationCost(first);
-    if (cost === undefined || cost < 6 || cost > 12)
+    const minimum = profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? 13 : 7;
+    if (cost === undefined || cost < minimum)
         return;
     return profile === "arm64" ? "4" : "4-serial";
 }

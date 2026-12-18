@@ -35,7 +35,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
   }
   for (const kernel of kernels) {
     const changed = body(`${dir}/auto.wasm`, kernel) !== body(`${dir}/control.wasm`, kernel);
-    assert.equal(changed, engine !== "wago" && kernel !== "rotateWordBytes", `${engine}/${kernel}`);
+    assert.equal(changed, (engine !== "wago" || arch === "x64") && kernel !== "rotateWordBytes", `${engine}/${kernel}`);
   }
   execFileSync(process.execPath, ["corpora/check.mjs", ...["plain", "control", "auto"].map(p => `${dir}/${p}.wasm`)],
     { stdio: "inherit" });

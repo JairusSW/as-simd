@@ -52,22 +52,17 @@ function selectedPermutation(lanes: readonly number[], profile: string): string 
     if (channels.filter((source, i) => source !== i).length === 2)
       return profile === "arm64" ? "4" : "4-serial";
   }
-  // Other word-local maps are profitable when their shift-and-mask plan is
-  // short enough to amortize a grouped loop. Require identical halves so a
-  // single plan applies to every word in the stream.
+  // Group a word-local map when its scalar move plan is substantial enough
+  // to amortize the loop. Identical halves let one plan serve every word.
   const first = lanes.slice(0, 8);
-  const moved = first.map((source, i) => source === i ? -1 : i).filter(i => i !== -1);
-  const singleSwap = moved.length === 2 && first[moved[0]] === moved[1] && first[moved[1]] === moved[0];
-  if (!repeated32 && !singleSwap) return;
-  // The new grouping threshold is qualified on V8 and JavaScriptCore.
-  if (profile === "x64-wago" || profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago") return;
   // Reversals have their own packed lowering and engine-specific stream
   // schedules. Do not make them enter through the generic permutation rule.
   if ([2, 4, 8].some(width => lanes.every((source, i) => source === (i ^ (width - 1))))) return;
   const cost = wordPermutationCost(first);
-  // A single rotate or nearly identity map is already cheap in the scalar
-  // fallback; grouping only adds loop setup for those plans.
-  if (cost === undefined || cost < 6 || cost > 12) return;
+  // ARM64 Wago needs a higher threshold for the shorter maps. Complex
+  // shuffles otherwise retain a boxed allocation without grouping.
+  const minimum = profile === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? 13 : 7;
+  if (cost === undefined || cost < minimum) return;
   return profile === "arm64" ? "4" : "4-serial";
 }
 
