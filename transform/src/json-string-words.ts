@@ -3,7 +3,7 @@ import {
   ASTBuilder, BlockStatement, DoStatement, FunctionDeclaration, ImportStatement, Parser,
   Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { cleanCopyRuns, lowerCleanCopy } from "./clean-copy-runs.js";
+import { cleanCopyRuns, lowerCleanCopy, type BulkCopySchedule } from "./clean-copy-runs.js";
 
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
@@ -216,7 +216,7 @@ export function isJsonStringWordSchedule(schedule: string): schedule is JsonStri
   return schedules.some(candidate => candidate === schedule);
 }
 
-export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSchedule): boolean {
+export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSchedule, bulkCopies?: BulkCopySchedule): boolean {
   const prefix = schedule === "escape-prefix";
   const tiered = schedule === "escape-tiered" || prefix;
   const packedMask = schedule === "escape" || schedule === "escape-mask" ||
@@ -319,9 +319,9 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
       parser.currentSource = previous;
     }
   }
-  for (const { owner, plan } of copies) {
+  for (const { owner, body, plan, bound } of copies) {
     if (replaced.has(plan.loop) || (plan.signed ? !packedResume : !packedUnicode)) continue;
-    changed = lowerCleanCopy(parser, owner, plan) || changed;
+    changed = lowerCleanCopy(parser, owner, plan, body, bulkCopies ? bound : undefined, bulkCopies) || changed;
   }
   return changed;
 }

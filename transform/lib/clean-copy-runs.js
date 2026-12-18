@@ -1,6 +1,6 @@
 import { ASTBuilder, BlockStatement, BreakStatement, CallExpression, DeclarationStatement, DecoratorKind, FunctionDeclaration, IdentifierExpression, IfStatement, ImportStatement, ParenthesizedExpression, PropertyAccessExpression, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
-const intrinsics = new Set(["load", "store", "i8x16", "i16x8", "v128", "usize", "i8", "u8", "i16", "u16", "u64"]);
+const intrinsics = new Set(["load", "store", "i8x16", "i16x8", "v128", "usize", "i8", "u8", "i16", "u16", "u64", "memory"]);
 const reserved = (name) => intrinsics.has(name) || name.startsWith("__asSimdCopy");
 const key = (expr) => ASTBuilder.build(expr).replace(/\s+/g, "");
 function unwrap(expr) {
@@ -206,14 +206,48 @@ export function* cleanCopyRuns(parser) {
                     continue;
                 const plan = match(stmt, pointers, constants);
                 if (plan)
-                    yield { owner, plan };
+                    yield { owner, body: fn.body, plan, bound: stableBound(plan, pointers, fn.body) };
             }
         }
     }
 }
+function stableBound(plan, pointers, parent) {
+    const condition = key(unwrap(plan.loop.condition));
+    const prefix = plan.src + "<=";
+    if (!condition.startsWith(prefix))
+        return;
+    const bound = condition.slice(prefix.length);
+    if (!/^[A-Za-z_$][\w$]*$/.test(bound) || bound === plan.src || bound === plan.dst)
+        return;
+    if (pointers.has(bound))
+        return bound;
+    for (const statement of parent.statements) {
+        if (statement === plan.loop)
+            break;
+        if (!(statement instanceof VariableStatement) || statement.declarations.length !== 1)
+            continue;
+        const [binding] = statement.declarations;
+        if (binding.name.text !== bound || binding.flags !== 8 || binding.decorators?.length ||
+            !binding.initializer || (binding.type && !simpleType(binding.type, "usize")))
+            continue;
+        const limit = /^([A-Za-z_$][\w$]*)-32$/.exec(key(binding.initializer));
+        if (limit && pointers.has(limit[1]))
+            return bound;
+    }
+    return undefined;
+}
+export function scheduleBoundedCopies(parser, schedule) {
+    const candidates = [...cleanCopyRuns(parser)];
+    let changed = false;
+    for (const { owner, body, plan, bound } of candidates) {
+        if (bound)
+            changed = lowerCleanCopy(parser, owner, plan, body, bound, schedule) || changed;
+    }
+    return changed;
+}
 const repeat = (lane) => `0x${(lane & 65535).toString(16).padStart(4, "0").repeat(4)}`;
 const top = repeat(0x8000);
-export function lowerCleanCopy(parser, owner, plan) {
+export function lowerCleanCopy(parser, owner, plan, parent, bound, schedule) {
     const { loop, markers, threshold, signed, reject, src, dst } = plan;
     const words = Array.from({ length: 4 }, (_, i) => "__asSimdCopy" + i);
     const isZero = (value) => `( (${value}) - 0x0001000100010001 ) & ~(${value})`;
@@ -223,16 +257,51 @@ export function lowerCleanCopy(parser, owner, plan) {
         ...(signed ? [word] : []),
         ...(reject ? [isZero(`(${word} & ${repeat(reject.mask)}) ^ ${repeat(reject.value)}`)] : []),
     ].map(term => `(${term})`).join(" | ");
-    const text = `function __asSimdCopy(): void { while (true) {
-    ${words.map((word, i) => `const ${word} = load<u64>(${src}, ${8 * i});`).join("\n")}
-    if ((${words.map(word => `(${events(word)})`).join(" | ")}) & ${top}) break;
+    const readAndCheck = (cursor) => `
+    ${words.map((word, i) => `const ${word} = load<u64>(${cursor}, ${8 * i});`).join("\n")}
+    if ((${words.map(word => `(${events(word)})`).join(" | ")}) & ${top}) break;`;
+    const fallback = `while (true) {
+    ${readAndCheck(src)}
     store<u64>(${dst}, ${words[1]}, 8);
     store<u64>(${dst}, ${words[0]});
     store<u64>(${dst}, ${words[3]}, 24);
     store<u64>(${dst}, ${words[2]}, 16);
     ${src} += 32;
     ${dst} += 32;
-  } }`;
+  }`;
+    const scan = (last) => `
+      let __asSimdCopyCursor = ${src};
+      while (__asSimdCopyCursor <= ${last}) {
+        ${readAndCheck("__asSimdCopyCursor")}
+        __asSimdCopyCursor += 32;
+      }
+      const __asSimdCopyPrefix = __asSimdCopyCursor - ${src};
+      if (__asSimdCopyPrefix) {
+        memory.copy(${dst}, ${src}, __asSimdCopyPrefix);
+        ${src} = __asSimdCopyCursor;
+        ${dst} += __asSimdCopyPrefix;
+      }
+  `;
+    const lookahead = !bound ? "" : schedule === "tiled" ? `
+      while (${src} <= ${bound}) {
+        const __asSimdCopyLast = ${bound} - ${src} > 65504 ? ${src} + 65504 : ${bound};
+        ${scan("__asSimdCopyLast")}
+        if (__asSimdCopyCursor <= __asSimdCopyLast) break;
+      }
+  ` : scan(bound);
+    const bulk = !bound ? "" : `{
+    const __asSimdCopyLimit = <u64>memory.size() << 16;
+    const __asSimdCopyLength = ((<u64>${bound} - <u64>${src}) & ~<u64>31) + 32;
+    const __asSimdCopyInputEnd = <u64>${src} + __asSimdCopyLength;
+    const __asSimdCopyOutputEnd = <u64>${dst} + __asSimdCopyLength;
+    if (${src} <= ${bound} && __asSimdCopyLength >= 512 &&
+        __asSimdCopyInputEnd <= __asSimdCopyLimit && __asSimdCopyOutputEnd <= __asSimdCopyLimit &&
+        __asSimdCopyInputEnd < 0x100000000 && __asSimdCopyOutputEnd < 0x100000000 &&
+        (__asSimdCopyInputEnd <= ${dst} || __asSimdCopyOutputEnd <= ${src})) {
+      ${lookahead}
+    } else {}
+  }`;
+    const text = `function __asSimdCopy(): void { ${fallback} ${bulk} }`;
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {
@@ -242,6 +311,15 @@ export function lowerCleanCopy(parser, owner, plan) {
         const lowered = block.body.statements[0];
         if (!(lowered instanceof WhileStatement))
             return false;
+        if (bound) {
+            const scope = block.body.statements[1];
+            const guarded = scope instanceof BlockStatement ? scope.statements.at(-1) : undefined;
+            const index = parent.statements.indexOf(loop);
+            if (!(guarded instanceof IfStatement) || index < 0)
+                return false;
+            guarded.ifFalse = loop;
+            parent.statements.splice(index, 1, scope);
+        }
         loop.body = lowered.body;
         return true;
     }

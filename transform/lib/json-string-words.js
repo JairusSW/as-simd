@@ -201,7 +201,7 @@ const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape
 export function isJsonStringWordSchedule(schedule) {
     return schedules.some(candidate => candidate === schedule);
 }
-export function lowerJsonStringWords(parser, schedule) {
+export function lowerJsonStringWords(parser, schedule, bulkCopies) {
     const prefix = schedule === "escape-prefix";
     const tiered = schedule === "escape-tiered" || prefix;
     const packedMask = schedule === "escape" || schedule === "escape-mask" ||
@@ -319,10 +319,10 @@ export function lowerJsonStringWords(parser, schedule) {
             parser.currentSource = previous;
         }
     }
-    for (const { owner, plan } of copies) {
+    for (const { owner, body, plan, bound } of copies) {
         if (replaced.has(plan.loop) || (plan.signed ? !packedResume : !packedUnicode))
             continue;
-        changed = lowerCleanCopy(parser, owner, plan) || changed;
+        changed = lowerCleanCopy(parser, owner, plan, body, bulkCopies ? bound : undefined, bulkCopies) || changed;
     }
     return changed;
 }

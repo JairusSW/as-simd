@@ -5,6 +5,7 @@ import { LaneComparisons } from "./vector-range.js";
 import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { scheduleJsonEscapeResume, schedulePackedJsonStrings } from "./packed-json-strings.js";
+import { scheduleBoundedCopies } from "./clean-copy-runs.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
@@ -418,11 +419,23 @@ export default class AsSimdTransform extends Transform {
     const jsonWordTarget = simdTarget();
     const packedJsonWords = jsonWordTarget === "arm64" && (engine === "v8" || engine === "wago");
     const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? packedJsonWords ? "words-packed" : "words" : "0");
-    const jsonStringWords = process.env["AS_SIMD_JSON_STRING_WORDS"] ??
+    const stringWordsSetting = process.env["AS_SIMD_JSON_STRING_WORDS"];
+    const jsonStringWords = stringWordsSetting ??
       (speedProfile && (jsonWordTarget === undefined || jsonWordTarget === "arm64") ? "escape-tiered" : "0");
-    if (injectV128 && privateMemory && isJsonStringWordSchedule(jsonStringWords) &&
-        lowerJsonStringWords(parser, jsonStringWords) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-      console.error("[as-simd] lowered JSON string copies to packed words");
+    const copyBulk = process.env["AS_SIMD_WORD_COPY_BULK"];
+    const cleanCopySchedule = bulkMemory && speedProfile && process.env["AS_SIMD_BULK_MEMORY"] !== "0" ?
+      copyBulk === "1" ? "full" : copyBulk === "tiled" ? "tiled" : undefined : undefined;
+    if (injectV128 && privateMemory) {
+      if (isJsonStringWordSchedule(jsonStringWords)) {
+        if (lowerJsonStringWords(parser, jsonStringWords, cleanCopySchedule) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+          console.error("[as-simd] lowered JSON string copies to packed words");
+      } else if (stringWordsSetting === undefined && bulkMemory && speedProfile &&
+          process.env["AS_SIMD_BULK_MEMORY"] !== "0" && copyBulk !== "0" &&
+          (cleanCopySchedule || (jsonWordTarget === "x64" && (engine === "v8" || engine === "jsc")))) {
+        if (scheduleBoundedCopies(parser, cleanCopySchedule ?? "tiled") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+          console.error("[as-simd] grouped guarded copies into bounded spans");
+      }
+    }
     if (injectV128 && privateMemory && (jsonWordStructural === "words" || jsonWordStructural === "words-packed") &&
         scheduleJsonStructural(parser, jsonWordStructural).length &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
