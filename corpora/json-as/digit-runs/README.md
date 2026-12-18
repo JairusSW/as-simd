@@ -177,7 +177,7 @@ For the full-module comparison, first prepare the
 ```sh
 sh corpora/json-as/digit-runs/classic-v8.sh build
 out=build/json-digits/classic-v8
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: classic digit runs' -- \
+atock -t bench -d 'as-simd: classic digit runs' -- \
   sh corpora/json-as/digit-runs/classic-v8.sh measure "$out"
 node corpora/json-as/digit-runs/report-classic-v8.mjs "$out"
 ```
@@ -222,7 +222,39 @@ export AS_SIMD_CLASSIC_DIGIT_VARIANT=page-once
 sh corpora/json-as/digit-runs/classic-v8.sh build
 sh corpora/json-as/digit-runs/classic-v8.sh verify-default
 out=build/json-classic/digit-page-once-results
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: classic JSON page probe' -- \
+atock -t bench -d 'as-simd: classic JSON page probe' -e 3m -- \
   sh corpora/json-as/digit-runs/classic-v8.sh measure "$out"
 node corpora/json-as/digit-runs/report-classic-v8.mjs "$out"
 ```
+
+## Ryzen 5950X page probes
+
+The x64 screen ran complete syntax validation on four json-as
+documents and two generated numeric arrays. The table gives MiB/s of
+UTF-16 input in the matched hybrid and paired-page schedules.
+
+| Input | V8 hybrid → paired | JavaScriptCore hybrid → paired | Wago hybrid → paired |
+| --- | ---: | ---: | ---: |
+| Canada minified | 3,428 → 3,911 | 3,428 → 3,786 | 2,486 → 2,934 |
+| Canada pretty | 3,827 → 4,351 | 3,937 → 4,136 | 2,830 → 3,207 |
+| Long integers | 7,789 → 10,436 | 8,658 → 10,341 | 5,852 → 7,625 |
+| Mixed numbers | 3,452 → 3,513 | 3,396 → 3,229 | 2,557 → 2,512 |
+
+The x64 Wago speed profile uses the paired-page probe. Its prior
+default compiled to the same Wasm as stock json-as, and the new
+default compiled to the same Wasm as the paired profile measured
+here. Wago improved over the prior default in both orders on all
+six inputs. The combined increase ranged from 2% on Twitter to 45%
+on long integers. The JavaScriptCore mixed-number result was 5%
+below hybrid, and the x64 JavaScript profiles retain their existing
+defaults.
+
+The capture used json-as `05a114f0`, AssemblyScript 0.28.21,
+Binaryen 130, and Wago `227dfd64`, with a pinned CPU on Ryzen.
+To reproduce, set `AS_SIMD_JSON_DIGIT_RUN_SWEEP=probes` for the
+build, fixture, measurement, and report commands above. Use
+`arch=x64`, an AMD64 Linux Wago runner, and
+`build/json-digit-page-probes` as the build root. Extract the samples
+and pass their directory to the report command to verify replay.
+[Ryzen samples](results/x64-page-probes.tar.gz) ·
+[All rates](results/x64-page-probes-summary.jsonl).
