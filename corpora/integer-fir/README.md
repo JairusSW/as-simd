@@ -161,3 +161,43 @@ atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
 atock -t bench -d 'as-simd: sparse FIR reuse' -- sh corpora/integer-fir/run.sh measure "$arch"
 node corpora/integer-fir/report.mjs "$out/results" "$out"
 ```
+
+## Portable default for dense and sparse filters
+
+A build with no engine setting uses the two-output rolling schedule
+for eligible dense and sparse FIRs. It uses standard Wasm SIMD and
+preserves the original loop for overlapping or potentially trapping
+spans. The same module ran on M4 Max and Ryzen 5950X.
+
+The table shows the range across all five filters at 1 MiB per output
+span. Output rates come from the stock SIMD pairs. The prior column
+uses an ordinary as-simd build with rolling disabled.
+
+| Host | Runtime | Output MiB/s | vs. stock SIMD | vs. prior as-simd | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 16,375–47,420 | 1.23–3.87× | 1.23–3.84× | 0.76–3.81× |
+| M4 Max | JavaScriptCore | 12,345–36,083 | 1.14–1.30× | 1.14–1.30× | 0.79–1.36× |
+| M4 Max | Wago | 10,329–25,890 | 1.56–2.48× | 1.57–2.46× | 1.00–2.43× |
+| Ryzen 5950X | V8 | 8,807–28,795 | 1.16–3.80× | 1.16–3.79× | 0.65–3.83× |
+| Ryzen 5950X | JavaScriptCore | 10,541–27,987 | 1.24–1.71× | 1.26–1.39× | 0.89–1.54× |
+| Ryzen 5950X | Wago | 6,024–16,506 | 1.53–2.09× | 1.54–2.08× | 1.01–1.33× |
+
+Four-output groups improved several interleaved cases, while the
+Ryzen JavaScriptCore 64 KiB smoothing filter reached 0.97× stock SIMD
+at that width. The two-output schedule stayed above stock SIMD in all
+60 kernel, workload-size, host, and runtime combinations. Existing
+engine-specific builds retain their selected schedules.
+
+[M4 raw samples and modules](results/portable-fir-arm64-samples.tar.gz) ·
+[Ryzen raw samples and modules](results/portable-fir-x64-samples.tar.gz).
+
+```sh
+export AS_SIMD_FIR_PORTABLE_CAPTURE=1
+arch=arm64
+out=build/integer-fir-portable/$arch
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/integer-fir/run.sh build "$arch"
+atock -t test -- sh corpora/integer-fir/run.sh verify "$arch"
+atock -t bench -d 'as-simd: portable FIR' -- sh corpora/integer-fir/run.sh measure "$arch"
+node corpora/integer-fir/report.mjs "$out/results" "$out"
+```

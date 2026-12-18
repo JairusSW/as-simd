@@ -759,6 +759,8 @@ The default scheduler can run selected iterations of a single-input 64-bit lane 
 
 Single-input 64-bit multiply chains with runtime shift counts alternate SIMD and GP iterations in portable builds and in AMD64 V8 and Wago builds. The three ARM64 profiles and AMD64 JavaScriptCore use GP lanes throughout the unrolled group. [Runtime-shift results and reproduction](corpora/alu-mix/runtime-shifts.md)
 
+Portable SIMD builds retain overlapping input vectors across iterations of eligible dense and sparse fixed-point filters. A guard checks both memory spans before using the rolling loop. [FIR corpus and portable benchmark results](corpora/integer-fir/README.md#portable-default-for-dense-and-sparse-filters)
+
 For ARM64, the scheduler also combines complementary 64-bit shifts into GP rotates. The engine profile can alternate SIMD and GP iterations or pair GP results for a single SIMD store. At 64 KiB, two hash rounds reached 2.80× plain SIMD on V8, 2.43× on JavaScriptCore, and 2.23× on Wago. [Sources, variants and measurements](corpora/alu-mix/rotations#arm64-defaults-and-memory-scheduling).
 
 The SIMD-enabled transform recognizes scalar SWAR word packing across adjacent stores, including the ASCII fast paths in utf-as. The original store order and trap boundaries are preserved. Set `AS_SIMD_GP_PACKING=0` for a same-profile comparison. The [UTF corpus](corpora/README.md#packing-gp-words-in-the-installed-utf-as-transcoders) includes the complete codec results and handwritten controls.
