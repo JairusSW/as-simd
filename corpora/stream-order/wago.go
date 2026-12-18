@@ -1702,6 +1702,10 @@ func main() {
 				if os.Getenv("AS_SIMD_WORD_CURSOR_SWEEP") == "maps" {
 					profiles = []string{"plain", "hand", "control", "word", "tile"}
 				}
+				if os.Getenv("AS_SIMD_WORD_CURSOR_SWEEP") == "portable" {
+					profiles = []string{"plain", "control", "word", "tile", "forward", "end"}
+					kernels = []string{"bitmapDifference", "lumaBlend", "pcmMix", "pcmResidual", "raidParity"}
+				}
 			}
 			if suite == "word-unary-stream" {
 				profiles = []string{"plain", "hand", "control", "auto"}
@@ -1767,10 +1771,12 @@ func main() {
 					profiles = append(profiles, "wago-gated")
 				}
 			}
-			scalar = []string{"countEscapes", "csvSpecials", "htmlTextEscapes", "uriUnreserved",
-				"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
-				"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
-			kernels = append(kernels, scalar...)
+			if suite != "word-cursor-layout" || os.Getenv("AS_SIMD_WORD_CURSOR_SWEEP") != "portable" {
+				scalar = []string{"countEscapes", "csvSpecials", "htmlTextEscapes", "uriUnreserved",
+					"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
+					"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
+				kernels = append(kernels, scalar...)
+			}
 		default:
 			panic("unknown Wago corpus " + suite)
 		}

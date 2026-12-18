@@ -2955,3 +2955,78 @@ section with `AS_SIMD_PORTABLE_UNARY_CAPTURE=1` in place of
 `root=build/portable-unary-maps`. Archive replay uses the same report
 command and the corresponding phase directory. Set
 `AS_SIMD_WORD_UNARY_STREAM=0` to restore the prior lowering.
+
+### Portable binary SWAR cursor maps
+
+The SIMD-free default now uses fixed source displacements and one
+advancing destination cursor for two-input AND-NOT, wrapping halfword
+subtraction, and in-place XOR across three inputs. It loads, computes,
+and stores one 64-bit result at a time. The matcher also follows named
+vector loads and intermediates that are used exactly once. Full-span
+bounds and forward-overlap checks guard the fast loop. The ordered
+tail captures the original inputs before it stores either output word.
+
+The focused capture compares the previous fallback with the new
+word-at-a-time schedule, a two-vector tile, and forward and end-relative
+cursor schedules. The default reproduces the three selected bodies
+from the word-at-a-time variant without architecture or engine hints.
+The table covers aligned and one-byte-offset inputs at 1 MiB. Rates
+are input MiB/s from the stock SIMD pairs.
+
+| Host | Runtime | Input MiB/s across three maps | Bitmap and residual vs. prior SWAR | Named parity vs. prior SWAR |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 13,711–25,573 | 1.49–1.90× | 101–123× |
+| M4 Max | JavaScriptCore | 14,848–27,992 | 1.24–1.38× | 84–92× |
+| M4 Max | Wago | 12,556–17,860 | 1.08–1.21× | 108–120× |
+| Ryzen 5950X | V8 | 10,289–16,920 | 1.37–1.79× | 186–213× |
+| Ryzen 5950X | JavaScriptCore | 8,241–20,198 | 1.14–1.60× | 170–199× |
+| Ryzen 5950X | Wago | 6,452–11,440 | 1.59–2.22× | 161–207× |
+
+The named parity fallback called the allocator inside the loop.
+The selected loop performs the same XORs directly on packed words and
+makes no calls. In the 24-program corpus the existing parity expression
+already avoided allocating, and reached 0.98–1.73× prior SWAR at 1 MiB.
+Rounded byte average keeps its prior schedule. Every cursor variant
+slowed that map on at least one runtime.
+
+The full SIMD-free cohort improved by 0.3–6.1% at 1 MiB across the six
+host and runtime pairs and both placements. Its geometric mean reached
+0.45–0.82× stock SIMD. The three selected loops and incidental scratch
+cleanup in PCM mixing were the only changes after accounting for
+renumbered Wasm IDs. The PCM mix rate ranged from 0.97–1.15× prior
+SWAR at 1 MiB. Shared-memory builds matched the prior module byte for
+byte. Both captures checked exact results. The build also checked
+shifted and exact aliases, block tails, unaligned addresses, and
+bytes written before traps.
+[Wasm, input, and paired samples for both captures](results/portable-binary-maps-capture.tar.gz).
+
+```sh
+arch=arm64
+root=build/portable-binary-maps
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/binary-twitter.json
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/cohort/portable-binary.sh build build/binary-twitter.json
+atock -t test -- sh corpora/cohort/portable-binary.sh verify
+atock -t test -- sh corpora/cohort/portable-binary.sh cohort-build "$arch"
+atock -t bench -d 'as-simd: portable binary SWAR' -- sh -ec '
+  for phase in 0 1; do
+    AS_SIMD_PAIRED_PHASE="$phase" AS_SIMD_PAIRED_RESULTS="$1/$2-phase-$phase" \
+      sh corpora/cohort/portable-binary.sh measure
+  done
+  sh corpora/cohort/portable-binary.sh cohort-measure "$2" "$1/cohort/$2-results"
+' sh "$root" "$arch"
+for phase in 0 1; do
+  node corpora/cohort/report-portable-binary.mjs "$root/$arch-phase-$phase" "$root" "$phase"
+done
+```
+
+For AMD64, stage the same modules with the `x64` cohort manifest and
+`runner-amd64/wago` in place of `runner/wago`. To replay the full-cohort
+archive with `corpora/cohort/report.mjs`, point `AS_SIMD_COHORT_DIR` at
+the extracted `cohort/$arch` directory. Set `AS_SIMD_COHORT_PORTABLE=1`,
+`AS_SIMD_COHORT_SWAR=0`, `AS_SIMD_COHORT_ALTERNATIVES=control` and
+`AS_SIMD_COHORT_ROUND_BYTES=4194304` along with the recorded buffer
+phase. The `portable` and `control` modules in that manifest are the
+current and previous SIMD-free builds. Set `AS_SIMD_WORD_CURSOR_MAPS=0`
+to restore the previous lowering.
