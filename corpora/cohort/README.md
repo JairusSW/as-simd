@@ -3030,3 +3030,30 @@ the extracted `cohort/$arch` directory. Set `AS_SIMD_COHORT_PORTABLE=1`,
 phase. The `portable` and `control` modules in that manifest are the
 current and previous SIMD-free builds. Set `AS_SIMD_WORD_CURSOR_MAPS=0`
 to restore the previous lowering.
+
+### Refreshed portable SIMD-free comparisons
+
+The aligned SIMD-free captures at `d44699f3` compare the portable
+fallback with the direct polyfill, stock SIMD, and handwritten SIMD.
+Both hosts used the same Wasm and the same input fixture. The table
+reports 1 MiB geometric means across all 24 programs. The receipts
+also include 64 KiB and both module orders.
+
+| Host | Runtime | Optimized SWAR MiB/s | vs. direct polyfill | vs. stock SIMD | vs. handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 13,420 | 117.26× | 0.70× | 0.54× |
+| M4 Max | JavaScriptCore | 12,003 | 88.93× | 0.63× | 0.41× |
+| M4 Max | Wago | 9,153 | 102.97× | 0.72× | 0.36× |
+| Ryzen 5950X | V8 | 5,821 | 148.02× | 0.45× | 0.38× |
+| Ryzen 5950X | JavaScriptCore | 5,581 | 122.92× | 0.46× | 0.31× |
+| Ryzen 5950X | Wago | 3,971 | 125.21× | 0.68× | 0.59× |
+
+[M4 Max capture](results/deployment/portable-swar-d44699f3/arm64) ·
+[Ryzen capture](results/deployment/portable-swar-d44699f3/x64).
+
+Use the portable deployment build above and set
+`AS_SIMD_COHORT_NATIVE_ENGINES=` for the measure and archive commands
+to capture just this track. Use the pinned Twitter fixture and Wago
+`227dfd64`. Pass the two new capture directories alongside
+`default-a4c3319a` to `plan-refresh.mjs` to verify the portable native
+and SIMD-free tracks against a current rebuild.
