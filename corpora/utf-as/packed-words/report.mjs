@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "two-byte", "two-byte-entry"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback", "classify", "fixed", "fixed-entry", "fixed-entry-call", "latin-entry", "chunk-carry", "two-byte", "two-byte-entry"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -22,7 +22,7 @@ const profiles = suite === "tuning"
     : suite === "lookback" ? ["plain", "library", "lookback-control", "lookback2", "lookback3", "upper-pair"]
     : suite === "classify" ? ["plain", "lookback-control", "lookback2", "lookback3", "upper-pair", "classify"]
     : ["plain", "library", "direct", "words", "grouped", "sparse", "wide"];
-const roundBytes = suite === "fallback" ? 1048576 : 16777216;
+const roundBytes = suite === "fallback" ? 1048576 : suite === "chunk-carry" ? 33554432 : 16777216;
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
   const match = /^(arm64|x64)-(node|bun|wago)-forward\.jsonl(?:\.gz)?$/.exec(file);
@@ -39,6 +39,7 @@ for (const file of readdirSync(receipts)) {
     : suite === "ascii-width"
     ? [`${arch}-plain`, ...["previous", "default", "offset8", "offset16", "boolean4", "boolean8"]
       .map(profile => `${arch}-${hint}-${profile}`)]
+    : suite === "chunk-carry" ? [`${arch}-plain`, `${arch}-${hint}-carry-off`, `${arch}-${hint}`]
     : suite === "native"
     ? [`${arch}-plain`, `${arch}-current-${hint}`, ...[
       "off", "clean2", "clean4", "offset4", "merged", "merged2", "mergedOffset4",

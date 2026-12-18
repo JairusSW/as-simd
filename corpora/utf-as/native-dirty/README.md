@@ -34,6 +34,42 @@ The reproduction check uses AssemblyScript 0.28.21 and compares the native
 defaults and two forced profiles against the previous transform.
 [Verified profile hashes](chunk-carry-defaults.json).
 
+### Isolating the carry rewrite on Ryzen 5950X
+
+The carry-off build keeps the current profile's other optimizations,
+including grouped ASCII probes. Results use both module orders and
+32 MiB of input per sample. Throughput is in MiB/s of UTF-8 input.
+
+| Runtime | Mixed text, carry off | Mixed text, automatic | Mixed text speedup | Six fixtures vs. carry off | Six fixtures vs. stock SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 10,883 | 12,076 | 1.11× | 1.05× | 1.04× |
+| JavaScriptCore | 15,121 | 20,688 | 1.37× | 1.09× | 1.76× |
+
+JavaScriptCore ASCII measured 0.967× the carry-off control. The default
+and forced AMD64 Wago builds matched the modules in the previously
+archived Wago recordings. [Ryzen samples and report](chunk-carry-results) ·
+[Earlier Wago captures](results).
+
+After running the qualification script above, stage
+`build/chunk-carry` and the UTF-8 fixtures on Ryzen. Run the following
+inside one `atock --on remote -t bench` hold. The capture pinned CPU 2
+and used the baseline x64 Bun build.
+
+```sh
+dir=build/chunk-carry
+inputs=../json-as/assembly/__benches__/payloads
+mkdir -p "$dir/results"
+export AS_SIMD_UTF8_MANAGED_INPUT=1 AS_SIMD_UTF8_ROUND_BYTES=33554432
+for pair in "node v8" "bun jsc"; do
+  set -- $pair
+  for order in forward reverse; do
+    taskset -c 2 "$1" corpora/utf-as/validator/run.mjs "$dir" "$inputs" "$order" \
+      x64-plain "x64-$2-carry-off" "x64-$2" > "$dir/results/x64-$1-$order.jsonl"
+  done
+done
+node corpora/utf-as/packed-words/report.mjs "$dir" "$inputs" "$dir/results" chunk-carry
+```
+
 ## Throughput
 
 Rates are plain AssemblyScript SIMD → selected as-simd profile in MiB/s.
