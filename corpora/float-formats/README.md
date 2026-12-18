@@ -1910,9 +1910,20 @@ individual widths with `fp4`, `fp6`, `fp8`, or a comma-separated list.
 FP6 and FP8 combine two magnitude lookups into one packed
 word, restore both signs in integer registers, and widen into a single
 64-bit store. The shared tables occupy 4 KiB per FP6 format and 64 KiB
-per FP8 format. The FP6 and FP8 schedules check the matching library
-source before generating table entries. Scaled MX decoding keeps its
-existing arithmetic.
+per FP8 format. The transform matches the scalar loop, packed loads,
+halfword expansion, and paired stores. It reads the table literals from
+the imported provider, independent of source path and format member
+names. The six-bit palette fixture qualifies the same schedule in
+unrelated AssemblyScript code. Scaled MX decoding keeps its existing
+arithmetic.
+
+The optimized loop verifies that the live magnitude table and expanded
+table still produce the same bits. It uses the original loop for short
+buffers, potentially trapping destination spans, and destinations that
+overlap either table. The original loop also handles a failed table
+check. The corpus verifies writes into both tables and mutations to
+both encodings, including the padding word at the end of the expanded
+layout.
 
 The bit oracle checks every possible adjacent pair per format, including
 signed zeros, subnormals, NaN payloads, and infinities. The build also checks

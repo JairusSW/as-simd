@@ -89,3 +89,4 @@ if [ "$arch" = x64 ]; then
   node corpora/float-formats/check-mx.mjs "$root/check-simd-integer.wasm"
 fi
 node corpora/float-formats/input.mjs "$out/pair-lookup-input.bin" pair-lookup
+node corpora/float-formats/check-palette-pairs.mjs
