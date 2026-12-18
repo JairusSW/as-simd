@@ -129,24 +129,30 @@ assert.match(indexedBody("rangeGuardedDifference"), /\bloop \$[^\n]*while-/);
 assert.match(indexedBody("rangeShadowedMagnitude"), /\bloop \$[^\n]*for-loop/);
 execFileSync(process.execPath, ["corpora/word-indexed/check-ranges.mjs", indexedPlain, indexedAuto], { stdio: "inherit" });
 
-const shadowSource = dir + "/shadowed-index.ts";
-const shadowWasm = dir + "/shadowed-index.wasm";
-writeFileSync(shadowSource, `
-type i32 = i64;
-export function run(dst: usize, src: usize, first: i32, end: i32): void {
+const shadowBody = `(dst: usize, src: usize, first: i32, end: i32): void {
   for (let i: i32 = first; i < end; ++i) {
     const offset = usize(i) << 4;
     v128.store(dst + offset, i16x8.abs(v128.load(src + offset)));
   }
+}`;
+for (const [name, input] of [
+  ["alias", `type i32 = i64; export function run${shadowBody}`],
+  ["generic", `function indexed<i32>${shadowBody}
+    export function run(dst: usize, src: usize, first: i64, end: i64): void {
+      indexed<i64>(dst, src, first, end);
+    }`],
+]) {
+  const source = `${dir}/shadowed-index-${name}.ts`;
+  const wasm = `${dir}/shadowed-index-${name}.wasm`;
+  writeFileSync(source, input);
+  execFileSync("node_modules/.bin/asc",
+    [source, ...indexedFlags.slice(1), "--transform", "./transform", "-o", wasm],
+    { env: { ...env, AS_SIMD_TARGET: "x64" } });
+  const { instance: { exports: shadowed } } = await WebAssembly.instantiate(readFileSync(wasm));
+  const bytes = new Uint8Array(shadowed.memory.buffer);
+  const lastVector = bytes.length - 16;
+  bytes.fill(255, lastVector);
+  assert.throws(() => shadowed.run(1024, lastVector, 0n, 1n << 32n), WebAssembly.RuntimeError, name);
+  assert.deepEqual(bytes.slice(1024, 1040), Uint8Array.from({ length: 16 }, (_, byte) => 1 - byte % 2), name);
+  assert.deepEqual(bytes.slice(1040, 1056), new Uint8Array(16), name);
 }
-`);
-execFileSync("node_modules/.bin/asc",
-  [shadowSource, ...indexedFlags.slice(1), "--transform", "./transform", "-o", shadowWasm],
-  { env: { ...env, AS_SIMD_NATIVE_INDEXED_STREAMS: "1" } });
-const { instance: { exports: shadowed } } = await WebAssembly.instantiate(readFileSync(shadowWasm));
-const shadowMemory = new Uint8Array(shadowed.memory.buffer);
-const lastVector = shadowMemory.length - 16;
-shadowMemory.fill(255, lastVector);
-assert.throws(() => shadowed.run(1024, lastVector, 0n, 1n << 32n), WebAssembly.RuntimeError);
-assert.deepEqual(shadowMemory.slice(1024, 1040), Uint8Array.from({ length: 16 }, (_, byte) => 1 - byte % 2));
-assert.deepEqual(shadowMemory.slice(1040, 1056), new Uint8Array(16));

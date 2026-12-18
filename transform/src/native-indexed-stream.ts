@@ -80,6 +80,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
+    if (fn.typeParameters?.some(parameter => reserved.has(parameter.name.text))) continue;
     const streams = indexedBodies(fn, fn.body).flatMap(block =>
       wordIndexedStreams(fn, true, true, allowByteStride, profile === "saturation" || wagoSaturation, block));
     for (const stream of streams) {
