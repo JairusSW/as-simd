@@ -9,11 +9,13 @@ stationary between column and diagonal updates.
 
 The x64 JavaScriptCore profile selects packed word loads and also sends
 the two-chunk tail through this compressor. The four-chunk loop is still
-used for the main body of long inputs. The optimizer recognizes the pinned
-compression sources and constants. It guards linear-memory spans, and
-the two-chunk path uses the original routine for aliasing buffers. The
-single-block path preserves scalar partial writes when the destination
-crosses the end of memory. The caller uses the same hash API.
+used for the main body of long inputs. The single-block pass proves that
+each group contains four independent wrapping add, XOR, and rotate chains.
+It derives the message selection, rotate distances, and lane permutations
+from the scalar code. It reads the full input before storing and uses the
+scalar path when the destination can trap partway through a write.
+The separate two-chunk tail still matches pinned sources and uses the
+original path for aliasing buffers. The caller uses the same hash API.
 
 | Complete hash size, Ryzen JavaScriptCore | Plain SIMD | Prior transform | Handwritten columns and tail | Automatic columns and tail |
 | --- | ---: | ---: | ---: | ---: |

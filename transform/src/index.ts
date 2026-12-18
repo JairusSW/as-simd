@@ -388,7 +388,7 @@ export default class AsSimdTransform extends Transform {
     const blakeColumns = process.env["AS_SIMD_BLAKE_COLUMNS"] ?? (x64Jsc ? "1" : "0");
     if (canSpecialize && (blakeColumns === "1" || blakeColumns === "block")) {
       if (scheduleBlakeColumns(parser, blakeColumns === "1") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-        console.error("[as-simd] scheduled the four BLAKE3 compression columns");
+        console.error("[as-simd] scheduled four independent add/xor/rotate chains");
     }
     const fixedDefault = !speedProfile || engine !== "v8" ? "0" :
       armJs ? "entry-call" : simdTarget() === "x64" ? "latin-entry" : "0";

@@ -5,6 +5,7 @@ const [dir, ...profiles] = process.argv.slice(2);
 const modules = await Promise.all(profiles.map(async name => {
   const wasm = readFileSync(`${dir}/${name}.wasm`);
   const { instance } = await WebAssembly.instantiate(wasm);
+  if (!instance.exports.memory.buffer.byteLength) instance.exports.memory.grow(1);
   return instance.exports;
 }));
 
@@ -21,6 +22,7 @@ for (let trial = 0; trial < 256; trial++) {
   const offsets = [
     [1, 67, 171], [1, 67, 69], [1, 67, 4], [1, 2, 7],
     [1, 67, 229], [236, 67, 1], [1, 231, 67],
+    [1, 67, 224 + trial % 36], [224 + trial % 36, 67, 1], [1, 192 + trial % 68, 1],
   ];
   for (const [cv, input, out] of offsets) {
     const [expected, ...results] = modules.map(e => {
@@ -29,7 +31,7 @@ for (let trial = 0; trial < 256; trial++) {
       view.set(bytes);
       let trapped = false;
       try {
-        e.compressCV(base + cv, base + input, counter, length, flags, base + out);
+        (e.compressCV ?? e.mixWords)(base + cv, base + input, counter, length, flags, base + out);
       } catch (error) {
         assert.ok(error instanceof WebAssembly.RuntimeError);
         trapped = true;
@@ -39,4 +41,4 @@ for (let trial = 0; trial < 256; trial++) {
     for (const result of results) assert.deepEqual(result, expected);
   }
 }
-console.log("Compression states, overlapping buffers and partial writes matched scalar BLAKE3.");
+console.log("Mixing states, overlapping buffers and partial writes matched the scalar variants.");

@@ -3,6 +3,7 @@ import {
   ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Parser, Source,
   SourceKind, Statement, Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { arxColumns, type Columns } from "./arx-columns.js";
 
 const compressor = "272b66c57cd45f8a2a1b2891bdfddabc684a63eba62d7a3bfab6a0c0103e0652";
 const constants = "4869b82a1027602955db794058be5afb276977d4a57845c05ff738809d9b14ed";
@@ -24,8 +25,8 @@ function message(schedule: number[], first: number): string {
   return `i32x4(${lanes.join(", ")})`;
 }
 
-function generatedRotates(): string[] {
-  return [16, 8, 12, 7].map(bits => {
+function generatedRotates(distances = [16, 8, 12, 7]): string[] {
+  return distances.map(bits => {
     let expression: string;
     if (bits % 8 === 0) {
       const bytes = Array.from({ length: 16 }, (_, i) => (i & ~3) + ((i + bits / 8) & 3));
@@ -38,16 +39,17 @@ function generatedRotates(): string[] {
 }
 
 function vectorG(a: string, b: string, c: string, d: string, x: string, y: string,
-                 rotate = (bits: number) => `__asSimdBlakeRot${bits}`): string[] {
+                 rotate = (bits: number) => `__asSimdBlakeRot${bits}`,
+                 turns = [16, 12, 8, 7]): string[] {
   return [
     `${a} = i32x4.add(i32x4.add(${a}, ${b}), ${x});`,
-    `${d} = ${rotate(16)}(v128.xor(${d}, ${a}));`,
+    `${d} = ${rotate(turns[0])}(v128.xor(${d}, ${a}));`,
     `${c} = i32x4.add(${c}, ${d});`,
-    `${b} = ${rotate(12)}(v128.xor(${b}, ${c}));`,
+    `${b} = ${rotate(turns[1])}(v128.xor(${b}, ${c}));`,
     `${a} = i32x4.add(i32x4.add(${a}, ${b}), ${y});`,
-    `${d} = ${rotate(8)}(v128.xor(${d}, ${a}));`,
+    `${d} = ${rotate(turns[2])}(v128.xor(${d}, ${a}));`,
     `${c} = i32x4.add(${c}, ${d});`,
-    `${b} = ${rotate(7)}(v128.xor(${b}, ${c}));`,
+    `${b} = ${rotate(turns[3])}(v128.xor(${b}, ${c}));`,
   ];
 }
 
@@ -190,22 +192,13 @@ function pairedColumns(tail?: PairTail, parent = false): string {
   return lines.concat("}").join("\n");
 }
 
-function vectorRounds(parent = false): string {
-  // Near a memory boundary the original scalar stores can write a partial
-  // chaining value. Enter the vector fast path only when both stores fit.
-  const header = parent ? [
+function vectorParentRounds(): string {
+  const header = [
     "function __asSimdBlakeParentColumns(blockPtr: usize, outCVPtr: usize): void {",
     "let a = v128.load(IV_PTR);",
     "let b = v128.load(IV_PTR, 16);",
     "let c = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);",
     "let d = i32x4(0, 0, BLOCK_LEN, FLAG_PARENT);",
-  ] : [
-    "function __asSimdBlakeColumns(): void {",
-    "if (u64(outCVPtr) + 32 <= (u64(memory.size()) << 16)) {",
-    "let a = v128.load(cvPtr);",
-    "let b = v128.load(cvPtr, 16);",
-    "let c = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);",
-    "let d = i32x4(<i32>counter, <i32>(counter >> 32), <i32>blockLen, <i32>flags);",
   ];
   const lines = header.concat(Array.from({ length: 16 }, (_, i) =>
     `const __blakeM${i} = load<i32>(blockPtr, ${4 * i});`));
@@ -222,7 +215,7 @@ function vectorRounds(parent = false): string {
   }
   lines.push("v128.store(outCVPtr, v128.xor(a, c));",
     "v128.store(outCVPtr, v128.xor(b, d), 16);");
-  lines.push(...(parent ? ["}"] : ["return;", "}", "}"]));
+  lines.push("}");
   return lines.join("\n");
 }
 
@@ -369,29 +362,80 @@ export function scheduleBlakePairedColumns(parser: Parser): boolean {
   return false;
 }
 
-/** Match the pinned scalar compressor and vectorize four independent G updates. */
-export function scheduleBlakeColumns(parser: Parser, includeTail = true): boolean {
-  for (const owner of parser.sources) {
-    if (!owner.internalPath.endsWith("/compress") || fingerprint(owner) !== compressor)
-      continue;
-    const directory = owner.internalPath.slice(0, -"compress".length);
-    const definitions = parser.sources.find(source => source.internalPath === directory + "constants");
-    if (!definitions || fingerprint(definitions) !== constants) continue;
-    const cv = owner.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "compressCV");
-    if (!(cv instanceof FunctionDeclaration) || !(cv.body instanceof BlockStatement)) continue;
-
-    const helpers = parseGenerated(parser, owner, [...generatedRotates(), vectorRounds()].join("\n"), 5);
-    const fast = helpers.pop();
-    if (!(fast instanceof FunctionDeclaration) || !(fast.body instanceof BlockStatement)) return false;
-    cv.body.statements.unshift(...fast.body.statements);
-    owner.statements.push(...helpers);
-    if (includeTail) {
-      const chunks = parser.sources.find(source => source.internalPath === directory + "compress_simd");
-      if (chunks) rewriteTail(parser, chunks);
+function mixColumns({ cv, input, out, initial, groups }: Columns): string {
+  const used = new Set([cv, input, out, ...initial.flatMap(value => value.match(/[A-Za-z_$][\w$]*/g) ?? [])]);
+  const local = (name: string) => {
+    while (used.has(name)) name += "_";
+    used.add(name);
+    return name;
+  };
+  const [a, b, c, d] = ["a", "b", "c", "d"].map(local);
+  const rows = [a, b, c, d];
+  const words = Array.from({ length: 16 }, (_, i) => local(`__blakeM${i}`));
+  const lines = [
+    "function __asSimdBlakeColumns(): void {",
+    `if (u64(${out}) + 32 <= (u64(memory.size()) << 16)) {`,
+    `let ${a} = v128.load(${cv});`,
+    `let ${b} = v128.load(${cv}, 16);`,
+    `let ${c} = i32x4(${initial.slice(0, 4).join(", ")});`,
+    `let ${d} = i32x4(${initial.slice(4).join(", ")});`,
+    ...words.map((word, i) => `const ${word} = load<i32>(${input}, ${i * 4});`),
+  ];
+  const shuffle = (row: string, lanes: number[]) =>
+    `${row} = v128.shuffle<i32>(${row}, ${row}, ${lanes.join(", ")});`;
+  const pack = (indices: number[]) => `i32x4(${indices.map(i => words[i]).join(", ")})`;
+  const identity = [0, 1, 2, 3];
+  let layout = rows.map(() => identity);
+  const arrange = (next: number[][]) => {
+    for (const [i, row] of rows.entries()) {
+      const lanes = next[i].map(lane => layout[i].indexOf(lane));
+      if (lanes.some((lane, j) => lane !== j)) lines.push(shuffle(row, lanes));
     }
-    return true;
+    layout = next;
+  };
+  // Keep the current lane order between mixers. Consecutive groups with
+  // the same dependencies need no shuffles, including arbitrary diagonals.
+  for (const { lanes, left, right, turns } of groups) {
+    arrange(lanes);
+    lines.push(...vectorG(a, b, c, d, pack(left), pack(right), undefined, turns));
   }
-  return false;
+  arrange(rows.map(() => identity));
+  lines.push(`v128.store(${out}, v128.xor(${a}, ${c}));`,
+    `v128.store(${out}, v128.xor(${b}, ${d}), 16);`, "return;", "}", "}");
+  return lines.join("\n");
+}
+
+/** Pack four independent add/xor/rotate chains at a time. The scalar
+ * fallback preserves writes made before an out-of-bounds output store. */
+export function scheduleBlakeColumns(parser: Parser, includeTail = true): boolean {
+  const candidates = [...arxColumns(parser)];
+  const bySource = new Map<Source, typeof candidates>();
+  for (const candidate of candidates) {
+    const owners = bySource.get(candidate.owner) ?? [];
+    owners.push(candidate);
+    bySource.set(candidate.owner, owners);
+  }
+  let changed = false;
+  for (const [owner, plans] of bySource) {
+    const distances = new Set(plans.flatMap(({ columns }) => columns.groups.flatMap(group => group.turns)));
+    const source = [...generatedRotates([...distances]), ...plans.map(plan => mixColumns(plan.columns))].join("\n");
+    const statements = parseGenerated(parser, owner, source, distances.size + plans.length);
+    if (statements.length !== distances.size + plans.length) continue;
+    if (includeTail && owner.internalPath.endsWith("/compress") && fingerprint(owner) === compressor) {
+      const directory = owner.internalPath.slice(0, -"compress".length);
+      const definitions = parser.sources.find(current => current.internalPath === directory + "constants");
+      const chunks = parser.sources.find(current => current.internalPath === directory + "compress_simd");
+      if (chunks && definitions && fingerprint(definitions) === constants) rewriteTail(parser, chunks);
+    }
+    for (const [i, plan] of plans.entries()) {
+      const fast = statements[distances.size + i];
+      if (!(fast instanceof FunctionDeclaration) || !(fast.body instanceof BlockStatement)) continue;
+      plan.body.statements.unshift(...fast.body.statements);
+      changed = true;
+    }
+    owner.statements.push(...statements.slice(0, distances.size));
+  }
+  return changed;
 }
 
 const batchGuard = `
@@ -650,7 +694,7 @@ export function scheduleBlakeWholeBatch(
     if (partial) helperSources.push(partialChunkRounds());
     if (three) helperSources.push(partialChunkRounds(2));
     if (pairTail) helperSources.push(pairedColumns(pairTail));
-    if (useParents) helperSources.push(parents === "pair" ? pairedColumns(undefined, true) : vectorRounds(true));
+    if (useParents) helperSources.push(parents === "pair" ? pairedColumns(undefined, true) : vectorParentRounds());
     if (remainder && remainder !== "full-mixed") helperSources.push(remainderChunk);
     const helpers = helperSources.length ?
       parseGenerated(parser, source, helperSources.join("\n"), helperSources.length) : [];
