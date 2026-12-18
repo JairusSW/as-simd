@@ -36,6 +36,14 @@ atock -t test -- sh -ec '
 '
 ```
 
+The native and SIMD-free AMD64 profiles also returned the exact root ends
+for Canada, CITM Catalog, and Twitter in Wago
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0`. Build the checker using the
+[pinned Wago build script](../digit-runs/build-wago.sh) with
+`corpora/json-as/structural/check-wago.go` as the driver. Pass it the
+`build/json-structural-matcher` module directory followed by the three
+`.min.json` fixture paths from the pinned json-as revision.
+
 ## Generic lane-equality folding on complete documents
 
 The lane-equality comparison holds all other as-simd rules fixed. It
