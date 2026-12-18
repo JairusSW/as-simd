@@ -1,0 +1,92 @@
+{
+  "assemblyscript": "0.28.21",
+  "priorTransform": "f08a0cce",
+  "utfAs": "ed2a0b277ac90850c644b6d5f99c4f6c139a0345",
+  "fixture": "corpora/utf-as/validator/check-structural.mjs",
+  "profiles": [
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "simd": true,
+      "bytes": 11279,
+      "sha256": "710054e52bf9d91c58bf79ca911be9708d93698508e3f34fbed103ca90ab1d48"
+    },
+    {
+      "arch": "arm64",
+      "engine": "v8",
+      "simd": false,
+      "bytes": 55670,
+      "sha256": "f91d1a21ce244527a558817964f0f144c42e1fa75c375bab834ad38923470c39"
+    },
+    {
+      "arch": "arm64",
+      "engine": "jsc",
+      "simd": true,
+      "bytes": 8751,
+      "sha256": "cd9a9c5c5e1df1fee5cdf8d6a25ae0d6780f5d757293a50990226260e0ba0d4a"
+    },
+    {
+      "arch": "arm64",
+      "engine": "jsc",
+      "simd": false,
+      "bytes": 55649,
+      "sha256": "2af3355f40a26e95b4e36f8f16b66658c621a4a489fa0532b16256413e279ed5"
+    },
+    {
+      "arch": "arm64",
+      "engine": "wago",
+      "simd": true,
+      "bytes": 8614,
+      "sha256": "2b2438084812979113ad89378af87ebaa11812b2ff5e455f11fe91b994f5e876"
+    },
+    {
+      "arch": "arm64",
+      "engine": "wago",
+      "simd": false,
+      "bytes": 55343,
+      "sha256": "543bf4c53533108f2a4bc68a30707435d83beeef26a5f19d9d16035ae215c87e"
+    },
+    {
+      "arch": "x64",
+      "engine": "v8",
+      "simd": true,
+      "bytes": 9391,
+      "sha256": "d82c0819ce87ac90c38e9ca19f8e6b229870145214185b92931e14907d55a908"
+    },
+    {
+      "arch": "x64",
+      "engine": "v8",
+      "simd": false,
+      "bytes": 56126,
+      "sha256": "d5f92a62db8cf3f4a42cf3b264ff944ecdec8bf8bb1267df84fd161d898934a9"
+    },
+    {
+      "arch": "x64",
+      "engine": "jsc",
+      "simd": true,
+      "bytes": 6947,
+      "sha256": "c152ba41d8838aaa40b3431c09ce3055decfaf1b6daf04e76b78cde697711939"
+    },
+    {
+      "arch": "x64",
+      "engine": "jsc",
+      "simd": false,
+      "bytes": 54730,
+      "sha256": "9d2c757f93c2ea27ff38bdde0d5e971bb7799b4b5d9f559fc9f32d12948df14f"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "simd": true,
+      "bytes": 9266,
+      "sha256": "30a030101b275a40797c47aad81d9033f5c84fa14c64171eb59dd0d9809ef1a5"
+    },
+    {
+      "arch": "x64",
+      "engine": "wago",
+      "simd": false,
+      "bytes": 56126,
+      "sha256": "d5f92a62db8cf3f4a42cf3b264ff944ecdec8bf8bb1267df84fd161d898934a9"
+    }
+  ]
+}

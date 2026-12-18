@@ -1,14 +1,19 @@
-import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, ImportStatement, Parser,
-  Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
+  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Parser,
+  Source, SourceKind, Tokenizer, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
+import { matchedValidators, Validator } from "./utf-validator-pattern.js";
 
-// Both units contribute to the exact validator being lowered. Resolve the
-// actual sibling import so a different implementation cannot supply its helpers.
-const validatorDigest = "b4ab27771f67a31ef48d195facf2a9f2a6aefebea6469fca94c86049269a306d";
-const commonDigest = "4b43dfe185473d1cfb37ebd8952739e41abbfc22bc39eac5da3947875e6d7166";
-const digest = (source: Source) => createHash("sha256").update(ASTBuilder.build(source)).digest("hex");
+export { matchedValidators };
+
+function useNames(text: string, names: Partial<Validator["names"]>): string {
+  const identifiers: Record<string, string> = { ...names };
+  return text.replace(/[A-Za-z_$][\w$]*/g, key => Object.hasOwn(identifiers, key) ? identifiers[key] : key);
+}
+
+function vectorConstant(bytes: number[]): string {
+  return `v128(${bytes.map(byte => byte < 128 ? byte : byte - 256).join(",")})`;
+}
 
 function asciiPrefix(): string {
   let terms = Array.from({ length: 16 }, (_, i) => `load<u64>(ptr, ${8 * i})`);
@@ -261,21 +266,21 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
 `;
 }
 
-function wordDispatch(scan: string): string {
-  return `
+function wordDispatch(scan: string, names: Validator["names"]): string {
+  return useNames(`
 function __asSimdUtfDispatchWords(): void {
   // Preserve the original out-of-bounds behavior and keep the signed bound
   // of its loop representable after adjusting the cursor.
   if (len >= 64 && len <= 0x7fffffbf &&
       <u64>buf + <u32>len <= (<u64>memory.size() << 16)) {
     pos = len & ~63;
-    const failed = ${scan};
+    const __asSimdUtfFailed = ${scan};
     prevInput = v128.load(buf + <usize>pos - 16);
     prevIncomplete = is_incomplete(prevInput);
-    error = v128.splat<u8>(failed ? 1 : 0);
+    error = v128.splat<u8>(__asSimdUtfFailed ? 1 : 0);
   }
 }
-`;
+`, names);
 }
 
 function twoByteEntry(): string {
@@ -304,18 +309,6 @@ function __asSimdUtfUseTwoByte(buf: usize, len: i32): bool {
 `;
 }
 
-export function* matchedValidators(parser: Parser): Iterable<Source> {
-  const sources = new Map(parser.sources.map(source => [source.internalPath, source]));
-  for (const owner of parser.sources) {
-    if (!owner.internalPath.endsWith("/utf/validate") || digest(owner) !== validatorDigest) continue;
-    const imported = owner.statements.find(stmt =>
-      stmt instanceof ImportStatement && stmt.path.value === "./common");
-    const common = imported instanceof ImportStatement && sources.get(imported.internalPath);
-    if (!common || digest(common) !== commonDigest) continue;
-    yield owner;
-  }
-}
-
 function orVectors(terms: string[]): string {
   if (terms.length === 1) return terms[0];
   const middle = terms.length >> 1;
@@ -323,7 +316,7 @@ function orVectors(terms: string[]): string {
 }
 
 /** Prove a group of complete characters before skipping the general validator. */
-function fixedUtfTiles(entry: boolean): string {
+function fixedUtfTiles(entry: boolean, names: Validator["names"]): string {
   const phases = [0, 1, 2].map(phase => {
     const mask = [], tag = [];
     for (let lane = 0; lane < 16; lane++) {
@@ -332,20 +325,20 @@ function fixedUtfTiles(entry: boolean): string {
       tag.push(lead ? 224 : 128);
     }
     return `if (phase == ${phase}) {
-      mask = u8x16(${mask.join(",")});
-      tag = u8x16(${tag.join(",")});
+      mask = ${vectorConstant(mask)};
+      tag = ${vectorConstant(tag)};
     }`;
   });
-  const pairMask = Array.from({ length: 8 }, () => "224,192").join(",");
-  const pairTag = Array.from({ length: 8 }, () => "192,128").join(",");
+  const pairMask = vectorConstant(Array.from({ length: 16 }, (_, i) => i % 2 === 0 ? 224 : 192));
+  const pairTag = vectorConstant(Array.from({ length: 16 }, (_, i) => i % 2 === 0 ? 192 : 128));
   const blocks = Array.from({ length: 12 }, (_, i) =>
     i < 4 ? `b${i}` : i === 11 ? "last" : `v128.load(ptr, ${i * 16})`);
   const fixed = (width: 2 | 3) => orVectors(blocks.map((block, i) =>
     width === 2 ? `__asSimdUtfPairErrors(${block})` : `__asSimdUtfTripleErrors(${block}, ${i % 3})`));
   const helpers = `
 @inline function __asSimdUtfPairErrors(input: v128): v128 {
-  const mask = u8x16(${pairMask});
-  const tag = u8x16(${pairTag});
+  const mask = ${pairMask};
+  const tag = ${pairTag};
   const overlong = i8x16.eq(v128.and(input, i8x16.splat(-2)), i8x16.splat(-64));
   return v128.or(v128.xor(v128.and(input, mask), tag), overlong);
 }
@@ -384,12 +377,13 @@ function __asSimdUtfFixedPrefix(buf: usize, len: i32): i32 {
   }
   return pos;
 }
+` + useNames(`
 function __asSimdUtfFixedEntry(): void {
   pos = __asSimdUtfFixedPrefix(buf, len);
   if (pos) prevInput = v128.load(buf + usize(pos) - 16);
 }
-`;
-  return helpers + `
+`, names);
+  return helpers + useNames(`
 function __asSimdUtfFixedState(): void {
   const __fixedLimit = len >= 192 && len <= 0x7fffffbf &&
     u64(buf) + u32(len) <= (u64(memory.size()) << 16) ? len - 192 : -1;
@@ -412,10 +406,10 @@ function __asSimdUtfFixedDispatch(): void {
   }
   if (!__fixed) {}
 }
-`;
+`, names);
 }
 
-function latinUtfTiles(): string {
+function latinUtfTiles(names: Validator["names"]): string {
   const vectors = ["b0", "b1", "b2", "b3"];
   const joinFlags = (term: (name: string) => string) => vectors
     .map((name, i) => `(u64(${term(name)}) << ${i * 16})`).join(" | ");
@@ -441,6 +435,7 @@ function latinUtfTiles(): string {
   // carried by the caller's original is_incomplete check.
   return (high ^ leading) == ((leading << 1) | u64(tail != 0));
 }
+` + useNames(`
 function __asSimdUtfLatinState(): void {
   let __latinRetry = 0;
 }
@@ -450,19 +445,19 @@ function __asSimdUtfLatinDispatch(): void {
   }
   prevIncomplete = is_incomplete(b3);
 }
-`;
+`, names);
 }
 
 const fixedEntryCall = `
 function __asSimdUtfValidateGeneral(buf: usize, len: i32): bool { return false; }
 function __asSimdUtfFixedEntryCall(buf: usize, len: i32): bool {
-  let done = 0;
+  let __asSimdUtfDone = 0;
   if (len >= 384 && len <= 0x7fffffbf && u64(buf) + u32(len) <= (u64(memory.size()) << 16)) {
-    const lead = load<u8>(buf);
-    if (lead >= 0xc2 && lead < 0xf0) done = __asSimdUtfFixedPrefix(buf, len);
+    const __asSimdUtfLead = load<u8>(buf);
+    if (__asSimdUtfLead >= 0xc2 && __asSimdUtfLead < 0xf0) __asSimdUtfDone = __asSimdUtfFixedPrefix(buf, len);
   }
-  if (done == len && done != 0) return true;
-  return __asSimdUtfValidateGeneral(buf + usize(done), len - done);
+  if (__asSimdUtfDone == len && __asSimdUtfDone != 0) return true;
+  return __asSimdUtfValidateGeneral(buf + usize(__asSimdUtfDone), len - __asSimdUtfDone);
 }
 `;
 
@@ -478,10 +473,10 @@ function __asSimdUtfLatinSample(ptr: usize): bool {
 function __asSimdUtfLatinEntry(buf: usize, len: i32): bool {
   if (len >= 65536 && len <= 0x7fffffbf &&
       u64(buf) + u32(len) <= (u64(memory.size()) << 16)) {
-    const step = usize(len >>> 3);
-    let hits = 0;
-    for (let sample = 1; sample < 8; ++sample) {
-      if (__asSimdUtfLatinSample(buf + usize(sample) * step) && ++hits == 2)
+    const __asSimdUtfStep = usize(len >>> 3);
+    let __asSimdUtfHits = 0;
+    for (let __asSimdUtfSample = 1; __asSimdUtfSample < 8; ++__asSimdUtfSample) {
+      if (__asSimdUtfLatinSample(buf + usize(__asSimdUtfSample) * __asSimdUtfStep) && ++__asSimdUtfHits == 2)
         return __asSimdUtfValidateLatin(buf, len);
     }
   }
@@ -491,38 +486,36 @@ function __asSimdUtfLatinEntry(buf: usize, len: i32): bool {
 
 function installLatinTile(fn: FunctionDeclaration, state: BlockStatement, dirty: BlockStatement): boolean {
   if (!(fn.body instanceof BlockStatement)) return false;
-  const loop = fn.body.statements[4];
-  const dispatch = loop instanceof WhileStatement && loop.body instanceof BlockStatement && loop.body.statements[5];
+  const loop = fn.body.statements.find(stmt => stmt instanceof WhileStatement);
+  if (!loop || !(loop.body instanceof BlockStatement)) return false;
+  const dispatch = loop.body.statements.find(stmt => stmt instanceof IfStatement);
   const fallback = dirty.statements[0];
   if (!(dispatch instanceof IfStatement) || !(dispatch.ifFalse instanceof BlockStatement) ||
       !(fallback instanceof IfStatement) || !(fallback.ifTrue instanceof BlockStatement)) return false;
   // Both arms compute the same carry after b3.
   fallback.ifTrue.statements.push(...dispatch.ifFalse.statements.slice(0, -1));
   dispatch.ifFalse = dirty;
-  fn.body.statements.splice(4, 0, ...state.statements);
+  fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...state.statements);
   return true;
 }
 
-export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Source[], mode: string | undefined): number {
+export function specializeUtfValidatorTiles(parser: Parser, validators: readonly Validator[], mode: string | undefined): number {
   const latinEntry = mode === "latin-entry";
   const latin = latinEntry || mode === "latin";
   const entryCall = mode === "entry-call";
   const entry = entryCall || mode === "entry";
   let rewrites = 0;
-  for (const owner of owners) {
-    const fn = owner.statements.find(stmt =>
-      stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
-    if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
-    const loop = fn.body.statements[4];
-    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;
-    const last = loop.body.statements[4], dispatch = loop.body.statements[5];
-    if (!(last instanceof VariableStatement) || !(dispatch instanceof IfStatement) ||
-        !(dispatch.ifFalse instanceof BlockStatement)) continue;
+  const rewritten = new Map<Source, number>();
+  for (const { source: owner, fn, loop, dispatch, last, names } of validators) {
+    if (!(fn.body instanceof BlockStatement) || !(dispatch.ifFalse instanceof BlockStatement)) continue;
+    const slot = rewritten.get(owner) ?? 0;
+    rewritten.set(owner, slot + 1);
     const helpers = latin ? 2 : entry ? 5 : 4;
-    const declarations = parseValidatorFunctions(parser, owner, latin ? latinUtfTiles() : fixedUtfTiles(entry),
-      helpers + (entry ? 1 : 2));
+    const declarations = parseValidatorFunctions(parser, owner, latin ? latinUtfTiles(names) : fixedUtfTiles(entry, names),
+      helpers + (entry ? 1 : 2), slot);
+    const params = { buf: names.buf, len: names.len };
     if (entryCall) {
-      const [general, guarded] = parseValidatorFunctions(parser, owner, fixedEntryCall, 2);
+      const [general, guarded] = parseValidatorFunctions(parser, owner, useNames(fixedEntryCall, params), 2, slot);
       if (declarations.length !== helpers + 1 || !general || !(guarded?.body instanceof BlockStatement)) continue;
       // A successful prefix consumes complete characters and whole
       // validator blocks. The suffix keeps the original scratch layout.
@@ -534,7 +527,7 @@ export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Sou
     }
     const state = declarations[helpers]?.body, dirty = declarations[helpers + 1]?.body;
     if (entry && state instanceof BlockStatement) {
-      fn.body.statements.splice(4, 0, ...state.statements);
+      fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...state.statements);
       owner.statements.push(...declarations.slice(0, helpers));
       rewrites++;
       continue;
@@ -543,8 +536,8 @@ export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Sou
     if (latinEntry) {
       // Keep the original loop intact for documents that miss the probe.
       const [candidate] = parseValidatorFunctions(parser, owner,
-        `function __asSimdUtfValidateLatin(buf: usize, len: i32): bool ${ASTBuilder.build(fn.body)}`, 1);
-      const [general, sample, guarded] = parseValidatorFunctions(parser, owner, latinEntryCall, 3);
+        `function __asSimdUtfValidateLatin(${params.buf}: usize, ${params.len}: i32): bool ${ASTBuilder.build(fn.body)}`, 1, slot);
+      const [general, sample, guarded] = parseValidatorFunctions(parser, owner, useNames(latinEntryCall, params), 3, slot);
       if (!candidate || !general || !sample || !(guarded?.body instanceof BlockStatement) ||
           !installLatinTile(candidate, state, dirty)) continue;
       general.body = fn.body;
@@ -565,15 +558,16 @@ export function specializeUtfValidatorTiles(parser: Parser, owners: readonly Sou
     const lastValue = last.declarations[0];
     lastValue.flags = (lastValue.flags & ~CommonFlags.Const) | CommonFlags.Let;
     dispatch.ifFalse = dirty;
-    fn.body.statements.splice(4, 0, ...state.statements);
+    fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...state.statements);
     owner.statements.push(...declarations.slice(0, helpers));
     rewrites++;
   }
   return rewrites;
 }
 
-function parseValidatorFunctions(parser: Parser, owner: Source, text: string, count: number): FunctionDeclaration[] {
-  const synthetic = new Source(SourceKind.User, owner.normalizedPath, text);
+function parseValidatorFunctions(parser: Parser, owner: Source, text: string, count: number, slot: number): FunctionDeclaration[] {
+  const helpers = slot ? text.replace(/\b__asSimdUtf\w+/g, name => `${name}_${slot}`) : text;
+  const synthetic = new Source(SourceKind.User, owner.normalizedPath, helpers);
   const tokenizer = new Tokenizer(synthetic);
   const saved = parser.currentSource;
   const declarations: FunctionDeclaration[] = [];
@@ -598,21 +592,21 @@ export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, fo
   const general = gated ? fallback : mode;
   const helpers = (general === "two-byte" ? 5 : general === "classify" ? 4 : 3) + (gated ? 7 : 0);
   let rewrites = 0;
-  for (const owner of matchedValidators(parser)) {
-    const fn = owner.statements.find(stmt =>
-      stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
-    if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
-        !(fn.body.statements[4] instanceof WhileStatement)) continue;
+  const rewritten = new Map<Source, number>();
+  for (const { source: owner, fn, loop, names } of [...matchedValidators(parser)]) {
+    if (!(fn.body instanceof BlockStatement)) continue;
+    const slot = rewritten.get(owner) ?? 0;
+    rewritten.set(owner, slot + 1);
     const candidate = gated ? words("two-byte", foldPrefixPair).replaceAll("__asSimdUtf", "__asSimdUtfShort") +
       twoByteEntry() : "";
     const scan = gated ? "__asSimdUtfUseTwoByte(buf, len) ? __asSimdUtfShortWords(buf, pos) : __asSimdUtfWords(buf, pos)"
       : "__asSimdUtfWords(buf, pos)";
-    const body = words(general, foldPrefixPair) + candidate + wordDispatch(scan);
-    const declarations = parseValidatorFunctions(parser, owner, body, helpers + 1);
+    const body = words(general, foldPrefixPair) + candidate + wordDispatch(scan, names);
+    const declarations = parseValidatorFunctions(parser, owner, body, helpers + 1, slot);
     const entry = declarations[helpers]?.body;
     if (!(entry instanceof BlockStatement)) continue;
     owner.statements.push(...declarations.slice(0, helpers));
-    fn.body.statements.splice(4, 0, ...entry.statements);
+    fn.body.statements.splice(fn.body.statements.indexOf(loop), 0, ...entry.statements);
     rewrites++;
   }
   return rewrites;

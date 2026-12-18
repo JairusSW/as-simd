@@ -1,5 +1,37 @@
 # Grouped ASCII in the utf-as validator
 
+## Lookup-based validator recognition
+
+The fixed-width SIMD and portable packed-word schedules recognize the
+64-byte validator loop through its local and imported bindings. The
+matcher checks the byte lookback shuffles, continuation thresholds,
+nibble-table values, error accumulation, and scratch-buffer tail.
+Helper names, import paths, and unrelated UTF-16 declarations can
+vary. The corpus relocates and renames the validator, replaces its
+dirty-block dispatcher with four unconditional chunk checks, and
+changes the ASCII reduction. A separate fixture changes one lookup
+flag and verifies that the original validator handles it.
+
+The structural check compares UTF-8 verdicts, exported scratch bytes,
+and memory traps against the original loop under the same Wasm feature
+setting. It covers every adjacent byte pair, complete lead cases, and
+all Unicode scalar values. Native and SIMD-free default builds of the
+pinned utf-as validator emit the same bytes as as-simd revision
+`f08a0cce` for V8, JavaScriptCore, and Wago on ARM64 and AMD64.
+[Default module hashes](structural-defaults.json).
+
+```sh
+atock -t test -- sh -ec '
+  npm run build:transform
+  mkdir -p build/utf-validator-prior
+  git archive f08a0cce transform/lib transform/package.json assembly | tar -xf - -C build/utf-validator-prior
+  AS_SIMD_UTF_VALIDATOR_PRIOR=./build/utf-validator-prior/transform \
+    node corpora/utf-as/validator/check-structural.mjs
+'
+```
+
+## Grouped ASCII scanning
+
 The utf-as SIMD validator loads four vectors and tests their combined sign bits.
 On a clean block it incorporates any carry from the previous block and resets
 that carry. The new transform recognizes this state transition and checks

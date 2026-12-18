@@ -4,14 +4,16 @@ import { readFileSync } from "node:fs";
 
 class AssemblyScriptAbort extends Error {}
 
-async function load(path) {
-  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
+async function load({ path, module }) {
+  const { exports: api } = await WebAssembly.instantiate(module, {
     env: { abort() { throw new AssemblyScriptAbort("AssemblyScript abort"); } },
   });
   const ptr = api.memory.grow(2) * 65536 + 3;
-  return { api, ptr, memory: () => new Uint8Array(api.memory.buffer) };
+  return { api, ptr, path, memory: () => new Uint8Array(api.memory.buffer) };
 }
-const [plain, ...optimized] = await Promise.all(process.argv.slice(2).map(load));
+const modules = await Promise.all(process.argv.slice(2).map(async path =>
+  ({ path, module: await WebAssembly.compile(readFileSync(path)) })));
+const [plain, ...optimized] = await Promise.all(modules.map(load));
 assert.ok(optimized.length);
 const near = [0, 6, 7, 14, 15, 30, 31, 62, 63, 64, 126, 127];
 const bytes = Buffer.alloc(160, 65);
@@ -59,8 +61,8 @@ for (let first = 0; first < 0x110000; first += 4096) {
   }
 }
 
-function checkScratch(input, length = input.length, atEnd = false) {
-  const outputs = [plain, ...optimized].map(({ api, ptr, memory }) => {
+function checkScratch(input, length = input.length, atEnd = false, probes = [plain, ...optimized], trap = false) {
+  const outputs = probes.map(({ api, ptr, memory }) => {
     const scratch = api.scratchPointer();
     const target = atEnd ? memory().length - input.length : ptr;
     memory().fill(0x9c, scratch, scratch + 64);
@@ -75,8 +77,9 @@ function checkScratch(input, length = input.length, atEnd = false) {
       throw error;
     }
   });
-  for (const output of outputs.slice(1))
-    assert.deepEqual(output, outputs[0]);
+  if (trap) assert.equal(outputs[0][0], "trap", `reference accepted ${length} bytes with ${input.length} available`);
+  for (const [i, output] of outputs.slice(1).entries())
+    assert.deepEqual(output, outputs[0], `${probes[i + 1].path}: ${input.length} accessible bytes, requested ${length}`);
 }
 for (const len of [63, 64, 65, 66, 79, 80, 81, 95, 127, 128, 129, 191, 192, 193]) {
   for (const at of near.filter(i => i < len)) {
@@ -154,8 +157,10 @@ for (const offset of [30, 62, 126, 32766, 65534, twoByteDocument.length - 4]) {
 }
 checkScratch(Buffer.alloc(0), 0);
 checkScratch(Buffer.alloc(0), -1);
+// A portable validator can allocate temporary vectors and grow memory.
+// Isolate each out-of-bounds call from every preceding probe.
 for (const accessible of [0, 7, 63, 64, 65, 127, 128, 129]) {
-  checkScratch(Buffer.alloc(accessible, 65), accessible + 1, true);
-  checkScratch(Buffer.alloc(accessible, 255), accessible + 20, true);
+  checkScratch(Buffer.alloc(accessible, 65), accessible + 1, true, await Promise.all(modules.map(load)), true);
+  checkScratch(Buffer.alloc(accessible, 255), accessible + 20, true, await Promise.all(modules.map(load)), true);
 }
 console.log("Packed validation matched Node on every adjacent byte pair, complete lead cases and code points, preserving scratch writes and traps.");
