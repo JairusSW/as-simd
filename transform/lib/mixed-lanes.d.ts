@@ -27,7 +27,8 @@ export declare class LocalReadCounts extends ExpressionRewriter {
     protected visit(expr: number): number;
     protected rewrite(expr: number): number;
 }
-export declare function exposeProductInputs(module: b.Module, allProducts?: boolean): void;
+export declare function mixedRuntimeShiftMode(): "mixed" | "gp" | undefined;
+export declare function exposeProductInputs(module: b.Module, allProducts?: boolean, runtimeShiftChainsOnly?: boolean): void;
 export declare function mixedLaneStore(m: b.Module, func: number, expr: number, allowDefaultRotates?: boolean, tuneTwoInputs?: boolean, tuneRotateMixer?: boolean, averagePeriod?: 2 | 4, productSchedule?: I64ProductSchedule, pipelineSeed?: "mixed" | "words", maskedSeed?: {
     mode: "vector" | "words";
     tunedInputs?: number;

@@ -33,7 +33,7 @@ import { exposeNativeRecordMasks, sparseRecordSchedule } from "./native-record-c
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { i64ProductProfile, integerFloatComparisonsMode, integerProductFactoring, laneIntervalMode, maskedRecordSchedule, qwordConstantSchedule, simdTarget, targetScheduleEnabled, weightedSumsEnabled, wideIntrinsicsEnabled, wordProfileEnabled, wordScratchMode } from "./target.js";
-import { exposeProductInputs } from "./mixed-lanes.js";
+import { exposeProductInputs, mixedRuntimeShiftMode } from "./mixed-lanes.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FloatComparisons } from "./float-compare.js";
 import { fuseExposedIntervals } from "./lane-intervals.js";
@@ -700,11 +700,16 @@ export default class AsSimdTransform extends Transform {
     const weightedSums = weightedSumsEnabled(speedBuild);
     const exposeAllProducts = factoring === "all" || weightedSums ||
       speedBuild && process.env["AS_SIMD_FACTOR_INTEGER_PRODUCTS"] === "expose";
-    if ((i64Product || factoring || exposeAllProducts) && (module.getFeatures() & binaryen.Features.SIMD128)) {
+    if (module.getFeatures() & binaryen.Features.SIMD128) {
       // Resolve constants carried through inline helpers and loop-invariant
       // locals before selecting the lane arithmetic and memory schedule.
-      if (!i64Product || i64Product === "auto" || weightedSums) exposeProductInputs(module, exposeAllProducts);
-      else module.runPasses(["precompute-propagate", "simplify-locals", "vacuum"]);
+      if (i64Product || factoring || exposeAllProducts) {
+        if (!i64Product || i64Product === "auto" || weightedSums) exposeProductInputs(module, exposeAllProducts);
+        else module.runPasses(["precompute-propagate", "simplify-locals", "vacuum"]);
+      } else if (speedBuild && mixedRuntimeShiftMode() && process.env["AS_SIMD_UNROLL"] !== "0" &&
+          process.env["AS_SIMD_PORTABLE_MIXED"] !== "0" && process.env["AS_SIMD_MIXED_LANES"] !== "0") {
+        exposeProductInputs(module, false, true);
+      }
     }
     const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
     if (speedBuild && (recordCount === "narrow8" || recordCount === "words8" || recordCount === "mixed8" ||

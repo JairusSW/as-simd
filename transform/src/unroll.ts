@@ -1886,7 +1886,7 @@ export class VectorLoopUnroller {
         ? nibbleTableStore(m, func, template[0])
         : 0;
     if (lookup) template = [lookup];
-    const portableMix = (!target || target === "arm64") && process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
+    const portableMix = (!target || target === "portable" || target === "arm64") && process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
     const mixed = automaticMix ?? (
       template.length === 1 &&
       factor >= 4 &&

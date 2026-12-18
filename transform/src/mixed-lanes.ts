@@ -196,16 +196,40 @@ export class LocalReadCounts extends ExpressionRewriter {
   }
 }
 
+export function mixedRuntimeShiftMode(): "mixed" | "gp" | undefined {
+  const setting = process.env["AS_SIMD_MIXED_RUNTIME_SHIFTS"];
+  if (setting !== undefined) return setting === "mixed" || setting === "gp" ? setting : undefined;
+  const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+  const tuned = (target === "arm64" || target === "x64") &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const portable = engine === undefined &&
+    (target === undefined || target === "portable" || target === "arm64" || target === "x64");
+  if (!tuned && !portable) return;
+  const preferGp = tuned && (target === "arm64" || engine === "jsc") ||
+    process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp";
+  return preferGp ? "gp" : "mixed";
+}
+
 /** Expose constants kept in locals around vector products. */
-export function exposeProductInputs(module: b.Module, allProducts = false): void {
+export function exposeProductInputs(module: b.Module, allProducts = false, runtimeShiftChainsOnly = false): void {
   class ProductFunctions extends ExpressionRewriter {
     readonly functions = new Set<number>();
     private loopDepth = 0;
+    private loop?: { multiplyCount: number; runtimeShift: boolean };
 
     protected visit(expr: number): number {
       if (!expr || this.functions.has(this.currentFunction)) return expr;
       const id = b.getExpressionId(expr);
-      if (id === b.BinaryId) {
+      if (runtimeShiftChainsOnly) {
+        const loop = this.loop;
+        if (loop && id === b.BinaryId && (b.getExpressionInfo(expr) as b.BinaryInfo).op === b.MulVecI64x2)
+          loop.multiplyCount++;
+        if (loop && id === b.SIMDShiftId) {
+          const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
+          if (i64LaneShiftOps.has(shift.op) && b.getExpressionId(shift.shift) !== b.ConstId) loop.runtimeShift = true;
+        }
+        if (loop && loop.multiplyCount >= 2 && loop.runtimeShift) this.functions.add(this.currentFunction);
+      } else if (id === b.BinaryId) {
         const { op } = b.getExpressionInfo(expr) as b.BinaryInfo;
         const product = op === b.MulVecI64x2 ? allProducts || this.loopDepth > 0 :
           allProducts && (op === b.MulVecI16x8 || op === b.MulVecI32x4);
@@ -213,7 +237,10 @@ export function exposeProductInputs(module: b.Module, allProducts = false): void
       }
       if (id !== b.LoopId) return super.visit(expr);
       this.loopDepth++;
+      const enclosing = this.loop;
+      if (runtimeShiftChainsOnly) this.loop = { multiplyCount: 0, runtimeShift: false };
       const result = super.visit(expr);
+      this.loop = enclosing;
       this.loopDepth--;
       return result;
     }
@@ -265,13 +292,7 @@ export function mixedLaneStore(
   const armRotates = tunedRotates && target === "arm64";
   const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
   const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-  const runtimeShiftSetting = process.env["AS_SIMD_MIXED_RUNTIME_SHIFTS"];
-  const tunedRuntimeShifts = (target === "arm64" || target === "x64") &&
-    (engine === "v8" || engine === "jsc" || engine === "wago");
-  const runtimeShiftMode = runtimeShiftSetting ?? (tunedRuntimeShifts
-    ? target === "arm64" || engine === "jsc" || process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp" ? "gp" : "mixed"
-    : undefined);
-  const runtimeShiftsEnabled = runtimeShiftMode === "mixed" || runtimeShiftMode === "gp";
+  const runtimeShiftMode = mixedRuntimeShiftMode();
   const variableRotates = !tuneRotateMixer &&
     (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
   type Rotate = NonNullable<ReturnType<typeof matchI64LaneRotate>> | VariableRotate;
@@ -411,7 +432,7 @@ export function mixedLaneStore(
       case b.SIMDShiftId: {
         const v = n as b.SIMDShiftInfo;
         const kind = b.getExpressionId(v.shift);
-        const runtime = runtimeShiftsEnabled && kind === b.LocalGetId && b.getExpressionType(v.shift) === b.i32;
+        const runtime = runtimeShiftMode !== undefined && kind === b.LocalGetId && b.getExpressionType(v.shift) === b.i32;
         if (runtime) runtimeShifts++;
         shifts++;
         if (v.op === b.ShrUVecI64x2) rightShifts++;
