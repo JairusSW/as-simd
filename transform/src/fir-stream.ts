@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
@@ -110,9 +111,31 @@ export function rollFirLoads(m: b.Module, func: number, body: readonly number[],
     }
     positions.set(load.offset, load);
   }
-  const runs = [...phases.values()].map(positions => [...positions.values()].sort((a, d) => a.offset - d.offset));
-  if (runs.reduce((n, run) => n + run.length - 1, 0) < 2 ||
-      runs.some(run => run.some((load, i) => load.offset !== run[0].offset + i * stride))) return 0;
+  let runs = [...phases.values()].map(positions => [...positions.values()].sort((a, d) => a.offset - d.offset));
+  const sparse = runs.some(run => run.some((load, i) => load.offset !== run[0].offset + i * stride));
+  const carryOf = (run: Load[]) => (run[run.length - 1].offset - run[0].offset) / stride;
+  const removedLoads = () => runs.reduce((n, run) => n + run.length - 1, 0);
+  if (sparse) {
+    if (process.env["AS_SIMD_SPARSE_FIR"] === "0") return 0;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (process.env["AS_SIMD_ROLLING_FIR"] === undefined && simdTarget() === "x64" &&
+        (engine === "jsc" || engine === "wago")) width = 4;
+    // Keep nearby taps in one rolling interval even when it has holes.
+    // Long gaps start another interval to bound live vectors and seed work.
+    const intervals: Load[][] = [];
+    for (const run of runs) {
+      let interval: Load[] = [];
+      for (const load of run) {
+        if (!interval.length || load.offset - interval[0].offset > 6 * stride) {
+          interval = [];
+          intervals.push(interval);
+        }
+        interval.push(load);
+      }
+    }
+    runs = intervals;
+    if (removedLoads() < 3 || runs.reduce((n, run) => n + width + carryOf(run), 0) > 14) return 0;
+  } else if (removedLoads() < 2) return 0;
 
   const at = (slot: number) => m.local.get(slot, b.i32);
   const i32 = m.i32, i64 = m.i64;
@@ -133,14 +156,17 @@ export function rollFirLoads(m: b.Module, func: number, body: readonly number[],
   const vector = (slot: number) => m.local.get(slot, b.v128);
   for (const run of runs) {
     const { offset, op } = run[0];
-    const carry = run.length - 1;
+    const carry = carryOf(run);
     const slots = Array.from({ length: width + carry }, () => raw._BinaryenFunctionAddVar(func, b.v128));
     for (const [i, slot] of slots.entries()) {
       const address = offset + i * stride;
       const value = op === -1 ? m.v128.load(address, 1, at(src)) : m.v128[wideningLoads.get(op)!](address, 1, at(src));
       (i < carry ? seed : steps).push(m.local.set(slot, value));
     }
-    for (const [i, load] of run.entries()) lanes.set(key(op, load.offset), slots.slice(i, i + width));
+    for (const load of run) {
+      const index = (load.offset - offset) / stride;
+      lanes.set(key(op, load.offset), slots.slice(index, index + width));
+    }
     for (let i = 0; i < carry; ++i) rotate.push(m.local.set(slots[i], vector(slots[width + i])));
   }
   for (let i = 0; i < width; ++i)

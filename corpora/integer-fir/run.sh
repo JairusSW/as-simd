@@ -6,10 +6,18 @@ arch=${2:?arm64 or x64}
 out=build/integer-fir/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 dot_capture=${AS_SIMD_FIR_DOT_CAPTURE:-0}
+sparse_capture=${AS_SIMD_FIR_SPARSE_CAPTURE:-0}
 profiles="plain hand control auto roll2 roll4"
+source=corpora/integer-fir/index.ts
 if [ "$dot_capture" = 1 ]; then
   out=build/integer-fir-dot/$arch
   profiles="plain hand control zip2 zip4 split2 split4"
+fi
+if [ "$sparse_capture" = 1 ]; then
+  test "$dot_capture" = 0
+  out=build/integer-fir-sparse/$arch
+  profiles="plain hand control roll2 roll4"
+  source=corpora/integer-fir/sparse.ts
 fi
 case "$action" in
   build)
@@ -30,11 +38,20 @@ case "$action" in
           roll2|roll4) factor=1; roll=${profile#roll} ;;
           zip2|zip4|split2|split4) dot=$profile ;;
         esac
+        if [ "$sparse_capture" = 1 ] && [ "$profile" = control ]; then factor=1; roll=2; fi
+        sparse=1
+        if [ "$profile" = control ]; then sparse=0; fi
         AS_SIMD_FACTOR_WEIGHTED_SUMS="$factor" AS_SIMD_ROLLING_FIR="$roll" AS_SIMD_FIR_DOT="$dot" \
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          node_modules/.bin/asc corpora/integer-fir/index.ts --config none --enable simd --exportRuntime \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_FIR="$sparse" \
+          node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime \
           --use "HAND=$hand" -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate "$dir/$profile.wasm"
+        if [ "$sparse_capture" = 1 ]; then
+          case "$profile" in
+            roll2|roll4) test "$(rg -c 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat")" = 2 ;;
+            control) if rg -q 'loop .*as-simd-fir-rolling$' "$dir/$profile.wat"; then exit 1; fi ;;
+          esac
+        fi
         if [ "$dot" != 0 ]; then
           test "$(rg -c 'loop .*as-simd-fir-dot$' "$dir/$profile.wat")" = 2
           rg -q 'i32x4\.dot_i16x8_s' "$dir/$profile.wat"
@@ -65,14 +82,16 @@ JS
     fi
     ;;
   measure)
-    if [ "$dot_capture" = 1 ]; then
+    if [ "$sparse_capture" = 1 ]; then
+      sh corpora/measure-paired-streams.sh "$out" integer-fir-sparse "$revision" roll2 roll4
+    elif [ "$dot_capture" = 1 ]; then
       sh corpora/measure-paired-streams.sh "$out" integer-fir-dot "$revision" zip2 zip4 split2 split4
     else
       sh corpora/measure-paired-streams.sh "$out" integer-fir "$revision" auto roll2 roll4
     fi
     ;;
   verify)
-    unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR AS_SIMD_FIR_DOT
+    unset AS_SIMD_FACTOR_WEIGHTED_SUMS AS_SIMD_ROLLING_FIR AS_SIMD_FIR_DOT AS_SIMD_SPARSE_FIR
     if [ "$dot_capture" = 0 ]; then
       export AS_SIMD_FIR_DOT=0
     fi
@@ -83,8 +102,11 @@ JS
         arm64-jsc|x64-*) selected=roll2 ;;
         *) exit 2 ;;
       esac
+      if [ "$sparse_capture" = 1 ]; then
+        case "$arch-$engine" in x64-jsc|x64-wago) selected=roll4 ;; esac
+      fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-        node_modules/.bin/asc corpora/integer-fir/index.ts --config none --enable simd --exportRuntime \
+        node_modules/.bin/asc "$source" --config none --enable simd --exportRuntime \
         --use HAND=0 -O3 --transform ./transform -o "$dir/default.wasm"
       if [ "$dot_capture" = 1 ]; then
         for profile in default control zip2 split4; do

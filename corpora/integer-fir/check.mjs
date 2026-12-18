@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
-const filters = {
+const sparse = process.env.AS_SIMD_FIR_SPARSE_CAPTURE === "1";
+const filters = sparse ? {
+  sparseEchoPcm: { step: 8, tap: 16, weights: [19841, 5123, -3097, 1421], rounded: true },
+  dilatedChannels: {
+    step: 16, tap: 32, weights: [[3, 5, -7, 13], [-5, 11, 17, -3], [7, -13, 3, 19], [23, 3, -11, 5]],
+  },
+} : {
   smoothPcm: { step: 8, tap: 2, weights: [211, 1129, 4081, 21926, 4081, 1129, 211], rounded: true },
   slopePcm: { step: 8, tap: 2, weights: [29, -177, 729, -4512, 4512, -729, 177, -29] },
   channelFir: {
@@ -33,7 +39,7 @@ for (const profile of profiles.filter(({ file }) => file.endsWith("/auto.wasm"))
   for (const [name, count] of Object.entries(profile.multiplies))
     assert.ok(count < profiles[0].multiplies[name], `${profile.file} ${name}: ${count} multiplies`);
 }
-for (const profile of profiles.filter(({ file }) => /\/roll[24]\.wasm$/.test(file))) {
+for (const profile of profiles.filter(({ file }) => !sparse && /\/roll[24]\.wasm$/.test(file))) {
   const auto = profiles.find(({ file }) => file.endsWith("/auto.wasm"));
   for (const [name, count] of Object.entries(profile.loads))
     assert.ok(count < auto.loads[name], `${profile.file} ${name}: ${count} vector loads per vector store`);
