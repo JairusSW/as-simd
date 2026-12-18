@@ -841,10 +841,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
         (engine === "v8" || engine === "jsc") ? engine : undefined;
     const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
-    const orderedPairs = windowMode === "ordered-pairs" ||
+    const portablePairs = windowMode === undefined && engine === undefined && scalarMemory &&
+        (target === undefined || target === "portable" || target === "arm64" || target === "x64") &&
+        process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
+    const orderedPairs = portablePairs || windowMode === "ordered-pairs" ||
         windowMode === undefined && target === "x64" && (engine === "v8" || engine === "jsc") &&
             process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
-    const pairedWindows = windowMode === "pairs" || orderedPairs ? "all" : largePairs;
+    const pairedWindows = portablePairs ? "loads" : windowMode === "pairs" || orderedPairs ? "all" : largePairs;
     const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
     const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
     const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
@@ -1914,7 +1917,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const window = widerWordWindow(call.args[1], injected, 3, resolve, pointer, stridedWindowSetting === "1" || defaultStridedWindows);
                 if (orderedPairs && window && qualifiedPairedWindow(window))
                     return window;
-                if (windowMode === "ordered-pairs")
+                if (portablePairs || windowMode === "ordered-pairs")
                     return;
                 if (defaultStridedWindows && window && window.tapStride !== window.laneBytes)
                     return (window.taps === 3 || window.taps === 5) && (engine !== "jsc" || window.laneBytes !== 2) ? window : undefined;
@@ -1932,9 +1935,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const window = widerWordWindow(call.args[1], injected, 3, undefined, undefined, true);
                 return window && selectedChannelWindow(window) ? window : undefined;
             };
-            streamLoops.push(...streamWordWindows(fn, prefix, borrow, matchCursorWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined, orderedPairs));
+            const windowBorrow = portablePairs && borrowMode === undefined ? "bool" : borrow;
+            streamLoops.push(...streamWordWindows(fn, prefix, windowBorrow, matchCursorWindow, definitions, statement, pairedWindows, streamArm && windowMode === undefined, orderedPairs));
             if (indexedWindows)
-                streamLoops.push(...streamIndexedWordWindows(fn, prefix, borrow, (call, resolve, pointer) => {
+                streamLoops.push(...streamIndexedWordWindows(fn, prefix, windowBorrow, (call, resolve, pointer) => {
                     const window = matchWindow(call, resolve, pointer);
                     return window && (indexedWindowOption === "1" || window.start === 0 && window.taps >= 5) ? window : undefined;
                 }, definitions, statement, pairedWindows, orderedIndexedWindows));

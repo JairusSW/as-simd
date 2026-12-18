@@ -204,8 +204,9 @@ function rowStreamBody(window, helper, prefix, balanced) {
     }
   `;
 }
-function pairedSteps({ lane, laneBytes, max }, prefix, combine) {
+function pairedSteps({ lane, laneBytes, max }, prefix, combine, loadSingles) {
     const bits = laneBytes * 8;
+    const directSingles = laneBytes < 4 && loadSingles;
     const pair = `${prefix}.adjacentLanePairs<${lane}, ${max ? "bool" : "i32"}>`;
     const even = laneBytes === 1 ? "0x00ff00ff00ff00ff" :
         laneBytes === 2 ? "0x0000ffff0000ffff" : "0x00000000ffffffff";
@@ -219,7 +220,8 @@ function pairedSteps({ lane, laneBytes, max }, prefix, combine) {
         ["lo", "word", "middle", "pairs", "middlePairs"],
         ["hi", "middle", "next", "middlePairs", "nextPairs"],
     ]) {
-        const joint = bits === 32 ? following : `((${word} >> ${2 * bits}) | (${following} << ${64 - 2 * bits}))`;
+        const joint = directSingles ? `load<u64>(src, ${(name === "hi" ? 8 : 0) + 2 * laneBytes})` :
+            bits === 32 ? following : `((${word} >> ${2 * bits}) | (${following} << ${64 - 2 * bits}))`;
         const singles = `((${word} & ~<u64>${even}) | (${joint} & ${even}))`;
         const adjacent = `(${pairs} | (${pairs} >> ${bits}) | (${nextPairs} << ${64 - bits}))`;
         loop.push(`const ${name} = ${combine}(${singles}, ${adjacent});`);
@@ -334,8 +336,10 @@ function streamBody(window, helper, prefix, borrow, paired, tunedHalfRange = fal
       }`;
     }
     const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 && tapStride === laneBytes : paired !== undefined && qualifiedPairedWindow(window);
+    const directSingles = process.env["AS_SIMD_WORD_WINDOW_PAIR_LOADS"];
+    const loadSingles = directSingles === undefined ? paired === "loads" : directSingles === "1";
     const rolling = () => run(rollingSteps(window, combine));
-    const loop = usePairs ? run(pairedSteps(window, prefix, combine)) : rolling();
+    const loop = usePairs ? run(pairedSteps(window, prefix, combine, loadSingles)) : rolling();
     const previous = usePairs && paired === "v8"
         ? `if (blocks >= ${pairedMinimumBlocks}) {
       ${loop}
