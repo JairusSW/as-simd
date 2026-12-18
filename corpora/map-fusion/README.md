@@ -45,6 +45,26 @@ at 64 KiB and 1 MiB. The build compares full memory contents for all profiles
 on overlapping, unaligned, and trapping spans.
 [ARM64 rates and samples](byte-map-expression-results/arm64).
 
+The Ryzen 9 5950X guest pinned the run to CPU 2. At 64 KiB the same
+single-table schedule produced these rates in MiB/s.
+
+| Ryzen runtime | Stereo PCM before | Stereo PCM after | Alpha preview before | Alpha preview after |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 22,758 | 28,867 | 26,991 | 28,449 |
+| JavaScriptCore | 32,504 | 37,044 | 32,559 | 36,151 |
+| Wago | 15,338 | 18,401 | 17,617 | 18,468 |
+
+Stereo PCM improved by 27.1% on V8 and 23.3% on Wago at 1 MiB.
+Both rewritten loops exceeded the handwritten reference on all three
+runtimes at both sizes. The camera loop emitted identical instructions in
+both builds on both hosts. Its 64 KiB JavaScriptCore timings on Ryzen varied
+between module orders, so they provide no evidence of a camera optimization.
+[AMD64 rates and samples](byte-map-expression-results/x64).
+
+The full transform regression suite passed. The native default and
+SIMD-free modules for the 24-program cohort matched the preceding build
+byte for byte, and the portable module validated with SIMD disabled.
+
 Use AssemblyScript 0.28.21 and the Twitter input from json-as commit
 `05a114f0f7223ee59513ea6c56a856933496fa58`. Build the
 [Wago stream runner](../stream-order#reproduce) at revision
