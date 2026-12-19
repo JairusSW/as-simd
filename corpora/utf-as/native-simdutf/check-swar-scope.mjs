@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { FunctionDeclaration, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { scheduleUtfSwarTranscode } from "../../../transform/lib/utf-swar-transcode.js";
@@ -16,6 +17,19 @@ function matches(changes = {}, mode = "bmp-entry", prefix = "~lib/utf-as/assembl
 
 assert.equal(matches(), true);
 assert.equal(matches({}, "bmp-entry", "~lib/renamed-package/codec/"), true);
+const renamedFiles = new Parser();
+renamedFiles.parseFile(source.utf8, "~lib/renamed-package/codec/scalar-codec.ts", false);
+renamedFiles.parseFile(source.utf8_swar.replace('from "./utf8"', 'from "./scalar-codec"'),
+  "~lib/renamed-package/codec/packed-transcode.ts", false);
+assert.equal(scheduleUtfSwarTranscode(renamedFiles, "bmp-entry"), true);
+assert.ok(renamedFiles.sources[1].statements.some(stmt => stmt instanceof FunctionDeclaration &&
+  stmt.name.text === "__asSimdUtfOrdinaryDecode"));
+const renamedChanged = new Parser();
+renamedChanged.parseFile(source.utf8.replace("if (b0 < 0xC2)", "if (b0 < 0xC1)"),
+  "~lib/renamed-package/codec/scalar-codec.ts", false);
+renamedChanged.parseFile(source.utf8_swar.replace('from "./utf8"', 'from "./scalar-codec"'),
+  "~lib/renamed-package/codec/packed-transcode.ts", false);
+assert.equal(scheduleUtfSwarTranscode(renamedChanged, "bmp-entry"), false);
 const doubled = new Parser();
 for (const prefix of ["~lib/first/codec/", "~lib/second/codec/"])
   for (const name of files) doubled.parseFile(source[name], `${prefix}${name}.ts`, false);
@@ -44,3 +58,5 @@ assert.equal(matches({ utf8: source.utf8 + "\nfunction load<T>(ptr: usize): T { 
 assert.equal(matches({ utf8_swar: source.utf8_swar + "\nfunction __asSimdUtfDisjoint(): bool { return true; }\n" }), false);
 assert.equal(matches({ utf8_swar: source.utf8_swar + "\nclass __asSimdUtfDisjoint {}\n" }), false);
 console.log("SWAR transcode accepts unrelated declarations and rejects changed dependent operations.");
+execFileSync(process.execPath, ["corpora/utf-as/native-simdutf/check-swar-relocation.mjs"],
+  { stdio: "inherit" });

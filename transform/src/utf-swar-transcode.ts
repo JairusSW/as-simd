@@ -56,9 +56,6 @@ function operationText(fn: FunctionDeclaration, name: string, entry: boolean): s
 }
 
 function proveOperations(utf: Source, swar: Source, entry: boolean): boolean {
-  const imported = swar.statements.filter(stmt => stmt instanceof ImportStatement);
-  if (!imported.some(stmt => ASTBuilder.build(stmt) ===
-      'import {\n  scalar_decode_one,\n  scalar_encode\n} from "./utf8"')) return false;
   for (const [source, signatures] of [[utf, operations.utf8], [swar, operations.utf8_swar]] as const) {
     for (const [name, hash] of Object.entries(signatures)) {
       const declarations = source.statements.filter(
@@ -99,10 +96,14 @@ function provenOperations(parser: Parser, entry: boolean): Source[] {
   for (const swar of parser.sources) {
     if (!swar.statements.some(stmt => stmt instanceof FunctionDeclaration &&
       stmt.name.text === "utf8_to_utf16le_swar")) continue;
-    const separator = swar.internalPath.lastIndexOf("/");
-    if (separator < 0) continue;
-    const utf = parser.sources.find(source => source.internalPath ===
-      swar.internalPath.slice(0, separator + 1) + "utf8");
+    const imports = swar.statements.filter((stmt): stmt is ImportStatement =>
+      stmt instanceof ImportStatement && stmt.declarations?.length === 2 &&
+      stmt.declarations.every(declaration =>
+        declaration.name.text === declaration.foreignName?.text &&
+        (declaration.name.text === "scalar_decode_one" || declaration.name.text === "scalar_encode")) &&
+      new Set(stmt.declarations.map(declaration => declaration.name.text)).size === 2);
+    if (imports.length !== 1) continue;
+    const utf = parser.sources.find(source => source.internalPath === imports[0].internalPath);
     if (utf && proveOperations(utf, swar, entry)) matched.push(swar);
   }
   return matched;
