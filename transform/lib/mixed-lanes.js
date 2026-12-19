@@ -28,14 +28,22 @@ export function selectWord(m, yes, no, mask, saved) {
     const difference = m.i64.xor(yes, m.local.tee(saved, no, b.i64));
     return m.i64.xor(m.i64.and(difference, mask), m.local.get(saved, b.i64));
 }
-function address(expr) {
+function address(expr, mode = "none", budget = { extra: 1 }) {
     const p = b.getExpressionInfo(expr);
-    return (p.id === b.LocalGetId ||
-        p.id === b.ConstId ||
-        (p.id === b.BinaryId &&
-            p.op === b.AddInt32 &&
-            address(p.left) &&
-            address(p.right)));
+    if (p.id === b.LocalGetId || p.id === b.ConstId)
+        return true;
+    if (p.id !== b.BinaryId)
+        return false;
+    if (p.op !== b.AddInt32) {
+        const accepted = p.op === b.SubInt32 ? mode !== "none" : mode === "all" && [
+            b.MulInt32, b.ShlInt32, b.ShrUInt32, b.ShrSInt32,
+            b.AndInt32, b.OrInt32, b.XorInt32,
+        ].includes(p.op);
+        if (budget.extra < 1 || !accepted)
+            return false;
+        budget.extra--;
+    }
+    return address(p.left, mode, budget) && address(p.right, mode, budget);
 }
 function seedLoads(expr, depth = 4) {
     const node = b.getExpressionInfo(expr);
@@ -252,17 +260,20 @@ export function exposeProductInputs(module, allProducts = false, runtimeShiftCha
 }
 export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false, averagePeriod, productSchedule, pipelineSeed, maskedSeed) {
     const store = b.getExpressionInfo(expr);
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const addressSetting = process.env["AS_SIMD_MIXED_ADDRESS_ARITH"];
+    const addressMode = addressSetting === "1" ? "all" : addressSetting === undefined &&
+        target === "arm64" && (engine === "v8" || engine === "jsc") ? "relative" : "none";
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
         store.isAtomic ||
         store.offset < 0 ||
         store.offset > 0xfffffff7 ||
-        !address(store.ptr) ||
+        !address(store.ptr, addressMode) ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         m.getMemoryInfo().shared)
         return;
-    const target = simdTarget();
-    const engine = process.env["AS_SIMD_ENGINE"];
     const requested = process.env["AS_SIMD_MIXED_ROTATES"];
     const tunedRotates = allowDefaultRotates && requested === undefined &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -322,7 +333,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
                     !v.isAtomic &&
                     v.offset >= 0 &&
                     v.offset <= 0xfffffff7 &&
-                    address(v.ptr));
+                    address(v.ptr, addressMode));
             }
             case b.BlockId:
                 return (n.type === b.v128 && n.children.every(supported));
