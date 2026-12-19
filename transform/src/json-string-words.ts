@@ -7,7 +7,6 @@ import { cleanCopyRuns, lowerCleanCopy, type BulkCopySchedule } from "./clean-co
 
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
-const suffix = "/serialize/simd/string.ts";
 const relevant = new Set([
   range, medium, "copyCleanUnicode", "copyCleanAfterEscape", "hasStringSpecial",
   "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SPLAT_FFD8", "SURROGATE_MASK", "SURROGATE_BASE",
@@ -230,7 +229,6 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
   const byLoop = new Map(copies.map(({ plan }) => [plan.loop, plan]));
   let changed = false;
   for (const source of parser.sources) {
-    if (!source.normalizedPath.endsWith(suffix)) continue;
     const declarations = new Map<string, FunctionDeclaration>();
     const definitions: string[] = [];
     for (const node of source.statements) {
@@ -244,8 +242,10 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
       if (node instanceof FunctionDeclaration) declarations.set(node.name.text, node);
     }
     if (createHash("sha256").update(JSON.stringify(definitions)).digest("hex") !== signature) continue;
-    const delimiterPath = source.normalizedPath.slice(0, -suffix.length) + "/custom/chars.ts";
-    const chars = parser.sources.find(owner => owner.normalizedPath === delimiterPath);
+    const delimiterImport = source.statements.find((node): node is ImportStatement => node instanceof ImportStatement &&
+      node.path.value === "../../custom/chars" &&
+      !!node.declarations?.some(declaration => declaration.name.text === "BACK_SLASH"));
+    const chars = parser.sources.find(owner => owner.internalPath === delimiterImport?.internalPath);
     if (!chars?.statements.some(node => node instanceof VariableStatement &&
         ASTBuilder.build(node) === "export const BACK_SLASH = 92")) continue;
     const rangeBody = declarations.get(range)?.body;
