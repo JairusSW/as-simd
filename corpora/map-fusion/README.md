@@ -45,8 +45,20 @@ The direct source measured within 1.7% of the named source across all 12
 auto-fused cells. PCM is near parity against the unfused control, and the
 float result varies by runtime. The run had a concurrent Apple Virtualization
 VM and elevated system load; the small differences should not be treated as
-stable wins. AMD64 and Wago profiles were built and validated, not timed in
-this capture. [Raw samples and modules](qualification-results/direct-index-arm64-x64.tar.gz).
+stable wins. Wago profiles were built and validated, but not timed here.
+
+The AMD64 default leaves word-map fusion disabled. A forced-fusion candidate
+on the Ryzen 9 5950X gave these paired V8 rates at 1 MiB:
+
+| Placement | PCM control → forced MiB/s | Luma control → forced MiB/s | Float control → forced MiB/s |
+| --- | ---: | ---: | ---: |
+| Separate | 967 → 1,076 (1.11×) | 1,797 → 2,210 (1.23×) | 765 → 664 (0.87×) |
+| Alias | 1,314 → 1,285 (0.98×) | 2,529 → 2,797 (1.11×) | 1,037 → 847 (0.82×) |
+
+The 5950X host had background wasm.fyi processes. These results support
+keeping the broad AMD64 default off: the luma chain gains, while the float
+chain regresses substantially. A general profitability rule needs to separate
+those cases before enabling fusion there. [Raw samples and modules](qualification-results/direct-index-arm64-x64.tar.gz).
 
 To reproduce with AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and the
 Twitter fixture from json-as commit `6714ad630d129b00c2d8f9d9964daf49fd88419a`:
@@ -61,6 +73,21 @@ atock -t bench -d 'as-simd: direct-index word chains' -e 5m -- \
   sh corpora/map-fusion/measure-direct-index.sh build/map-direct-index build/twitter.min.json
 node corpora/map-fusion/report-direct-index.mjs build/map-direct-index build/twitter.min.json
 ```
+
+For the AMD64 experiment, compile the direct source again with forced fusion:
+
+```sh
+AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=v8 AS_SIMD_WORD_MAP_FUSION=1 \
+  node_modules/.bin/asc build/map-direct-index/chains.ts --config none \
+  --disable simd -O3 --exportRuntime --use HANDWRITTEN=0 \
+  --transform ./transform -o build/map-direct-index/x64-v8-forced-direct.wasm
+```
+
+The archive contains that forced module, the source, input, runner, raw
+samples, and [5950X measurement script](measure-direct-index-x64.sh). Copy
+and extract it to the host. Run the script in one `atock --on remote -t bench`
+hold, passing the extraction directory as its argument. The reporter above
+verifies the module and input hashes and summarizes the paired results.
 
 ## Constant byte maps inside one loop
 
