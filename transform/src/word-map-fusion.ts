@@ -75,6 +75,18 @@ function shiftedPointer(expr: Expression, index: string, shift: number, pointers
   return undefined;
 }
 
+function byteStridePointer(expr: Expression, index: string, pointers: ReadonlySet<string>, offset?: string) {
+  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
+  for (const [base, part] of [[expr.left, expr.right], [expr.right, expr.left]]) {
+    let delta = part;
+    while (delta instanceof ParenthesizedExpression) delta = delta.expression;
+    const p = name(base);
+    if (p && pointers.has(p) && (name(delta) === index || offset !== undefined && name(delta) === offset))
+      return p;
+  }
+  return undefined;
+}
+
 export function wordFor(loop: Statement, allowSingleStore = false, allowRange = false, allowByteStride = false,
   allowSignedZero = false) {
   if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement ||
@@ -103,17 +115,17 @@ export function wordFor(loop: Statement, allowSingleStore = false, allowRange = 
 
 function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
   stores: ReadonlyMap<CallExpression, WordMapStore>, packedBounds = bounds) {
-  const form = wordFor(loop, true);
-  if (!form || form.blocks === form.i || form.statements.length < 1 ||
+  const form = wordFor(loop, true, false, true);
+  if (!form || form.byteStride && form.type !== "usize" || form.blocks === form.i || form.statements.length < 1 ||
       form.statements.length > 3) return;
-  const { i, blocks, statements } = form;
+  const { i, blocks, byteStride, statements } = form;
   const inline = statements.length === 1;
   const statement = statements[statements.length - 1];
   const declaration = inline ? undefined : oneDeclaration(statements[0]);
   if (!inline && (!declaration || !(declaration.flags & CommonFlags.Const) ||
-      !wordMapOffset(declaration.initializer, i))) return;
+      !(byteStride ? name(declaration.initializer) === i : wordMapOffset(declaration.initializer, i)))) return;
   const pointer = (expr: Expression) => {
-    if (inline) return shiftedPointer(expr, i, 4, pointers);
+    if (inline) return byteStride ? byteStridePointer(expr, i, pointers) : shiftedPointer(expr, i, 4, pointers);
     if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
     const left = name(expr.left), right = name(expr.right);
     const p = right === declaration!.name.text ? left : left === declaration!.name.text ? right : undefined;
@@ -129,6 +141,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   const sources = new Map<number, string>();
   const loadArguments = new Set(store.loads.map(load => load.argument));
   const packed = store.packedLoads;
+  if (packed && byteStride) return;
   let inputShift = 4;
   let inputOffset: string | undefined;
   if (packed) {
@@ -155,7 +168,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
     sources.set(arg, src);
   }
   if (packed && new Set(sources.values()).size !== 1) return;
-  return { blocks, dst, store, sources, scalars, inputShift };
+  return { blocks, byteStride, dst, store, sources, scalars, inputShift };
 }
 
 type LaneCount = { width: 8 | 16; equal: boolean; absolute: boolean; bound: string };
@@ -331,7 +344,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const forwarded = new Set<string>();
     for (let i = index + 1; !packed && joinMaps && i < body.length && stages.length < 4; i++) {
       const next = mapLoop(body[i], pointers, bounds, stores);
-      if (!next || next.store.packedLoads || next.blocks !== first.blocks || (inputs.has(next.dst) && !outputs.has(next.dst))) break;
+      if (!next || next.store.packedLoads || next.blocks !== first.blocks || next.byteStride !== first.byteStride ||
+          (inputs.has(next.dst) && !outputs.has(next.dst))) break;
       const sources = [...next.sources.values()];
       if (!sources.some(src => inputs.has(src) || outputs.has(src))) break;
       for (const src of sources) {
@@ -344,7 +358,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const following = index + stages.length;
     const candidate = counts?.get(body[following + 1]);
     const seed = candidate && oneDeclaration(body[following]);
-    const count = candidate && (!candidate.lanes || packed) && seed?.name.text === candidate.total &&
+    const count = !first.byteStride && candidate && (!candidate.lanes || packed) && seed?.name.text === candidate.total &&
       seed.flags & CommonFlags.Let && simpleType(seed.type ?? undefined, "u32") &&
       seed.initializer instanceof IntegerLiteralExpression && candidate.blocks === first.blocks &&
       outputs.has(candidate.pointer) ? candidate : undefined;
@@ -383,6 +397,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const staticExactInputs = exactInputMode === "static" || tunedExact;
     const exactMapInputs = staticExactInputs || exactInputMode === "1";
     const checks = [...new Set([...inputs, ...destinations])].map(pointer => `(${end(pointer)}) <= ${limit}`);
+    if (first.byteStride) checks.unshift(`(${first.blocks} & 15) == 0`, `${first.blocks} <= 0xfffffff0`);
     if (count) checks.unshift(`${first.blocks} >= 8`);
     destinations.forEach((dst, i) => {
       for (const previous of destinations.slice(0, i)) checks.push(disjoint(previous, dst));
@@ -519,7 +534,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       }
     }
     const iteration = `
-      const ${offset} = usize(${i}) << 4;
+      const ${offset} = ${first.byteStride ? `usize(${i})` : `usize(${i}) << 4`};
       ${loads.join("\n")}
       ${results.join("\n")}
       ${calls.join("\n")}
@@ -532,7 +547,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         for (; ${i} < ${tag}Stop; ${i}++) { ${iteration} }
         ${flushBatch}
       }
-    ` : `for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) { ${iteration} }`;
+    ` : `for (let ${i}: ${first.byteStride ? "usize" : "u32"} = 0; ${i} < ${first.blocks};
+      ${first.byteStride ? `${i} += 16` : `${i}++`}) { ${iteration} }`;
     const runLoop = (flags: string) => `${flags}\n${countScratch}\n${loop}\n${publish}`;
     const aliases = [...exact];
     const select = (index: number, flags: string): string => {
@@ -545,7 +561,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       }`;
     };
     const wrapper = parse(`{
-      const ${span} = u64(${first.blocks}) << 4;
+      const ${span} = ${first.byteStride ? `u64(${first.blocks})` : `u64(${first.blocks}) << 4`};
       const ${limit} = u64(memory.size()) << 16;
       if (${checks.join(" && ")}) {
         ${staticExactInputs ? select(0, "") :

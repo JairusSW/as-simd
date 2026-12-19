@@ -150,6 +150,52 @@ After extracting the archive on AMD64, run
 `atock --on remote -t bench` hold. The
 [reporter](report-feedback-x64.mjs) verifies its input and module hashes.
 
+### Byte-stride map loops
+
+The [byte-stride corpus](byte-stride-chains.ts) uses `usize` offsets that
+advance by 16 while comparing against a byte length. The transform now
+recognizes that induction in ordinary pointwise maps, including the nested
+load addresses. It fuses only when the byte length is a multiple of 16 and
+at most `0xfffffff0`; other lengths, wrap-sensitive bounds, unsafe aliases,
+and potentially trapping spans retain the original loops. The
+[differential check](check-byte-stride.mjs) compares all memory and traps
+against an unfused build, and compares aligned byte-stride luma to its
+counted-vector counterpart.
+
+At 1 MiB, with `-O3` and SIMD disabled, the fused byte-stride luma chain
+measured as follows. Each comparison pairs nine samples in both module
+orders. `Alias` writes to the first input.
+
+| Host and runtime | Separate control → auto MiB/s | Alias control → auto MiB/s |
+| --- | ---: | ---: |
+| M4 Max V8 | 5,938 → 7,065 (1.19×) | 6,518 → 7,213 (1.11×) |
+| M4 Max JavaScriptCore | 5,360 → 7,130 (1.33×) | 5,882 → 7,273 (1.24×) |
+| Ryzen 9 5950X V8 | 1,963 → 2,891 (1.47×) | 2,128 → 3,163 (1.49×) |
+
+The AMD64 V8 cost gate kept the expanded float chain unfused; its rates
+were within 0.4% of control. ARM64 V8 fused it and measured 4–5% faster.
+The JavaScriptCore profile fused it and measured 9–10% faster. Wago profile
+modules also compile and validate without SIMD, but were not timed in this
+capture. [Modules, raw samples, fixture, and scripts](qualification-results/byte-stride-chains-arm64-x64.tar.gz).
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/map-fusion/build-byte-stride.sh build/byte-stride
+atock -t test -- node corpora/map-fusion/check-byte-stride.mjs
+atock -t bench -d 'as-simd: byte-stride maps' -e 4m -- \
+  sh corpora/map-fusion/measure-byte-stride.sh build/byte-stride build/twitter.min.json arm64 'node bun'
+```
+
+To replay the 5950X results, extract the archive on that host and run the
+measurement script with `byte-stride` as the build directory, `twitter.min.json`
+as input, `x64` as target, and `node` as its runtime under one
+`atock --on remote -t bench` hold. Copy its `x64-node-*.jsonl` results to
+`build/byte-stride/results` on the Mac, then run
+`node corpora/map-fusion/report-byte-stride.mjs build/byte-stride build/twitter.min.json`
+to verify module and input hashes and summarize all three runtimes.
+
 ## Constant byte maps inside one loop
 
 At `-O3`, a byte permutation can absorb surrounding constant bit masks

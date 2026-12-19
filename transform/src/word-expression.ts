@@ -579,16 +579,20 @@ function unaryWordPermutation(
 
 // These address expressions may be evaluated before an earlier load. Restrict
 // them to non-trapping arithmetic on unshadowed primitive locals.
+type IndexedAddress = { loop: ForStatement; byteStride: boolean };
 function pureAddress(expr: Expression, pointers: ReadonlyMap<string, readonly Node[]>,
-  scaledIndices?: ReadonlyMap<string, readonly ForStatement[]>): boolean {
+  scaledIndices?: ReadonlyMap<string, readonly IndexedAddress[]>): boolean {
   if (expr instanceof IdentifierExpression) {
-    return pointers.get(expr.text)?.some(scope =>
-      expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) ?? false;
+    return (pointers.get(expr.text)?.some(scope =>
+      expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) ?? false) ||
+      (scaledIndices?.get(expr.text)?.some(({ loop, byteStride }) => byteStride &&
+        expr.range.start >= loop.range.start && expr.range.end <= loop.range.end) ?? false);
   }
   if (expr instanceof IntegerLiteralExpression) return true;
   if (scaledIndices) {
     for (const [index, scopes] of scaledIndices) {
-      if (scopes.some(scope => expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) &&
+      if (scopes.some(({ loop, byteStride }) => !byteStride &&
+          expr.range.start >= loop.range.start && expr.range.end <= loop.range.end) &&
           [4, 5, 6].some(shift => wordMapOffset(expr, index, shift))) return true;
     }
   }
@@ -1794,19 +1798,19 @@ export function lowerWordExpressions(
     }
     // The same index name can be reused by sibling loops. Keep each typed
     // induction in its own scope rather than re-admitting an ambiguous local.
-    const scaledIndices = new Map<string, ForStatement[]>();
+    const scaledIndices = new Map<string, IndexedAddress[]>();
     if (indexed && !globalAliases?.has("usize")) walk(fn.body!, node => {
       if (!(node instanceof ForStatement)) return;
-      const form = wordFor(node, true);
-      if (!form || form.type !== "u32") return;
+      const form = wordFor(node, true, false, true);
+      if (!form || form.type !== (form.byteStride ? "usize" : "u32")) return;
       let shadowed = false;
       walk(node.body, child => {
         if (child instanceof VariableDeclaration && child.name.text === form.i) shadowed = true;
       });
       if (shadowed) return;
       const scopes = scaledIndices.get(form.i);
-      if (scopes) scopes.push(node);
-      else scaledIndices.set(form.i, [node]);
+      if (scopes) scopes.push({ loop: node, byteStride: form.byteStride });
+      else scaledIndices.set(form.i, [{ loop: node, byteStride: form.byteStride }]);
     });
     const predicateCaptures = new Map<Expression, WordMaskPredicate>();
     const predicateReads = new Map<CallExpression, WordMaskPredicate>();
