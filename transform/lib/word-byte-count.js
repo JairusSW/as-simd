@@ -44,8 +44,9 @@ export function lowerWordByteCounts(source, prefix, injected, mode, statementAt,
     const direct = mode !== "1";
     const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
     const engine = process.env["AS_SIMD_ENGINE"];
+    const defaultGate = engine === undefined && process.env["AS_SIMD_WORD_BYTE_GATE"] === undefined;
     const tunedGate = speedBuild && simdTarget() === "x64" &&
-        (engine === "v8" || engine === "jsc" || engine === "wago");
+        (defaultGate || engine === "v8" || engine === "jsc" || engine === "wago");
     const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"] ??
         (tunedGate ? engine === "jsc" ? "adaptive-block" : "adaptive-word" : undefined);
     const wrappers = new Map();
@@ -334,7 +335,7 @@ export function lowerWordByteCounts(source, prefix, injected, mode, statementAt,
                     const gated = countBody(mask, mode, rotate, gateMode.slice(9));
                     const invert = ranges(mask.yes.map(on => !on)).length < ranges(mask.yes).length;
                     const gate = gated && gated !== body && packedByteGate(mask.yes, invert);
-                    if (gate) {
+                    if (gate && (!defaultGate || gate.varyingBits <= 4)) {
                         const helper = `${prefix}Scan${definitions.length}`;
                         definitions.push(...adaptiveGateScan(helper, name, read + gated, gate));
                         setups.set(loop, statementAt(`if (!ASC_FEATURE_THREADS && sizeof<usize>() == 4 && ${blocks} >= 128 &&
@@ -458,12 +459,12 @@ function packedByteGate(set, invert) {
     if (count < 3 || count > 8)
         return;
     const varying = all ^ any;
-    let rest = varying;
-    for (let i = 0; i < 5; ++i)
-        rest &= rest - 1;
-    if (rest)
+    let varyingBits = 0;
+    for (let rest = varying; rest; rest &= rest - 1)
+        ++varyingBits;
+    if (varyingBits > 5)
         return;
-    return { care: varying ^ 255, value: all };
+    return { care: varying ^ 255, value: all, varyingBits };
 }
 function rotateBytes(word, base, lowOnly) {
     const bias = (-base) & 255;

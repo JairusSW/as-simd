@@ -432,6 +432,10 @@ The AMD64 SIMD-free speed profiles now use adaptive word gates on V8
 and Wago and adaptive block gates on JavaScriptCore. Use
 `AS_SIMD_WORD_BYTE_GATE=0` for the previous lowering.
 
+The [selective AMD64 default](selective-gate.md) now applies the adaptive
+gate only to byte sets with at most four varying bit positions. Its pinned
+V8, JavaScriptCore, and Wago receipts include sparse and dense inputs.
+
 The [capture](packed-byte-gates-x64.tar.gz) contains both sweeps, source
 revisions, exact Wasm, and verified reports. It includes fixed gates,
 dense and sparse inputs, and comparisons with stock and handwritten

@@ -55,8 +55,9 @@ export function lowerWordByteCounts(
   const direct = mode !== "1";
   const rotate = process.env["AS_SIMD_WORD_ROTATED_BYTE_COUNTS"] === "1";
   const engine = process.env["AS_SIMD_ENGINE"];
+  const defaultGate = engine === undefined && process.env["AS_SIMD_WORD_BYTE_GATE"] === undefined;
   const tunedGate = speedBuild && simdTarget() === "x64" &&
-    (engine === "v8" || engine === "jsc" || engine === "wago");
+    (defaultGate || engine === "v8" || engine === "jsc" || engine === "wago");
   const gateMode = process.env["AS_SIMD_WORD_BYTE_GATE"] ??
     (tunedGate ? engine === "jsc" ? "adaptive-block" : "adaptive-word" : undefined);
   const wrappers = new Map<string, Wrapper>();
@@ -309,7 +310,10 @@ export function lowerWordByteCounts(
           const gated = countBody(mask, mode, rotate, gateMode.slice(9));
           const invert = ranges(mask.yes.map(on => !on)).length < ranges(mask.yes).length;
           const gate = gated && gated !== body && packedByteGate(mask.yes, invert);
-          if (gate) {
+          // For the engine-neutral default, four varying byte bits reject
+          // at least 15/16 of uniformly distributed bytes. Keep the wider
+          // classes only when an engine profile or explicit mode requests them.
+          if (gate && (!defaultGate || gate.varyingBits <= 4)) {
             const helper = `${prefix}Scan${definitions.length}`;
             definitions.push(...adaptiveGateScan(helper, name, read + gated, gate));
             setups.set(loop, statementAt(`if (!ASC_FEATURE_THREADS && sizeof<usize>() == 4 && ${blocks} >= 128 &&
@@ -427,7 +431,8 @@ function adaptiveGateScan(helper: string, exact: string, gated: string, gate: { 
     }`];
 }
 
-function packedByteGate(set: readonly boolean[], invert: boolean): { care: number; value: number } | undefined {
+function packedByteGate(set: readonly boolean[], invert: boolean):
+  { care: number; value: number; varyingBits: number } | undefined {
   let all = 255, any = 0, count = 0;
   for (const byte of allBytes) {
     if (set[byte] === invert) continue;
@@ -438,10 +443,10 @@ function packedByteGate(set: readonly boolean[], invert: boolean): { care: numbe
   if (count < 3 || count > 8) return;
   const varying = all ^ any;
   // Five or fewer varying bits keeps the conservative class small.
-  let rest = varying;
-  for (let i = 0; i < 5; ++i) rest &= rest - 1;
-  if (rest) return;
-  return { care: varying ^ 255, value: all };
+  let varyingBits = 0;
+  for (let rest = varying; rest; rest &= rest - 1) ++varyingBits;
+  if (varyingBits > 5) return;
+  return { care: varying ^ 255, value: all, varyingBits };
 }
 
 function rotateBytes(word: string, base: number, lowOnly: boolean): string {
