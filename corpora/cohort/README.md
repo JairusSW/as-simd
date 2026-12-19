@@ -2918,6 +2918,44 @@ Twitter fixture described above, and run
 The reporter checks input and module hashes, exact buffer placement,
 sample medians, and both module orders.
 
+#### Alignment gate for portable single-input maps
+
+An ARM64 V8 screen tested a runtime gate on the four-vector bulk loop
+for the seven light single-input maps. The bulk loop runs only when both
+input and output pointers are 16-byte aligned; the original ordered
+loop handles other placements. The gate was applied to the portable
+Wasm above without changing its arithmetic or tail. The benchmark
+checked output bytes, including guard bytes, against stock SIMD before
+timing. Each entry is the geometric mean across those seven maps,
+relative to stock SIMD in the same process.
+
+| Host and runtime | Size | Placement | Portable | Alignment gate |
+| --- | ---: | --- | ---: | ---: |
+| M4 Max V8 | 1 MiB | aligned | 0.846× | 0.839× |
+| M4 Max V8 | 1 MiB | +1 byte | 0.704× | 1.030× |
+| M4 Max JavaScriptCore | 1 MiB | +1 byte | 1.035× | 0.997× |
+| Ryzen 5950X V8 | 1 MiB | +1 byte | 1.341× | 1.126× |
+| M4 Max V8 | 64 KiB | +1 byte | 0.988× | 1.025× |
+| M4 Max JavaScriptCore | 64 KiB | +1 byte | 1.236× | 0.999× |
+
+The gate fixes the large misaligned M4 V8 loss, but harms the other
+measured runtime and host pairs at that placement. The portable default
+therefore keeps its current loop. The ARM64 V8 tuned profile already
+uses a compact loop above 256 KiB; this experiment does not replace
+that profile. This screen tested these seven functions, not the full
+24-program cohort or alias and trap cases.
+
+The [8 KiB receipt archive](results/portable-alignment-gate-arm64-amd64.tar.gz)
+contains stock, portable, and gated Wasm, the source and gated WAT,
+the benchmark script, and per-function rates for Node 26.4.0 on both
+hosts and Bun 1.4.0 on the Mac. Its SHA-256 is
+`cc46eee7deeae350e9f5fea4763a2d7ae69aa4a8b436808d9db0db97ea0705d1`.
+Extract it to one directory, then run `node measure.mjs` or
+`bun measure.mjs` for 1 MiB, or set `AS_SIMD_BLOCKS=4096`
+and `AS_SIMD_REPETITIONS=2048` for 64 KiB. The two WAT files show
+the exact extra entry condition; `wasm-tools parse aligned.wat`
+recreates the gated module.
+
 ### Portable scalar FP streams
 
 The SIMD-free default now lowers FP32 gain and bias, two-input
