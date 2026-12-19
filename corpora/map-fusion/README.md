@@ -64,6 +64,9 @@ whose largest generated stage has at most eight scalar steps and whose total
 has at most 16. Two-stage chains keep their original loops because they save
 less memory traffic for the same guard cost. This general cost gate excludes
 the expanded floating-point chain while retaining the short integer chains.
+When a chain writes multiple destinations, it also retains a two-input
+saturating stage's packed stream schedule instead of moving that stage into
+a guarded fallback.
 Explicit `AS_SIMD_WORD_MAP_FUSION=1` still forces the old broad rule.
 
 The paired 5950X V8 run of the new default against `AS_SIMD_WORD_MAP_FUSION=0`
@@ -117,6 +120,35 @@ the archive on AMD64, run it through one `atock --on remote -t bench` hold with
 the extraction directory as its argument. Run
 `node corpora/map-fusion/report-selective-x64.mjs <extraction>/map-direct-index <extraction>/twitter.min.json`
 to verify and summarize the capture.
+
+### Two-output feedback chains
+
+The [feedback corpus](feedback-chains.ts) writes both a main buffer and a
+side buffer across three stages. It covers bitwise feedback, two-input
+unsigned saturation, and floating-point blending. An initial AMD64 V8 build
+fused the saturating case but lost 5–7% when the side buffer exactly aliased
+the main buffer, in two independent paired captures. Its guarded fallback
+had displaced the existing packed saturation loop. The cost gate now leaves
+that function's body identical to the unfused control while still fusing the
+bitwise chain. The float body is also identical to control.
+
+At 1 MiB on the 5950X, the corrected default measured as follows. Each rate
+combines nine samples in each module order. The runner checked output bytes
+before timing; the differential test separately compared all memory, including
+the side buffer.
+
+| Placement | Bitwise control → auto MiB/s | Saturating control → auto MiB/s | Float control → auto MiB/s |
+| --- | ---: | ---: | ---: |
+| Separate | 3,887 → 4,345 (1.12×) | 1,131 → 1,129 (1.00×) | 1,287 → 1,281 (1.00×) |
+| Alias | 4,693 → 4,689 (1.00×) | 1,456 → 1,453 (1.00×) | 1,160 → 1,161 (1.00×) |
+
+The [archive](qualification-results/feedback-chains-x64.tar.gz) contains the
+portable Wasm, WAT, source, fixture, runner, and raw samples. Build and check
+the corpus with `atock -t test -- node corpora/map-fusion/check-feedback-chains.mjs`.
+After extracting the archive on AMD64, run
+`corpora/map-fusion/measure-feedback-x64.sh <extraction>` through one
+`atock --on remote -t bench` hold. The
+[reporter](report-feedback-x64.mjs) verifies its input and module hashes.
 
 ## Constant byte maps inside one loop
 

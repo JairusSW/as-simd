@@ -352,7 +352,12 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     // On AMD64 V8, short packed stages can pay for the guard and forwarding.
     // Expanded stages (for example scalarized floating-point arithmetic) and
     // long chains consume enough registers to lose the memory-traffic benefit.
-    if (selectiveX64 && (stages.length < 3 || stages.length > 4 ||
+    // A two-input saturating stage can use the AMD64 packed stream schedule
+    // when its loop stays at function scope. Moving it into a multi-output
+    // guard degrades the alias fallback, even when fusion helps disjoint data.
+    const competingSaturation = outputs.size > 1 && stages.some(map =>
+      map.store.loads.length > 1 && /^(add|sub)_sat</.test(map.store.operator ?? ""));
+    if (selectiveX64 && (stages.length < 3 || stages.length > 4 || competingSaturation ||
         stages.some(map => map.store.steps.length > 8) ||
         stages.reduce((cost, map) => cost + map.store.steps.length, 0) > 16)) {
       index += stages.length - 1;

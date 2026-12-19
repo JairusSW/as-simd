@@ -370,7 +370,8 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             outputs.has(candidate.pointer) ? candidate : undefined;
         if (stages.length < 2 && !count)
             continue;
-        if (selectiveX64 && (stages.length < 3 || stages.length > 4 ||
+        const competingSaturation = outputs.size > 1 && stages.some(map => map.store.loads.length > 1 && /^(add|sub)_sat</.test(map.store.operator ?? ""));
+        if (selectiveX64 && (stages.length < 3 || stages.length > 4 || competingSaturation ||
             stages.some(map => map.store.steps.length > 8) ||
             stages.reduce((cost, map) => cost + map.store.steps.length, 0) > 16)) {
             index += stages.length - 1;
