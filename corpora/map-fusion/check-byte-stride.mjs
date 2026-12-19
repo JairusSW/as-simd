@@ -36,7 +36,7 @@ function run({ api, base }, kernel, [dst, a, b, length]) {
   return { memory: memory.slice(), trapped };
 }
 
-for (const [target, engine] of [["arm64", "v8"], ["x64", "v8"], ["arm64", "wago"]]) {
+for (const [target, engine] of [["arm64", "v8"], ["x64", "v8"], ["arm64", "wago"], ["x64", "wago"]]) {
   const control = await build(target, "control", engine), automatic = await build(target, "auto", engine);
   assert.equal(control.loops("byteLuma"), 3);
   assert.equal(automatic.loops("byteLuma"), 4, `${target} byte-offset maps fuse`);

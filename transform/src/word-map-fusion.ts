@@ -318,6 +318,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     simdTarget() === "x64" && engine === "v8";
   const selectiveWagoByte = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
     simdTarget() === "arm64" && engine === "wago";
+  const selectiveWagoX64 = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
+    simdTarget() === "x64" && engine === "wago";
   // Pointer and count parameters must resolve to the original definitions.
   const localDefinitions = new Map<string, number>();
   walk(fn.body, node => {
@@ -384,6 +386,13 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     // byte-stride loop schedule along with other expanded stages.
     if (selectiveWagoByte && first.byteStride && stages.some(map =>
         map.store.steps.length > 8 || /<f(?:32|64)>$/.test(map.store.operator ?? ""))) {
+      index += stages.length - 1;
+      continue;
+    }
+    // Wago's AMD64 lowering benefits from single-output integer maps. Float
+    // stages and multi-output feedback lose throughput on aliased buffers.
+    if (selectiveWagoX64 && (outputs.size > 1 || stages.some(map =>
+        map.store.steps.length > 8 || /<f(?:32|64)>$/.test(map.store.operator ?? "")))) {
       index += stages.length - 1;
       continue;
     }

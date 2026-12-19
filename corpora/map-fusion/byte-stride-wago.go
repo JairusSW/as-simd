@@ -26,9 +26,20 @@ func check(err error) {
 }
 
 func main() {
-	if len(os.Args) != 7 || (os.Args[4] != "separate" && os.Args[4] != "alias") ||
+	if (len(os.Args) != 7 && len(os.Args) != 8) || (os.Args[4] != "separate" && os.Args[4] != "alias") ||
 		(os.Args[5] != "arm64" && os.Args[5] != "x64") {
-		panic("usage: wago FIRST.wasm SECOND.wasm INPUT separate|alias arm64|x64 REVISION")
+		panic("usage: wago FIRST.wasm SECOND.wasm INPUT separate|alias arm64|x64 REVISION [chains|feedback]")
+	}
+	names := []string{"countedLuma", "byteLuma", "byteFloat"}
+	if len(os.Args) == 8 {
+		if os.Args[7] != "chains" && os.Args[7] != "feedback" {
+			panic("unknown corpus")
+		}
+		if os.Args[7] == "chains" {
+			names = []string{"pcmMixChain", "lumaMaskChain", "floatBlendChain"}
+		} else {
+			names = []string{"xorFeedback", "thresholdFeedback", "floatFeedback"}
+		}
 	}
 	const length = 1048576
 	const callsPerRound = 16
@@ -76,9 +87,9 @@ func main() {
 	}
 	inputHash := fmt.Sprintf("%x", sha256.Sum256(corpus))
 	out := json.NewEncoder(os.Stdout)
-	for _, name := range []string{"countedLuma", "byteLuma", "byteFloat"} {
+	for _, name := range names {
 		bound := uint64(length)
-		if name == "countedLuma" {
+		if name == "countedLuma" || len(os.Args) == 8 {
 			bound /= 16
 		}
 		run := func(v variant) {

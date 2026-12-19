@@ -463,7 +463,7 @@ export default class AsSimdTransform extends Transform {
     }
     const wordMapFusion = process.env["AS_SIMD_WORD_MAP_FUSION"] ??
       (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ||
-        speedProfile && simdTarget() === "x64" && engine === "v8" ? "1" : "0");
+        speedProfile && simdTarget() === "x64" && (engine === "v8" || engine === "wago") ? "1" : "0");
     const tunedWordEngine = speedProfile && (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunedWordBulk = tunedWordEngine && scalarTarget === "arm64";
     const stereoStores = process.env["AS_SIMD_WORD_STEREO_STORES"] ??

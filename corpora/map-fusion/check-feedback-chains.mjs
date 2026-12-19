@@ -4,9 +4,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const root = "build/feedback-chains";
 mkdirSync(root, { recursive: true });
-async function build(mode) {
-  const wasm = `${root}/${mode}.wasm`, wat = `${root}/${mode}.wat`;
-  const env = { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "v8" };
+async function build(engine, mode) {
+  const wasm = `${root}/${engine}-${mode}.wasm`, wat = `${root}/${engine}-${mode}.wat`;
+  const env = { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: engine };
   if (mode === "control") env.AS_SIMD_WORD_MAP_FUSION = "0";
   else delete env.AS_SIMD_WORD_MAP_FUSION;
   execFileSync("node_modules/.bin/asc", ["corpora/map-fusion/feedback-chains.ts", "--config", "none",
@@ -21,15 +21,6 @@ async function build(mode) {
   return { api: instance.exports, body, base };
 }
 
-const control = await build("control"), automatic = await build("auto");
-for (const kernel of ["xorFeedback", "thresholdFeedback", "floatFeedback"])
-  assert.ok(control.body(kernel) && automatic.body(kernel), kernel);
-assert.notEqual(automatic.body("xorFeedback"), control.body("xorFeedback"));
-assert.equal(automatic.body("thresholdFeedback"), control.body("thresholdFeedback"),
-  "keep the packed saturation stream at function scope");
-assert.equal(automatic.body("floatFeedback"), control.body("floatFeedback"),
-  "avoid expanded floating-point stages");
-
 function run({ api, base }, kernel, [dst, side, input, blocks]) {
   const bytes = new Uint8Array(api.memory.buffer, base, 65536);
   for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 37 + (i >> 5) * 19) & 255;
@@ -43,12 +34,24 @@ function run({ api, base }, kernel, [dst, side, input, blocks]) {
   return { bytes: bytes.slice(), trapped };
 }
 
-for (const kernel of ["xorFeedback", "thresholdFeedback", "floatFeedback"]) {
-  for (const args of [
-    [32768, 16384, 0, 0], [32768, 16384, 0, 1],
-    [32768, 16384, 0, 3], [32768, 16384, 0, 65],
-    [16384, 16384, 0, 65], [16384, 16385, 0, 65],
-    [65520, 16384, 0, 3], [32768, 65520, 0, 3], [32768, 16384, 65520, 3],
-  ]) assert.deepEqual(run(automatic, kernel, args), run(control, kernel, args), `${kernel} ${args}`);
+for (const engine of ["v8", "wago"]) {
+  const control = await build(engine, "control"), automatic = await build(engine, "auto");
+  for (const kernel of ["xorFeedback", "thresholdFeedback", "floatFeedback"])
+    assert.ok(control.body(kernel) && automatic.body(kernel), kernel);
+  if (engine === "v8") assert.notEqual(automatic.body("xorFeedback"), control.body("xorFeedback"));
+  else assert.equal(automatic.body("xorFeedback"), control.body("xorFeedback"));
+  assert.equal(automatic.body("thresholdFeedback"), control.body("thresholdFeedback"),
+    "keep the packed saturation stream at function scope");
+  assert.equal(automatic.body("floatFeedback"), control.body("floatFeedback"),
+    "avoid expanded floating-point stages");
+
+  for (const kernel of ["xorFeedback", "thresholdFeedback", "floatFeedback"]) {
+    for (const args of [
+      [32768, 16384, 0, 0], [32768, 16384, 0, 1],
+      [32768, 16384, 0, 3], [32768, 16384, 0, 65],
+      [16384, 16384, 0, 65], [16384, 16385, 0, 65],
+      [65520, 16384, 0, 3], [32768, 65520, 0, 3], [32768, 16384, 65520, 3],
+    ]) assert.deepEqual(run(automatic, kernel, args), run(control, kernel, args), `${engine} ${kernel} ${args}`);
+  }
 }
-console.log("AMD64 word-map selection preserves two-output feedback, aliases, and trapping prefixes.");
+console.log("AMD64 word-map selection preserves two-output feedback, aliases, and trapping prefixes in V8 and Wago.");

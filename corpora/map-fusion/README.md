@@ -221,6 +221,41 @@ arm64 RESULTS REVISION` under `atock -t bench`. Use `x64` and
 `node corpora/map-fusion/report-byte-stride-wago.mjs build/byte-stride
 build/twitter.min.json RESULTS` to verify hashes and summarize samples.
 
+### AMD64 Wago word-map selection
+
+The AMD64 Wago speed profile now fuses single-output integer word maps.
+It leaves expanded float stages and multi-output feedback loops on their
+original schedule. The choice uses the candidate's stage operations, cost,
+and destination count; it does not inspect kernel names or source paths.
+`AS_SIMD_WORD_MAP_FUSION=0` disables the rule, while `=1` forces broad fusion.
+
+On a Ryzen 9 5950X with pinned Wago revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`, 1 MiB output and nine
+paired samples in each module order, the selected default measured:
+
+| Source and kernel | Separate control → auto MiB/s | Alias control → auto MiB/s |
+| --- | ---: | ---: |
+| Byte-stride counted luma | 1,604 → 2,280 (1.42×) | 1,591 → 2,254 (1.42×) |
+| Byte-stride luma | 1,308 → 2,178 (1.67×) | 1,579 → 2,394 (1.52×) |
+| Direct indexed PCM | 1,195 → 1,343 (1.12×) | 876 → 1,177 (1.34×) |
+| Direct indexed luma | 1,190 → 2,039 (1.71×) | 1,212 → 2,075 (1.71×) |
+
+The float bodies match control. A forced byte-stride float fusion lost 10%
+with aliased output. The initial multi-output selection improved disjoint
+feedback but lost 7% on aliased XOR feedback and 13% on aliased threshold
+feedback. The final feedback auto module is byte identical to control.
+The Wago runner checked complete memory equality before timing; the
+[differential checks](check-wago-word-chains.mjs) also cover named and direct
+offsets, short bounds, aliases, partial writes, and trapping prefixes.
+
+[Modules, raw samples, fixture, source, and reporter](qualification-results/wago-x64-word-selection.tar.gz).
+After extracting, run `node corpora/map-fusion/report-wago-x64-selection.mjs
+ROOT/byte/control.wasm ROOT/byte/auto.wasm ROOT/twitter.min.json
+ROOT/byte/results` and substitute `chains` or `feedback` paths and suite names
+for the other captures. Build [the Go runner](byte-stride-wago.go) from the
+pinned Wago checkout with `corpora/json-as/digit-runs/build-wago.sh`; measure
+each pair in both module orders under one `atock --on remote -t bench` hold.
+
 ## Constant byte maps inside one loop
 
 At `-O3`, a byte permutation can absorb surrounding constant bit masks

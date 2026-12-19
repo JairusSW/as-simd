@@ -335,6 +335,8 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
         simdTarget() === "x64" && engine === "v8";
     const selectiveWagoByte = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
         simdTarget() === "arm64" && engine === "wago";
+    const selectiveWagoX64 = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
+        simdTarget() === "x64" && engine === "wago";
     const localDefinitions = new Map();
     walk(fn.body, node => {
         if (node instanceof VariableDeclaration) {
@@ -396,6 +398,10 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             continue;
         }
         if (selectiveWagoByte && first.byteStride && stages.some(map => map.store.steps.length > 8 || /<f(?:32|64)>$/.test(map.store.operator ?? ""))) {
+            index += stages.length - 1;
+            continue;
+        }
+        if (selectiveWagoX64 && (outputs.size > 1 || stages.some(map => map.store.steps.length > 8 || /<f(?:32|64)>$/.test(map.store.operator ?? "")))) {
             index += stages.length - 1;
             continue;
         }
