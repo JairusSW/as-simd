@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   ASTBuilder,
+  FunctionDeclaration,
   Parser,
   Source,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -17,6 +18,104 @@ const markers = {
   vector: "AS_SIMD_MINIFLOAT_GRID",
   mx: "AS_SIMD_MX_FP4_PIPELINE",
 } as const;
+// The known declarations must keep their exact normalized AST. Additional
+// ordinary helpers can coexist with them if they cannot shadow a name used by
+// the proven code or read one of the process-wide tuning aliases.
+const knownFunctions: Record<keyof typeof fingerprints, ReadonlySet<string>> = {
+  buffers: new Set([
+    "decodeFloats",
+    "decodeScaledMXBlock",
+    "scaleFloatVector",
+    "storeFloatPair",
+    "decodeFP4",
+    "decodeGroups",
+    "decodePair",
+    "encodeFloats",
+    "encodeBF16",
+    "encodeGroups",
+    "convertFloat16BufferToFP8",
+    "convertToFP8Groups",
+    "halfToE5M2Word",
+    "float16ToFP8Vector",
+    "fp8Subnormal",
+    "halfToE5M2Vector",
+    "roundSignedHalfToE5M2",
+    "roundBF16",
+    "roundBF16Upper",
+    "roundBF16Pair",
+    "loadTail",
+  ]),
+  vector: new Set([
+    "packSixBitPairs",
+    "packEightFP6",
+    "storeCompactSixteen",
+    "floatNaNMask",
+    "quietNaNs",
+    "miniFloats",
+    "widenHalfVector",
+    "loadFourFP4",
+    "loadFourFloats",
+    "loadEightCompactCodes",
+    "prepareCompactCodes",
+    "widenPreparedCompact",
+    "decodeCompactHalfwords",
+    "widenCompactCodes",
+    "roundMiniFloatGrid",
+    "roundCappedFloatGrid",
+    "encodeMiniFloats",
+    "encodeHalfVector",
+    "encodeFourFloats",
+  ]),
+  mx: new Set([
+    "decodeUE8M0",
+    "maxElementExponent",
+    "mxBlockBytes",
+    "maxU32",
+    "largestMagnitude",
+    "encodeScaledValue",
+    "encodeScaledBlock",
+    "adjustmentThreshold",
+    "finiteBlockScale",
+    "encodeSixteen",
+    "encodeVectorBlock",
+    "encodeMX",
+    "encodeMXAdjusted",
+    "encodeMXBlocks",
+    "encodeSequentialBlocks",
+    "decodeMX",
+    "scaleFP4QuarterUnits",
+    "scaledFP4Block",
+    "fp4ScalePair",
+    "fp4BiasedScalePair",
+    "dotMX",
+  ]),
+};
+
+function provenShape(source: Source, part: keyof typeof fingerprints): boolean {
+  const statements = source.statements;
+  const known = knownFunctions[part];
+  const extras = statements.filter(
+    (node): node is FunctionDeclaration =>
+      node instanceof FunctionDeclaration && !known.has(node.name.text),
+  );
+  const retained = statements.filter(
+    (node) => !extras.includes(node as FunctionDeclaration),
+  );
+  const shape = retained.map((node) => ASTBuilder.build(node)).join("\n");
+  if (createHash("sha256").update(shape).digest("hex") !== fingerprints[part])
+    return false;
+  for (const extra of extras) {
+    const body = ASTBuilder.build(extra);
+    if (extra.decorators?.length || /\bAS_SIMD_[A-Z0-9_]+\b/.test(body))
+      return false;
+    const name = extra.name.text;
+    // An added declaration must not replace a builtin or imported call used
+    // by any of the verified statements. A substring match is deliberately
+    // conservative, including for non-ASCII AssemblyScript identifiers.
+    if (shape.includes(name)) return false;
+  }
+  return true;
+}
 
 export function provenFloatSource(
   parser: Parser,
@@ -27,12 +126,7 @@ export function provenFloatSource(
     // Earlier passes may have already changed this AST; prove the input text.
     const fresh = new Parser();
     fresh.parseFile(source.text, source.normalizedPath, false);
-    const shape = fresh.sources[0].statements
-      .map((node) => ASTBuilder.build(node))
-      .join("\n");
-    return (
-      createHash("sha256").update(shape).digest("hex") === fingerprints[part]
-    );
+    return provenShape(fresh.sources[0], part);
   });
 }
 

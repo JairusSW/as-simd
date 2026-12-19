@@ -15,6 +15,13 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 try {
   cpSync("assembly/float", out + "/float", { recursive: true });
+  for (const part of ["buffers", "vector", "mx"]) {
+    const path = `${out}/float/${part}.ts`;
+    writeFileSync(
+      path,
+      `${readFileSync(path, "utf8")}\nexport function unrelatedProbe(x: i32): i32 { return x + 1; }\n`,
+    );
+  }
   const exports = ["decodeFloats", "encodeFloats", "convertFloat16BufferToFP8"];
   writeFileSync(
     out + "/original.ts",
@@ -80,7 +87,9 @@ try {
       );
   }
   for (const module of modules.values()) module.dispose();
-  console.log("Relocated float buffers retained the tuned Wasm bodies.");
+  console.log(
+    "Relocated float buffers with independent helpers retained the tuned Wasm bodies.",
+  );
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

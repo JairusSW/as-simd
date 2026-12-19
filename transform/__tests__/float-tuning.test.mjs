@@ -25,6 +25,35 @@ for (const part of ["buffers", "vector", "mx"]) {
   );
   assert.ok(provenFloatSource(documented, part));
 
+  const extended = new Parser();
+  extended.parseFile(
+    `export function unrelatedProbe(x: i32): i32 { return x + 1; }\n${text}`,
+    `~lib/consumer/extended-${part}.ts`,
+    false,
+  );
+  assert.ok(
+    provenFloatSource(extended, part),
+    `${part} permits an independent helper`,
+  );
+
+  for (const [label, helper] of [
+    ["shadow", "function load(x: usize): i32 { return 0; }"],
+    ["alias", `function unrelatedProbe(): i32 { return ${aliases[part]}; }`],
+    ["decorator", "@inline function unrelatedProbe(x: i32): i32 { return x; }"],
+  ]) {
+    const guarded = new Parser();
+    guarded.parseFile(
+      `${text}\n${helper}\n`,
+      `assembly/float/${part}.ts`,
+      false,
+    );
+    assert.equal(
+      provenFloatSource(guarded, part),
+      undefined,
+      `${part} rejects an added helper with a ${label} hazard`,
+    );
+  }
+
   const changed = new Parser();
   changed.parseFile(
     text.replace(/==/g, "!="),
@@ -36,6 +65,17 @@ for (const part of ["buffers", "vector", "mx"]) {
     undefined,
     `${part} tuning must reject changed arithmetic at the original path`,
   );
+  const changedAndExtended = new Parser();
+  changedAndExtended.parseFile(
+    `${text.replace(/==/g, "!=")}\nexport function unrelatedProbe(x: i32): i32 { return x; }`,
+    `assembly/float/${part}.ts`,
+    false,
+  );
+  assert.equal(
+    provenFloatSource(changedAndExtended, part),
+    undefined,
+    `${part} rejects changed arithmetic even with an independent helper`,
+  );
 
   parser.parseFile(`const ${aliases[part]}: i32 = 0;`, "other.ts", false);
   assert.equal(
@@ -46,5 +86,5 @@ for (const part of ["buffers", "vector", "mx"]) {
 }
 
 console.log(
-  "Float tuning follows verified source content and scopes global aliases.",
+  "Float tuning admits independent helpers, rejects shadowing and changed arithmetic, and scopes global aliases.",
 );
