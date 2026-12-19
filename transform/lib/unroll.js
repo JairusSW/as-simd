@@ -1081,7 +1081,13 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_END_INDEX"] !== "0" &&
             process.env["AS_SIMD_END_PIPELINE"] !== "0" && process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
-        const unarySchedule = /^(end|pipe)(4|8)$/.exec(process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? (unaryPreset ? "pipe4" : ""));
+        const portableUnary = this.speedBuild && portableProfile() &&
+            !!(this.module.getFeatures() & b.Features.SIMD128) &&
+            process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_END_INDEX"] !== "0" &&
+            process.env["AS_SIMD_END_PIPELINE"] !== "0" && process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+            process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
+        const unarySchedule = /^(end|pipe)(4|8)$/.exec(process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? (unaryPreset || portableUnary ? "pipe4" : ""));
         if (this.speedBuild && header && grouped && !tail && body.length && groupOption === undefined && unarySchedule) {
             const schedule = (name, minimum) => groupVectorStores(this.module, func, body, counterIndex, savedIndex, name, Number(unarySchedule[2]), unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "single-input", undefined, minimum);
             const fast = schedule(loop.name + "-as-simd-unary-stream", 4096);

@@ -40,6 +40,49 @@ has broad room for improvement: eight M4 V8 programs are below stock at
 1 MiB, including pointwise magnitude, brightness, and threshold maps at
 0.86–0.88×. Ryzen Wago reaches 1.04× handwritten on the geometric mean.
 
+## Portable single-input SIMD pipeline
+
+The portable SIMD speed profile now selects the existing four-vector
+single-input load pipeline for spans of at least 64 KiB. Its general loop
+matcher changes six maps: PCM magnitude, luminance adjustment, image
+thresholding, floating-point gain and bias, and complex conjugation.
+It proves complete spans and forward-safe overlap before moving a load
+ahead of the current stores. The previous grouped loop handles other
+addresses and shorter spans. SIMD-free builds do not select this path.
+`AS_SIMD_UNARY_STREAM_SCHEDULE=0` restores the prior portable native
+module; explicit unroll and stream controls retain their precedence.
+
+The table gives the six-map geometric-mean throughput ratio to the prior
+portable module at `9d2fd42e`. Every ratio combines nine samples in both
+module orders. Phase 1 moves each buffer one byte off its aligned address.
+
+| Host | Engine | Aligned 64 KiB | Aligned 1 MiB | Phase 1, 1 MiB |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 0.99× | 1.00× | 1.01× |
+| M4 Max | JavaScriptCore | 1.00× | 1.01× | 0.98× |
+| M4 Max | Wago | 1.46× | 1.51× | 0.99× |
+| Ryzen 9 5950X | V8 | 1.02× | 1.01× | 1.00× |
+| Ryzen 9 5950X | JavaScriptCore | 1.01× | 1.00× | 1.00× |
+| Ryzen 9 5950X | Wago | 1.07× | 1.05× | 1.02× |
+
+In a direct aligned 1 MiB Wago comparison, the full 24-program portable
+cohort reaches 2.72× stock SIMD on M4, with 17/24 programs at 1.5×,
+and 1.89× stock on Ryzen. The six changed M4 maps reach 1.95–2.20×
+stock SIMD. A repeat of the phase-1 M4 JavaScriptCore comparison changed
+the six-map ratio from 0.98× to 1.03×; treat that small difference as
+measurement variation. The portable module grows by 1,930 bytes (14%).
+Outputs, aliases, tails, and writes before traps match the prior module.
+
+[Modules, input, hashes, and raw paired receipts](results/portable-unary-9d2fd42e.tar.gz)
+can be replayed with
+`node corpora/cohort/report-portable-unary-pipeline.mjs <extracted>/portable-unary`.
+The archive includes the slower `end4` schedule for comparison. Build the
+selected module from `corpora/applications/index.ts` with
+`--config none --enable simd -O3 --exportRuntime --transform ./transform`;
+set `AS_SIMD_UNARY_STREAM_SCHEDULE=0` to build the control. Use
+`corpora/check.mjs` and `corpora/stream-order/traps.mjs --prime-heap --large-groups`
+to verify both, then measure them in both orders under `atock`.
+
 ## Portable scanner batching default
 
 The portable speed profile now batches independent `popcnt(bitmask(...))`
