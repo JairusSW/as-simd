@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import { scheduleUtfEncodeLengths, scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
     ["utf8", "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59"],
     ["common", "4b43dfe185473d1cfb37ebd8952739e41abbfc22bc39eac5da3947875e6d7166"],
@@ -566,16 +565,24 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode, bmpStores, encodeLengths) {
-    const files = new Map(parser.sources
-        .filter(source => source.internalPath.startsWith(path))
-        .map(source => [source.internalPath.slice(path.length), source]));
-    for (const [name, signature] of recognized) {
-        const found = files.get(name);
-        if (!found || createHash("sha256").update(ASTBuilder.build(found)).digest("hex") !== signature)
-            return false;
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch, encodeProbes, twoByteEncode, bmpStores, encodeLengths, onMatched) {
+    const byPath = new Map(parser.sources.map(source => [source.internalPath, source]));
+    let owner;
+    for (const source of parser.sources) {
+        if (!source.internalPath.endsWith("/utf8"))
+            continue;
+        const prefix = source.internalPath.slice(0, -"utf8".length);
+        if ([...recognized].every(([name, signature]) => {
+            const found = byPath.get(prefix + name);
+            return !!found && createHash("sha256").update(ASTBuilder.build(found)).digest("hex") === signature;
+        })) {
+            owner = source;
+            break;
+        }
     }
-    const owner = files.get("utf8");
+    if (!owner)
+        return false;
+    onMatched?.(owner.internalPath);
     const vectorSample = encode === "entry-sampled-vector";
     const sampled = encode === "entry-sampled" || vectorSample;
     const encoded = encode !== undefined &&

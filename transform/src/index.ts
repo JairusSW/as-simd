@@ -341,14 +341,16 @@ export default class AsSimdTransform extends Transform {
       ? shortEncodeSetting : shortEncodeSetting === undefined && tunePublicTwoByte
         ? engine === "wago" ? "public" : "public-mixed" : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode || encodeLengths)) {
+      let utfOwnerPath: string | undefined;
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
           encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp,
-          decodeDispatch, encodeProbes, shortEncode, bmpStores, encodeLengths)) {
+          decodeDispatch, encodeProbes, shortEncode, bmpStores, encodeLengths,
+          path => { utfOwnerPath = path; })) {
         if (supplementary === "sampled" || supplementary === "sampled-cold") {
-          this.outlinedHelpers.push("~lib/utf-as/assembly/utf/utf8/__asSimdUtfAsciiHeading");
+          this.outlinedHelpers.push(`${utfOwnerPath}/__asSimdUtfAsciiHeading`);
         }
         if (supplementary === "sampled-cold")
-          this.outlinedHelpers.push("~lib/utf-as/assembly/utf/utf8/__asSimdUtfDecodeOrdinary");
+          this.outlinedHelpers.push(`${utfOwnerPath}/__asSimdUtfDecodeOrdinary`);
         if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
           console.error("[as-simd] scheduled UTF transcoding runs");
       }
