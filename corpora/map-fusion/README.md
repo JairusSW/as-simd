@@ -244,6 +244,10 @@ The float bodies match control. A forced byte-stride float fusion lost 10%
 with aliased output. The initial multi-output selection improved disjoint
 feedback but lost 7% on aliased XOR feedback and 13% on aliased threshold
 feedback. The final feedback auto module is byte identical to control.
+Adding a runtime disjointness guard retained the separate-buffer gains
+(1.37× XOR, 1.18× threshold), but the aliased threshold fallback still ran
+at 0.81× control. Reversing the branch produced byte-identical Wasm.
+The default therefore keeps the original feedback functions at top level.
 The Wago runner checked complete memory equality before timing; the
 [differential checks](check-wago-word-chains.mjs) also cover named and direct
 offsets, short bounds, aliases, partial writes, and trapping prefixes.
