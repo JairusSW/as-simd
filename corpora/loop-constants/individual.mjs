@@ -84,6 +84,8 @@ for (const name of names) {
       "corpora/check.mjs",
       ...(variants.includes("native") ? variants : ["native", ...variants]).map((v) => dir + "/" + v + ".wasm"),
     ]);
+    if (mode === "build-swar")
+      execFileSync(process.execPath, ["corpora/check-simd-free.mjs", dir + "/current-swar.wasm"]);
   } else if (mode === "run") {
     const args = [
       dir + "/" + baseline + ".wasm",
