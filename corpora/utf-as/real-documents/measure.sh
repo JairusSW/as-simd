@@ -5,6 +5,7 @@ modules=${1:-"$root/build/utf-real"}
 out=${2:-"$modules/results"}
 mkdir -p "$out"
 for runtime in node bun; do
+  if ! command -v "$runtime" >/dev/null 2>&1; then continue; fi
   engine=v8
   if [ "$runtime" = bun ]; then engine=jsc; fi
   for fixture in json html; do
