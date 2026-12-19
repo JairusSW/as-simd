@@ -30,6 +30,13 @@ for (const [arch, engine] of [["arm64", "v8"], ["arm64", "jsc"], ["arm64", "wago
   active.push(candidate);
 }
 const code = readFileSync(fixture, "utf8");
+const unrelated = `${out}/unprintable.ts`;
+writeFileSync(unrelated, code +
+  "\nfunction unrelated(): i32 { const values: StaticArray<i32> = [1, , 3]; return values[0]; }\n");
+const unrelatedActive = build(unrelated, "unprintable", "arm64", "v8");
+const unrelatedOff = build(unrelated, "unprintable-off", "arm64", "v8", "0");
+assert.notDeepEqual(readFileSync(unrelatedActive), readFileSync(unrelatedOff));
+active.push(unrelatedActive);
 for (const [name, mutated] of [
   ["permissive-tail", code.replace("next >= 0xe000", "next > 0xe000")],
   ["different-width", code.replace("count -= 2 *", "count -= 3 *")],

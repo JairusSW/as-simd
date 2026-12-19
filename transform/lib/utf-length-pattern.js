@@ -1,5 +1,5 @@
-import { ASTBuilder, BlockStatement, DeclarationStatement, DecoratorKind, FunctionDeclaration, IfStatement, ImportStatement, Parser, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
-import { simpleType, walk } from "./source-tree.js";
+import { BlockStatement, DeclarationStatement, DecoratorKind, FunctionDeclaration, IfStatement, ImportStatement, Parser, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText, simpleType, walk } from "./source-tree.js";
 const pattern = `
 function measure(v: v128): i32 {
   const short = i16x8.ge_u(v, v128.splat<u16>(128));
@@ -87,7 +87,10 @@ function bodyKey(fn, statements, external) {
         });
     if (!safe)
         return;
-    return statements.map(stmt => ASTBuilder.build(stmt)
+    const printed = statements.map(buildProofText);
+    if (printed.includes(undefined))
+        return;
+    return printed.map(text => text
         .replace(identifier, name => bindings.get(name) ?? external.get(name) ?? name)
         .replace(/\s+/g, " ").trim()).join("\n");
 }
@@ -138,8 +141,8 @@ export function* matchUtfLengthCounters(parser) {
                 !simpleType(binding.type ?? undefined, "v128") || !binding.initializer ||
                 binding.decorators?.some(decorator => decorator.decoratorKind !== DecoratorKind.Lazy || decorator.args?.length))
                 continue;
-            const init = ASTBuilder.build(binding.initializer).trim();
-            if (/^v128\.splat<u16>\(\d+\)$/.test(init))
+            const init = buildProofText(binding.initializer)?.trim();
+            if (init !== undefined && /^v128\.splat<u16>\(\d+\)$/.test(init))
                 constants.set(binding.name.text, init);
         }
         const expected = patternKeys();
@@ -164,7 +167,7 @@ export function* matchUtfLengthCounters(parser) {
                 continue;
             const spare = body.statements[4];
             const guarded = spare instanceof IfStatement && !spare.ifFalse &&
-                ASTBuilder.build(spare.condition).trim() === "!ASC_FEATURE_SIMD";
+                buildProofText(spare.condition)?.trim() === "!ASC_FEATURE_SIMD";
             if (guarded) {
                 let lexical = true;
                 walk(spare, node => {
