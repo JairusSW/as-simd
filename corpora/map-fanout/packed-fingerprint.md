@@ -42,7 +42,7 @@ include host snapshots and the initial JavaScriptCore width comparison.
 
 ```sh
 sh corpora/map-fanout/packed-fingerprint.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed quantization and fingerprints' -- \
+atock -t bench -d 'as-simd: packed quantization and fingerprints' -- \
   sh corpora/map-fanout/packed-fingerprint.sh measure
 node corpora/map-fanout/report-packed-fingerprint.mjs
 ```

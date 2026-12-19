@@ -61,7 +61,7 @@ git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__bench
 sh corpora/json-as/digit-runs/build-wago.sh "$root/full-wago-runner" corpora/stream-order/wago.go "$rev"
 node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/full-input.bin" 65536
 node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/full-input-1m.bin" 1048576
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD record counts' -- sh -ec '
+atock -t bench -d 'as-simd: SIMD record counts' -- sh -ec '
   for schedule in pairs4 pairs8 narrow4; do
     for size in 65536 1048576; do
       fixture="$1/full-input.bin"

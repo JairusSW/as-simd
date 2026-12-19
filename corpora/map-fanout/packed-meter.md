@@ -49,7 +49,7 @@ Host snapshots are included with the raw samples.
 
 ```sh
 sh corpora/map-fanout/packed-fingerprint.sh build meter
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed metering' -- \
+atock -t bench -d 'as-simd: packed metering' -- \
   sh corpora/map-fanout/packed-fingerprint.sh measure meter
 node corpora/map-fanout/report-packed-fingerprint.mjs --meter
 ```

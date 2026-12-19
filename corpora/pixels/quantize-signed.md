@@ -38,7 +38,7 @@ the JavaScript samples.
 
 ```sh
 sh corpora/pixels/quantize.sh build signed
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed SIMD quantization' -- sh corpora/pixels/quantize.sh measure signed
+atock -t bench -d 'as-simd: signed SIMD quantization' -- sh corpora/pixels/quantize.sh measure signed
 node corpora/pixels/quantize-report.mjs --signed
 ```
 

@@ -64,7 +64,7 @@ Use AssemblyScript 0.28.20 and the local Wago revision pinned by the script.
 npm run build:transform
 sh corpora/lane-clamp/threshold-meter-words.sh build
 sh corpora/lane-clamp/threshold-meter-words.sh verify-default
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed render and meter' -- \
+atock -t bench -d 'as-simd: packed render and meter' -- \
   sh corpora/lane-clamp/threshold-meter-words.sh measure
 node corpora/lane-clamp/report-threshold-meter.mjs --words
 ```

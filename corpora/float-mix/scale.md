@@ -50,7 +50,7 @@ npm run build:transform
 out=build/float-formats/fp32-scale
 runner=build/fp32-scale-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 6 --owner 'as-simd: FP32 exponent scaling' -- \
+atock -t bench -d 'as-simd: FP32 exponent scaling' -e 6m -- \
   sh corpora/float-mix/scale.sh "$runner/wago"
 node corpora/float-mix/scale-report.mjs "$out"
 ```

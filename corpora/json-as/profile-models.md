@@ -18,7 +18,7 @@ captures locate hot paths with less precision than the parse captures.
 
 ```sh
 npm run build:transform
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete JSON profiles' -- \
+atock -t bench -d 'as-simd: complete JSON profiles' -- \
   sh corpora/json-as/profile-models.sh arm64 2200
 ```
 

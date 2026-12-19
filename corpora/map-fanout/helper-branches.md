@@ -36,7 +36,7 @@ module orders for V8 and JavaScriptCore and rotating profiles for Wago.
 sh corpora/map-fanout/build-helper-branches.sh arm64
 root=build/map-fanout/fingerprint-helpers
 export WAGO_STREAM_RUNNER="$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed fingerprint helpers' -- sh -eu -c '
+atock -t bench -d 'as-simd: packed fingerprint helpers' -- sh -eu -c '
 root=build/map-fanout/fingerprint-helpers
 for engine in v8 jsc wago; do
   sh corpora/map-fanout/measure.sh arm64 "$engine" "$root/input.bin" "$root/results" --fingerprint-helpers 65536 1048576

@@ -46,7 +46,7 @@ and the current SIMD-free lowering on V8, JavaScriptCore, and Wago:
 
 ```sh
 sh corpora/lane-clamp/saturated-threshold.sh build conditional-gates
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: conditional store comparisons' -- \
+atock -t bench -d 'as-simd: conditional store comparisons' -- \
   sh corpora/lane-clamp/saturated-threshold.sh measure conditional-gates
 node corpora/lane-clamp/report-saturated-threshold.mjs --conditional
 ```

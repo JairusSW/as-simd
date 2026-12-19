@@ -58,7 +58,7 @@ pinned by the build script.
 ```sh
 npm run build:transform
 sh corpora/lane-clamp/saturated-threshold.sh build saturated-bias
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: saturating render bias timing' -- \
+atock -t bench -d 'as-simd: saturating render bias timing' -- \
   sh corpora/lane-clamp/saturated-threshold.sh measure saturated-bias
 node corpora/lane-clamp/report-saturated-threshold.mjs --bias
 ```

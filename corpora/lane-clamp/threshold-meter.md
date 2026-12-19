@@ -66,7 +66,7 @@ script.
 npm run build:transform
 sh corpora/lane-clamp/threshold-meter.sh build
 sh corpora/lane-clamp/threshold-meter.sh verify-default
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: render and meter timing' -- \
+atock -t bench -d 'as-simd: render and meter timing' -- \
   sh corpora/lane-clamp/threshold-meter.sh measure
 node corpora/lane-clamp/report-threshold-meter.mjs
 ```

@@ -42,13 +42,13 @@ exact-fit scale spans, and element traps before NaNs.
 ## Reproduce
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: build grouped MXFP4 comparisons' -- sh -eu -c '
+atock -t build -d 'as-simd: build grouped MXFP4 comparisons' -- sh -eu -c '
 npm run build:transform
 sh corpora/float-formats/build-mx-fp4-groups.sh
 sh corpora/float-formats/build-mx-fp4-groups.sh verify-default
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/fp4-dot-wago
 '
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped MXFP4 comparisons' -- sh -eu -c '
+atock -t bench -d 'as-simd: grouped MXFP4 comparisons' -- sh -eu -c '
 root=build/float-formats
 for variant in simd-2 simd-4 swar-2 swar-4; do
   profile=fp4-pairs-mx-scale-group-$variant

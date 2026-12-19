@@ -45,7 +45,7 @@ capture records power and concurrent processes in the JavaScript runs.
 
 ```sh
 sh corpora/float-mix/sign.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed floating-point signs' -- sh corpora/float-mix/sign.sh measure
+atock -t bench -d 'as-simd: packed floating-point signs' -- sh corpora/float-mix/sign.sh measure
 node corpora/float-mix/sign-report.mjs
 ```
 

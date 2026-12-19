@@ -44,7 +44,7 @@ background activity recorded in the sample receipts.
 
 ```sh
 sh corpora/pixels/quantize-words.sh build meter
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free packed metering' -- \
+atock -t bench -d 'as-simd: SIMD-free packed metering' -- \
   sh corpora/pixels/quantize-words.sh measure meter
 node corpora/map-fanout/report-packed-fingerprint.mjs --word-meter
 ```

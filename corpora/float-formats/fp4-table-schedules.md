@@ -54,12 +54,15 @@ conversion and MX scale fixtures. The default ARM64 modules for all
 three engines are byte-identical to the measured 64 KiB module.
 
 ```sh
-python3 ~/benchmark-lock.py --wait --planned-minutes 30 --owner 'as-simd: FP4 table schedules' -- sh -eu -c '
+atock -t build -d 'as-simd: build FP4 table schedules' -- sh -eu -c '
 npm run build:transform
 sh corpora/float-formats/build-fp4-table-schedules.sh
 sh corpora/float-formats/build-fp4-table-schedules.sh verify-default
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/fp4-dot-wago"
+'
+atock -t bench -d 'as-simd: FP4 table schedules' -e 30m -- sh -eu -c '
+root=build/float-formats
 for candidate in radix sign-fold; do
   for profile in "fp4-pairs-$candidate" "fp4-pairs-$candidate-compact" "fp4-pairs-$candidate-direct"; do
     sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"

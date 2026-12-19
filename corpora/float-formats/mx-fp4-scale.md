@@ -59,12 +59,12 @@ identity of the selected ARM64 defaults.
 
 ```sh
 root=build/float-formats
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: build MXFP4 scale comparisons' -- sh -eu -c '
+atock -t build -d 'as-simd: build MXFP4 scale comparisons' -- sh -eu -c '
 npm run build:transform
 sh corpora/float-formats/build-mx-fp4-scale.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/fp4-dot-wago
 '
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: MXFP4 scale comparisons' -- sh -eu -c '
+atock -t bench -d 'as-simd: MXFP4 scale comparisons' -- sh -eu -c '
 root=build/float-formats
 for variant in simd-1 simd-2 simd-3 swar-1 swar-2 swar-3 plain; do
   profile=fp4-pairs-mx-scale-$variant

@@ -191,7 +191,7 @@ npm run build:transform
 node corpora/utf-as/native-simdutf/build-bmp.mjs arm64
 node corpora/utf-as/native-simdutf/check-bmp.mjs
 out=build/utf-as-v-simdutf/bmp-results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-byte BMP UTF-16 encoding' -- \
+atock -t bench -d 'as-simd: three-byte BMP UTF-16 encoding' -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$WAGO_RUNNER"
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-bmp
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-bmp
@@ -312,7 +312,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --bmp-groups
 node corpora/utf-as/native-simdutf/check-bmp.mjs --bmp-groups
 sh corpora/json-as/digit-runs/build-wago.sh "$root/bmp-wago" corpora/utf-as/threshold/wago.go
 out="$root/bmp-entry-results"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped BMP UTF-16 encoding' -- \
+atock -t bench -d 'as-simd: grouped BMP UTF-16 encoding' -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/bmp-wago/wago" --encode-bmp-groups
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-bmp-groups
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-bmp-groups
@@ -408,7 +408,7 @@ out="$root/high-mask-results"
 node corpora/utf-as/native-simdutf/build-bmp.mjs "$arch" --high-masks
 node corpora/utf-as/native-simdutf/check-bmp.mjs --high-masks
 sh corpora/json-as/digit-runs/build-wago.sh "$root/high-wago" corpora/utf-as/threshold/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: high-bit lane classification' -- \
+atock -t bench -d 'as-simd: high-bit lane classification' -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/high-wago/wago" --encode-high-masks
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-high-masks
 node corpora/utf-as/native-simdutf/report-wago.mjs "$arch" "$out" "$out" --encode-high-masks
@@ -454,7 +454,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --probes
 node corpora/utf-as/native-simdutf/check-bmp.mjs --probes
 sh corpora/json-as/digit-runs/build-wago.sh "$root/bmp-wago" corpora/utf-as/threshold/wago.go
 out="$root/encode-probes-results"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-16 encoder mask probes' -- \
+atock -t bench -d 'as-simd: UTF-16 encoder mask probes' -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/bmp-wago/wago" --encode-probes
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-probes
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-probes
@@ -516,7 +516,7 @@ node corpora/utf-as/native-simdutf/compare.mjs check --full-masks
 bun corpora/utf-as/native-simdutf/compare.mjs check --full-masks
 sh corpora/json-as/digit-runs/build-wago.sh "$root/full-mask-wago" corpora/utf-as/threshold/wago.go
 out="$root/full-mask-results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: public UTF-8 encoder mask reduction' -- \
+atock -t bench -d 'as-simd: public UTF-8 encoder mask reduction' -e 2m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/full-mask-wago/wago" --full-masks
 node corpora/utf-as/native-simdutf/report.mjs "$out" --full-masks
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --full-masks
@@ -602,7 +602,7 @@ bun corpora/utf-as/native-simdutf/compare.mjs check --current
 
 out="build/utf-as-v-simdutf/current-$(uname -m)"
 mkdir -p "$out"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: default utf-as vs native simdutf' -- sh -ec '
+atock -t bench -d 'as-simd: default utf-as vs native simdutf' -- sh -ec '
   runner=corpora/utf-as/native-simdutf/compare.mjs
   node "$runner" forward --current > "$1/v8-forward.jsonl"
   bun "$runner" forward --current > "$1/jsc-forward.jsonl"
@@ -653,7 +653,7 @@ export UTF_BENCH_NATIVE_BATCH=1
 export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
 out=build/utf-as-v-simdutf/wago-arm64
 mkdir -p "$out"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago UTF supplementary' -- sh -ec '
+atock -t bench -d 'as-simd: Wago UTF supplementary' -- sh -ec '
   for order in check forward reverse; do
     "$1" build/utf-as-v-simdutf "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" \
       "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
@@ -679,7 +679,7 @@ export UTF_BENCH_NATIVE_BATCH=1 UTF_BENCH_LATE_RUNS=1
 export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
 out=build/utf-as-v-simdutf/scalar-arm64
 mkdir -p "$out"
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed SWAR UTF' -- sh -ec '
+atock -t bench -d 'as-simd: packed SWAR UTF' -e 5m -- sh -ec '
   for order in forward reverse; do
     node corpora/utf-as/native-simdutf/compare.mjs "$order" --scalar-transcode > "$1/v8-$order.jsonl"
     bun corpora/utf-as/native-simdutf/compare.mjs "$order" --scalar-transcode > "$1/jsc-$order.jsonl"
@@ -740,7 +740,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp
 node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp
 sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
 out="$UTF_WASM_DIR/results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: three-byte UTF SWAR' -- \
+atock -t bench -d 'as-simd: three-byte UTF SWAR' -e 3m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago/wago" --swar-bmp
 node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp
@@ -788,7 +788,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-entry
 node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp-entry
 sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
 out="$UTF_WASM_DIR/results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: BMP prefix dispatch' -- \
+atock -t bench -d 'as-simd: BMP prefix dispatch' -e 3m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago/wago" --swar-bmp-entry
 node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp-entry
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp-entry
@@ -803,7 +803,7 @@ tuned="$UTF_WASM_DIR/tuned"
 UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-entry --tuned-wago
 export UTF_BENCH_NATIVE_BATCH=scalar-bmp-entry UTF_BENCH_LATE_RUNS=1
 export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
-python3 ~/benchmark-lock.py --wait --planned-minutes 1 --owner 'as-simd: tuned Wago BMP prefix' -- sh -ec '
+atock -t bench -d 'as-simd: tuned Wago BMP prefix' -e 1m -- sh -ec '
   for order in forward reverse; do
     "$1" "$2" "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock scalar-control scalar-bmp-entry > "$2/wago-$order.jsonl"
@@ -858,7 +858,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-heading
 node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp-heading
 UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-heading --tuned-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: BMP heading' -- sh -ec '
+atock -t bench -d 'as-simd: BMP heading' -e 4m -- sh -ec '
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$1" "$UTF_WASM_DIR/wago/wago" --swar-bmp-heading
   export UTF_BENCH_NATIVE_BATCH=scalar-bmp-heading UTF_BENCH_LATE_RUNS=1
   export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
@@ -932,7 +932,7 @@ sh corpora/utf-as/native-simdutf/build.sh
 node corpora/utf-as/native-simdutf/compare.mjs check
 bun corpora/utf-as/native-simdutf/compare.mjs check
 
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: utf-as vs native simdutf' -- sh -ec '
+atock -t bench -d 'as-simd: utf-as vs native simdutf' -e 5m -- sh -ec '
   out=build/utf-as-v-simdutf
   node corpora/utf-as/native-simdutf/compare.mjs forward > "$out/v8-forward.jsonl"
   bun corpora/utf-as/native-simdutf/compare.mjs forward > "$out/jsc-forward.jsonl"
@@ -1169,7 +1169,7 @@ sh corpora/utf-as/native-simdutf/build.sh
 sh corpora/utf-as/native-simdutf/build.sh --wago
 sh corpora/json-as/digit-runs/build-wago.sh build/utf-hybrid-wago corpora/utf-as/threshold/wago.go
 
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: hybrid supplementary encoder' -- sh -eu -c '
+atock -t bench -d 'as-simd: hybrid supplementary encoder' -- sh -eu -c '
   out=build/utf-as-v-simdutf/hybrid-encode
   mkdir -p "$out"
   export UTF_BENCH_NATIVE_BATCH=encode-hybrid
@@ -1243,7 +1243,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two
 node corpora/utf-as/native-simdutf/check-two.mjs
 sh corpora/json-as/digit-runs/build-wago.sh "$root/two-wago" corpora/utf-as/threshold/wago.go
 out="$root/two-results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: two-byte UTF-16 encoding' -- \
+atock -t bench -d 'as-simd: two-byte UTF-16 encoding' -e 4m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/two-wago/wago" --encode-two
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two
@@ -1300,7 +1300,7 @@ collecting timings.
 
 ```sh
 out=build/utf-two-prefix/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 two-byte UTF prefix comparison' -- \
+atock -t bench -d 'as-simd: ARM64 two-byte UTF prefix comparison' -e 3m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago-build/wago" --encode-two-prefix
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-prefix
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-prefix
@@ -1343,7 +1343,7 @@ export UTF_WASM_DIR=build/utf-two-padding/arm64
 node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-padding
 node corpora/utf-as/native-simdutf/check-two.mjs --padding
 out="$UTF_WASM_DIR/results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 deferred UTF prefix padding' -- \
+atock -t bench -d 'as-simd: ARM64 deferred UTF prefix padding' -e 4m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" build/utf-as-v-simdutf/two-wago/wago --encode-two-padding
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-padding
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-padding
@@ -1387,7 +1387,7 @@ node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-wide
 node corpora/utf-as/native-simdutf/check-two.mjs --wide
 sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago-build" corpora/utf-as/threshold/wago.go
 out=build/utf-two-wide/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 wider UTF-8 prefix tiles' -- \
+atock -t bench -d 'as-simd: ARM64 wider UTF-8 prefix tiles' -e 4m -- \
   sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago-build/wago" --encode-two-wide
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-wide
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-wide

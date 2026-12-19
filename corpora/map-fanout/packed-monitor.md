@@ -44,7 +44,7 @@ power and recorded background activity.
 
 ```sh
 sh corpora/map-fanout/packed-fingerprint.sh build monitor
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed monitoring' -- \
+atock -t bench -d 'as-simd: packed monitoring' -- \
   sh corpora/map-fanout/packed-fingerprint.sh measure monitor
 node corpora/map-fanout/report-packed-fingerprint.mjs --monitor
 ```

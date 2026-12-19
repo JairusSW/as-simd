@@ -45,7 +45,7 @@ engines. The host used AC power, and the receipts record background work.
 
 ```sh
 sh corpora/pixels/quantize-words.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar-word quantizers' -- \
+atock -t bench -d 'as-simd: scalar-word quantizers' -- \
   sh corpora/pixels/quantize-words.sh measure
 node corpora/map-fanout/report-packed-fingerprint.mjs --quantize-words
 ```

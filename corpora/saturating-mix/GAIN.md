@@ -26,7 +26,7 @@ arch=arm64
 root=build/saturating-gain
 sh corpora/saturating-mix/gain-build.sh "$arch"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: saturating SIMD gain' -- \
+atock -t bench -d 'as-simd: saturating SIMD gain' -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
     "$root/results-$arch" "$root/wago-build/wago" --saturating-gain
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
@@ -103,7 +103,7 @@ arch=arm64
 root=build/word-gain
 sh corpora/saturating-mix/word-gain.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed saturating gain throughput' -- \
+atock -t bench -d 'as-simd: packed saturating gain throughput' -- \
   sh corpora/saturating-mix/word-gain.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"
@@ -144,7 +144,7 @@ root=build/word-widened-gain
 export AS_SIMD_GAIN_SUITE=word-widened-gain
 sh corpora/saturating-mix/word-gain.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: widened SIMD-free gain throughput' -- \
+atock -t bench -d 'as-simd: widened SIMD-free gain throughput' -- \
   sh corpora/saturating-mix/word-gain.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"
@@ -178,7 +178,7 @@ arch=arm64
 root=build/word-widened-mix
 sh corpora/saturating-mix/word-widened-mix.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: widened two-input mixes' -- \
+atock -t bench -d 'as-simd: widened two-input mixes' -- \
   sh corpora/saturating-mix/word-widened-mix.sh "$arch" measure \
     build/twitter.min.json "$root/wago-build/wago"
 node corpora/saturating-mix/word-widened-mix-report.mjs "$arch" build/twitter.min.json

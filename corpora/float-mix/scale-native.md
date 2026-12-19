@@ -35,7 +35,7 @@ The results measure end-to-end throughput.
 
 ```sh
 sh corpora/float-mix/scale-native.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: native FP32 scaling' -- sh corpora/float-mix/scale-native.sh measure
+atock -t bench -d 'as-simd: native FP32 scaling' -- sh corpora/float-mix/scale-native.sh measure
 node corpora/float-mix/scale-native-report.mjs
 ```
 

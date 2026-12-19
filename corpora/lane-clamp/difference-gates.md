@@ -52,12 +52,12 @@ both buffer sizes, host snapshots, and the input and module hashes.
 ## Reproduce
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: build difference gates' -- sh -eu -c '
+atock -t build -d 'as-simd: build difference gates' -- sh -eu -c '
 npm run build:transform
 node transform/__tests__/saturated-threshold.test.mjs
 sh corpora/lane-clamp/saturated-threshold.sh build difference-gates
 '
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: difference gate comparisons' -- \
+atock -t bench -d 'as-simd: difference gate comparisons' -- \
   sh corpora/lane-clamp/saturated-threshold.sh measure difference-gates
 node corpora/lane-clamp/report-saturated-threshold.mjs --gates
 ```

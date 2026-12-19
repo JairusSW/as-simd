@@ -61,7 +61,7 @@ revision recorded in the script.
 ```sh
 npm run build:transform
 sh corpora/lane-clamp/saturated-threshold.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: saturated threshold timing' -- \
+atock -t bench -d 'as-simd: saturated threshold timing' -- \
   sh corpora/lane-clamp/saturated-threshold.sh measure
 node corpora/lane-clamp/report-saturated-threshold.mjs
 ```

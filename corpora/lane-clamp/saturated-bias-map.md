@@ -49,7 +49,7 @@ Use AssemblyScript 0.28.20 and the Wago checkout pinned by the build script.
 ```sh
 npm run build:transform
 sh corpora/lane-clamp/saturated-threshold.sh build saturated-bias-map
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed bias maps' -- \
+atock -t bench -d 'as-simd: packed bias maps' -- \
   sh corpora/lane-clamp/saturated-threshold.sh measure saturated-bias-map
 node corpora/lane-clamp/report-saturated-threshold.mjs --maps
 ```
