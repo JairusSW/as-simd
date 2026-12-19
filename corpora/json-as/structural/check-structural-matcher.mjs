@@ -33,6 +33,9 @@ const imported = 'import { delimiter as opener } from "./chars";\n' +
 assert.equal(match(imported, [["chars.ts", "export const delimiter = 91;"]]).length, 1);
 assert.equal(match(imported, [["chars.ts", "export const delimiter = 90;"]]).length, 0);
 assert.equal(match(source, [["shadow.ts", "@global function ctz<T>(n: T): T { return n; }"]]).length, 0);
+const extra = source +
+  "\nfunction extra(block: v128): i32 { const values: StaticArray<i32> = [1, , 3]; return values[0]; }\n";
+assert.equal(match(extra).length, 1);
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 function build(name, profile = {}, native = true, flags = [], input = fixture) {
@@ -60,8 +63,11 @@ const pair = `${out}/two.ts`;
 const importName = 'export { scanComposite as scanSecond } from "../../corpora/json-as/structural/standalone";\n';
 writeFileSync(pair, importName + source);
 const multiple = build("two", { AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "wago" }, true, [], pair);
+const extraInput = `${out}/unprintable.ts`;
+writeFileSync(extraInput, extra);
+const extraModule = build("unprintable", {}, true, [], extraInput);
 
-const variants = await Promise.all([plain, native, words, half, prefix, amd, sharedDefault, multiple].map(async wasm => {
+const variants = await Promise.all([plain, native, words, half, prefix, amd, sharedDefault, multiple, extraModule].map(async wasm => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(wasm));
   const base = api.memory.grow(2) * 65536;
   return { api, base };

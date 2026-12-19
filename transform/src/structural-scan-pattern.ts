@@ -6,10 +6,10 @@
 // Copyright (c) 2026 Jairus Tanaka
 
 import {
-  ASTBuilder, BlockStatement, CommonFlags, DeclarationStatement, DecoratorKind, FunctionDeclaration,
+  BlockStatement, CommonFlags, DeclarationStatement, DecoratorKind, FunctionDeclaration,
   ImportStatement, Parser, Source, Statement, VariableDeclaration, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { simpleType, walk } from "./source-tree.js";
+import { buildProofText, simpleType, walk } from "./source-tree.js";
 
 const identifier = /[A-Za-z_$][\w$]*/g;
 const builtins = new Set([
@@ -147,7 +147,9 @@ function bodyKey(fn: FunctionDeclaration, statements: Statement[], external: Rea
   if (!valid) return;
   // Consistent renaming preserves the scope hierarchy, including names the
   // scanner redeclares in distinct inner loops.
-  return statements.map(statement => canonicalText(ASTBuilder.build(statement)
+  const printed = statements.map(buildProofText);
+  if (printed.includes(undefined)) return;
+  return printed.map(text => canonicalText(text!
     .replace(identifier, name => names.get(name) ?? external.get(name) ?? name))
     // Only the verified wide loop uses these offsets. Its bound proves
     // that adding any of them cannot wrap a wasm32 pointer.
@@ -182,9 +184,9 @@ function literal(binding: DeclarationStatement): string | undefined {
   if (!(binding instanceof VariableDeclaration) || (binding.flags & ~CommonFlags.Export) !== CommonFlags.Const ||
       binding.decorators?.length || !binding.initializer ||
       binding.type && !["i16", "u16", "i32", "u32"].some(type => simpleType(binding.type!, type))) return;
-  const value = ASTBuilder.build(binding.initializer);
+  const value = buildProofText(binding.initializer);
   // Keep only positive values representable in every allowed declaration type.
-  if (/^\d+$/.test(value) && Number(value) < 32768) return value;
+  if (value !== undefined && /^\d+$/.test(value) && Number(value) < 32768) return value;
   return undefined;
 }
 
@@ -229,7 +231,9 @@ export function* structuralScans(parser: Parser) {
       if (!(binding instanceof VariableDeclaration) || binding.flags !== CommonFlags.Const ||
           !binding.initializer || binding.type && !simpleType(binding.type, "v128") ||
           binding.decorators?.some(decorator => decorator.decoratorKind !== DecoratorKind.Lazy || decorator.args?.length)) continue;
-      const init = canonicalText(ASTBuilder.build(binding.initializer)
+      const printed = buildProofText(binding.initializer);
+      if (printed === undefined) continue;
+      const init = canonicalText(printed
         .replace(identifier, name => external.get(name) ?? name));
       if (/^i16x8\.splat\(\d+\)$/.test(init)) external.set(binding.name.text, init);
     }
@@ -260,7 +264,9 @@ export function* structuralScans(parser: Parser) {
           ["srcStart", srcStart], ["srcEnd", srcEnd], ["depth", vars[0]], ["ptr", vars[1]],
           ["inString", vars[3]], ["srcEnd128", vars[4]],
         ]);
-        const first = directMask.exec(canonicalText(ASTBuilder.build((narrow.body as BlockStatement).statements[0])))!;
+        const printed = buildProofText((narrow.body as BlockStatement).statements[0]);
+        const first = printed && directMask.exec(canonicalText(printed));
+        if (!first) continue;
         wordLoops.set(narrow, { count: 1, name: first[2], ptr: first[4], kind: "fullEvents" });
         composites.push({ body, wide, dispatch });
         continue;
@@ -279,17 +285,22 @@ export function* structuralScans(parser: Parser) {
             (node.name.text === srcStart || reserved(node.name.text) || external.has(node.name.text))) safe = false;
       });
       if (!safe) continue;
-      const direct = directMask.exec(canonicalText(ASTBuilder.build(first)));
+      const firstText = buildProofText(first);
+      if (firstText === undefined) continue;
+      const direct = directMask.exec(canonicalText(firstText));
       if (direct && direct[1] === "const" && direct[4] === srcStart && external.get(direct[3]) === "#tokenEvents") {
         wordLoops.set(loop, { count: 1, name: direct[2], ptr: srcStart, kind: "tokenEvents" });
         continue;
       }
       if (!second) continue;
-      const load = vectorRead.exec(canonicalText(ASTBuilder.build(first)));
-      const mask = maskCall.exec(canonicalText(ASTBuilder.build(second)));
+      const secondText = buildProofText(second);
+      if (secondText === undefined) continue;
+      const load = vectorRead.exec(canonicalText(firstText));
+      const mask = maskCall.exec(canonicalText(secondText));
       if (!load || !mask || load[2] !== srcStart || mask[3] !== load[1] || external.get(mask[2]) !== "#quoteEvents") continue;
       // The discarded vector temporary must have no live uses.
-      if (rest.some(stmt => ASTBuilder.build(stmt).match(identifier)?.includes(load[1]))) continue;
+      const restText = rest.map(buildProofText);
+      if (restText.includes(undefined) || restText.some(text => text!.match(identifier)?.includes(load[1]))) continue;
       wordLoops.set(loop, { count: 2, name: mask[1], ptr: srcStart, kind: "quoteEvents" });
     }
     for (const plan of composites) yield { owner, ...plan, wordLoops };
