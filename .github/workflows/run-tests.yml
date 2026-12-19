@@ -44,6 +44,9 @@ jobs:
       - name: General permutation parity
         run: npm run test:permutations
 
+      - name: Pointwise SIMD-free scheduling parity
+        run: npm run test:pointwise
+
       - name: Floating-point conformance
         env:
           AS_SIMD_FLOAT_VECTORS: build/float-formats/conversions.json

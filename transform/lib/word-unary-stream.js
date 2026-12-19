@@ -390,7 +390,8 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
                 return value instanceof CallExpression && vector(value) === "xor" && directLoads(value);
             });
         const cursorMap = equalRun ? "word" : !forLoop && (selectedCursorMaps
-            ? (xorTree || (mapMethod === "andnot" || halfwordSub) && directLoads(expr)) && "word"
+            ? (xorTree || (mapMethod === "andnot" || mapMethod === "xor" ||
+                halfwordSub || mapOperation === "avgr<u16>") && directLoads(expr)) && "word"
             : cursorMaps);
         const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap || predicateStreams;
         const multiCandidate = !shuffle && !clamp && !labels && (packedWidth || cursorMap) && (forLoop ? tryMulti || multiSetting === undefined || mayUseWide : tryCursor)

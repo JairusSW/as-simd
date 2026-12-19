@@ -1028,8 +1028,12 @@ export function lowerWordExpressions(
   const clampWidth = Number(clampOption ?? (process.env["AS_SIMD_WORD_ARITHMETIC"] === "0" ? "0" : "4"));
   let streamClamp = allowStream && [1, 2, 4, 8].includes(clampWidth) &&
     ![...streamLaneNames, ...injected].some(name => globalAliases?.has(name));
+  // ARM64 Wago retains its prior loop: the word schedule regressed on
+  // unsigned halfword averages there, unlike the two JavaScript engines.
+  const selectedCursorProfile = target === "x64" && !!streamEngine ||
+    target === "arm64" && (streamEngine === "v8" || streamEngine === "jsc");
   const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"] ??
-    (target === "x64" && streamEngine && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "selected" :
+    (selectedCursorProfile && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "selected" :
       portableWordStreams ? "portable" : undefined);
   let cursorMaps: CursorMapSchedule | undefined = allowStream &&
     (cursorMapMode === "selected" || cursorMapMode === "portable" || cursorMapMode === "word" || cursorMapMode === "tile") &&
