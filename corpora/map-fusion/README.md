@@ -19,6 +19,49 @@ in-place, and overlapping buffers, including exact boundaries and
 traps after partial writes. A second fixture checks the loop indices and
 offsets that remain live after the pair.
 
+## Direct indexed word chains
+
+The [word-chain source](chains.ts) uses named byte offsets for PCM mixing,
+luma masking, and floating-point blending. The
+[direct-index builder](build-direct-index.mjs) derives the equivalent source
+with `usize(i) << 4` inlined at each load and store. It builds named and
+direct forms with fusion enabled and disabled for ARM64 and AMD64 V8,
+JavaScriptCore, and Wago profiles. All 24 modules validate with SIMD disabled.
+The direct and named Wasm modules differ in bytes, so the source comparison
+uses paired timing runs instead of assuming identical code generation.
+
+On M4 Max at 1 MiB, the direct form produced these rates. Each rate is the
+geometric mean of opposite module orders, with nine samples per order. The
+runner checked exact outputs before timing. `alias` writes to the first input.
+
+| Runtime | Placement | PCM control → fused MiB/s | Luma control → fused MiB/s | Float control → fused MiB/s |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Separate | 3,122 → 3,034 (0.97×) | 4,470 → 6,380 (1.43×) | 3,707 → 3,471 (0.94×) |
+| V8 | Alias | 3,188 → 3,210 (1.01×) | 5,635 → 6,887 (1.22×) | 3,753 → 3,715 (0.99×) |
+| JavaScriptCore | Separate | 3,105 → 3,122 (1.01×) | 4,951 → 6,766 (1.37×) | 3,615 → 3,923 (1.09×) |
+| JavaScriptCore | Alias | 3,303 → 3,310 (1.00×) | 5,442 → 7,043 (1.29×) | 3,800 → 3,896 (1.03×) |
+
+The direct source measured within 1.7% of the named source across all 12
+auto-fused cells. PCM is near parity against the unfused control, and the
+float result varies by runtime. The run had a concurrent Apple Virtualization
+VM and elevated system load; the small differences should not be treated as
+stable wins. AMD64 and Wago profiles were built and validated, not timed in
+this capture. [Raw samples and modules](qualification-results/direct-index-arm64-x64.tar.gz).
+
+To reproduce with AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and the
+Twitter fixture from json-as commit `6714ad630d129b00c2d8f9d9964daf49fd88419a`:
+
+```sh
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+atock -t build -- npm run build:transform
+atock -t build -- node corpora/map-fusion/build-direct-index.mjs
+atock -t test -- sh -ec 'for wasm in build/map-direct-index/*.wasm; do wasm-tools validate --features all,-simd,-relaxed-simd "$wasm"; done'
+atock -t bench -d 'as-simd: direct-index word chains' -e 5m -- \
+  sh corpora/map-fusion/measure-direct-index.sh build/map-direct-index build/twitter.min.json
+node corpora/map-fusion/report-direct-index.mjs build/map-direct-index build/twitter.min.json
+```
+
 ## Constant byte maps inside one loop
 
 At `-O3`, a byte permutation can absorb surrounding constant bit masks
