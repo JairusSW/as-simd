@@ -86,5 +86,10 @@ for (const name of dependencies) {
   assert.equal(scheduleSupplementaryUtf(changed, "off", undefined, undefined, "words"), false, name);
   assert.deepEqual(changed.sources.map(source => ASTBuilder.build(source)), before);
 }
-assert.equal(scheduleSupplementaryUtf(parse(undefined, true)), false);
-console.log("Supplementary specialization accepted the pinned AST and left modified sources untouched.");
+const relocated = parse(undefined, true);
+let matchedOwner;
+assert.equal(scheduleSupplementaryUtf(relocated, "entry", ...Array(13).fill(undefined), path => { matchedOwner = path; }), true);
+assert.equal(matchedOwner, "~lib/other/assembly/utf/utf8");
+assert.equal(scheduleSupplementaryUtf(relocated), false, "do not insert a second prefix into a relocated copy");
+assert.equal(scheduleSupplementaryUtf(parse("utf8", true)), false, "reject modified operations in a relocated copy");
+console.log("Supplementary specialization accepted a relocated pinned AST and left modified operations untouched.");

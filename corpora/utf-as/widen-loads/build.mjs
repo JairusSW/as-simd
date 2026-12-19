@@ -117,3 +117,5 @@ execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix
 { cwd: dir, stdio: "inherit" });
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-shape.mjs", utf],
   { cwd: dir, stdio: "inherit" });
+execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-relocated-runtime.mjs", utf],
+  { cwd: root, stdio: "inherit" });

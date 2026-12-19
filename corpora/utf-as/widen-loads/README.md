@@ -43,6 +43,9 @@ battery. The prefix still regresses some ordinary inputs on Ryzen.
 
 The transform inserts a prefix into the installed decoder when the parsed
 decoder, ASCII helper and table declarations match the pinned utf-as version.
+Matching uses the three proven source bodies in one directory and accepts a
+renamed or vendored package path. Sampled helper outlining uses the matched
+path. Changes to any of those proven operations still disable the rewrite.
 It checks the live lookup data and falls back if the destination can change
 the lookup row. The ordinary decoder handles the remainder in the same call.
 No source edits are required.
