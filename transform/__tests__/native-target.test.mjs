@@ -37,7 +37,19 @@ if (["x64", "arm64"].includes(process.arch))
     compile(process.arch === "x64" ? "arm64" : "x64"),
   );
 assert.notDeepEqual(compile("arm64"), compile("arm64", "0", "0"));
-assert.deepEqual(compile("x64"), compile("x64", "0", "0"));
+assert.notDeepEqual(compile("x64"), compile("x64", "0", "0"));
+execFileSync(process.execPath, ["corpora/cohort/check-cheap-scanner.mjs",
+  out + "/x64-0-batch-0.wasm", out + "/x64-0.wasm"]);
+for (const batch of ["0", undefined]) {
+  execFileSync("node_modules/.bin/asc", ["corpora/cohort/cheap-scanners.ts", "--config", "none",
+    "--enable", "simd", "-O3", "--transform", "./transform", "-o",
+    out + "/cheap-" + (batch ?? "auto") + ".wasm"], {
+    env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: undefined,
+      AS_SIMD_WORD_ARITHMETIC: "0", AS_SIMD_BATCH_SINGLE: batch },
+  });
+}
+execFileSync(process.execPath, ["corpora/cohort/check-independent-scanners.mjs",
+  out + "/cheap-0.wasm", out + "/cheap-auto.wasm"]);
 console.log(
-  "The native profile matched the explicit " + process.arch + " cohort build; ARM64 retains scanner batching and AMD64 keeps its Wago-safe default.",
+  "The native profile matched the explicit " + process.arch + " cohort build; ARM64 and AMD64 retain their measured scanner batches.",
 );

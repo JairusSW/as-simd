@@ -1561,7 +1561,10 @@ export class VectorLoopUnroller {
         }
         const jsEngine = engine === "v8" || engine === "jsc";
         const countPreset = target === "arm64" && (engine === "wago" || jsEngine) ? (engine === "wago" ? 8 : 4)
-            : target === "x64" && jsEngine ? "simple" : this.speedBuild && neutralScannerBatchProfile() ? 8 : 0;
+            : target === "x64" && jsEngine ? "simple"
+                : this.speedBuild && target === "x64" && engine === undefined &&
+                    budget.loads === 1 && budget.stores === 0 && budget.vectorOps <= 2 ? "simple"
+                    : this.speedBuild && neutralScannerBatchProfile() ? 8 : 0;
         const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? countPreset;
         const countSchedule = countMode === "simple" || countMode === "compare" ? countMode : "any";
         const countWidth = countSchedule === "any" ? Number(countMode) : 4;

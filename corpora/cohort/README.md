@@ -11,6 +11,58 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Cheap single-predicate scanner batching on AMD64
+
+The engine-neutral `AS_SIMD_TARGET=x64` speed build now batches a one-load,
+store-free mask count when its loop contains at most two vector ALU operations.
+This is a cost check on the lowered loop, independent of function and source
+names. In the 24-program application corpus, only `utf8Codepoints` changes;
+the other 23 exported bodies are byte identical. Three independent counters
+for ASCII bytes, high bytes, and zero bytes also take the same schedule.
+Explicit engine profiles, ARM64 target builds, and the SIMD-free AMD64 fallback
+retain their previous Wasm bodies.
+
+Ryzen 5950X, 1 MiB buffers, 32 MiB per sample, nine paired samples in each
+module order, pinned Twitter JSON input. Rates are MiB/s for the previous
+engine-neutral build → new build; ratios are the geometric mean of both
+orders. JavaScriptCore uses its shell.
+
+| Counter | V8 | JavaScriptCore | Wago `227dfd64` |
+| --- | ---: | ---: | ---: |
+| UTF-8 code points | 36,714 → 60,774 (1.66×) | 35,353 → 45,842 (1.30×) | 31,901 → 33,614 (1.05×) |
+| ASCII bytes | 38,026 → 64,419 (1.68×) | 44,297 → 61,330 (1.39×) | 33,422 → 35,145 (1.05×) |
+| High bytes | 39,062 → 70,137 (1.79×) | 43,521 → 73,816 (1.69×) | 34,639 → 41,456 (1.20×) |
+| Zero bytes | 39,442 → 69,494 (1.78×) | 43,164 → 74,278 (1.71×) | 35,189 → 46,721 (1.33×) |
+
+The JavaScriptCore UTF-8 code-point pair differed by order (1.18× and
+1.44×); its table entry is their geometric mean. All other paired ratios
+are in the capture.
+
+All counters passed exact counts on sparse and dense inputs, the batch
+threshold, long spans, unaligned pointers, and page-edge trap checks. The
+24-program corpus and the independent corpus passed Wago output checks.
+An attempted native-window promotion was rejected: its Wago and V8 morphology
+gain came with a 0.86× JavaScriptCore result. The
+[capture](results/x64-cheap-scanners-20261219.tar.gz) contains exact Wasm,
+inputs, hashes, paired receipts, and the rejected profile screen. Verify it:
+
+```sh
+mkdir -p build/x64-cheap-scanners
+tar -xzf corpora/cohort/results/x64-cheap-scanners-20261219.tar.gz -C build/x64-cheap-scanners
+node corpora/cohort/report-cheap-scanners.mjs build/x64-cheap-scanners
+node corpora/cohort/check-cheap-scanner.mjs \
+  build/x64-cheap-scanners/main/baseline.wasm \
+  build/x64-cheap-scanners/main/candidate.wasm
+node corpora/cohort/check-independent-scanners.mjs \
+  build/x64-cheap-scanners/independent/baseline.wasm \
+  build/x64-cheap-scanners/independent/candidate.wasm
+```
+
+Rebuild the application pair from source with `npm ci` and
+`npm run build:transform`, then compile `corpora/applications/index.ts` with
+`AS_SIMD_TARGET=x64`, `--config none --enable simd -O3 --exportRuntime
+--transform ./transform`; add `AS_SIMD_BATCH_SINGLE=0` to the control.
+
 ## ARM64 target-only scanner batching
 
 An `AS_SIMD_TARGET=arm64` speed build with no `AS_SIMD_ENGINE` now uses the
