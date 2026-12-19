@@ -172,7 +172,7 @@ export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap, dispat
     const installed = new Set();
     const edits = [];
     const withTail = openMode === "interleave-tail" || openMode === "serial-tail";
-    for (const source of matchingChainSafeSources(parser, "chacha20poly1305", aeadDigest)) {
+    for (const source of matchingChainSafeSources(parser, undefined, aeadDigest, "doOpenUpdate")) {
         const cipher = ciphers.get(importedPath(source, "./chacha20") ?? "");
         const poly = authenticators.get(importedPath(source, "./poly1305") ?? "");
         if (!cipher || !poly || installed.has(poly))

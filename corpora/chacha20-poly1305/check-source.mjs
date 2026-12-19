@@ -50,6 +50,20 @@ for (const [file, rewrite] of [
     else originalBody = body;
   }
 }
+let originalAead;
+for (const renamed of [false, true]) {
+  const parser = new Parser();
+  for (const file of [cipher, auth, "assembly/chacha20poly1305.ts", "assembly/util.ts", "common/const.ts"]) {
+    const path = renamed && file === "assembly/chacha20poly1305.ts"
+      ? "assembly/renamed_aead.ts" : file;
+    parser.parseFile(readFileSync(join(root, file), "utf8"), `upstream/${path}`, false);
+  }
+  assert.equal(prepareChaChaPoly(parser, "interleave-tail", "interleave", false)(), 1,
+    "AEAD should follow verified source and imports after relocation");
+  const bodies = parser.sources.map(source => ASTBuilder.build(source));
+  if (renamed) assert.deepEqual(bodies, originalAead, "AEAD changed after relocation");
+  else originalAead = bodies;
+}
 const ordinary = new Parser();
 const ordinaryText = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
 for (const name of ["chacha20", "poly1305", "chacha20poly1305"])
