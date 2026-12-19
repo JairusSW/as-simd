@@ -11,6 +11,62 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## ARM64 target-only scanner batching
+
+An `AS_SIMD_TARGET=arm64` speed build with no `AS_SIMD_ENGINE` now uses the
+measured eight-vector scanner batch and count-misses reduction. This is a
+shape-based transform of 11 byte scanners, including JSON punctuation,
+CSV, UTF-8, and character-class counts. It does not use kernel names. The
+other 13 exported application bodies are byte identical to the previous
+target-only build. Explicit engine profiles, portable default builds, and
+SIMD-free builds are byte identical to their respective controls.
+
+The table gives candidate/control throughput geometric means across the
+24-program application corpus and the 11 affected scanners. Each capture
+uses nine samples per kernel in both module orders. M4 V8 and Bun JavaScriptCore
+include phase zero at 64 KiB and phases zero and one at 1 MiB; Wago uses
+phases zero and one at 1 MiB. The table shows the aligned 1 MiB capture;
+the other placements agree within about 2% on the aggregate. The Wago
+runner uses revision `227dfd64`.
+
+| Host | Engine | All 24 | 11 scanners | Other 13 |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 1.585× | 2.684× | 1.015× |
+| M4 Max | JavaScriptCore (Bun) | 1.667× | 3.119× | 0.981× |
+| M4 Max | Wago | 1.105× | 1.245× | 0.998× |
+
+On Ryzen 5950X, the same eight-vector x64 target-only batch made
+`countEscapes` 0.560× as fast on V8 and 0.418× on the JavaScriptCore shell.
+A simpler four-vector schedule recovered that scanner, and improved the
+11-scanner mean by 1.168× on V8 and 1.107× on JavaScriptCore. It reduced
+the scanner mean to 0.965× and 0.971× on Wago across the two placements.
+The x64 target-only default therefore retains its previous schedule;
+explicit x64 V8 and JavaScriptCore profiles still select their measured
+simple schedule. This screen prevents an x64 Wago regression while keeping
+the ARM64 cross-engine gain.
+
+The [archive](results/target-only-scanners-479a9fcd.tar.gz) contains exact
+Wasm, hashes, input fixture, paired receipts, and the rejected x64
+alternatives. Extract it, then run
+`python3 corpora/cohort/report-target-scanners.py <extracted>/target-only-scanners`.
+The reporter checks every archived file hash, kernel set, pair order, and
+sample count before reporting the ratios. To rebuild the ARM64 target-only
+module from this revision, use:
+
+```sh
+atock -t build -- npm run build:transform
+atock -t build -- env AS_SIMD_TARGET=arm64 node_modules/.bin/asc \
+  corpora/applications/index.ts --config none --enable simd -O3 \
+  --exportRuntime --transform ./transform -o build/arm64-target-only.wasm
+atock -t test -- node corpora/check.mjs build/arm64-target-only.wasm
+```
+
+`AS_SIMD_BATCH_SINGLE=0 AS_SIMD_BATCH_MISSES=0` restores the previous
+ARM64 target-only control. Use `AS_SIMD_TARGET=x64` for the unchanged x64
+default. The archived receipts used the pinned Twitter fixture from
+`json-as` revision `6714ad63`, with SHA-256
+`584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392`.
+
 ## Portable rolling byte windows
 
 The portable speed profile now selects a two-vector rolling schedule for

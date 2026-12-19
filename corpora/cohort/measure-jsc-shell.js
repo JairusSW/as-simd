@@ -1,4 +1,4 @@
-// JavaScriptCore shell (jsc) runner for four-argument application maps.
+// JavaScriptCore shell (jsc) runner for application scanners and maps.
 // Usage: jsc measure-jsc-shell.js -- BASE.wasm CANDIDATE.wasm INPUT KERNEL LENGTH CALLS
 const [baselinePath, candidatePath, inputPath, kernel, lengthText, callsText] = arguments;
 const length = Number(lengthText);
@@ -21,19 +21,23 @@ function prepare(path) {
   const bytes = new Uint8Array(exports.memory.buffer, src, length);
   for (let i = 0; i < length; i++) bytes[i] = input[i % input.length];
   const fn = exports[kernel];
-  if (typeof fn !== "function" || (fn.length !== 3 && fn.length !== 4))
-    throw Error("expected a three- or four-argument vector map");
-  const run = fn.length === 3
+  if (typeof fn !== "function" || (fn.length !== 2 && fn.length !== 3 && fn.length !== 4))
+    throw Error("expected a two-argument scanner or three- or four-argument vector map");
+  const run = fn.length === 2 ? () => fn(src, length / 16) : fn.length === 3
     ? () => fn(dst, src, length / 16)
     : () => fn(dst, src, src + length + 16, length / 16);
-  run();
-  return { run, output: new Uint8Array(exports.memory.buffer, dst, length) };
+  const result = run();
+  return { run, output: fn.length === 2 ? result : new Uint8Array(exports.memory.buffer, dst, length) };
 }
 
 const baseline = prepare(baselinePath);
 const candidate = prepare(candidatePath);
-for (let i = 0; i < length; i++)
-  if (baseline.output[i] !== candidate.output[i]) throw Error(`output mismatch at ${i}`);
+if (typeof baseline.output === "number") {
+  if (baseline.output !== candidate.output) throw Error("scanner output mismatch");
+} else {
+  for (let i = 0; i < length; i++)
+    if (baseline.output[i] !== candidate.output[i]) throw Error(`output mismatch at ${i}`);
+}
 const warmupCalls = 2048;
 for (let i = 0; i < warmupCalls; i++) { baseline.run(); candidate.run(); }
 const samples = [];
