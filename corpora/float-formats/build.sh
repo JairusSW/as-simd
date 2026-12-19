@@ -30,7 +30,9 @@ set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wa
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
 node transform/__tests__/fp4-source.test.mjs
+node transform/__tests__/float-tuning.test.mjs
 node corpora/float-formats/check-relocated-dot.mjs
+node corpora/float-formats/check-relocated-tuning.mjs
 sh corpora/float-formats/build-strict-dot.sh
 sh corpora/float-formats/build-native-strict-dot.sh
 

@@ -21,6 +21,7 @@ import { preserveFunctions } from "./no-inline.js";
 import { isolateSourceFunctions } from "./function-isolation.js";
 import { specializeMulAddHigh } from "./mul-add-high.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
+import { aliasExclusive, provenFloatSource } from "./float-tuning.js";
 import { specializeFloatDecodePairs } from "./float-decode-pairs.js";
 import { specializeNibbleDecodePairs } from "./nibble-decode-pairs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
@@ -515,6 +516,13 @@ export default class AsSimdTransform extends Transform {
         if (privateMemory && fallback.packedStoreScratch)
             this.wordScratchPreset ??= "private";
         const fp4Owner = fp4Source(parser);
+        const floatBuffers = provenFloatSource(parser, "buffers");
+        const floatVector = provenFloatSource(parser, "vector");
+        const floatMX = provenFloatSource(parser, "mx");
+        const tuneAlias = (owner, alias, value) => {
+            if (aliasExclusive(parser, owner, alias) && !options.globalAliases?.has(alias))
+                (options.globalAliases ??= new Map()).set(alias, value);
+        };
         const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
             (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
         const x64Compact = simdTarget() === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -532,30 +540,26 @@ export default class AsSimdTransform extends Transform {
                 specializeFloatDecodePairs(parser, new Set(widths), signed);
         }
         const compactInteger = process.env["AS_SIMD_COMPACT_INTEGER_DECODE"] ?? (x64Compact ? "1" : "0");
-        if (speedProfile && canSpecialize && compactInteger === "1" &&
-            parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
-                source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_COMPACT_INTEGER_DECODE", "1");
-        }
+        if (speedProfile && canSpecialize && compactInteger === "1")
+            tuneAlias(floatBuffers, "AS_SIMD_COMPACT_INTEGER_DECODE", "1");
         const floatGrid = process.env["AS_SIMD_MINIFLOAT_GRID"];
         const tunedFloatGrid = armJs || armWago || (simdTarget() === "x64" && (engine === "v8" || engine === "wago"));
         if (speedProfile && canSpecialize &&
             !options.globalAliases?.has("AS_SIMD_MINIFLOAT_GRID") &&
-            parser.sources.some(source => source.internalPath === "assembly/float/vector" ||
-                source.internalPath === "~lib/as-simd/assembly/float/vector")) {
+            floatVector) {
             const explicitGrid = { shift: "1", mul: "2", "cap-bits": "3", "cap-mul": "4" };
             if (floatGrid === "shift" || floatGrid === "mul" || floatGrid === "cap-bits" || floatGrid === "cap-mul") {
-                (options.globalAliases ??= new Map()).set("AS_SIMD_MINIFLOAT_GRID", explicitGrid[floatGrid]);
+                tuneAlias(floatVector, "AS_SIMD_MINIFLOAT_GRID", explicitGrid[floatGrid]);
             }
             else if (floatGrid === undefined && simdTarget() === "x64" &&
                 process.env["AS_SIMD_CAPPED_BUFFER_GRID"] !== "0" &&
                 (engine === "v8" || engine === "jsc" || engine === "wago") &&
                 !options.globalAliases?.has("AS_SIMD_COMPACT_BUFFER_GRID") &&
                 !options.globalAliases?.has("AS_SIMD_CAPPED_BUFFER_GRID")) {
-                (options.globalAliases ??= new Map()).set("AS_SIMD_CAPPED_BUFFER_GRID", engine === "v8" ? "1" : engine === "jsc" ? "2" : "3");
+                tuneAlias(floatVector, "AS_SIMD_CAPPED_BUFFER_GRID", engine === "v8" ? "1" : engine === "jsc" ? "2" : "3");
             }
             else if (floatGrid === undefined && tunedFloatGrid && !options.globalAliases?.has("AS_SIMD_COMPACT_BUFFER_GRID")) {
-                (options.globalAliases ??= new Map()).set("AS_SIMD_COMPACT_BUFFER_GRID", armWago ? "1" : "2");
+                tuneAlias(floatVector, "AS_SIMD_COMPACT_BUFFER_GRID", armWago ? "1" : "2");
             }
         }
         if (privateMemory && !canSpecialize &&
@@ -565,22 +569,17 @@ export default class AsSimdTransform extends Transform {
         }
         if (speedProfile && canSpecialize && arm64 && (engine === "jsc" || engine === "wago") &&
             process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Owner) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
+            tuneAlias(fp4Owner, "AS_SIMD_FP4_BATCH", "1");
         }
         const bf16Prequiet = process.env["AS_SIMD_BF16_PREQUIET"] ??
             (speedProfile && (armJs || armWago) ? "1" : "0");
-        if (canSpecialize && bf16Prequiet === "1" &&
-            !options.globalAliases?.has("AS_SIMD_BF16_PREQUIET") &&
-            parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
-                source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_PREQUIET", "1");
-        }
+        if (canSpecialize && bf16Prequiet === "1")
+            tuneAlias(floatBuffers, "AS_SIMD_BF16_PREQUIET", "1");
         const mxFP4Scale = process.env["AS_SIMD_MX_FP4_SCALE"] ??
             (speedProfile && canSpecialize && (armJs || armWago) ? (engine === "jsc" ? "3" : "1") : undefined);
         if ((mxFP4Scale === "1" || mxFP4Scale === "2" || mxFP4Scale === "3") &&
-            !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Owner) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_SCALE", mxFP4Scale);
-        }
+            fp4Owner)
+            tuneAlias(floatMX, "AS_SIMD_MX_FP4_SCALE", mxFP4Scale);
         const mxFP4GroupSetting = process.env["AS_SIMD_MX_FP4_GROUP"];
         const mxFP4Pipeline = process.env["AS_SIMD_MX_FP4_PIPELINE"] ??
             (speedProfile && arm64 && engine === "v8" && canSpecialize && mxFP4GroupSetting === undefined &&
@@ -589,30 +588,26 @@ export default class AsSimdTransform extends Transform {
         const mxFP4Group = mxFP4GroupSetting ??
             (packedMXFP4 || (speedProfile && arm64 && (engine === "v8" || (armWago && canSpecialize))) ? "4" : undefined);
         if (privateMemory && (mxFP4Group === "2" || mxFP4Group === "4") &&
-            !options.globalAliases?.has("AS_SIMD_MX_FP4_GROUP") && fp4Owner) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_GROUP", mxFP4Group);
-        }
-        if (privateMemory && packedMXFP4 && !options.globalAliases?.has("AS_SIMD_MX_FP4_PIPELINE") && fp4Owner) {
-            (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_PIPELINE", mxFP4Pipeline);
-        }
-        const floatBuffers = parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
-            source.internalPath === "~lib/as-simd/assembly/float/buffers");
+            fp4Owner)
+            tuneAlias(floatMX, "AS_SIMD_MX_FP4_GROUP", mxFP4Group);
+        if (privateMemory && packedMXFP4 && fp4Owner)
+            tuneAlias(floatMX, "AS_SIMD_MX_FP4_PIPELINE", mxFP4Pipeline);
         if (canSpecialize && floatBuffers) {
             const bf16Encode = process.env["AS_SIMD_BF16_ENCODE"] ?? (speedProfile && armJs ? "3" : undefined);
             if (bf16Encode !== undefined && /^[0-4]$/.test(bf16Encode) && !options.globalAliases?.has("AS_SIMD_BF16_ENCODE"))
-                (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ENCODE", bf16Encode);
+                tuneAlias(floatBuffers, "AS_SIMD_BF16_ENCODE", bf16Encode);
             const tunedX64Float = speedProfile && simdTarget() === "x64" &&
                 (engine === "v8" || engine === "jsc" || engine === "wago");
             const halfE5M2 = process.env["AS_SIMD_HALF_E5M2_WORDS"] ??
                 (tunedX64Float ? "3" : undefined);
             if (halfE5M2 !== undefined && /^[023]$/.test(halfE5M2) && !options.globalAliases?.has("AS_SIMD_HALF_E5M2_WORDS"))
-                (options.globalAliases ??= new Map()).set("AS_SIMD_HALF_E5M2_WORDS", halfE5M2);
+                tuneAlias(floatBuffers, "AS_SIMD_HALF_E5M2_WORDS", halfE5M2);
             const nanMask = process.env["AS_SIMD_FLOAT_NAN_MASK"] ?? (tunedX64Float ? "2" : undefined);
             if ((nanMask === "1" || nanMask === "2") && !options.globalAliases?.has("AS_SIMD_FLOAT_NAN_MASK"))
-                (options.globalAliases ??= new Map()).set("AS_SIMD_FLOAT_NAN_MASK", nanMask);
+                tuneAlias(floatVector, "AS_SIMD_FLOAT_NAN_MASK", nanMask);
             const bf16Round = process.env["AS_SIMD_BF16_ROUND_MASK"] ?? (tunedX64Float && engine === "wago" ? "1" : undefined);
             if (bf16Round === "1" && !options.globalAliases?.has("AS_SIMD_BF16_ROUND_MASK"))
-                (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ROUND_MASK", "1");
+                tuneAlias(floatBuffers, "AS_SIMD_BF16_ROUND_MASK", "1");
         }
         const quartets = privateMemory && speedProfile ? fuseHexQuartets(parser, !(canSpecialize && x64Jsc)) : 0;
         if (quartets && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
