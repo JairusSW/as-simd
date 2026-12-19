@@ -6,13 +6,13 @@ import {
   type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeLengths, type UtfEncodeProbes, type UtfTwoByteEncode,
 } from "./utf-supplementary-encode.js";
 import {
-  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Node, Parser, Source, SourceKind, Tokenizer,
+  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, ImportStatement, Node, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
 // These signatures describe the parsed decoder, its ASCII branch and the
-// declarations that supply the two lookup addresses. They permit a copied or
-// renamed package while rejecting changes to the proven operations.
+// declarations that supply the two lookup addresses. Resolve the imports from
+// the decoder so a renamed file retains the same proof.
 const recognized = new Map([
   ["utf8", "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59"],
   ["common", "4b43dfe185473d1cfb37ebd8952739e41abbfc22bc39eac5da3947875e6d7166"],
@@ -643,11 +643,12 @@ export function scheduleSupplementaryUtf(
   const byPath = new Map(parser.sources.map(source => [source.internalPath, source]));
   let owner: Source | undefined;
   for (const source of parser.sources) {
-    if (!source.internalPath.endsWith("/utf8")) continue;
-    const prefix = source.internalPath.slice(0, -"utf8".length);
-    if ([...recognized].every(([name, signature]) => {
-      const found = byPath.get(prefix + name);
-      return !!found && createHash("sha256").update(ASTBuilder.build(found)).digest("hex") === signature;
+    if (createHash("sha256").update(ASTBuilder.build(source)).digest("hex") !== recognized.get("utf8")) continue;
+    if (["common", "tables"].every(name => {
+      const imported = source.statements.find(stmt =>
+        stmt instanceof ImportStatement && stmt.path.value === `./${name}`) as ImportStatement | undefined;
+      const dependency = byPath.get(imported?.internalPath ?? "");
+      return !!dependency && createHash("sha256").update(ASTBuilder.build(dependency)).digest("hex") === recognized.get(name);
     })) {
       owner = source;
       break;

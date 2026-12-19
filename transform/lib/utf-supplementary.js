@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import { scheduleUtfEncodeLengths, scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, wrapUtfBmpPrefix, scheduleUtfSampledEncoder, scheduleUtfTwoByteEncode, } from "./utf-supplementary-encode.js";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, ImportStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const recognized = new Map([
     ["utf8", "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59"],
     ["common", "4b43dfe185473d1cfb37ebd8952739e41abbfc22bc39eac5da3947875e6d7166"],
@@ -569,12 +569,12 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const byPath = new Map(parser.sources.map(source => [source.internalPath, source]));
     let owner;
     for (const source of parser.sources) {
-        if (!source.internalPath.endsWith("/utf8"))
+        if (createHash("sha256").update(ASTBuilder.build(source)).digest("hex") !== recognized.get("utf8"))
             continue;
-        const prefix = source.internalPath.slice(0, -"utf8".length);
-        if ([...recognized].every(([name, signature]) => {
-            const found = byPath.get(prefix + name);
-            return !!found && createHash("sha256").update(ASTBuilder.build(found)).digest("hex") === signature;
+        if (["common", "tables"].every(name => {
+            const imported = source.statements.find(stmt => stmt instanceof ImportStatement && stmt.path.value === `./${name}`);
+            const dependency = byPath.get(imported?.internalPath ?? "");
+            return !!dependency && createHash("sha256").update(ASTBuilder.build(dependency)).digest("hex") === recognized.get(name);
         })) {
             owner = source;
             break;
