@@ -6,9 +6,13 @@ export function simdTarget(): string | undefined {
   return target === "native" ? process.arch : target;
 }
 
-export function portableSaturationDefaults(): boolean {
+export function portableProfile(): boolean {
   const target = simdTarget();
   return (target === undefined || target === "portable") && process.env["AS_SIMD_ENGINE"] === undefined;
+}
+
+export function portableSaturationDefaults(): boolean {
+  return portableProfile();
 }
 
 export function crossSignSaturationEnabled(native: boolean, unsignedClamp = false): boolean {

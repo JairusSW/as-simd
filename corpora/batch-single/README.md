@@ -71,6 +71,15 @@ over the previous profiles. JSON escape throughput was within 1% of
 the prior control. The JavaScriptCore Base64 and URI scanners lost
 about 5% and 4% at 64 KiB. AMD64 Wago uses its per-vector schedule.
 
+The target-independent portable speed profile now selects eight
+accumulators and complement counting for eligible byte inequalities.
+Across the 11 scanners at 1 MiB, it improves 2.68×, 3.09×, and 1.26× on
+M4 V8, JavaScriptCore, and Wago; AMD64 V8 and JavaScriptCore improve
+1.16× and 1.09×. AMD64 Wago is 0.98× the previous portable module.
+The [full six-engine capture and tradeoffs](../cohort/README.md#portable-scanner-batching-default)
+include both 64 KiB and 1 MiB comparisons. The architecture- and
+engine-tuned defaults above are unchanged.
+
 The opt-in `compare` variant turns saturating sign predicates into
 ordinary comparisons before batching. On V8, it raised the JSON
 escape result from 55% of the prior control in the first sweep to

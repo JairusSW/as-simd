@@ -11,6 +11,50 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Portable scanner batching default
+
+The portable speed profile now batches independent `popcnt(bitmask(...))`
+counts in eight SIMD accumulators and counts a complement once per batch
+for eligible byte inequalities. This applies to 11 ordinary AssemblyScript
+scanners, including UTF-8, JSON, CSV, and character classes. It uses the
+existing proof of independent predicates, memory bounds, and lane masks;
+the original loop handles short inputs and tails. The tuned engine profiles
+retain their selected schedules. `AS_SIMD_BATCH_SINGLE=0` restores the
+previous portable native module byte for byte.
+
+These ratios compare the new portable native module with the previous
+portable native module at `ce6de8fc`, using the same compiler and Twitter
+fixture. Nine samples in both module orders give each per-program ratio;
+columns show geometric means across the 11 changed scanners and all 24
+programs. Wago used revision `227dfd64`.
+
+| Host | Engine | 64 KiB scanners | 64 KiB cohort | 1 MiB scanners | 1 MiB cohort |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 2.67× | 1.56× | 2.68× | 1.58× |
+| M4 Max | JavaScriptCore | 3.09× | 1.68× | 3.09× | 1.68× |
+| M4 Max | Wago | 1.22× | 1.09× | 1.26× | 1.11× |
+| Ryzen 9 5950X | V8 | 1.17× | 1.08× | 1.16× | 1.07× |
+| Ryzen 9 5950X | JavaScriptCore | 1.10× | 1.03× | 1.09× | 1.05× |
+| Ryzen 9 5950X | Wago | 0.99× | 1.00× | 0.98× | 0.99× |
+
+The 1 MiB AMD64 Wago result is a 2.1% loss across the changed scanners
+and 1.3% across the cohort. AMD64 JavaScriptCore also loses 6–7% on the
+individual URI and Base64 scanners at 1 MiB, despite its overall gain.
+These are measured tradeoffs of one portable binary across engines.
+The output and trap checks passed, and the SIMD-free default and disabled
+optimizer modules remain byte identical to the previous revision.
+
+[Modules, fixture, hashes, and raw paired receipts](results/portable-batch-ce6de8fc.tar.gz)
+can be verified after extraction with
+`node corpora/cohort/report-portable-batch.mjs <extracted>/portable-batch`.
+The archive also keeps the four-, simple-, and eight-accumulator screen.
+To rebuild the selected module, compile `corpora/applications/index.ts`
+with `--config none --enable simd -O3 --exportRuntime --transform ./transform`;
+compile the old control with `AS_SIMD_BATCH_SINGLE=0`. Run
+`corpora/check.mjs` and `corpora/stream-order/traps.mjs --prime-heap --large-groups`
+against both modules before timing with `corpora/applications/run.mjs`
+in both module orders. Use `atock` for builds, tests, and timing.
+
 ## Portable signed saturation schedule screen
 
 The default SIMD-free build leaves grouped signed saturation off when no

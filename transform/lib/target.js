@@ -2,9 +2,12 @@ export function simdTarget() {
     const target = process.env["AS_SIMD_TARGET"];
     return target === "native" ? process.arch : target;
 }
-export function portableSaturationDefaults() {
+export function portableProfile() {
     const target = simdTarget();
     return (target === undefined || target === "portable") && process.env["AS_SIMD_ENGINE"] === undefined;
+}
+export function portableSaturationDefaults() {
+    return portableProfile();
 }
 export function crossSignSaturationEnabled(native, unsignedClamp = false) {
     const setting = process.env[unsignedClamp ? "AS_SIMD_CROSS_SIGN_UNSIGNED_CLAMP" : "AS_SIMD_CROSS_SIGN_SATURATION"];
