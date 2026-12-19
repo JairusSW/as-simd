@@ -25,7 +25,7 @@ export declare function wordFor(loop: Statement, allowSingleStore?: boolean, all
     i: string;
     blocks: string;
     first: string | undefined;
-    type: "i32" | "u32" | "usize";
+    type: "i32" | "usize" | "u32";
     byteStride: boolean;
     statements: Statement[];
 } | undefined;
