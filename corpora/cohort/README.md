@@ -11,6 +11,35 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Current portable native versus stock and handwritten SIMD
+
+At `70b5bf01`, the 24-program cohort compared the current portable native
+module directly with stock and handwritten SIMD. The stock and handwritten
+modules were byte identical across the archived ARM64 and AMD64 builds;
+the current portable module and fixture hashes match the portable batching
+qualification below. All three modules passed the output, tail, unaligned,
+and overlap oracle. The table shows geometric-mean input MiB/s across
+24 programs at 1 MiB, with paired samples in both module orders.
+
+| Host | Engine | Stock MiB/s | Portable MiB/s | Versus stock | Versus handwritten | Programs ≥1.5× stock |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 19,258 | 46,025 | 2.39× | 1.80× | 11/24 |
+| M4 Max | JavaScriptCore | 18,166 | 47,368 | 2.61× | 1.74× | 11/24 |
+| M4 Max | Wago | 13,499 | 33,154 | 2.46× | 1.20× | 11/24 |
+| Ryzen 9 5950X | V8 | 17,359 | 34,794 | 2.00× | 1.73× | 15/24 |
+| Ryzen 9 5950X | JavaScriptCore | 18,614 | 34,249 | 1.84× | 1.12× | 15/24 |
+| Ryzen 9 5950X | Wago | 13,853 | 25,632 | 1.85× | 1.04× | 18/24 |
+
+At 64 KiB, the portable/stock means range from 1.76× on Ryzen Wago to
+3.03× on M4 JavaScriptCore. The complete [modules, fixture, manifests,
+and raw receipts](results/current-70b5bf01-portable.tar.gz) can be replayed
+with `node corpora/cohort/report-current-portable.mjs <extracted>/current-portable`.
+That reporter rechecks hashes, both module orders, nine samples, all 24
+names, and the 64 KiB and 1 MiB summaries. The exact current head still
+has broad room for improvement: eight M4 V8 programs are below stock at
+1 MiB, including pointwise magnitude, brightness, and threshold maps at
+0.86–0.88×. Ryzen Wago reaches 1.04× handwritten on the geometric mean.
+
 ## Portable scanner batching default
 
 The portable speed profile now batches independent `popcnt(bitmask(...))`
