@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, CallExpression, FunctionDeclaration, IdentifierExpression,
+  ASTBuilder, CallExpression, FunctionDeclaration, IdentifierExpression, ImportStatement,
   Node, Parser, Source, SourceKind, Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
@@ -11,10 +11,40 @@ const fingerprints = {
   dotFP4: "5580fc8d9c6c3ea05ec26ad09a738e2aeb1e407c85c87fecde67dad4ab9f62b5",
 };
 const oldBlockFingerprint = "560cec33fb811602245b8f51125d9634affac547bb008e8453aec9e9fe1bb5b1";
+const helperFingerprints = new Map([
+  ["fp4Twice", "d108c2f23a5750ef681f20b48e91c3633d74c311dd018dd7cfcce8882a0d95ab"],
+  ["pairProducts", "679e907e64aa41b298944291399f13e0233694c63288cfbdbca817d4a91eb716"],
+  ["fp4LaneSums", "42028a1dca49707bbe1daf8d4233f2f3b306c5ce9ff0193215cf73bc61e46b7f"],
+  ["accumulateByteProducts", "a1f96215f06fe7212ec283e0687d9e41d04218f84d0386072f4cb81b42f91351"],
+  ["accumulateFP4", "1bd03225845b5fcbfd460bca4f870577283910e71cda4193d09e4f7cd9bf4fbf"],
+  ["sumFP4Lanes", "4450fd1838ea1c24a45359e3687fb6d8c5eb6bc58a9b1b6832327a5fce651f58"],
+  ["fp4LookupFour", "45e584b28bc604d25b75a35e26408d39183e75218724950c5ea68dcc63dad3ea"],
+]);
+const productTableFingerprint = "78ab14c2a2a74e3513a067d9326fd2c94a6e1292bf147245729e0dd048f2ab44";
+
+function matches(declaration: FunctionDeclaration | undefined, expected: string): boolean {
+  return !!declaration && createHash("sha256").update(ASTBuilder.build(declaration)).digest("hex") === expected;
+}
 
 export function fp4Source(parser: Parser): Source | undefined {
-  return parser.sources.find(source => source.internalPath === "assembly/float/dot" ||
-    source.internalPath === "~lib/as-simd/assembly/float/dot");
+  return parser.sources.find(source => {
+    const functions = new Map(source.statements
+      .filter((node): node is FunctionDeclaration => node instanceof FunctionDeclaration)
+      .map(node => [node.name.text, node]));
+    if (!Object.entries(fingerprints).every(([name, expected]) => {
+      const declaration = functions.get(name) ??
+        (name === "dotFP4BlockQuarterUnits" ? functions.get("dotFP4Block") : undefined);
+      const signature = declaration?.name.text === "dotFP4Block" ? oldBlockFingerprint : expected;
+      return matches(declaration, signature);
+    }) || ![...helperFingerprints].every(([name, expected]) => matches(functions.get(name), expected))) return false;
+    const imported = source.statements.find((node): node is ImportStatement =>
+      node instanceof ImportStatement &&
+      !!node.declarations?.some(declaration => declaration.name.text === "fp4ProductTable"));
+    const tables = parser.sources.find(owner => owner.internalPath === imported?.internalPath);
+    const product = tables?.statements.find((node): node is FunctionDeclaration =>
+      node instanceof FunctionDeclaration && node.name.text === "fp4ProductTable");
+    return matches(product, productTableFingerprint);
+  });
 }
 
 const magnitudes = [0, 1, 2, 3, 4, 6, 8, 12];
@@ -91,6 +121,7 @@ ${rows.join("\n")}
 
 export function specializeFp4PairTable(parser: Parser, owner: Source,
   mode: "compact" | "direct" | "radix" | "sign-fold"): boolean {
+  if (fp4Source(parser) !== owner) return false;
   const matched = [];
   for (let [name, fingerprint] of Object.entries(fingerprints)) {
     const find = (name: string) =>

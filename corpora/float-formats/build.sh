@@ -29,6 +29,8 @@ set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wa
   "$out/arm64-v8.wasm" "$out/arm64-jsc.wasm" "$out/arm64-wago.wasm" "$out/x64-v8.wasm" "$out/fp4-sign-fold.wasm"
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
+node transform/__tests__/fp4-source.test.mjs
+node corpora/float-formats/check-relocated-dot.mjs
 sh corpora/float-formats/build-strict-dot.sh
 sh corpora/float-formats/build-native-strict-dot.sh
 

@@ -514,6 +514,7 @@ export default class AsSimdTransform extends Transform {
             this.wordScratchPreset = "private";
         if (privateMemory && fallback.packedStoreScratch)
             this.wordScratchPreset ??= "private";
+        const fp4Owner = fp4Source(parser);
         const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
             (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
         const x64Compact = simdTarget() === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -559,12 +560,11 @@ export default class AsSimdTransform extends Transform {
         }
         if (privateMemory && !canSpecialize &&
             (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {
-            const owner = fp4Source(parser);
-            if (owner)
-                specializeFp4PairTable(parser, owner, fp4Table);
+            if (fp4Owner)
+                specializeFp4PairTable(parser, fp4Owner, fp4Table);
         }
         if (speedProfile && canSpecialize && arm64 && (engine === "jsc" || engine === "wago") &&
-            process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {
+            process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Owner) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
         }
         const bf16Prequiet = process.env["AS_SIMD_BF16_PREQUIET"] ??
@@ -578,7 +578,7 @@ export default class AsSimdTransform extends Transform {
         const mxFP4Scale = process.env["AS_SIMD_MX_FP4_SCALE"] ??
             (speedProfile && canSpecialize && (armJs || armWago) ? (engine === "jsc" ? "3" : "1") : undefined);
         if ((mxFP4Scale === "1" || mxFP4Scale === "2" || mxFP4Scale === "3") &&
-            !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Source(parser)) {
+            !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Owner) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_SCALE", mxFP4Scale);
         }
         const mxFP4GroupSetting = process.env["AS_SIMD_MX_FP4_GROUP"];
@@ -589,10 +589,10 @@ export default class AsSimdTransform extends Transform {
         const mxFP4Group = mxFP4GroupSetting ??
             (packedMXFP4 || (speedProfile && arm64 && (engine === "v8" || (armWago && canSpecialize))) ? "4" : undefined);
         if (privateMemory && (mxFP4Group === "2" || mxFP4Group === "4") &&
-            !options.globalAliases?.has("AS_SIMD_MX_FP4_GROUP") && fp4Source(parser)) {
+            !options.globalAliases?.has("AS_SIMD_MX_FP4_GROUP") && fp4Owner) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_GROUP", mxFP4Group);
         }
-        if (privateMemory && packedMXFP4 && !options.globalAliases?.has("AS_SIMD_MX_FP4_PIPELINE") && fp4Source(parser)) {
+        if (privateMemory && packedMXFP4 && !options.globalAliases?.has("AS_SIMD_MX_FP4_PIPELINE") && fp4Owner) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_PIPELINE", mxFP4Pipeline);
         }
         const floatBuffers = parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||

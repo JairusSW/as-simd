@@ -99,6 +99,16 @@ then pass the 12 module paths listed in `build.sh` to `check.mjs` and
 `check-mx.mjs`; pass the eight native strict-dot paths listed in
 `build-native-strict-dot.sh` to `check-strict-dot.mjs`.
 
+FP4 source tuning now follows verified declarations rather than a package
+path. The selector checks the dot functions, their lane and scalar
+helpers, and the imported E2M1 product table before enabling its
+compile-time schedules. `test:float` also compiles a renamed copy of the
+source in SIMD and SIMD-free modes, compares the tuned Wasm function
+bodies with the original, and checks exact products, tails, and traps.
+Changed helper arithmetic or table entries fail the selector. This
+guarded source specialization remains distinct from the general
+loop-lowering passes.
+
 The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. A separate bit-pattern fixture checks OFP8
 Appendix A's 464 and 61,440 overflow ties and their neighbors in FP32,
