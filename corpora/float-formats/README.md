@@ -86,6 +86,19 @@ The GitHub Actions test workflow runs the same conformance suite.
 The suite also builds the automatic ARM64 profiles for V8, JavaScriptCore,
 and Wago, including the grouped MXFP4 dot schedule selected for Wago.
 
+At `d879d609`, the 12 Wasm variants from `build.sh` were also run on a
+Ryzen 5950X under Node 26.4.0. `check.mjs` passed every format encoding,
+FP32/FP64 rounding boundary, packed tail, and ordered arithmetic check;
+`check-mx.mjs` passed UE8M0 scaling and all 25 MX dot pairs. The eight
+non-threaded native strict-dot modules passed `check-strict-dot.mjs`,
+including exact trap spans. The Wasm bytes were built once on ARM64 and
+copied to AMD64, so this verifies execution portability as well as the
+local build. To repeat the runtime check, stage `build/float-formats` and
+the three check scripts plus `exact-arithmetic.mjs` on the AMD64 host,
+then pass the 12 module paths listed in `build.sh` to `check.mjs` and
+`check-mx.mjs`; pass the eight native strict-dot paths listed in
+`build-native-strict-dot.sh` to `check-strict-dot.mjs`.
+
 The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. A separate bit-pattern fixture checks OFP8
 Appendix A's 464 and 61,440 overflow ties and their neighbors in FP32,
