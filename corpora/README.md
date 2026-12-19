@@ -1,5 +1,8 @@
 # AssemblyScript SIMD corpus
 
+Run `npm run test:corpora` to build and check the complete standalone
+profile matrix after installing dependencies.
+
 ### Build the 24 standalone programs
 
 From the as-simd repository root, these commands compile and check each program against its handwritten and plain SIMD versions. All sources for this build are in this checkout.
