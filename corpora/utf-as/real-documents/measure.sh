@@ -16,11 +16,18 @@ for runtime in node bun; do
       unset UTF_BENCH_PAYLOADS
       export UTF_BENCH_WIKIPEDIA="$root/../utf-as/assembly/__benches__/fixtures/simdutf"
     fi
-    "$runtime" "$root/corpora/utf-as/run.mjs" \
-      "$modules/stock.wasm" "$modules/default-$engine.wasm" \
-      > "$out/$runtime-$fixture-stock-default.jsonl"
-    "$runtime" "$root/corpora/utf-as/run.mjs" \
-      "$modules/default-$engine.wasm" "$modules/stock.wasm" \
-      > "$out/$runtime-$fixture-default-stock.jsonl"
+    for pair in stock-default stock-portable portable-default; do
+      case "$pair" in
+        stock-default) first=stock.wasm; second=default-$engine.wasm ;;
+        stock-portable) first=stock.wasm; second=portable.wasm ;;
+        portable-default) first=portable.wasm; second=default-$engine.wasm ;;
+      esac
+      "$runtime" "$root/corpora/utf-as/run.mjs" \
+        "$modules/$first" "$modules/$second" \
+        > "$out/$runtime-$fixture-$pair-forward.jsonl"
+      "$runtime" "$root/corpora/utf-as/run.mjs" \
+        "$modules/$second" "$modules/$first" \
+        > "$out/$runtime-$fixture-$pair-reverse.jsonl"
+    done
   done
 done

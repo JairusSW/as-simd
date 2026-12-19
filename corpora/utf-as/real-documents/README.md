@@ -64,3 +64,43 @@ On an AMD64 host, pass an output directory and `x64` to `build.sh`, then
 pass that output directory to `measure.sh`. The scripts use the same source
 and fixture checks on either architecture. The measurement script skips a
 runtime if it is unavailable on the host.
+
+## Three-profile comparison at `b5a8197a`
+
+The [new ARM64 receipts](results/arm64-b5a8197a) compare stock SIMD, the
+portable as-simd profile, and an M4-targeted default compiled separately for
+V8 and JavaScriptCore. They use the same seven complete documents, pinned
+utf-as/json-as sources, AssemblyScript 0.28.21, and output-byte checks as the
+earlier capture. These runs used Node 26.4.0 and Bun 1.4.0 on an M4 Max.
+Each pair was measured in both module orders. Ratios are geometric means of
+the seven paired fixture ratios, with equal weight per fixture.
+
+| Runtime | Comparison | UTF-8 to UTF-16 | UTF-16 to UTF-8 |
+| --- | --- | ---: | ---: |
+| V8 | portable / stock | 1.000× | 1.155× |
+| V8 | tuned / portable | 0.998× | 1.056× |
+| V8 | tuned / stock | 1.007× | 1.221× |
+| JavaScriptCore | portable / stock | 1.008× | 1.077× |
+| JavaScriptCore | tuned / portable | 1.063× | 1.103× |
+| JavaScriptCore | tuned / stock | 1.077× | 1.241× |
+
+The ratios are time in the first profile divided by time in the second.
+The portable profile already captures much of the V8 encoder gain. The
+remaining JSC gain is larger in both directions. The pairwise ratios are
+from separate runs, so their products need not equal the direct stock/default
+ratios. Host snapshots recorded concurrent virtualization and other CPU
+activity, so these small differences need confirmation on a quieter host.
+
+An extra candidate enabled the generic `AS_SIMD_UTF16_LENGTH=ascii` pass in
+the portable profile. Against portable, the seven-document geometric means
+were 0.999× decode and 0.998× encode on V8, and 1.008× decode and 1.005×
+encode on JSC. The largest individual change was Russian HTML decode on JSC
+at 1.079×; the aggregate did not justify a portable default change. Its
+paired receipts are `*-length-{forward,reverse}.jsonl` in the same directory.
+
+`build.sh` now also builds `portable.wasm`, and `measure.sh` records all three
+pairs in both orders. Reproduce with the commands above, then summarize with:
+
+```sh
+python3 corpora/utf-as/real-documents/report.py build/utf-real/results
+```

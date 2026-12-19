@@ -11,6 +11,9 @@ cp "$root/corpora/utf-as/installed.ts" "$out/installed.ts"
 cd "$out"
 asc="$root/node_modules/.bin/asc"
 "$asc" installed.ts -O3 --enable simd --exportRuntime -o stock.wasm
+(unset AS_SIMD_TARGET AS_SIMD_ENGINE
+ "$asc" installed.ts -O3 --enable simd --exportRuntime \
+   --transform as-simd -o portable.wasm)
 for engine in v8 jsc; do
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
     "$asc" installed.ts -O3 --enable simd --exportRuntime \
