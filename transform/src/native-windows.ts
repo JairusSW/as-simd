@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { boxSumResult, boxSumWidth, factorBoxWeights, groupBoxRows, groupedBoxSumsEnabled, portableBoxSums, scheduleBoxSum, scheduleGroupedBox, scheduleSeparableBox } from "./box-sums.js";
 import { integerSplat } from "./integer-splat.js";
-import { simdTarget } from "./target.js";
+import { portableProfile, simdTarget } from "./target.js";
 import { windowShifts } from "./window-intervals.js";
 
 function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
@@ -214,12 +214,17 @@ export function nativeWindowSchedule(speedBuild: boolean) {
   const setting = process.env["AS_SIMD_NATIVE_WINDOWS"];
   const engine = process.env["AS_SIMD_ENGINE"];
   const target = simdTarget();
+  // Keep short portable loops on the ordinary path to limit the extra bounds
+  // and overlap dispatch to spans of at least 64 KiB.
+  const portableRoll = speedBuild && setting === undefined && portableProfile();
   const armWago = target === "arm64" && engine === "wago";
   const profile =
+    portableRoll ||
     (target === "x64" && (engine === "v8" || engine === "wago")) ||
     (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
   const adaptive = setting === "adaptive" || (setting === undefined && target === "arm64" && engine === "jsc");
-  const layout = setting === "adaptive" ? "roll4" : setting ?? (armWago ? "roll-stream4-index" : profile ? "roll4" : "");
+  const layout = setting === "adaptive" ? "roll4" : setting ??
+    (armWago ? "roll-stream4-index" : portableRoll ? "roll2" : profile ? "roll4" : "");
   const laneSetting = process.env["AS_SIMD_NATIVE_LANE_WINDOWS"];
   if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
     "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
@@ -271,7 +276,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
       (target === "x64" && engine === "v8" || (target === "x64" || target === "arm64") && engine === "wago"))
     rowLayouts.unshift("horizontal-gradient-tree4");
   return {
-    layout, minimum: minimumOverride ?? cutoff,
+    layout, minimum: minimumOverride ?? (portableRoll ? 4096 : cutoff),
     adaptive, wide, laneWindows, stridedEngine,
     rowLayouts, rowMinimum: minimumOverride ?? 64, binaryExtremaOnly: false,
     rectangularGradientRows: setting === undefined && target === "x64" && engine === "wago" ? 3 : 5,

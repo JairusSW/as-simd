@@ -4,6 +4,21 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const dir = "build/word-window-tests";
 mkdirSync(dir, { recursive: true });
+const portableSource = "corpora/byte-windows/index.ts";
+const portablePlain = dir + "/portable-plain.wasm";
+const portableDefault = dir + "/portable-default.wasm";
+const portableWat = dir + "/portable-default.wat";
+const portableEnv = { ...process.env };
+for (const key of ["AS_SIMD_TARGET", "AS_SIMD_ENGINE", "AS_SIMD_NATIVE_WINDOWS"]) delete portableEnv[key];
+execFileSync("node_modules/.bin/asc", [portableSource, "--config", "none", "--enable", "simd", "-O3",
+  "-o", portablePlain]);
+execFileSync("node_modules/.bin/asc", [portableSource, "--config", "none", "--enable", "simd", "-O3",
+  "--transform", "./transform", "-o", portableDefault, "-t", portableWat], { env: portableEnv });
+assert.equal(readFileSync(portableWat, "utf8").match(/loop .*as-simd-native-windows/g)?.length, 3);
+for (const range of [[], ["--large"]])
+  execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", ...range,
+    portablePlain, portableDefault], { stdio: "inherit" });
+
 const binarySource = "corpora/byte-windows/binary-morphology.ts";
 const nativeBinary = dir + "/binary-native.wasm";
 const packedBinary = dir + "/binary-packed.wasm";

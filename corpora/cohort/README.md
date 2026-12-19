@@ -11,6 +11,67 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Portable rolling byte windows
+
+The portable speed profile now selects a two-vector rolling schedule for
+eligible byte-window loops of at least 64 KiB. The matcher proves the
+window loads, destination range, overlap, and trap-safe execution before
+selecting the loop; shorter and unmatched spans use the previous path.
+The rule has no source or function names. It selects the three-tap maximum,
+minimum, and XOR parity examples in `corpora/byte-windows/index.ts` and the
+horizontal maximum in the 24-program application corpus. SIMD-free output
+is byte identical to the prior build.
+
+These are paired throughput ratios to the previous portable native module
+at `b95672c6`. The application table measures the horizontal maximum and
+combines nine samples in both module orders at each size. Node, Bun, and
+Wago used buffer phase zero; the Ryzen JavaScriptCore shell used its
+managed allocation, 64 MiB rounds, and
+2,048 warmup calls; the other engines used 8 MiB rounds.
+
+| Host | Engine | 64 KiB | 1 MiB |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 1.15× | 1.04× |
+| M4 Max | JavaScriptCore (Bun) | 1.13× | 1.21× |
+| M4 Max | Wago | 2.38× | 2.59× |
+| Ryzen 9 5950X | V8 | 1.44× | 1.45× |
+| Ryzen 9 5950X | JavaScriptCore (`jsc`) | 1.04× | 1.06× |
+| Ryzen 9 5950X | Wago | 1.74× | 1.92× |
+
+The separate three-window corpus at 1 MiB qualifies the other matched
+operations. Each cell is selected/control throughput.
+
+| Host and engine | Maximum | Minimum | XOR parity |
+| --- | ---: | ---: | ---: |
+| M4 V8 | 1.04× | 1.06× | 1.02× |
+| M4 JavaScriptCore | 1.21× | 1.18× | 1.00× |
+| M4 Wago | 2.60× | 2.60× | 2.60× |
+| Ryzen V8 | 1.14× | 1.18× | 1.16× |
+| Ryzen JavaScriptCore | 0.92× | 1.03× | 0.93× |
+| Ryzen Wago | 1.63× | 1.89× | 1.91× |
+
+Ryzen JavaScriptCore has a repeatable 7–8% loss on maximum and XOR parity
+in this corpus; its application-corpus orders disagree, so the 1.04–1.06×
+figures there are uncertain. The portable schedule is a cross-engine
+throughput tradeoff, not a universal win. The selected horizontal maximum
+is 2.57× stock SIMD on M4 Wago and 1.92× on Ryzen Wago at 1 MiB. The
+24-program Wago geometric mean improves by 4.4% and 0.9%, respectively,
+because only one exported application body changes. Module size grows
+from 15,525 to 15,761 bytes.
+
+The [exact modules, input, hashes, alternative schedules, and raw paired
+receipts](results/portable-windows-b95672c6.tar.gz) can be replayed with
+`node corpora/cohort/report-portable-windows.mjs <extracted>/portable-windows`.
+The archive includes the JavaScriptCore shell runner. Build the application
+modules from `corpora/applications/index.ts` with
+`--config none --enable simd -O3 --exportRuntime --transform ./transform`;
+`AS_SIMD_NATIVE_WINDOWS=0` produces the archived control for this corpus.
+Build the three-window corpus from `corpora/byte-windows/index.ts` with the
+same flags. Run `corpora/check.mjs`,
+`corpora/stream-order/traps.mjs --prime-heap --large-groups`, and
+`corpora/byte-windows/check-native.mjs --large` before measuring under
+`atock`.
+
 ## Current portable native versus stock and handwritten SIMD
 
 At `70b5bf01`, the 24-program cohort compared the current portable native
