@@ -35,7 +35,7 @@ export AS_SIMD_HALFWORD_SUITE=q15
 arch=arm64
 out=build/q15-words/results
 sh corpora/dot/build-halfword.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: constant Q15 windows' -- \
+atock -t bench -d 'as-simd: constant Q15 windows' -e 10m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```

@@ -54,9 +54,9 @@ sh corpora/json-as/decimal-fold/build.sh x64
 models=build/corpora/json-window/models
 payloads=build/corpora/json-window/upstream/assembly/__benches__/payloads
 out=build/json-number/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Canada decimals' -- \
+atock -t bench -d 'as-simd: Canada decimals' -e 10m -- \
   sh corpora/json-as/decimal-fold/measure.sh build/json-number "$payloads" "$models" hub "$out"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: handwritten decimals' -- \
+atock -t bench -d 'as-simd: handwritten decimals' -e 10m -- \
   sh corpora/json-as/decimal-fold/measure.sh build/json-number "$payloads" "$models" hub "$out" '' hand
 node corpora/json-as/decimal-fold/report.mjs build/json-number "$payloads/canada.min.json" "$out"
 ```

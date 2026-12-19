@@ -74,7 +74,7 @@ npm run build:transform
 arch=arm64
 out=build/adler-pair-weights/results/$arch
 sh corpora/zlib/build-pair-weights.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Adler byte-pair weights' -- \
+atock -t bench -d 'as-simd: Adler byte-pair weights' -e 10m -- \
   env AS_SIMD_HALFWORD_SUITE=adler-pair-weights sh corpora/dot/measure-halfword.sh \
   "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -165,7 +165,7 @@ out=build/adler-narrow-reductions
 sh corpora/zlib/build-narrow-reductions.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
 export AS_SIMD_HALFWORD_SUITE=adler-narrow-reductions
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Adler checksum widening' -- \
+atock -t bench -d 'as-simd: Adler checksum widening' -e 5m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out/results" "$out/runner/wago" 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
 ```
@@ -285,7 +285,7 @@ input=build/twitter.min.json
 out=build/adler-groups/receipts
 sh corpora/zlib/build-schedules.sh "$arch"
 node corpora/zlib/check-adler-groups.mjs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped Adler encoders' -- \
+atock -t bench -d 'as-simd: grouped Adler encoders' -e 10m -- \
   sh corpora/zlib/measure-schedules.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" \
     4096 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
@@ -330,7 +330,7 @@ npm run build:transform
 arch=arm64
 input=build/twitter.min.json
 sh corpora/zlib/forward-bulk.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: zlib forward copy' -- \
+atock -t bench -d 'as-simd: zlib forward copy' -e 10m -- \
   sh corpora/zlib/forward-bulk.sh "$arch" measure "$input" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "build/zlib-forward/$arch/results"
 ```
@@ -378,7 +378,7 @@ out=build/adler-word-group
 sh corpora/zlib/build-word-groups.sh "$arch"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/runner"
 export AS_SIMD_HALFWORD_SUITE=adler-word-group
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Adler word groups' -- \
+atock -t bench -d 'as-simd: Adler word groups' -e 5m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results" "$out/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
 ```
@@ -432,8 +432,7 @@ arch=arm64
 out=build/adler-word-batch
 sh corpora/zlib/build-word-groups.sh "$arch" adler-word-batch
 sh corpora/json-as/digit-runs/build-wago.sh "$out/runner"
-AS_SIMD_HALFWORD_SUITE=adler-word-batch python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
-  --owner 'as-simd: 64-byte packed Adler throughput' -- \
+AS_SIMD_HALFWORD_SUITE=adler-word-batch atock -t bench -d 'as-simd: 64-byte packed Adler throughput' -e 3m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results" "$out/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
 ```
@@ -483,7 +482,7 @@ out=build/adler-word-wide
 sh corpora/zlib/build-word-groups.sh arm64 adler-word-wide
 sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
 export AS_SIMD_HALFWORD_SUITE=adler-word-wide
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: 128-byte SIMD-free Adler schedules' -- \
+atock -t bench -d 'as-simd: 128-byte SIMD-free Adler schedules' -e 5m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out/results" "$out/runner/wago" 1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
 ```
@@ -537,7 +536,7 @@ root=build/adler-bulk-copy
 sh corpora/zlib/build-word-groups.sh arm64 adler-bulk-copy
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
 export AS_SIMD_HALFWORD_SUITE=adler-bulk-copy
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: zlib bulk copy and checksum' -- \
+atock -t bench -d 'as-simd: zlib bulk copy and checksum' -e 3m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago" \
   1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
@@ -593,7 +592,7 @@ root=build/adler-indexed-copy
 sh corpora/zlib/build-word-groups.sh arm64 adler-indexed-copy
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
 export AS_SIMD_HALFWORD_SUITE=adler-indexed-copy
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed zlib copy and checksum' -- \
+atock -t bench -d 'as-simd: indexed zlib copy and checksum' -e 3m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago" \
   1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"

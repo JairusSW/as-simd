@@ -76,7 +76,7 @@ export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 root=$JSON_PACKED_ROOT
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
-python3 ~/benchmark-lock.py --wait --planned-minutes 10 --owner 'as-simd: Classic JSON.Obj forwarding' -- \
+atock -t bench -d 'as-simd: Classic JSON.Obj forwarding' -e 10m -- \
   sh -ec '
     node corpora/json-as/packed-strings/build.mjs arm64 --source-ranges
     sh corpora/json-as/packed-strings/measure.sh arm64 "$JSON_PACKED_ROOT/results" "$1"

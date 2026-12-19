@@ -52,12 +52,12 @@ Use a sibling json-as checkout with dependencies installed, or set
 npm run build:transform
 sh corpora/json-as/string-entry/build-guarded.sh
 out=build/json-short-prefix
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete Twitter probes' -- \
+atock -t bench -d 'as-simd: complete Twitter probes' -e 10m -- \
   sh corpora/json-as/string-entry/measure-guarded.sh
 node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/results"
 node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/three-modes" three-modes
 node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/packed-swar" packed-swar
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free Twitter profile' -- \
+atock -t bench -d 'as-simd: SIMD-free Twitter profile' -e 10m -- \
   node corpora/json-as/profile-model.mjs "$out/twitter-swar.wasm" \
   "$out/upstream/assembly/__benches__/payloads/twitter.min.json" serialize "$out/twitter-swar.wat" 2400
 ```

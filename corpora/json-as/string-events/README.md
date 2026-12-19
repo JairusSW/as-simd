@@ -60,7 +60,7 @@ wago=build/json-string-events/wago-build
 out=build/json-classic/string-events/results
 sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/json-as/window-scan/wago.go "$revision"
 AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Classic JSON string events' -- \
+atock -t bench -d 'as-simd: Classic JSON string events' -e 5m -- \
   sh corpora/json-as/first-lane/run.sh measure "$out" "$wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
@@ -100,7 +100,7 @@ revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 wago=build/json-string-events/exact-wago
 out=build/json-classic/string-events-exact/results
 sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/json-as/window-scan/wago.go "$revision"
-python3 ~/benchmark-lock.py --wait --planned-minutes 20 --owner 'as-simd: full Classic exact JSON string scans' -- sh -eu -c '
+atock -t bench -d 'as-simd: full Classic exact JSON string scans' -e 20m -- sh -eu -c '
   AS_SIMD_FIRST_LANE_JOBS=4 sh corpora/json-as/first-lane/run.sh build
   sh corpora/json-as/first-lane/run.sh measure "$1" "$2" "$3"
 ' sh "$out" "$wago/wago" "$revision"
@@ -148,7 +148,7 @@ revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 wago=build/json-string-events/exact-wago
 out=build/json-classic/string-events-resume/results
 AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: gated Classic string resume' -- \
+atock -t bench -d 'as-simd: gated Classic string resume' -e 4m -- \
   sh corpora/json-as/first-lane/run.sh measure "$out" "$wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
@@ -205,7 +205,7 @@ export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 wago=build/json-string-events/long-wago
 out=build/json-classic/string-events-long/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 20 --owner 'as-simd: full Classic JSON string scan' -- sh -eu -c '
+atock -t bench -d 'as-simd: full Classic JSON string scan' -e 20m -- sh -eu -c '
   AS_SIMD_FIRST_LANE_JOBS=4 sh corpora/json-as/first-lane/run.sh build
   sh corpora/json-as/digit-runs/build-wago.sh "$1" corpora/json-as/window-scan/wago.go "$2"
   sh corpora/json-as/first-lane/run.sh measure "$3" "$1/wago" "$2"

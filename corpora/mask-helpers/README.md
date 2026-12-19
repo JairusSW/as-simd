@@ -234,7 +234,7 @@ done
 input=build/unsigned-ranges/windows.bin
 for sweep in unsigned-simd unsigned-words; do
   out="build/unsigned-ranges/$arch-$sweep"
-  MASK_HELPERS_SWEEP="$sweep" python3 ~/benchmark-lock.py --wait --owner "as-simd: $sweep" -- \
+  MASK_HELPERS_SWEEP="$sweep" atock -t bench -d "as-simd: $sweep" -e 10m -- \
     sh corpora/mask-helpers/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
   MASK_HELPERS_SWEEP="$sweep" node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
 done
@@ -276,7 +276,7 @@ export AS_SIMD_RANGE_MODULES=build/general-ranges
 export MASK_HELPERS_SWEEP=unsigned-words
 input="$AS_SIMD_RANGE_MODULES/windows.bin"
 out="$AS_SIMD_RANGE_MODULES/results-$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: arbitrary packed intervals' -- \
+atock -t bench -d 'as-simd: arbitrary packed intervals' -e 10m -- \
   sh corpora/mask-helpers/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
 node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
 ```
@@ -315,7 +315,7 @@ mkdir -p build
 git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
 node corpora/mask-helpers/build.mjs "$arch"
 node corpora/mask-helpers/check.mjs "build/mask-helpers/$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD mask helpers' -- sh corpora/mask-helpers/measure.sh "$arch" build/twitter.min.json build/mask-helpers/results "$WAGO_STREAM_RUNNER"
+atock -t bench -d 'as-simd: SIMD mask helpers' -e 10m -- sh corpora/mask-helpers/measure.sh "$arch" build/twitter.min.json build/mask-helpers/results "$WAGO_STREAM_RUNNER"
 node corpora/mask-helpers/report.mjs "$arch" build/twitter.min.json build/mask-helpers/results
 ```
 

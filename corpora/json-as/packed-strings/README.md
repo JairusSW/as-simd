@@ -99,7 +99,7 @@ arch=arm64
 out=build/json-packed-strings
 node corpora/json-as/packed-strings/build.mjs "$arch"
 node corpora/json-as/packed-strings/check.mjs "$out/$arch/v8"/raw-{plain,gp,simd,both}.wasm
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed JSON strings' -- \
+atock -t bench -d 'as-simd: packed JSON strings' -e 10m -- \
   sh corpora/json-as/packed-strings/measure.sh "$arch" "$out/results" "$WAGO_MODEL_RUNNER"
 node corpora/json-as/packed-strings/report.mjs "$arch" "$out/results"
 ```
@@ -163,9 +163,9 @@ previous writer. [Ryzen measurements](word-ryzen-results).
 ```sh
 npm run build:transform
 sh corpora/json-as/packed-strings/build-words.sh arm64 twitter citm_catalog canada
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed JSON writers' -- \
+atock -t bench -d 'as-simd: packed JSON writers' -e 10m -- \
   sh corpora/json-as/packed-strings/measure-words.sh twitter citm_catalog canada
-AS_SIMD_JSON_PARSE_ONLY=1 python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON parse checks' -- \
+AS_SIMD_JSON_PARSE_ONLY=1 atock -t bench -d 'as-simd: JSON parse checks' -e 10m -- \
   sh corpora/json-as/packed-strings/measure-words.sh twitter citm_catalog canada
 out=build/json-word-writer
 for model in twitter citm_catalog canada; do
@@ -363,7 +363,7 @@ export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 root=$JSON_PACKED_ROOT
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
-python3 ~/benchmark-lock.py --wait --planned-minutes 7 --owner 'as-simd: fused quotes in full JSON models' -- \
+atock -t bench -d 'as-simd: fused quotes in full JSON models' -e 7m -- \
   sh -ec '
     node corpora/json-as/packed-strings/build.mjs arm64 --quoted
     for engine in v8 jsc wago; do
@@ -423,7 +423,7 @@ export JSON_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 root=$JSON_PACKED_ROOT
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/json-as/window-scan/wago.go "$JSON_WAGO_REVISION"
-python3 ~/benchmark-lock.py --wait --planned-minutes 12 --owner 'as-simd: packed quotes in short-string-heavy Classic models' -- \
+atock -t bench -d 'as-simd: packed quotes in short-string-heavy Classic models' -e 12m -- \
   sh -ec '
     node corpora/json-as/packed-strings/build.mjs arm64 --quoted
     sh corpora/json-as/packed-strings/measure.sh arm64 "$JSON_PACKED_ROOT/results" "$1"

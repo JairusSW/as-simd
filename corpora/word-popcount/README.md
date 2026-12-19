@@ -22,7 +22,7 @@ SIMD disabled.
 npm run build:transform
 arch=x64
 sh corpora/word-popcount/bench-loads.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: bitmap popcount loads' -- \
+atock -t bench -d 'as-simd: bitmap popcount loads' -e 10m -- \
   sh corpora/word-popcount/bench-loads.sh "$arch" measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "build/word-popcount-loads/results/$arch"
 ```

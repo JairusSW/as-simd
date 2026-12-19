@@ -42,7 +42,7 @@ export AS_SIMD_FORWARD_LAYOUT=grouped
 out="$AS_SIMD_FANOUT_MODULES/results-$arch"
 sh corpora/map-fanout/build-forward.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: forwarded outputs $engine" -- \
+  atock -t bench -d "as-simd: forwarded outputs $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --preset 65536 1048576
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --preset
@@ -175,7 +175,7 @@ export AS_SIMD_FANOUT_MODULES=build/map-join
 out="$AS_SIMD_FANOUT_MODULES/results-$arch"
 sh corpora/map-fanout/build-join.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: joined output passes $engine" -- \
+  atock -t bench -d "as-simd: joined output passes $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --join 4096 65536 1048576
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --join
@@ -343,7 +343,7 @@ export AS_SIMD_FANOUT_MODULES=build/map-forward-statistics
 out="$AS_SIMD_FANOUT_MODULES/results-$arch"
 sh corpora/map-fanout/build-statistics.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: forwarded output statistics $engine" -- \
+  atock -t bench -d "as-simd: forwarded output statistics $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --statistics 4096 65536 1048576
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --statistics
@@ -459,7 +459,7 @@ for Wago measurements.
 npm run build:transform
 arch=x64
 sh corpora/map-fanout/build.sh "$arch-v8" "$arch-jsc" "$arch-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: independent outputs' -- \
+atock -t bench -d 'as-simd: independent outputs' -e 10m -- \
   sh corpora/map-fanout/measure.sh "$arch" v8 build/twitter.min.json build/map-fanout/results
 ```
 
@@ -594,7 +594,7 @@ sh corpora/map-fanout/forward-fingerprint.sh build arm64
 sh corpora/json-as/digit-runs/build-wago.sh build/forward-word-fingerprint/wago-runner
 git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json \
   > build/twitter.min.json
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: output fingerprints' -- \
+atock -t bench -d 'as-simd: output fingerprints' -e 10m -- \
   sh corpora/map-fanout/forward-fingerprint.sh measure arm64 build/twitter.min.json
 ```
 
@@ -629,7 +629,7 @@ on Wago.
 export AS_SIMD_FORWARD_FINGERPRINT_SUITE=schedule
 sh corpora/map-fanout/forward-fingerprint.sh build arm64
 sh corpora/json-as/digit-runs/build-wago.sh build/forward-word-schedule/wago-runner
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint store scheduling' -- \
+atock -t bench -d 'as-simd: fingerprint store scheduling' -e 10m -- \
   sh corpora/map-fanout/forward-fingerprint.sh measure arm64 build/twitter.min.json
 ```
 
@@ -678,7 +678,7 @@ suite=map-forward-windows-tuned
 sh corpora/map-fanout/build-windows.sh arm64 "$suite"
 root=build/$suite
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: forwarded windows' -- \
+atock -t bench -d 'as-simd: forwarded windows' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json \
   "$root/results" "$root/wago-runner/wago" --"$suite" 4080 4096 65536 1048576
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
@@ -708,7 +708,7 @@ storing. It uses the same number of memory accesses as grouped SIMD.
 npm run build:transform
 arch=x64
 sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint maps' -- \
+atock -t bench -d 'as-simd: fingerprint maps' -e 10m -- \
   sh corpora/map-fanout/measure.sh "$arch" v8 build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
 node corpora/map-fanout/report.mjs build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
 ```
@@ -789,7 +789,7 @@ npm run build:transform
 arch=x64
 AS_SIMD_FINGERPRINT_SUITE=sources sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 out=build/map-fanout/fingerprint-sources/results-x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: shared fingerprint inputs' -- \
+atock -t bench -d 'as-simd: shared fingerprint inputs' -e 10m -- \
   sh corpora/map-fanout/measure.sh "$arch" jsc build/twitter.min.json "$out" --fingerprint-sources
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
 ```
@@ -860,7 +860,7 @@ export AS_SIMD_FINGERPRINT_MODULES=build/map-fanout/fingerprint-shifted
 AS_SIMD_FINGERPRINT_SUITE=shifted sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 out="$AS_SIMD_FINGERPRINT_MODULES/results-$arch"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: shifted fingerprint $engine" -- \
+  atock -t bench -d "as-simd: shifted fingerprint $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-sources
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
@@ -889,7 +889,7 @@ export AS_SIMD_FINGERPRINT_MODULES=build/map-fanout/fingerprint-finalizer
 AS_SIMD_FINGERPRINT_SUITE=finalizer sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 out="$AS_SIMD_FINGERPRINT_MODULES/results-$arch"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: full fingerprint $engine" -- \
+  atock -t bench -d "as-simd: full fingerprint $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-sources 65536 1048576
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
@@ -967,7 +967,7 @@ arch=arm64
 export WAGO_STREAM_RUNNER=/path/to/stream-order-wago
 AS_SIMD_FINGERPRINT_SUITE=pipeline sh corpora/map-fanout/build-fingerprint.sh "$arch-wago"
 out=build/map-fanout/fingerprint-pipeline/results-$arch
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago word pipeline' -- \
+atock -t bench -d 'as-simd: Wago word pipeline' -e 10m -- \
   sh corpora/map-fanout/measure.sh "$arch" wago build/twitter.min.json "$out" --fingerprint-pipeline 4096 65536 1048576
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-pipeline
 ```
@@ -992,7 +992,7 @@ VM and desktop activity. [Raw samples at both sizes](rotate-results/arm64).
 
 ```sh
 sh corpora/map-fanout/rotations.sh arm64 build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: GP fingerprint rotates' -- \
+atock -t bench -d 'as-simd: GP fingerprint rotates' -e 10m -- \
   env AS_SIMD_BUFFER_PHASE=0 sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/map-fingerprint-rotations/results/arm64
 ```
@@ -1022,7 +1022,7 @@ object-backed polyfill allocates.
 npm run build:transform
 export AS_SIMD_MAP_RUNTIME_FIXTURE=1 AS_SIMD_ROTATED_FINGERPRINT_ROOT=build/map-runtime-fingerprint
 sh corpora/map-fanout/rotations.sh arm64 build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: runtime fingerprint maps' -- \
+atock -t bench -d 'as-simd: runtime fingerprint maps' -e 10m -- \
   env AS_SIMD_BUFFER_PHASE=0 sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
 ```
@@ -1076,7 +1076,7 @@ schedule screen from the current checkout.
 
 ```sh
 sh corpora/map-fanout/screen-runtime-schedules.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 mixed map schedule comparisons' -- \
+atock -t bench -d 'as-simd: ARM64 mixed map schedule comparisons' -e 10m -- \
   sh corpora/map-fanout/screen-runtime-schedules.sh measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 ```
 
@@ -1122,7 +1122,7 @@ npm run build:transform
 export AS_SIMD_MAP_RUNTIME_FIXTURE=1 AS_SIMD_MAP_RUNTIME_STAGGER=default
 export AS_SIMD_ROTATED_FINGERPRINT_ROOT=build/map-runtime-stagger-default AS_SIMD_BUFFER_PHASE=0
 sh corpora/map-fanout/rotations.sh arm64 build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: mixed-output schedule' -- \
+atock -t bench -d 'as-simd: mixed-output schedule' -e 10m -- \
   sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
 ```
@@ -1190,7 +1190,7 @@ for schedule in stores stores-first stores-cursors stores-preload; do
   export AS_SIMD_MAP_RUNTIME_STAGGER="$schedule" AS_SIMD_ROTATED_FINGERPRINT_ROOT="build/map-runtime-$schedule"
   sh corpora/map-fanout/rotations.sh arm64 build
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: PCM store ordering' -- sh -eu -c '
+atock -t bench -d 'as-simd: PCM store ordering' -e 10m -- sh -eu -c '
   for schedule in stores stores-first stores-cursors stores-preload; do
     export AS_SIMD_MAP_RUNTIME_STAGGER="$schedule" AS_SIMD_ROTATED_FINGERPRINT_ROOT="build/map-runtime-$schedule"
     sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$1"
@@ -1259,7 +1259,7 @@ npm run build:transform
 sh corpora/map-fanout/build-float-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 out=build/map-fanout/float-fingerprint/results-$arch
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: float and GP $engine" -- \
+  atock -t bench -d "as-simd: float and GP $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-float 65536 1048576
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-float
@@ -1320,7 +1320,7 @@ arch=arm64
 out=build/map-fanout/float-fingerprint/results-fallback-$arch
 for engine in v8 jsc wago; do
   sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine"
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: packed float fallback $engine" -- \
+  atock -t bench -d "as-simd: packed float fallback $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-fallback 65536
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-fallback
@@ -1370,7 +1370,7 @@ arch=arm64
 out=build/map-fanout/float-fingerprint/float-lanes/results-$arch
 for engine in v8 jsc wago; do
   sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" lanes
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: scalar float lanes $engine" -- \
+  atock -t bench -d "as-simd: scalar float lanes $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
     "$out" --fingerprint-lanes 65536 1048576
 done
@@ -1435,7 +1435,7 @@ arch=arm64
 out=build/map-fanout/float-fingerprint/float-fused/results-$arch
 for engine in v8 jsc wago; do
   sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" fused
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: fused scalar maps $engine" -- \
+  atock -t bench -d "as-simd: fused scalar maps $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
     "$out" --fingerprint-fused 4096 65536 1048576
 done
@@ -1477,7 +1477,7 @@ arch=arm64
 out=build/map-fanout/float-fingerprint/float-scratch/results-$arch
 for engine in v8 jsc wago; do
   sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" scratch
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: fused map scratch $engine" -- \
+  atock -t bench -d "as-simd: fused map scratch $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
     "$out" --fingerprint-scratch 4096 65536 1048576
 done
@@ -1540,7 +1540,7 @@ arch=arm64
 sh corpora/map-fanout/build-three-channel.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 out=build/map-fanout/three-channel/results-$arch
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: three-channel fingerprint $engine" -- \
+  atock -t bench -d "as-simd: three-channel fingerprint $engine" -e 10m -- \
     sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
     "$out" --fingerprint-three-channel 65536 1048576
 done

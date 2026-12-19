@@ -104,7 +104,7 @@ npm run build:transform
 arch=x64
 payloads=../json-as/assembly/__benches__/payloads
 sh corpora/utf-as/native-dirty/build.sh "$arch" "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: native UTF-8 chunks' -- \
+atock -t bench -d 'as-simd: native UTF-8 chunks' -e 10m -- \
   sh corpora/utf-as/native-dirty/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-native-dirty "$payloads" \
   build/utf-native-dirty/presets native
@@ -130,7 +130,7 @@ npm run build:transform
 arch=x64
 payloads=../json-as/assembly/__benches__/payloads
 sh corpora/utf-as/native-dirty/build-ascii.sh "$arch" "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: consecutive clean UTF-8 blocks' -- \
+atock -t bench -d 'as-simd: consecutive clean UTF-8 blocks' -e 10m -- \
   sh corpora/utf-as/native-dirty/measure-ascii.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-native-ascii "$payloads" \
   build/utf-native-ascii/results ascii
@@ -225,7 +225,7 @@ for suite in width recovery; do
   export AS_SIMD_ASCII_SUITE="$suite"
   out="build/utf-ascii-$suite"
   sh corpora/utf-as/native-dirty/build-ascii.sh "$arch" "$payloads"
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: UTF-8 ASCII $suite" -- \
+  atock -t bench -d "as-simd: UTF-8 ASCII $suite" -e 10m -- \
     sh corpora/utf-as/native-dirty/measure-ascii.sh "$arch" "$payloads" "$UTF_WAGO_RUNNER"
   node corpora/utf-as/packed-words/report.mjs "$out" "$payloads" "$out/results" "ascii-$suite"
 done

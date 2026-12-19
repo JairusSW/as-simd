@@ -88,7 +88,7 @@ for engine in v8 jsc wago; do
     plain ascii-control ascii-pairs ascii-runs ascii-fused ascii-test
 done
 export UTF_FIXED_BASELINE=ascii-control UTF_BENCH_ASCII_RUNS=1
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: mixed UTF decoding' -- \
+atock -t bench -d 'as-simd: mixed UTF decoding' -e 5m -- \
   sh corpora/utf-as/fixed-width/measure.sh arm64 "$json" "$out" "$WAGO_RUNNER" \
     plain ascii-pairs ascii-runs ascii-fused
 ```
@@ -160,7 +160,7 @@ node corpora/utf-as/fixed-width/build.mjs "$arch" v8 two-test
 wiki=../utf-as/assembly/__benches__/fixtures/simdutf
 json=../json-as/assembly/__benches__/payloads
 out=build/utf-fixed-width/two-results/$arch
-python3 ~/benchmark-lock.py --wait --owner as-simd-two-byte-utf -- \
+atock -t bench -d as-simd-two-byte-utf -e 10m -- \
   sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" "$out" "$WAGO_RUNNER"
 UTF_FIXED_BASELINE=two-control node corpora/utf-as/fixed-width/report.mjs \
   "$arch" text "$json" "$out" '' plain two-hand two two-mixed two-window two-window-mixed
@@ -241,7 +241,7 @@ for engine in v8 jsc wago; do
     plain mask-control mask-loads mask-adaptive mask-default
 done
 node corpora/utf-as/fixed-width/build.mjs "$arch" v8 mask-test
-UTF_FIXED_BASELINE=mask-control python3 ~/benchmark-lock.py --wait --owner as-simd-utf-masks -- \
+UTF_FIXED_BASELINE=mask-control atock -t bench -d as-simd-utf-masks -e 10m -- \
   sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" \
   "$out" "$WAGO_RUNNER" plain mask-loads mask-adaptive
 UTF_FIXED_BASELINE=mask-control node corpora/utf-as/fixed-width/report.mjs \
@@ -307,7 +307,7 @@ wiki=../utf-as/assembly/__benches__/fixtures/simdutf
 out=build/utf-fixed-width/continuation-pairwise/results
 export UTF_FIXED_BASELINE=cont-default
 set -- plain cont-pairwise cont-pairwise-mixed cont-pairwise-dot
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: pairwise UTF-8 continuation masks' -- \
+atock -t bench -d 'as-simd: pairwise UTF-8 continuation masks' -e 10m -- \
   sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" "$out" "$WAGO_RUNNER" "$@"
 node corpora/utf-as/fixed-width/report.mjs "$arch" files "$json" "$out" '' "$@"
 node corpora/utf-as/fixed-width/report.mjs "$arch" wiki "$wiki" "$out" '' "$@"
@@ -418,7 +418,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/utf-as/th
 json=../json-as/assembly/__benches__/payloads
 wiki=../utf-as/assembly/__benches__/fixtures/simdutf
 export UTF_FIXED_BASELINE=narrow-control
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: bounded narrowing' -- \
+atock -t bench -d 'as-simd: bounded narrowing' -e 3m -- \
   sh corpora/utf-as/fixed-width/measure-two.sh arm64 "$json" "$wiki" \
   "$root/results" "$root/wago-build/wago" plain narrow-shuffle narrow-swizzle
 for suite in text files wiki; do
@@ -485,7 +485,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/utf-as/th
 json=../json-as/assembly/__benches__/payloads
 wiki=../utf-as/assembly/__benches__/fixtures/simdutf
 export UTF_FIXED_BASELINE=triplet-control
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 triplet prefix' -- \
+atock -t bench -d 'as-simd: UTF-8 triplet prefix' -e 10m -- \
   sh corpora/utf-as/fixed-width/measure-two.sh arm64 "$json" "$wiki" \
   "$root/prefix-results" "$root/wago-build/wago" plain triplet-runs triplet-prefix
 for suite in text files wiki; do
@@ -514,9 +514,9 @@ node corpora/utf-as/widen-loads/check-prefix-shape.mjs ../utf-as
 wiki=../utf-as/assembly/__benches__/fixtures/simdutf
 json=../json-as/assembly/__benches__/payloads
 out=build/utf-fixed-width/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 fixed-width runs' -- \
+atock -t bench -d 'as-simd: UTF-8 fixed-width runs' -e 10m -- \
   sh corpora/utf-as/fixed-width/measure.sh x64 "$json" "$out" "$WAGO_RUNNER" plain three reload auto
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete multilingual HTML' -- \
+atock -t bench -d 'as-simd: complete multilingual HTML' -e 10m -- \
   sh corpora/utf-as/fixed-width/wiki.sh x64 "$wiki" "$out" "$WAGO_RUNNER" plain three reload auto
 node corpora/utf-as/fixed-width/report.mjs x64 text "$json" "$out" '' plain three reload auto
 node corpora/utf-as/fixed-width/report.mjs x64 wiki "$wiki" "$out" '' plain three reload auto

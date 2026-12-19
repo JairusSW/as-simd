@@ -137,7 +137,7 @@ wago=build/json-escapes-wago
 out=build/json-classic/string-escapes/results
 sh corpora/json-as/digit-runs/build-wago.sh "$wago" corpora/json-as/window-scan/wago.go "$revision"
 AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON escape throughput' -- \
+atock -t bench -d 'as-simd: JSON escape throughput' -e 10m -- \
   sh -ec '
     mkdir -p "$1"
     node corpora/json-as/escapes/measure.mjs > "$1/paths-v8.jsonl"
@@ -188,7 +188,7 @@ export AS_SIMD_JSON_ESCAPE_CHECK=build/json-escape-owned-check
 AS_SIMD_JSON_OWNED_CHECK=1 node corpora/json-as/escapes/check.mjs
 AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
 out=build/json-classic/string-escapes/results-owned
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: owned JSON escape throughput' -- \
+atock -t bench -d 'as-simd: owned JSON escape throughput' -e 10m -- \
   sh -ec '
     mkdir -p "$1"
     node corpora/json-as/escapes/measure.mjs "$AS_SIMD_JSON_ESCAPE_CHECK" 1 owned > "$1/paths-v8.jsonl"

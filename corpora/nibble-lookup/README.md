@@ -50,7 +50,7 @@ root="$AS_SIMD_NIBBLE_MODULES"
 node corpora/nibble-lookup/input.mjs "$root/input.bin"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner" corpora/stream-order/wago.go
 export AS_SIMD_BITWISE_SUITE=packed-nibble-lookup AS_SIMD_BITWISE_MODULES="$root"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: ARM64 packed nibble lookup' -- \
+atock -t bench -d 'as-simd: ARM64 packed nibble lookup' -e 2m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$root/input.bin" "$root/results" \
     "$root/wago-runner/wago" 65536 1048576
 node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/input.bin" "$root/results" 65536 1048576
@@ -125,7 +125,7 @@ sh corpora/nibble-lookup/build-native.sh arm64
 node corpora/nibble-lookup/input.mjs "$root/input.bin"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner" corpora/stream-order/wago.go
 export AS_SIMD_BITWISE_SUITE=native-nibble-lookup AS_SIMD_BITWISE_MODULES="$root"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: ARM64 native nibble lookup' -- \
+atock -t bench -d 'as-simd: ARM64 native nibble lookup' -e 2m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$root/input.bin" "$root/results" \
     "$root/wago-runner/wago" 65536 1048576
 node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/input.bin" "$root/results" 65536 1048576

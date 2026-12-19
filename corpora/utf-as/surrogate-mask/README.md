@@ -63,11 +63,11 @@ On Hub, run each pair in a separate reservation with a handoff between batches.
 ```sh
 dir=build/utf-surrogate-mask
 payloads=../json-as/assembly/__benches__/payloads
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF handwritten mask' -- \
+atock -t bench -d 'as-simd: UTF handwritten mask' -e 10m -- \
   sh corpora/utf-as/surrogate-mask/measure.sh "$dir" "$payloads" "$dir/results" "$WAGO_RUNNER" hand hand lazy
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF mask and handwritten tags' -- \
+atock -t bench -d 'as-simd: UTF mask and handwritten tags' -e 10m -- \
   sh corpora/utf-as/surrogate-mask/measure.sh "$dir" "$payloads" "$dir/results" "$WAGO_RUNNER" packed auto pack
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF automatic tags' -- \
+atock -t bench -d 'as-simd: UTF automatic tags' -e 10m -- \
   sh corpora/utf-as/surrogate-mask/measure.sh "$dir" "$payloads" "$dir/results" "$WAGO_RUNNER" automatic auto-pack plain
 node corpora/utf-as/surrogate-mask/report.mjs "$payloads" "$dir" "$dir/results"
 ```

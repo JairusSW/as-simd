@@ -47,7 +47,7 @@ for family in utf digits canada twitter citm_catalog; do
 done
 sh corpora/inline-ctz/run.sh verify
 out=build/inline-ctz/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline zero counts' -- \
+atock -t bench -d 'as-simd: ARM64 V8 inline zero counts' -e 10m -- \
   sh corpora/inline-ctz/run.sh measure "$out"
 node corpora/inline-ctz/report.mjs "$out"
 ```
@@ -93,7 +93,7 @@ for family in utf digits match canada twitter citm_catalog; do
 done
 sh corpora/inline-ctz/run.sh verify
 out=build/inline-ctz32/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline 32-bit counts' -- \
+atock -t bench -d 'as-simd: ARM64 V8 inline 32-bit counts' -e 10m -- \
   sh corpora/inline-ctz/run.sh measure "$out"
 node corpora/inline-ctz/report.mjs "$out"
 
@@ -103,7 +103,7 @@ for family in digits canada twitter citm_catalog; do
 done
 sh corpora/inline-ctz/run.sh verify
 out=build/inline-ctz32/halfword-results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline halfword-mask counts' -- \
+atock -t bench -d 'as-simd: ARM64 V8 inline halfword-mask counts' -e 10m -- \
   sh corpora/inline-ctz/run.sh measure "$out"
 node corpora/inline-ctz/report.mjs "$out"
 ```

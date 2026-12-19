@@ -51,7 +51,7 @@ npm run build:transform
 sh corpora/word-indexed/build.sh arm64
 root=build/word-indexed-stream
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 indexed SWAR maps' -- \
+atock -t bench -d 'as-simd: ARM64 indexed SWAR maps' -e 4m -- \
   sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
@@ -138,7 +138,7 @@ npm run build:transform
 sh corpora/word-indexed/build-native.sh arm64
 root=build/word-indexed-stream
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: native indexed SIMD scheduling' -- \
+atock -t bench -d 'as-simd: native indexed SIMD scheduling' -e 4m -- \
   sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago" native
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root/native" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/native/results/arm64"
@@ -574,7 +574,7 @@ npm run build:transform
 sh corpora/word-indexed/build.sh arm64 locals
 root=build/word-indexed-stream
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed SWAR with named values' -- \
+atock -t bench -d 'as-simd: indexed SWAR with named values' -e 3m -- \
   sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago" locals
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_UNARY_MODULES="$root/locals" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/locals/results/arm64"

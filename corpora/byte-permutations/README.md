@@ -56,7 +56,7 @@ arch=x64
 input=build/twitter.min.json
 out=build/word-captures/receipts
 sh corpora/byte-permutations/build-captures.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: captured word profiles' -- \
+atock -t bench -d 'as-simd: captured word profiles' -e 10m -- \
   sh corpora/byte-permutations/measure-captures.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
 ```

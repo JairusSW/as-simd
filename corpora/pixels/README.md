@@ -43,7 +43,7 @@ for engine in v8 jsc wago; do
   sh corpora/pixels/build.sh arm64 "$engine"
 done
 sh corpora/json-as/digit-runs/build-wago.sh build/pixels-widen/wago-runner
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: pixel widening' -- \
+atock -t bench -d 'as-simd: pixel widening' -e 10m -- \
   sh corpora/pixels/measure.sh
 ```
 
@@ -106,7 +106,7 @@ the change enabled or disabled on V8, JavaScriptCore, and Wago.
 npm run build:transform
 sh corpora/pixels/native.sh build arm64
 sh corpora/json-as/digit-runs/build-wago.sh build/native-widen/wago-runner
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired widening loads' -- \
+atock -t bench -d 'as-simd: paired widening loads' -e 10m -- \
   sh corpora/pixels/native.sh measure arm64
 ```
 
@@ -154,7 +154,7 @@ npm run build:transform
 export AS_SIMD_WIDEN_CORPUS=maps
 sh corpora/pixels/native.sh build arm64
 sh corpora/json-as/digit-runs/build-wago.sh build/native-widen-maps/wago-runner
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired widening maps' -- \
+atock -t bench -d 'as-simd: paired widening maps' -e 10m -- \
   sh corpora/pixels/native.sh measure arm64
 ```
 

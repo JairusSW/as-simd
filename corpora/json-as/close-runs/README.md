@@ -54,7 +54,7 @@ rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 runner=build/json-close-runs/wago
 out=build/json-classic/close-runs/results
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/json-as/window-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --planned-minutes 22 --owner 'as-simd: Classic JSON closing runs' -- sh -eu -c '
+atock -t bench -d 'as-simd: Classic JSON closing runs' -e 22m -- sh -eu -c '
   AS_SIMD_FIRST_LANE_JOBS=4 sh corpora/json-as/first-lane/run.sh build
   sh corpora/json-as/first-lane/run.sh measure "$1" "$2" "$3"
 ' sh "$out" "$runner/wago" "$rev"

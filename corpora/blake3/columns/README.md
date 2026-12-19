@@ -56,7 +56,7 @@ path. Use `columns` for the first handwritten comparison and
 `columns-auto` for the automatic and two-chunk comparisons.
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 column and tail comparison' -- \
+atock -t bench -d 'as-simd: BLAKE3 column and tail comparison' -e 10m -- \
   sh corpora/blake3/columns/measure.sh build/blake-columns build/blake-columns/results hub "$WAGO_RUNNER" columns-auto
 node corpora/blake3/report.mjs build/blake-columns corpora/results/hub-blake-columns-auto-bun
 ```
@@ -157,7 +157,7 @@ the recognized source or its dependencies.
 ```sh
 npm run build:transform
 python3 corpora/blake3/columns/build-transpose.py ../blake-as wago
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 exact batches' -- \
+atock -t bench -d 'as-simd: BLAKE3 exact batches' -e 10m -- \
   sh corpora/blake3/columns/measure.sh build/blake-transpose build/blake-transpose/results hub "$WAGO_RUNNER" transpose
 node corpora/blake3/report.mjs build/blake-transpose corpora/results/hub-blake-transpose-wago
 ```
@@ -207,7 +207,7 @@ arch=x64
 engine=wago
 out=build/blake-tree/results-$arch
 python3 corpora/blake3/columns/build-transpose.py ../blake-as "$engine" tree "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 whole subtrees' -- \
+atock -t bench -d 'as-simd: BLAKE3 whole subtrees' -e 10m -- \
   sh corpora/blake3/columns/measure-tree.sh "$arch" "$engine" "$out" "$WAGO_RUNNER"
 node corpora/blake3/report.mjs "build/blake-tree/$arch-$engine" "$out/$arch-$engine" batch-tree
 ```
@@ -358,7 +358,7 @@ npm run build:transform
 arch=arm64
 out=build/blake-paired/results/$arch
 python3 corpora/blake3/columns/build-paired.py ../blake-as "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 paired columns' -- \
+atock -t bench -d 'as-simd: BLAKE3 paired columns' -e 10m -- \
   sh -ec 'for engine in v8 jsc wago; do
     sh corpora/blake3/columns/measure-tree.sh "$1" "$engine" "$2" "$3" pair
   done' sh "$arch" "$out" "$WAGO_RUNNER"
@@ -462,7 +462,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/blake3/wag
 for engine in v8 wago; do
   python3 corpora/blake3/columns/build-transpose.py ../blake-as "$engine" remainder-default arm64
 done
-python3 ~/benchmark-lock.py --wait --planned-minutes 6 --owner 'as-simd: BLAKE3 suffixes' -- sh -eu -c '
+atock -t bench -d 'as-simd: BLAKE3 suffixes' -e 6m -- sh -eu -c '
   out=$1
   for engine in v8 wago; do
     sh corpora/blake3/columns/measure-tree.sh arm64 "$engine" "$out/results" "$out/wago-build/wago" remainder-default

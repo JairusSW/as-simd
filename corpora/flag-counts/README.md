@@ -89,7 +89,7 @@ root=build/wide-sign-counts
 sh corpora/flag-counts/wide.sh arm64 build
 sh corpora/flag-counts/wide.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed PCM32 and float counts' -- \
+atock -t bench -d 'as-simd: packed PCM32 and float counts' -e 10m -- \
   sh corpora/flag-counts/wide.sh arm64 measure "$root/wago-build/wago"
 node corpora/stream-cursors/report-tiles.mjs "$root/pcm.bin" "$root/results/arm64"
 ```

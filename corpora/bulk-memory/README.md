@@ -48,7 +48,7 @@ npm run build:transform
 sh corpora/bulk-memory/build-reverse.sh arm64
 export AS_SIMD_HALFWORD_SUITE=reverse-bulk
 out=build/reverse-bulk/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: backward bulk memory' -- \
+atock -t bench -d 'as-simd: backward bulk memory' -e 5m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -277,7 +277,7 @@ npm run build:transform
 sh corpora/bulk-memory/build-pattern.sh arm64
 export AS_SIMD_HALFWORD_SUITE=pattern-fill
 out=build/pattern-fill/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: repeated vector fills' -- \
+atock -t bench -d 'as-simd: repeated vector fills' -e 5m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 4096 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -377,7 +377,7 @@ input=build/twitter.min.json
 sh corpora/bulk-memory/equal-inputs.sh arm64 build
 sh corpora/bulk-memory/equal-inputs.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: equal SIMD inputs' -- \
+atock -t bench -d 'as-simd: equal SIMD inputs' -e 10m -- \
   sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
   "$input" "$root/results/arm64/equal"
@@ -589,7 +589,7 @@ input=build/twitter.min.json
 sh corpora/bulk-memory/equal-inputs.sh arm64 build
 sh corpora/bulk-memory/equal-inputs.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: three-stream alias folding' -- \
+atock -t bench -d 'as-simd: three-stream alias folding' -e 3m -- \
   sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
   "$input" "$root/results/arm64/equal"

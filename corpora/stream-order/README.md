@@ -25,7 +25,7 @@ From the repository root, use the [pinned compiler and payload](../README.md#bui
 ```sh
 npm run build:transform
 sh corpora/stream-order/build-auto.sh x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped stores' -- \
+atock -t bench -d 'as-simd: grouped stores' -e 10m -- \
   sh corpora/stream-order/measure-auto.sh x64 build/twitter.min.json
 node corpora/stream-order/report-auto.mjs x64 build/twitter.min.json build/corpora/stream-order/results
 ```

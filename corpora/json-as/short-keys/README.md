@@ -59,7 +59,7 @@ export AS_SIMD_CLASSIC_MATCHED=1
 export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 results=build/json-short-keys/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Classic JSON short keys' -- \
+atock -t bench -d 'as-simd: Classic JSON short keys' -e 10m -- \
   sh corpora/json-as/classic.sh measure "$results" "$WAGO_RUNNER"
 node corpora/json-as/report-classic.mjs "$results"
 ```
@@ -128,7 +128,7 @@ export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
 AS_SIMD_JSON_CHECK_REPEATS=32 sh corpora/json-as/classic.sh check-wago "$WAGO_RUNNER"
 results=build/json-key-words/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: grouped JSON key checks' -- \
+atock -t bench -d 'as-simd: grouped JSON key checks' -e 4m -- \
   sh corpora/json-as/classic.sh measure "$results" "$WAGO_RUNNER"
 node corpora/json-as/report-classic.mjs "$results"
 ```

@@ -165,7 +165,7 @@ npm run build:transform
 arch=arm64
 payloads=../json-as/assembly/__benches__/payloads
 sh corpora/utf-as/widen-loads/build-packing.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner as-simd-utf-packing -- \
+atock -t bench -d as-simd-utf-packing -e 10m -- \
   sh corpora/utf-as/widen-loads/measure-packing.sh "$arch" "$payloads" \
   build/utf-packing/results "$WAGO_RUNNER"
 node corpora/utf-as/widen-loads/report-packing.mjs "$payloads" \
@@ -294,7 +294,7 @@ On the M4, use `arm64 arm64 ''` in place of `hub x64 "$WAGO_RUNNER"`.
 ```sh
 dir=build/utf-widen-loads
 payloads=../json-as/assembly/__benches__/payloads
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF decoder schedules' -- \
+atock -t bench -d 'as-simd: UTF decoder schedules' -e 10m -- \
   sh corpora/utf-as/widen-loads/measure.sh "$dir" "$payloads" "$dir/results" hub x64 "$WAGO_RUNNER"
 ```
 ## Sampled entry on AMD64

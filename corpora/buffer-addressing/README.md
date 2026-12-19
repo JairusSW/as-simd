@@ -77,7 +77,7 @@ npm run build:transform
 arch=arm64
 dir=build/buffer-addressing
 sh corpora/buffer-addressing/build.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: buffer addressing schedules' -- \
+atock -t bench -d 'as-simd: buffer addressing schedules' -e 10m -- \
   sh corpora/buffer-addressing/measure.sh "$arch" "$dir" build/twitter.min.json \
   "$dir/results" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$dir/results"
@@ -128,11 +128,11 @@ npm run build:transform
 arch=arm64
 dir=build/buffer-addressing-pairs
 sh corpora/buffer-addressing/build.sh "$arch" pairs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired buffer schedules' -- \
+atock -t bench -d 'as-simd: paired buffer schedules' -e 10m -- \
   sh corpora/buffer-addressing/measure.sh "$arch" "$dir" build/twitter.min.json \
   "$dir/results" "$WAGO_RUNNER" pairs
 sh corpora/buffer-addressing/build-preset.sh pairs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired buffer cohort' -- \
+atock -t bench -d 'as-simd: paired buffer cohort' -e 10m -- \
   sh corpora/buffer-addressing/measure-preset.sh build/twitter.min.json "$dir/preset-results" \
   "$WAGO_RUNNER" pairs 16384 65520 65536 131072 262144 262160 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$dir/results"
@@ -174,7 +174,7 @@ disjoint-buffer schedule. The capture used AC power with background VM activity.
 ```sh
 npm run build:transform
 sh corpora/buffer-addressing/build-alignment.sh arm64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: aligned byte maps' -- sh -ec '
+atock -t bench -d 'as-simd: aligned byte maps' -e 10m -- sh -ec '
   for phase in 0 1; do
     out="build/byte-alignment/results/phase-$phase"
     AS_SIMD_BUFFER_PHASE="$phase" sh corpora/stream-cursors/measure-tiles.sh \
@@ -432,7 +432,7 @@ to compare fixed group widths.
 sh corpora/buffer-addressing/end-pipeline.sh build
 sh corpora/json-as/digit-runs/build-wago.sh build/end-pipeline/wago-build corpora/stream-order/wago.go
 sh corpora/buffer-addressing/end-pipeline.sh check
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago end-relative pipeline' -- \
+atock -t bench -d 'as-simd: Wago end-relative pipeline' -e 10m -- \
   sh corpora/buffer-addressing/end-pipeline.sh measure
 sh corpora/buffer-addressing/end-pipeline.sh report
 ```
@@ -664,9 +664,9 @@ root=build/ordered-streams
 sh corpora/buffer-addressing/ordered.sh "$arch" build
 sh corpora/buffer-addressing/ordered.sh "$arch" build-preset
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD streams' -- \
+atock -t bench -d 'as-simd: ordered SIMD streams' -e 10m -- \
   sh corpora/buffer-addressing/ordered.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD cohort' -- \
+atock -t bench -d 'as-simd: ordered SIMD cohort' -e 10m -- \
   sh corpora/buffer-addressing/ordered.sh "$arch" measure-preset build/twitter.min.json
 node corpora/buffer-addressing/report-ordered.mjs "$arch" build/twitter.min.json
 node corpora/buffer-addressing/report-ordered.mjs "$arch" build/twitter.min.json \

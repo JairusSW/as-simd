@@ -39,7 +39,7 @@ Build from the repository root with the [pinned compiler and payload](../README.
 ```sh
 npm run build:transform
 sh corpora/wrapping-narrow/build.sh x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: wrapping SIMD narrowing' -- \
+atock -t bench -d 'as-simd: wrapping SIMD narrowing' -e 10m -- \
   sh corpora/wrapping-narrow/measure.sh x64 build/corpora/wrapping-narrow/x64 \
   build/twitter.min.json build/wrapping-narrow/results
 node corpora/wrapping-narrow/report.mjs x64 build/twitter.min.json build/wrapping-narrow/results
@@ -88,7 +88,7 @@ arch=arm64
 root=build/wrapping-shifts
 sh corpora/wrapping-narrow/shifts.sh build "$arch"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: wrapping SIMD shift throughput' -- \
+atock -t bench -d 'as-simd: wrapping SIMD shift throughput' -e 10m -- \
   sh corpora/wrapping-narrow/shifts.sh measure "$arch" build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results-$arch"
@@ -141,7 +141,7 @@ arch=arm64
 root=build/word-shifts
 sh corpora/wrapping-narrow/word-shifts.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed wrapping shift throughput' -- \
+atock -t bench -d 'as-simd: packed wrapping shift throughput' -e 10m -- \
   sh corpora/wrapping-narrow/word-shifts.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"
@@ -191,7 +191,7 @@ arch=arm64
 root=build/range-shifts
 sh corpora/wrapping-narrow/range-shifts.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: range-proven shift throughput' -- \
+atock -t bench -d 'as-simd: range-proven shift throughput' -e 10m -- \
   sh corpora/wrapping-narrow/range-shifts.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"

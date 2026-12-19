@@ -63,7 +63,7 @@ npm run build:transform
 arch=arm64
 sh corpora/dot/build-bytes.sh "$arch"
 node corpora/zlib/check-adler-groups.mjs --byte-dots
-python3 ~/benchmark-lock.py --wait --owner as-simd-byte-dots -- \
+atock -t bench -d as-simd-byte-dots -e 10m -- \
   sh corpora/dot/measure-bytes.sh "$arch" build/twitter.min.json \
   build/byte-dots/results "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/byte-dots/results
@@ -115,13 +115,13 @@ Wago favored the original instruction. The guard remains opt-in.
 npm run build:transform
 arch=x64
 sh corpora/dot/build-strict.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner as-simd-strict-dots -- \
+atock -t bench -d as-simd-strict-dots -e 10m -- \
   sh corpora/dot/measure-strict.sh "$arch" build/twitter.min.json \
   build/strict-byte-dots/results "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/strict-byte-dots/results
 
 sh corpora/dot/guarded.sh build build/twitter.min.json "$arch"
-python3 ~/benchmark-lock.py --wait --owner as-simd-guarded-dots -- \
+atock -t bench -d as-simd-guarded-dots -e 10m -- \
   sh corpora/dot/guarded.sh measure build/guarded-byte-dots/results "$WAGO_STREAM_RUNNER" "$arch"
 for payload in nonnegative sign-bit; do
   node corpora/stream-cursors/report-tiles.mjs "build/guarded-byte-dots/$payload.bin" \
@@ -173,7 +173,7 @@ and the published scratch values for overlapping buffers and edge accesses.
 npm run build:transform
 arch=x64
 sh corpora/dot/build-constant.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner as-simd-constant-byte-dots -- \
+atock -t bench -d as-simd-constant-byte-dots -e 10m -- \
   sh corpora/dot/measure-constant.sh "$arch" build/twitter.min.json \
   build/constant-byte-dots/results "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json corpora/dot/constant-results
@@ -218,7 +218,7 @@ npm run build:transform
 arch=arm64
 out=build/signed-byte-dots/results/$arch
 sh corpora/dot/build-signed-byte.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed byte dots' -- \
+atock -t bench -d 'as-simd: signed byte dots' -e 10m -- \
   env AS_SIMD_CONSTANT_DOT_SUITE=signed-byte-dots sh corpora/dot/measure-constant.sh \
     "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -383,7 +383,7 @@ npm run build:transform
 arch=arm64
 out=build/constant-halfword-dots/results
 sh corpora/dot/build-halfword.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: constant halfword dots' -- \
+atock -t bench -d 'as-simd: constant halfword dots' -e 10m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -505,7 +505,7 @@ The host ran on AC power with background virtualization and indexing.
 npm run build:transform
 sh corpora/dot/narrow-native.sh build arm64
 sh corpora/json-as/digit-runs/build-wago.sh build/shifted-narrow-native/wago-runner
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: native narrowing' -- \
+atock -t bench -d 'as-simd: native narrowing' -e 10m -- \
   sh corpora/dot/narrow-native.sh measure arm64
 ```
 
@@ -534,7 +534,7 @@ npm run build:transform
 root=build/constant-byte-dot-scratch
 sh corpora/dot/inline-scratch.sh build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/inline-wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte-dot scratch proof' -- \
+atock -t bench -d 'as-simd: packed byte-dot scratch proof' -e 10m -- \
   sh corpora/dot/inline-scratch.sh measure build/twitter.min.json "$root/inline-wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/inline-scratch-results"

@@ -243,7 +243,7 @@ node corpora/json-as/structural/build.mjs "$arch" auto
 node corpora/json-as/structural/fixtures.mjs
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$out/$arch/v8/plain.wasm" "$out/$arch/v8/auto-escapes.wasm" "$out/$arch/v8/auto-bits.wasm"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: structural JSON scans' -- \
+atock -t bench -d 'as-simd: structural JSON scans' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/results" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/results"
 ```
@@ -296,7 +296,7 @@ node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$out/$arch/v8/plain.wasm" "$out/$arch/v8/bits.wasm" "$out/$arch/v8/subtract.wasm" \
   "$out/$arch/v8/classify.wasm" "$out/$arch/v8/compact.wasm"
 export JSON_STRUCTURAL_SWEEP=experiments
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON escape and bracket experiments' -- \
+atock -t bench -d 'as-simd: JSON escape and bracket experiments' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/experiments" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/experiments"
 ```
@@ -360,7 +360,7 @@ node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$out/$arch/v8/plain.wasm" "$out/$arch/v8/words.wasm"
 wasm-tools validate --features all,-simd,-relaxed-simd "$out/$arch/v8/words.wasm"
 export JSON_STRUCTURAL_SWEEP=words
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON packed word scans' -- \
+atock -t bench -d 'as-simd: JSON packed word scans' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/word-rates" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/word-rates"
 ```
@@ -393,7 +393,7 @@ node corpora/json-as/structural/build.mjs "$arch" words-packed
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$out/$arch/v8/plain.wasm" "$out/$arch/v8/words.wasm" "$out/$arch/v8/words-packed.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/packed-word-runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON class packing' -- \
+atock -t bench -d 'as-simd: JSON class packing' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/packed-word-rates" "$out/packed-word-runner/wago"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/packed-word-rates"
 ```
@@ -430,7 +430,7 @@ dir="$out/$arch/v8"
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$dir/plain.wasm" "$dir/bits.wasm" "$dir/empty.wasm" "$dir/sparse.wasm" "$dir/leading.wasm"
 export JSON_STRUCTURAL_SWEEP=sparse-events
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: sparse JSON events' -- \
+atock -t bench -d 'as-simd: sparse JSON events' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/sparse-events-results/$arch" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/sparse-events-results/$arch"
 ```
@@ -501,7 +501,7 @@ node corpora/json-as/structural/build.mjs "$arch" late-events
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$dir/plain.wasm" "$dir/default.wasm" "$dir/classify.wasm" "$dir/auto-late.wasm" "$dir/auto-lut.wasm"
 node corpora/json-as/structural/fixtures.mjs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: deferred JSON classification' -- \
+atock -t bench -d 'as-simd: deferred JSON classification' -e 10m -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/late-events" "$WAGO_STREAM_RUNNER" \
   canada citm_catalog twitter escapes brackets long_strings
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/late-events"
@@ -561,7 +561,7 @@ dir="$out/arm64/v8"
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$dir/plain.wasm" "$dir/shipping.wasm" "$dir/default.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/half-runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON short tails' -- \
+atock -t bench -d 'as-simd: JSON short tails' -e 10m -- \
   sh corpora/json-as/structural/measure.sh arm64 "$out/input" "$out/replay" "$out/half-runner/wago"
 node corpora/json-as/structural/report.mjs arm64 "$out/input" "$out/replay"
 ```
@@ -633,7 +633,7 @@ for sweep in prefix prefix-select; do
   export JSON_STRUCTURAL_SWEEP="$sweep"
   node corpora/json-as/structural/build.mjs arm64 "$sweep"
   node corpora/json-as/structural/fixtures.mjs
-  python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON child scans' -- \
+  atock -t bench -d 'as-simd: JSON child scans' -e 10m -- \
     sh corpora/json-as/structural/measure.sh arm64 "$out/input" "$out/$sweep-results" "$out/prefix-runner/wago"
   node corpora/json-as/structural/report.mjs arm64 "$out/input" "$out/$sweep-results"
 done
@@ -658,7 +658,7 @@ for mode in half-tail half-prefix-select; do
       --enable-tail-call --enable-sign-ext --enable-mutable-globals
   done
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: typed child probe comparison' -- sh -ec '
+atock -t bench -d 'as-simd: typed child probe comparison' -e 10m -- sh -ec '
   out=$1
   inputs=$2/assembly/__benches__/payloads
   for model in canada citm_catalog twitter; do

@@ -28,7 +28,7 @@ npm run build:transform
 root=build/lane-memory
 sh corpora/channel-shuffle/lane-memory.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: RGB lane memory' -- \
+atock -t bench -d 'as-simd: RGB lane memory' -e 5m -- \
   sh corpora/channel-shuffle/lane-memory.sh arm64 measure build/twitter.min.json "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
@@ -291,7 +291,7 @@ and [Wago runner](../stream-order#reproduce). Set `arch=x64` on AMD64.
 npm run build:transform
 arch=arm64
 sh corpora/channel-shuffle/run.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed channel shuffles' -- \
+atock -t bench -d 'as-simd: packed channel shuffles' -e 10m -- \
   sh corpora/channel-shuffle/run.sh "$arch" measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "build/channel-shuffle/results/$arch"
 ```

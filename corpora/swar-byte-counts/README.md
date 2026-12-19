@@ -66,7 +66,7 @@ npm run build:transform
 arch=x64
 out=build/swar-byte-counts/results
 sh corpora/swar-byte-counts/build.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte classifiers' -- \
+atock -t bench -d 'as-simd: packed byte classifiers' -e 10m -- \
   sh corpora/swar-byte-counts/measure.sh "$arch" build/twitter.min.json "$out" \
     "$WAGO_STREAM_RUNNER" 1024 65536 1048576
 node corpora/swar-byte-counts/report.mjs build/twitter.min.json "$out"
@@ -97,7 +97,7 @@ arch=arm64
 out=build/swar-byte-counts-factored/results
 sh corpora/swar-byte-counts/build.sh "$arch" factored
 AS_SIMD_BYTE_COUNTS_SUITE=swar-byte-counts-factored \
-  python3 ~/benchmark-lock.py --wait --owner 'as-simd: factored packed byte classifiers' -- \
+  atock -t bench -d 'as-simd: factored packed byte classifiers' -e 10m -- \
   sh corpora/swar-byte-counts/measure.sh "$arch" build/twitter.min.json "$out" \
     "$WAGO_STREAM_RUNNER" 65536 1048576
 node corpora/swar-byte-counts/report.mjs build/twitter.min.json "$out"
@@ -188,7 +188,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
 for mode in xor wrap; do
   sh corpora/swar-byte-counts/build.sh arm64 "interval-$mode"
 done
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed intervals' -- sh -ec '
+atock -t bench -d 'as-simd: packed intervals' -e 4m -- sh -ec '
   for mode in xor wrap; do
     export AS_SIMD_BYTE_COUNTS_SUITE="swar-byte-counts-interval-$mode"
     sh corpora/swar-byte-counts/measure.sh arm64 build/twitter.min.json "build/$AS_SIMD_BYTE_COUNTS_SUITE/results" "$1" 65536 1048576
@@ -232,7 +232,7 @@ sh corpora/json-as/digit-runs/build-wago.sh build/byte-reduction/wago-build
 runner=build/byte-reduction/wago-build/wago
 input=build/twitter.min.json
 sh corpora/swar-byte-counts/reduction.sh "$arch" check-wago "$input" "$runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte popcount versus GP multiply' -- \
+atock -t bench -d 'as-simd: packed byte popcount versus GP multiply' -e 10m -- \
   sh corpora/swar-byte-counts/reduction.sh "$arch" measure "$input" "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs "$arch" "$input"
 ```
@@ -349,7 +349,7 @@ runner=build/byte-batches-cursor/wago-build/wago
 sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
 sh corpora/swar-byte-counts/reduction.sh arm64 build
 sh corpora/swar-byte-counts/reduction.sh arm64 check-wago build/twitter.min.json "$runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: cursor-based byte batches' -- \
+atock -t bench -d 'as-simd: cursor-based byte batches' -e 3m -- \
   sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
 ```
@@ -391,7 +391,7 @@ runner=build/byte-batches-banks/wago-build/wago
 sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
 sh corpora/swar-byte-counts/reduction.sh arm64 build
 sh corpora/swar-byte-counts/reduction.sh arm64 check-wago build/twitter.min.json "$runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: interleaved byte accumulators' -- \
+atock -t bench -d 'as-simd: interleaved byte accumulators' -e 3m -- \
   sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
 ```

@@ -60,7 +60,7 @@ node transform/__tests__/shared-mask.test.mjs
 sh corpora/json-as/first-lane/run.sh build
 out=build/json-classic/first-lane/results
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Classic JSON first matching lane' -- \
+atock -t bench -d 'as-simd: Classic JSON first matching lane' -e 10m -- \
   sh corpora/json-as/first-lane/run.sh measure "$out" "$WAGO_RUNNER" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```

@@ -30,7 +30,7 @@ Build from the repository root with the [pinned compiler and payload](../README.
 ```sh
 npm run build:transform
 sh corpora/broadcast-multiply/build.sh x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed affine products' -- \
+atock -t bench -d 'as-simd: packed affine products' -e 10m -- \
   sh corpora/broadcast-multiply/measure.sh x64 build/corpora/broadcast-multiply/x64 \
   build/twitter.min.json build/broadcast-multiply/results
 node corpora/broadcast-multiply/report.mjs x64 build/twitter.min.json build/broadcast-multiply/results
@@ -94,7 +94,7 @@ done
 root=build/corpora/broadcast-shift
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
 out="$root/results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed gain and shift fusion' -- sh -eu -c '
+atock -t bench -d 'as-simd: packed gain and shift fusion' -e 4m -- sh -eu -c '
   for size in 65536 1048576; do
     sh corpora/broadcast-multiply/measure-shifts.sh arm64 build/twitter.min.json "$1" "$2" "$size"
   done

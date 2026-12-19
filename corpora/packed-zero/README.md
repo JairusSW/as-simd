@@ -39,7 +39,7 @@ npm run build:transform
 arch=x64
 payload=build/twitter.min.json
 sh corpora/packed-zero/run.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed Boolean masks' -- \
+atock -t bench -d 'as-simd: packed Boolean masks' -e 10m -- \
   sh corpora/packed-zero/run.sh "$arch" measure "$payload"
 node corpora/packed-zero/report.mjs build/boolean-zero "$payload" build/boolean-zero/results
 ```

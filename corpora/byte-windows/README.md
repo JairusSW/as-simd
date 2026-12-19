@@ -189,7 +189,7 @@ sh corpora/byte-windows/rows-swar.sh arm64 build
 sh corpora/byte-windows/rows-swar.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/byte-windows/wago.go
 sh corpora/byte-windows/rows-swar.sh arm64 check build/twitter.min.json "$root/runner/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: rectangular SWAR extrema' -- \
+atock -t bench -d 'as-simd: rectangular SWAR extrema' -e 8m -- \
   sh corpora/byte-windows/rows-swar.sh arm64 measure build/twitter.min.json "$root/runner/wago"
 node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" rows-wide-swar
 ```
@@ -239,7 +239,7 @@ engine=wago
 input=build/twitter.min.json
 out=build/row-windows/results-$arch
 sh corpora/byte-windows/build-rows.sh "$arch-$engine"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-row extrema' -- \
+atock -t bench -d 'as-simd: three-row extrema' -e 10m -- \
   sh corpora/byte-windows/measure-rows.sh "$arch" "$engine" "$input" "$out" "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs build/row-windows "$input" "$out" rows
 ```
@@ -470,7 +470,7 @@ export AS_SIMD_ROWS_SUITE=rows-gradient-horizontal AS_SIMD_NATIVE_WINDOWS_MIN_BL
 root=build/horizontal-gradient
 sh corpora/byte-windows/build-rows.sh arm64-v8 arm64-jsc arm64-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago" corpora/byte-windows/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: horizontal gradients' -- sh -ec '
+atock -t bench -d 'as-simd: horizontal gradients' -e 3m -- sh -ec '
   for engine in v8 jsc wago; do
     sh corpora/byte-windows/measure-rows.sh arm64 "$engine" build/twitter.min.json "$1/results" "$1/wago/wago"
   done
@@ -704,7 +704,7 @@ oracle.
 npm run build:transform
 arch=arm64
 sh corpora/byte-windows/build-wide.sh "$arch-v8" "$arch-jsc" "$arch-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: separable SIMD windows' -- \
+atock -t bench -d 'as-simd: separable SIMD windows' -e 10m -- \
   sh corpora/byte-windows/measure-wide.sh "$arch" build/twitter.min.json \
   build/wide-windows/results "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs build/wide-windows build/twitter.min.json \
@@ -799,7 +799,7 @@ capture, or collect a fresh batch with the lock command.
 npm run build:transform
 root=build/wide-indexed-windows
 sh corpora/byte-windows/build-wide-indexed.sh
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed wide windows' -- \
+atock -t bench -d 'as-simd: indexed wide windows' -e 3m -- \
   env AS_SIMD_WIDE_DIR="$root" sh corpora/byte-windows/measure-wide.sh arm64 build/twitter.min.json \
   "$root/results" "$WAGO_WINDOW_RUNNER" --indexed 65536 1048576
 node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" wide-indexed
@@ -851,7 +851,7 @@ Run the measurements under the shared timing lock on each host. Use
 ```sh
 npm run build:transform
 sh corpora/byte-windows/build-wide-swar.sh arm64-v8 arm64-jsc arm64-wago x64-v8 x64-jsc x64-wago
-python3 ~/benchmark-lock.py --wait --owner as-simd-wide-swar -- \
+atock -t bench -d as-simd-wide-swar -e 10m -- \
   sh corpora/byte-windows/measure-wide-swar.sh arm64 build/twitter.min.json \
   build/wide-swar/results "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs build/wide-swar build/twitter.min.json \
@@ -942,7 +942,7 @@ npm run build:transform
 sh corpora/byte-windows/build-native.sh
 sh corpora/byte-windows/build-native-cohort.sh
 dir=build/window-native
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: full cohort with byte windows' -- \
+atock -t bench -d 'as-simd: full cohort with byte windows' -e 10m -- \
   sh corpora/byte-windows/measure-native-cohort.sh "$dir/cohort" build/twitter.min.json hub "$dir/results"
 node corpora/byte-windows/report-native.mjs "$dir" build/twitter.min.json "$dir/results"
 ```
@@ -1002,7 +1002,7 @@ performed best with untransformed loads. Rates are MiB/s of input.
 ```sh
 sh corpora/byte-windows/build-native.sh
 dir=build/window-native
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: overlapping byte stencils' -- \
+atock -t bench -d 'as-simd: overlapping byte stencils' -e 10m -- \
   sh corpora/byte-windows/measure-native-overlap.sh "$dir" build/twitter.min.json hub "$dir/overlap-results" "$WAGO_RUNNER"
 node corpora/byte-windows/report-native.mjs "$dir" build/twitter.min.json "$dir/overlap-results"
 ```
@@ -1065,7 +1065,7 @@ input=build/twitter.min.json
 sh corpora/byte-windows/borrow.sh arm64 build
 sh corpora/byte-windows/borrow.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed min-max borrow schedules' -- \
+atock -t bench -d 'as-simd: packed min-max borrow schedules' -e 10m -- \
   sh corpora/byte-windows/borrow.sh arm64 measure "$input" "$root/wago-build/wago"
 for width in three wide; do
   node corpora/byte-windows/report-native.mjs "$root/$width" "$input" \
@@ -1280,7 +1280,7 @@ sh corpora/byte-windows/binary-morphology.sh arm64 build
 sh corpora/byte-windows/binary-morphology.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
 sh corpora/byte-windows/binary-morphology.sh arm64 check "$out/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: binary morphology' -- \
+atock -t bench -d 'as-simd: binary morphology' -e 3m -- \
   sh corpora/byte-windows/binary-morphology.sh arm64 measure "$out/wago-build/wago"
 node corpora/byte-windows/report-native.mjs "$out" "$out/input.bin" "$out/results" binary-morphology
 ```
@@ -1325,7 +1325,7 @@ sh corpora/byte-windows/binary-morphology.sh arm64 build
 sh corpora/byte-windows/binary-morphology.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
 sh corpora/byte-windows/binary-morphology.sh arm64 check "$runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: native binary morphology' -- \
+atock -t bench -d 'as-simd: native binary morphology' -e 3m -- \
   sh corpora/byte-windows/binary-morphology.sh arm64 measure "$runner"
 node corpora/byte-windows/report-native.mjs "$out" "$out/input.bin" "$out/results" native-binary-morphology
 ```
@@ -1376,7 +1376,7 @@ sh corpora/byte-windows/stream-swar.sh arm64 build
 sh corpora/byte-windows/stream-swar.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
 sh corpora/byte-windows/stream-swar.sh arm64 check "$input" "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: streaming SWAR extrema' -- \
+atock -t bench -d 'as-simd: streaming SWAR extrema' -e 3m -- \
   sh corpora/byte-windows/stream-swar.sh arm64 measure "$input" "$root/wago-build/wago"
 for suite in three wide; do
   node corpora/byte-windows/report-native.mjs "$root/$suite" "$input" "$root/$suite/results" wide-swar-stream
@@ -1423,7 +1423,7 @@ root=build/word-window-indexed/wide
 input=build/twitter.min.json
 sh corpora/byte-windows/stream-swar.sh arm64 build-indexed
 sh corpora/byte-windows/stream-swar.sh arm64 check-indexed "$input" "$WAGO_WINDOW_RUNNER"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed SWAR windows' -- \
+atock -t bench -d 'as-simd: indexed SWAR windows' -e 3m -- \
   sh corpora/byte-windows/stream-swar.sh arm64 measure-indexed "$input" "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs "$root" "$input" "$root/results" wide-swar-indexed
 ```
@@ -1462,7 +1462,7 @@ root=build/word-window-indexed-tail/wide
 input=build/twitter.min.json
 sh corpora/byte-windows/stream-swar.sh arm64 build-indexed-tail
 sh corpora/byte-windows/stream-swar.sh arm64 check-indexed-tail "$input" "$WAGO_WINDOW_RUNNER"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ordered indexed SWAR windows' -- \
+atock -t bench -d 'as-simd: ordered indexed SWAR windows' -e 3m -- \
   sh corpora/byte-windows/stream-swar.sh arm64 measure-indexed-tail "$input" "$WAGO_WINDOW_RUNNER"
 node corpora/byte-windows/report-native.mjs "$root" "$input" "$root/results" wide-swar-indexed-tail
 ```
@@ -1563,7 +1563,7 @@ background virtualization and Docker activity.
 
 ```sh
 sh corpora/byte-windows/stream-swar.sh arm64 build-cutoff
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR cutoff' -- \
+atock -t bench -d 'as-simd: paired SWAR cutoff' -e 10m -- \
   sh corpora/byte-windows/stream-swar.sh arm64 measure-cutoff build/twitter.min.json
 root=build/word-window-cutoff
 node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" wide-swar-cutoff
@@ -1576,7 +1576,7 @@ input=build/twitter.min.json
 sh corpora/byte-windows/stream-swar.sh "$arch" build-pairs
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
 sh corpora/byte-windows/stream-swar.sh "$arch" check-pairs "$input" "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR extrema' -- \
+atock -t bench -d 'as-simd: paired SWAR extrema' -e 10m -- \
   sh corpora/byte-windows/stream-swar.sh "$arch" measure-pairs "$input" "$root/wago-build/wago"
 node corpora/byte-windows/report-native.mjs "$root/three" "$input" "$root/three/results" wide-swar-pairs
 ```
@@ -1750,7 +1750,7 @@ Build from the repository root with the pinned compiler and payload described in
 ```sh
 npm run build:transform
 sh corpora/byte-windows/build.sh x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: byte windows' -- \
+atock -t bench -d 'as-simd: byte windows' -e 10m -- \
   sh corpora/byte-windows/measure.sh x64 hub build/twitter.min.json
 ```
 
@@ -1789,7 +1789,7 @@ arch=arm64
 out=build/window-streamed
 sh corpora/byte-windows/build-streamed.sh "$arch"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: streamed byte windows' -- \
+atock -t bench -d 'as-simd: streamed byte windows' -e 10m -- \
   sh corpora/byte-windows/measure-streamed.sh "$arch" build/twitter.min.json "$out/receipts" "$out/wago-build/wago"
 node corpora/byte-windows/report-streamed.mjs "$arch" build/twitter.min.json "$out/receipts"
 ```
@@ -1944,7 +1944,7 @@ arch=x64
 input=build/twitter.min.json
 out=build/window-pairs/receipts
 sh corpora/byte-windows/build-pairs.sh "$arch-v8" "$arch-jsc" "$arch-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired extrema' -- \
+atock -t bench -d 'as-simd: paired extrema' -e 10m -- \
   sh corpora/byte-windows/measure-pairs.sh "$arch" "$input" "$out" "${WAGO_WINDOW_RUNNER:-}"
 node corpora/byte-windows/report-native.mjs build/window-pairs "$input" "$out"
 ```

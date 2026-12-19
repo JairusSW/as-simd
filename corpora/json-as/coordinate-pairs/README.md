@@ -43,7 +43,7 @@ fixture=corpora/json-as/coordinate-pairs
 out=build/json-classic/coordinate-pairs/results
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 sh "$fixture/run.sh" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired Canada division' -- \
+atock -t bench -d 'as-simd: paired Canada division' -e 10m -- \
   sh "$fixture/run.sh" measure "$out" "$WAGO_RUNNER" "$revision"
 node "$fixture/report.mjs" "$out" "$revision"
 ```

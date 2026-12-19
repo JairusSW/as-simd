@@ -95,7 +95,7 @@ for engine in v8 wago; do
 done
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/blake3/wago.go
 for engine in v8 wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: ARM64 BLAKE3 parents $engine" -- \
+  atock -t bench -d "as-simd: ARM64 BLAKE3 parents $engine" -e 10m -- \
     sh corpora/blake3/columns/measure-tree.sh arm64 "$engine" "$root/results" "$root/wago-build/wago" parents
   node corpora/blake3/report.mjs "$root/arm64-$engine" "$root/results/arm64-$engine" batch-parents
 done
@@ -145,7 +145,7 @@ Build from the as-simd root with AssemblyScript 0.28.20.
 ```sh
 npm run build:transform
 python3 corpora/blake3/build-schedules.py ../blake-as rotate
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 rotates' -- \
+atock -t bench -d 'as-simd: BLAKE3 rotates' -e 10m -- \
   node corpora/blake3/run.mjs build/corpora/blake3-schedules forward rotate
 ```
 
@@ -352,7 +352,7 @@ The suite also includes plain SIMD, upstream SWAR, and optimized SIMD.
 
 ```sh
 sh corpora/blake3/build.sh ../blake-as privacy
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 private scratch' -- \
+atock -t bench -d 'as-simd: BLAKE3 private scratch' -e 10m -- \
   node corpora/blake3/run.mjs build/corpora/blake3 forward privacy
 ```
 

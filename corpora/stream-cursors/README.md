@@ -65,7 +65,7 @@ arch=x64
 input=build/twitter.min.json
 out=build/stream-tiles/capture
 sh corpora/stream-cursors/build-tiles.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: pairwise stream scheduling' -- \
+atock -t bench -d 'as-simd: pairwise stream scheduling' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
 ```
@@ -126,7 +126,7 @@ plain SIMD at each size. [64-byte comparison](../results/arm64-window-streams-wa
 ```sh
 npm run build:transform
 sh corpora/stream-cursors/arm64-wago-build.sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 multi-input SIMD' -- \
+atock -t bench -d 'as-simd: ARM64 multi-input SIMD' -e 10m -- \
   sh corpora/stream-cursors/arm64-wago-measure.sh build/twitter.min.json \
     build/arm64-wago-stream-results "$WAGO_STREAM_RUNNER" 64 256 1024 4096 65536 1048576
 node corpora/byte-windows/report-native.mjs build/window-native build/twitter.min.json \
@@ -234,7 +234,7 @@ Use the [pinned compiler and payload](../README.md#build-the-24-standalone-progr
 npm run build:transform
 sh corpora/stream-cursors/build.sh
 sh corpora/stream-cursors/wago-build.sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: multi-input SIMD width' -- \
+atock -t bench -d 'as-simd: multi-input SIMD width' -e 10m -- \
   sh corpora/stream-cursors/measure.sh build/corpora/stream-cursors \
   build/twitter.min.json build/stream-cursors/results 65536
 node corpora/stream-cursors/report.mjs build/twitter.min.json build/stream-cursors/results
@@ -330,7 +330,7 @@ width=4
 export AS_SIMD_TERNARY_MODULES="build/stream-ternary-addressing/$width"
 out="$AS_SIMD_TERNARY_MODULES/results-$arch"
 node corpora/stream-cursors/build-ternary.mjs "$arch" addressing "$width"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: folded loop addressing' -- \
+atock -t bench -d 'as-simd: folded loop addressing' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" \
     "$WAGO_STREAM_RUNNER" --ternary-addressing 16384 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -382,7 +382,7 @@ input=build/twitter.min.json
 root=build/stream-ternary-tile
 node corpora/stream-cursors/build-ternary.mjs "$arch" fold-tile
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-input tiling' -- sh -eu -c '
+atock -t bench -d 'as-simd: three-input tiling' -e 10m -- sh -eu -c '
   for phase in 0 1; do
     AS_SIMD_BUFFER_PHASE=$phase sh corpora/stream-cursors/measure-tiles.sh \
       "$1" "$2" "$3/results-phase-$phase" "$3/wago-build/wago" --ternary-tile 65536 1048576
@@ -416,7 +416,7 @@ npm run build:transform
 arch=arm64
 out="build/stream-ternary-pipeline/results-$arch"
 node corpora/stream-cursors/build-ternary.mjs "$arch" fold-pipeline
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: folded loop pipeline' -- \
+atock -t bench -d 'as-simd: folded loop pipeline' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" \
   "$WAGO_STREAM_RUNNER" --ternary-pipeline
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -427,7 +427,7 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```sh
 node corpora/stream-cursors/build-ternary.mjs "$arch"
 out="build/stream-ternary/results-$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-input bitwise stream scheduling' -- \
+atock -t bench -d 'as-simd: three-input bitwise stream scheduling' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" --ternary
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -445,7 +445,7 @@ loop for accesses that could change traps or aliasing behavior.
 npm run build:transform
 arch=arm64
 sh corpora/stream-cursors/build-tiles.sh "$arch" pairs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: immediate SIMD store pairs' -- \
+atock -t bench -d 'as-simd: immediate SIMD store pairs' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
   build/stream-pairs/results "$WAGO_STREAM_RUNNER" --pairs 4096 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream-pairs/results
@@ -553,7 +553,7 @@ input and output cursors that remain live after a grouped loop.
 npm run build:transform
 arch=arm64
 sh corpora/stream-cursors/build-tiles.sh "$arch" pipeline
-python3 ~/benchmark-lock.py --wait --owner as-simd-stream-pipeline -- \
+atock -t bench -d as-simd-stream-pipeline -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
   build/stream-pipeline/results "$WAGO_STREAM_RUNNER" --pipeline 16384 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream-pipeline/results
@@ -611,7 +611,7 @@ power and background virtualization, Docker, and indexing activity.
 out=build/stream-outlined/results
 runner=build/stream-outlined/wago-build
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 outlined SIMD fallbacks' -- \
+atock -t bench -d 'as-simd: ARM64 outlined SIMD fallbacks' -e 4m -- \
   sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json "$out" "$runner/wago" --outline
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -638,6 +638,6 @@ AC with background virtualization and desktop activity.
 out=build/stream-memargs
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-runner" corpora/stream-order/wago.go
 sh corpora/stream-cursors/memargs.sh build
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 grouped memory offsets' -- \
+atock -t bench -d 'as-simd: ARM64 grouped memory offsets' -e 3m -- \
   sh corpora/stream-cursors/memargs.sh measure build/twitter.min.json "$out/wago-runner/wago"
 ```

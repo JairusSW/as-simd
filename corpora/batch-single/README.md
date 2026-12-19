@@ -105,7 +105,7 @@ Set `AS_SIMD_BATCH_COUNT_MISSES=0` to restore the former schedule or
 arch=arm64
 out=build/batch-single-misses/results-$arch
 sh corpora/batch-single/build.sh "$arch" misses
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: count nonmatches' -- \
+atock -t bench -d 'as-simd: count nonmatches' -e 10m -- \
   sh corpora/batch-single/measure.sh "$arch" build/twitter.min.json "$out" - --misses 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -116,7 +116,7 @@ cohort runner calls the prior optimized control `plain` in this comparison.
 ```sh
 export AS_SIMD_COHORT_DIR=build/batch-single-misses/arm64/wago
 out=build/batch-single-misses/results-arm64-wago
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago count nonmatches' -- \
+atock -t bench -d 'as-simd: Wago count nonmatches' -e 10m -- \
   sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$out" wago "$WAGO_RUNNER"
 node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out" wago
 ```
@@ -138,7 +138,7 @@ arch=arm64
 input=build/twitter.min.json
 out=build/batch-single/results
 sh corpora/batch-single/build.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner as-simd-batch-single -- \
+atock -t bench -d as-simd-batch-single -e 10m -- \
   sh corpora/batch-single/measure.sh "$arch" "$input" "$out" "$WAGO_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$out" > build/batch-single/rates.jsonl
 node corpora/batch-single/summary.mjs build/batch-single/rates.jsonl

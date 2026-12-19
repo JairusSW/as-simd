@@ -761,7 +761,7 @@ for suite in masked word-uniform; do
   done
 done
 out=build/map-qualification/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: masked maps and constant SWAR arithmetic' -- \
+atock -t bench -d 'as-simd: masked maps and constant SWAR arithmetic' -e 10m -- \
   sh -ec 'for suite in masked word-uniform; do
     AS_SIMD_MAP_SUITE="$suite" sh corpora/map-fusion/measure.sh "$1" "$2" "$3" "$4" 65536 1048576
   done' sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
@@ -775,7 +775,7 @@ arch=arm64
 for engine in v8 jsc wago; do
   sh corpora/map-fusion/build.sh "$arch-$engine" word-chain
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: in-place SWAR chains' -- \
+atock -t bench -d 'as-simd: in-place SWAR chains' -e 10m -- \
   env AS_SIMD_MAP_SUITE=word-chain sh corpora/map-fusion/measure.sh "$arch" build/twitter.min.json \
     build/map-word-chain/results "$WAGO_STREAM_RUNNER" 65536 1048576
 node corpora/map-fusion/report.mjs build/twitter.min.json build/map-word-chain/results
@@ -958,7 +958,7 @@ for engine in v8 jsc wago; do
   sh corpora/map-fusion/build.sh "arm64-$engine" statistics-batch
 done
 out=build/map-statistics-batch/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused byte statistics' -- \
+atock -t bench -d 'as-simd: fused byte statistics' -e 10m -- \
   env AS_SIMD_MAP_SUITE=statistics-batch sh corpora/map-fusion/measure.sh \
   arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 65536 1048576 4194304
 node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
@@ -1190,10 +1190,10 @@ arch=x64
 for engine in v8 jsc wago; do
   sh corpora/map-fusion/build.sh "$arch-$engine"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: pointwise map fusion' -- \
+atock -t bench -d 'as-simd: pointwise map fusion' -e 10m -- \
   sh corpora/map-fusion/measure.sh "$arch" build/twitter.min.json \
     build/map-fusion/results "$WAGO_STREAM_RUNNER" 64 1024 65536 1048576
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: handwritten four-vector maps' -- \
+atock -t bench -d 'as-simd: handwritten four-vector maps' -e 10m -- \
   env AS_SIMD_MAP_HAND4=1 sh corpora/map-fusion/measure.sh "$arch" build/twitter.min.json \
     build/map-fusion/results "$WAGO_STREAM_RUNNER" 65536 1048576
 node corpora/map-fusion/report.mjs build/twitter.min.json build/map-fusion/results

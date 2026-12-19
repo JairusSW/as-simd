@@ -131,7 +131,7 @@ node corpora/compare-scan/check-live.mjs
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 runner="$AS_SIMD_COMPARE_DIR/wago-build"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped full-lane equality scans' -- \
+atock -t bench -d 'as-simd: grouped full-lane equality scans' -e 10m -- \
   sh corpora/compare-scan/measure.sh build/twitter.min.json "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
 ```
 
@@ -184,7 +184,7 @@ node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, B
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 runner="$AS_SIMD_COMPARE_DIR/wago-build"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: invariant-pattern scans' -- \
+atock -t bench -d 'as-simd: invariant-pattern scans' -e 10m -- \
   sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/spaces.utf16le" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
 ```
 
@@ -204,7 +204,7 @@ for variant in ungrouped grouped; do (
     --transform ../json-as/transform --transform ./transform --exportRuntime -O3 \
     -o "$AS_SIMD_COMPARE_DIR/json-$engine-$variant.wasm"
 ) done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as whole-document check' -- \
+atock -t bench -d 'as-simd: json-as whole-document check' -e 10m -- \
   "$runtime" corpora/json-as/run.mjs "$AS_SIMD_COMPARE_DIR/json-$engine-ungrouped.wasm" \
   "$AS_SIMD_COMPARE_DIR/json-$engine-grouped.wasm" build/twitter.min.json
 ```
@@ -248,7 +248,7 @@ node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, B
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 runner="$AS_SIMD_COMPARE_DIR/wago-build"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped ASCII and flag scans' -- \
+atock -t bench -d 'as-simd: grouped ASCII and flag scans' -e 10m -- \
   sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/ascii.bin" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
 ```
 
@@ -301,7 +301,7 @@ node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, B
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 runner="$AS_SIMD_COMPARE_DIR/wago-build"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: compound event scans' -- \
+atock -t bench -d 'as-simd: compound event scans' -e 10m -- \
   sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/clean.utf16le" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
 ```
 
@@ -380,7 +380,7 @@ done
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 sh corpora/json-as/digit-runs/build-wago.sh "$out/scan-wago" corpora/compare-scan/wago.go "$rev"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/json-wago" corpora/json-as/window-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: early JSON event probe' -- \
+atock -t bench -d 'as-simd: early JSON event probe' -e 10m -- \
   sh corpora/compare-scan/measure-event-probe.sh "$out" "$out/scan-wago/wago" "$out/json-wago/wago"
 node corpora/compare-scan/report-event-probe.mjs "$out" "$out/results" "$rev"
 ```
@@ -396,7 +396,7 @@ git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__bench
 rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/compare-scan
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/compare-scan/wago.go "$rev"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: compare mismatch scans' -- \
+atock -t bench -d 'as-simd: compare mismatch scans' -e 10m -- \
   sh corpora/compare-scan/measure.sh "$out/twitter.min.json" "$out/results" "$out/wago-build/wago" "$rev"
 ```
 

@@ -28,7 +28,7 @@ Build from the repository root with the [pinned compiler](../../README.md#build-
 npm run build:transform
 sh corpora/utf-as/threshold/build.sh x64
 payloads=../json-as/assembly/__benches__/payloads
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 threshold checks' -- \
+atock -t bench -d 'as-simd: UTF-8 threshold checks' -e 10m -- \
   sh corpora/utf-as/threshold/measure.sh build/corpora/utf-threshold/x64 \
   "$payloads" hub build/utf-threshold/results
 node corpora/utf-as/threshold/report.mjs hub "$payloads" build/utf-threshold/results

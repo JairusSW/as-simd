@@ -117,7 +117,7 @@ npm run build:transform
 arch=arm64
 node corpora/chacha20/rounds-build.mjs "$arch"
 out=build/chacha-rounds/results/interleave-$arch
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ChaCha20 block interleaving' -- \
+atock -t bench -d 'as-simd: ChaCha20 block interleaving' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
   "$out" "$WAGO_STREAM_RUNNER" --chacha-interleave 1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -132,7 +132,7 @@ pass `arm64 transpose` and measure under the shared lock.
 node corpora/chacha20/rounds-build.mjs arm64 transpose
 root=build/chacha-transpose
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ChaCha20 transposed rounds' -- \
+atock -t bench -d 'as-simd: ChaCha20 transposed rounds' -e 10m -- \
   sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json \
   "$root/results" "$root/wago-runner/wago" --chacha-transpose 128 1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"

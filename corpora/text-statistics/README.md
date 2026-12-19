@@ -77,7 +77,7 @@ node corpora/text-statistics/csv.mjs build/twitter.min.json build/text-statistic
 
 input=build/twitter.min.json
 results=build/text-statistics/results/json
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: text statistics' -- \
+atock -t bench -d 'as-simd: text statistics' -e 10m -- \
   sh corpora/text-statistics/measure.sh "$arch" "$input" "$results" "${WAGO_STREAM_RUNNER:-}"
 node corpora/text-statistics/report.mjs build/text-statistics "$input" "$results"
 ```
@@ -155,7 +155,7 @@ export AS_SIMD_TEXT_MODULES=build/text-statistics-groups
 AS_SIMD_TEXT_GROUP_SUMS=1 sh corpora/text-statistics/build.sh arm64-v8 arm64-jsc arm64-wago
 node corpora/text-statistics/csv.mjs build/twitter.min.json "$AS_SIMD_TEXT_MODULES/tweets.csv"
 sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_TEXT_MODULES/runner-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: grouped text mask counts' -- sh -eu -c '
+atock -t bench -d 'as-simd: grouped text mask counts' -e 4m -- sh -eu -c '
   root=$AS_SIMD_TEXT_MODULES
   runner="$root/runner-build/wago"
   sh corpora/text-statistics/measure.sh arm64 build/twitter.min.json "$root/results/json" "$runner" groups
@@ -198,7 +198,7 @@ The M4 was on AC power with background activity recorded in the samples.
 arch=arm64
 out=build/text-statistics/results/table-$arch
 AS_SIMD_TEXT_TABLE=1 sh corpora/text-statistics/build.sh "$arch-v8" "$arch-jsc" "$arch-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: shared text-classification tables' -- \
+atock -t bench -d 'as-simd: shared text-classification tables' -e 10m -- \
   env AS_SIMD_TEXT_BYTES='65536 1048576' sh corpora/text-statistics/measure.sh \
   "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" table
 node corpora/text-statistics/report.mjs build/text-statistics build/twitter.min.json "$out" table
@@ -328,7 +328,7 @@ arch=x64
 sh corpora/text-statistics/build-words.sh "$arch-v8" "$arch-jsc" "$arch-wago"
 input=build/twitter.min.json
 results=build/text-words/results/json
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed text scans' -- \
+atock -t bench -d 'as-simd: packed text scans' -e 10m -- \
   sh corpora/text-statistics/measure.sh "$arch" "$input" "$results" "${WAGO_STREAM_RUNNER:-}" words
 node corpora/text-statistics/report.mjs build/text-words "$input" "$results" words
 ```

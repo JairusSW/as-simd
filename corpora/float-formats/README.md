@@ -232,7 +232,7 @@ and the stores visible when the next scalar access traps.
 ```sh
 out=build/float-formats/bf16-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$out" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd BF16 encode' -- \
+atock -t bench -d 'as-simd BF16 encode' -e 5m -- \
   sh corpora/float-formats/measure-bf16-encode.sh "$out/wago"
 ```
 
@@ -386,7 +386,7 @@ sh corpora/float-formats/build-strict-dot.sh
 out=build/float-formats/strict-dot
 node corpora/float-formats/input.mjs "$out/input.bin"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: strict floating-point dots' -- \
+atock -t bench -d 'as-simd: strict floating-point dots' -e 3m -- \
   sh corpora/float-formats/measure-strict-dot.sh "$out/wago-build/wago"
 node corpora/float-formats/report.mjs "$out/results" arm64 strict-dot
 ```
@@ -418,7 +418,7 @@ sh corpora/float-formats/build-native-strict-dot.sh
 out=build/float-formats/native-strict-dot
 node corpora/float-formats/input.mjs "$out/input.bin"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: native strict FP dots' -- \
+atock -t bench -d 'as-simd: native strict FP dots' -e 3m -- \
   sh corpora/float-formats/measure-strict-dot.sh "$out/wago-build/wago" native-strict-dot
 node corpora/float-formats/report.mjs "$out/results" arm64 native-strict-dot
 ```
@@ -448,7 +448,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-or
 dir="$root/arm64/wago"
 AS_SIMD_STREAM_SWEEP_BYTES=65536 "$root/wago-build/wago" "$dir" "$dir/input.bin" check \
   227dfd64ddb3760ae8547eb69a27da38c6cd8676 float-formats-signal
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: strict floating-point signal lanes' -- \
+atock -t bench -d 'as-simd: strict floating-point signal lanes' -e 5m -- \
   sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal
 node corpora/float-formats/report.mjs build/float-formats/signal-results arm64 signal
 ```
@@ -541,7 +541,7 @@ root=build/float-formats/signal-memory
 node corpora/alu-mix/native-instructions.mjs --register-transfers \
   "$root/arm64/v8/auto.wasm" "$root/arm64/v8/direct-store.wasm" "$root/arm64/v8/direct-memory.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar floating-point memory' -- \
+atock -t bench -d 'as-simd: scalar floating-point memory' -e 10m -- \
   sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal-memory
 node corpora/float-formats/report.mjs build/float-formats/signal-memory-results arm64 signal-memory
 ```
@@ -592,7 +592,7 @@ for engine in v8 jsc wago; do
 done
 out=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$out/signal-stream-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: two-input floating-point streams' -- \
+atock -t bench -d 'as-simd: two-input floating-point streams' -e 10m -- \
   sh corpora/float-formats/measure.sh "$out/signal-stream-wago/wago" signal-stream
 node corpora/float-formats/report.mjs "$out/signal-stream-results" "$arch" signal-stream
 ```
@@ -664,7 +664,7 @@ for engine in v8 jsc wago; do
 done
 out=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$out/signal-rounding-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: native floating-point rounding' -- \
+atock -t bench -d 'as-simd: native floating-point rounding' -e 10m -- \
   sh corpora/float-formats/measure.sh "$out/signal-rounding-wago/wago" signal-rounding
 node corpora/float-formats/report.mjs "$out/signal-rounding-results" "$arch" signal-rounding
 ```
@@ -713,7 +713,7 @@ for engine in v8 jsc wago; do
 done
 root=build/float-formats/signal-native
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: native FP SIMD stage scheduling' -- \
+atock -t bench -d 'as-simd: native FP SIMD stage scheduling' -e 4m -- \
   sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal-native
 node corpora/float-formats/report.mjs build/float-formats/signal-native-results arm64 signal-native
 ```
@@ -750,7 +750,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 for profile in fp8-convert-simd fp8-convert-swar; do
   sh corpora/float-formats/build-fp8-convert.sh "$profile"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: direct FP8 conversions' -- sh -eu -c '
+atock -t bench -d 'as-simd: direct FP8 conversions' -e 10m -- sh -eu -c '
   root=build/float-formats
   for profile in fp8-convert-simd fp8-convert-swar; do
     sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
@@ -779,7 +779,7 @@ The table shows SIMD throughput and speedup over the SIMD-free build at
 ```sh
 sh corpora/float-formats/build-fp8-convert.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP8 conversions' -- \
+atock -t bench -d 'as-simd: FP8 conversions' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago fp8-convert
 node corpora/float-formats/report.mjs build/float-formats/fp8-convert-results arm64 fp8-convert
 ```
@@ -788,7 +788,7 @@ node corpora/float-formats/report.mjs build/float-formats/fp8-convert-results ar
 
 ```sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: float formats' -- \
+atock -t bench -d 'as-simd: float formats' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago
 node corpora/float-formats/report.mjs
 ```
@@ -833,7 +833,7 @@ also covers 8 KiB of FP4 and 32 KiB of BF16.
 npm run test:float
 sh corpora/float-formats/build-decode.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float decoders' -- \
+atock -t bench -d 'as-simd: packed float decoders' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago swar
 node corpora/float-formats/report.mjs build/float-formats/swar-results arm64 swar
 ```
@@ -888,7 +888,7 @@ respectively. Every runtime and format improved at both tested sizes.
 npm run test:float
 sh corpora/float-formats/build-dot.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float dots' -- sh -eu -c '
+atock -t bench -d 'as-simd: packed float dots' -e 10m -- sh -eu -c '
 for profile in dot dot-swar; do
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
   node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
@@ -926,7 +926,7 @@ encoded input. Throughput counts the source bytes of each operation.
 npm run test:float
 sh corpora/float-formats/build-convert.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float conversions' -- sh -eu -c '
+atock -t bench -d 'as-simd: packed float conversions' -e 10m -- sh -eu -c '
 for profile in convert convert-swar; do
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
   node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
@@ -983,7 +983,7 @@ Control cases varied from 0.93× to 1.02×.
 ```sh
 sh corpora/float-formats/build-convert.sh convert-packed
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed compact encoders' -- \
+atock -t bench -d 'as-simd: packed compact encoders' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago convert-packed
 node corpora/float-formats/report.mjs build/float-formats/convert-packed-results arm64 convert-packed
 ```
@@ -1019,7 +1019,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 for profile in convert-fp6 convert-fp6-mul convert-fp6-words; do
   sh corpora/float-formats/build-convert.sh "$profile"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP6 encoding schedules' -- sh -eu -c '
+atock -t bench -d 'as-simd: FP6 encoding schedules' -e 10m -- sh -eu -c '
   root=$1
   for profile in convert-fp6 convert-fp6-mul convert-fp6-words; do
     sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
@@ -1061,7 +1061,7 @@ root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/float-formats/build-convert.sh convert-compact-swar
 sh corpora/float-formats/build-mx-encode.sh compact-swar
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free compact rounding' -- sh -eu -c '
+atock -t bench -d 'as-simd: SIMD-free compact rounding' -e 10m -- sh -eu -c '
   root=$1
   for profile in convert-compact-swar mx-encode-compact-swar; do
     sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
@@ -1101,7 +1101,7 @@ background VM activity. [Samples, verified rates, and host snapshot](results/arm
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/float-formats/build-mx-encode.sh finite-swar
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: finite scalar MX rounding' -- \
+atock -t bench -d 'as-simd: finite scalar MX rounding' -e 10m -- \
   sh corpora/float-formats/measure.sh "$root/wago-build/wago" mx-encode-finite-swar
 node corpora/float-formats/report.mjs "$root/mx-encode-finite-swar-results" arm64 mx-encode-finite-swar
 ```
@@ -1139,7 +1139,7 @@ benchmark module grew from 9,201 to 10,155 bytes.
 npm run test:float
 sh corpora/float-formats/build-convert.sh lookup
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float lookup' -- \
+atock -t bench -d 'as-simd: packed float lookup' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago lookup
 node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 lookup
 ```
@@ -1204,7 +1204,7 @@ signed overflow, and all 25 format pairs.
 npm run test:float
 sh corpora/float-formats/build-mx.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX floating-point kernels' -- \
+atock -t bench -d 'as-simd: MX floating-point kernels' -e 10m -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago mx
 node corpora/float-formats/report.mjs build/float-formats/mx-results arm64 mx
 ```
@@ -1263,7 +1263,7 @@ npm run test:float
 root=build/float-formats
 sh corpora/float-formats/build-compact-dots.sh
 sh corpora/json-as/digit-runs/build-wago.sh "$root/compact-dots-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: compact SIMD dot throughput' -- \
+atock -t bench -d 'as-simd: compact SIMD dot throughput' -e 10m -- \
   sh corpora/float-formats/measure.sh "$root/compact-dots-wago/wago" compact-dots
 node corpora/float-formats/report.mjs "$root/compact-dots-results" arm64 compact-dots
 ```
@@ -1312,7 +1312,7 @@ root=build/float-formats
 suite=prepared-compact
 sh corpora/float-formats/build-prepared-compact.sh "$suite"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/prepared-compact-runner"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: compact SIMD dot throughput' -- \
+atock -t bench -d 'as-simd: compact SIMD dot throughput' -e 10m -- \
   sh corpora/float-formats/measure.sh "$root/prepared-compact-runner/wago" "$suite"
 node corpora/float-formats/report.mjs "$root/$suite-results" arm64 "$suite"
 ```
@@ -1362,7 +1362,7 @@ npm run test:float
 root=build/float-formats
 sh corpora/float-formats/build-mx-decode.sh
 sh corpora/json-as/digit-runs/build-wago.sh "$root/mx-decode-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX decoding throughput' -- sh -eu -c '
+atock -t bench -d 'as-simd: MX decoding throughput' -e 10m -- sh -eu -c '
 root=build/float-formats
 for profile in mx-decode-simd mx-decode-swar; do
   sh corpora/float-formats/measure.sh "$root/mx-decode-wago/wago" "$profile"
@@ -1413,7 +1413,7 @@ npm run test:float
 root=build/float-formats
 sh corpora/float-formats/build-mx-encode.sh
 sh corpora/json-as/digit-runs/build-wago.sh "$root/mx-encode-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX encoding throughput' -- sh -eu -c '
+atock -t bench -d 'as-simd: MX encoding throughput' -e 10m -- sh -eu -c '
 root=build/float-formats
 for profile in mx-encode-simd mx-encode-swar; do
   sh corpora/float-formats/measure.sh "$root/mx-encode-wago/wago" "$profile"
@@ -1476,7 +1476,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 for mode in batch reduce; do
   sh corpora/float-formats/build-mx-encode.sh "$mode"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX packing and scale reduction' -- sh -eu -c '
+atock -t bench -d 'as-simd: MX packing and scale reduction' -e 10m -- sh -eu -c '
   root=$1
   for mode in batch reduce; do
     profile="mx-encode-$mode"
@@ -1520,7 +1520,7 @@ npm run test:float
 root=build/float-formats
 sh corpora/float-formats/build-fp4-dot.sh
 sh corpora/json-as/digit-runs/build-wago.sh "$root/fp4-dot-wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP4 packed dot throughput' -- sh -eu -c '
+atock -t bench -d 'as-simd: FP4 packed dot throughput' -e 10m -- sh -eu -c '
 root=build/float-formats
 for profile in fp4-dot fp4-dot-simd; do
   sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"
@@ -1600,7 +1600,7 @@ SIMD benchmark modules compile byte for byte as before.
 npm run test:float
 sh corpora/float-formats/build-dot-lookup.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed dot lookups' -- sh -eu -c '
+atock -t bench -d 'as-simd: packed dot lookups' -e 10m -- sh -eu -c '
 for profile in dot-lookup mx-lookup; do
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
   node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
@@ -1653,7 +1653,7 @@ operand and compare the same build mode with revision `6ba5fee1`.
 npm run test:float
 sh corpora/float-formats/build-fp16.sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/fp16-wago-build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: binary16 widening throughput' -- sh -eu -c '
+atock -t bench -d 'as-simd: binary16 widening throughput' -e 10m -- sh -eu -c '
 root=build/float-formats
 for profile in fp16-simd fp16-swar; do
   sh corpora/float-formats/measure.sh "$root/fp16-wago-build/wago" "$profile"
@@ -1720,7 +1720,7 @@ npm run test:float
 root=build/float-formats
 sh corpora/float-formats/build-fp16.sh encode
 sh corpora/json-as/digit-runs/build-wago.sh "$root/fp16-wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: binary16 encoder schedule comparisons' -- sh -eu -c '
+atock -t bench -d 'as-simd: binary16 encoder schedule comparisons' -e 10m -- sh -eu -c '
 root=build/float-formats
 for profile in fp16-encode-simd fp16-encode-swar fp16-encode-branch-swar; do
   sh corpora/float-formats/measure.sh "$root/fp16-wago-build/wago" "$profile"
@@ -1790,7 +1790,7 @@ npm run build:transform
 sh corpora/float-formats/build-fp4-pairs.sh
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/fp4-dot-wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: FP4 schedules' -- sh -eu -c '
+atock -t bench -d 'as-simd: FP4 schedules' -e 4m -- sh -eu -c '
 root=build/float-formats
 for profile in fp4-pairs-compact fp4-pairs-direct fp4-batch-1 fp4-batch-2 fp4-pairs-auto fp4-batch-auto; do
   sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"
@@ -1823,7 +1823,7 @@ npm run build:transform
 sh corpora/float-formats/build-decode-schedules.sh
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/decode-schedules-wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: FP4 and BF16 decode schedules' -- \
+atock -t bench -d 'as-simd: FP4 and BF16 decode schedules' -e 5m -- \
   sh corpora/float-formats/measure.sh "$root/decode-schedules-wago/wago" decode-schedules
 node corpora/float-formats/report.mjs "$root/decode-schedules-results" "$(node -p 'process.arch')" decode-schedules
 ```
@@ -1988,7 +1988,7 @@ sh corpora/float-formats/build-pair-lookup.sh arm64
 root=build/float-formats
 sh corpora/json-as/digit-runs/build-wago.sh "$root/pair-lookup-wago"
 mode=pair-lookup-default  # Use pair-lookup for the all-width experiment.
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: paired compact float decoding' -- \
+atock -t bench -d 'as-simd: paired compact float decoding' -e 3m -- \
   sh corpora/float-formats/measure.sh "$root/pair-lookup-wago/wago" "$mode"
 node corpora/float-formats/report.mjs "$root/$mode-results" arm64 "$mode"
 ```

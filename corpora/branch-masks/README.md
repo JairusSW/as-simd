@@ -66,7 +66,7 @@ git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__bench
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/corpora/packed-lane/results
 sh corpora/branch-masks/packed.sh build arm64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: branchless first lane' -- \
+atock -t bench -d 'as-simd: branchless first lane' -e 10m -- \
   sh corpora/branch-masks/packed.sh measure arm64 "$payload" "$out" "$WAGO_RUNNER" "$revision"
 node corpora/branch-masks/report-packed.mjs arm64 "$payload" "$out" "$revision"
 ```
@@ -75,7 +75,7 @@ The V8 tier comparison uses the same build:
 
 ```sh
 out=build/corpora/packed-lane/v8-results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline lane count' -- \
+atock -t bench -d 'as-simd: ARM64 V8 inline lane count' -e 10m -- \
   sh corpora/branch-masks/packed.sh measure-v8 arm64 "$payload" "$out"
 node corpora/branch-masks/report-packed.mjs arm64 "$payload" "$out" v8-tiers
 ```

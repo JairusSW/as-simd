@@ -42,9 +42,9 @@ done
 window=build/corpora/json-window
 payloads=$window/upstream/assembly/__benches__/payloads
 results=build/json-window/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: bounded JSON strings' -- \
+atock -t bench -d 'as-simd: bounded JSON strings' -e 10m -- \
   sh corpora/json-as/window-scan/measure.sh "$window/x64" hub "$results"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: full JSON models' -- \
+atock -t bench -d 'as-simd: full JSON models' -e 10m -- \
   sh corpora/json-as/window-scan/measure-models.sh "$window/x64" "$payloads" "$window/models" "$results"
 node corpora/json-as/window-scan/report.mjs hub "$results"
 ```
@@ -66,7 +66,7 @@ cp corpora/json-as/window-scan/wago.go "$wago_run/main.go"
 revision=$(git -C "$WAGO_SRC" rev-parse HEAD)
 "$wago_run/json-model-wago" "$window/x64" "$payloads" check "$revision"
 mkdir -p "$results"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago JSON models' -- \
+atock -t bench -d 'as-simd: Wago JSON models' -e 10m -- \
   sh -c '
     for order in forward reverse; do
       "$1" "$2" "$3" "$order" "$4" > "$5/hub-json-window-model-wago-$order.jsonl"

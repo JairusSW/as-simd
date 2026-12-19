@@ -75,7 +75,7 @@ npm run build:transform
 python3 corpora/json-as/float-digits/build.py
 window=build/corpora/json-window
 payloads=$window/upstream/assembly/__benches__/payloads
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Canada float digit schedules' -- \
+atock -t bench -d 'as-simd: Canada float digit schedules' -e 10m -- \
   sh corpora/json-as/float-digits/measure.sh build/json-float-digits "$payloads" \
     "$window/models" build/json-float-digits/results "$WAGO_RUNNER"
 node corpora/json-as/float-digits/report.mjs build/json-float-digits "$payloads/canada.min.json" \

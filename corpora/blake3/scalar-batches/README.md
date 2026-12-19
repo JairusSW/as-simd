@@ -57,7 +57,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/blake3/wago.g
 node corpora/blake3/scalar-batches/check-reference.mjs "$root" ../blake-as \
   plain-simd upstream-swar packed-control portable-default portable-local
 "$root/runner/wago" "$root" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 scalar-portable
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: portable scalar BLAKE3' -- \
+atock -t bench -d 'as-simd: portable scalar BLAKE3' -e 3m -- \
   sh corpora/blake3/columns/measure.sh "$root" "$root/results" arm64 "$root/runner/wago" scalar-portable
 for engine in node bun wago; do
   node corpora/blake3/report.mjs "$root" "$root/results/arm64-blake-scalar-portable-$engine" scalar-portable
@@ -101,7 +101,7 @@ and control builds.
 ```sh
 npm run build:transform
 python3 corpora/blake3/scalar-batches/build.py ../blake-as
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 scalar batch schedules' -- \
+atock -t bench -d 'as-simd: BLAKE3 scalar batch schedules' -e 10m -- \
   sh corpora/blake3/columns/measure.sh build/blake-scalar-batches build/blake-scalar-batches/results hub "$WAGO_RUNNER" scalar-batches
 node corpora/blake3/report.mjs build/blake-scalar-batches corpora/results/hub-blake-scalar-batches-wago
 ```
@@ -135,7 +135,7 @@ build=build/blake-scalar-arm64
 node corpora/blake3/scalar-batches/check-reference.mjs "$build" ../blake-as \
   packed-control arm-calls arm-local control-wago arm-calls-wago arm-local-wago
 "$WAGO_RUNNER" "$build" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 scalar-arm64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 BLAKE3 scalar schedules' -- \
+atock -t bench -d 'as-simd: ARM64 BLAKE3 scalar schedules' -e 10m -- \
   env AS_SIMD_BLAKE_RUNTIMES=node sh corpora/blake3/columns/measure.sh "$build" "$build/results" arm64 "$WAGO_RUNNER" scalar-arm64
 node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-node"
 node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-wago"

@@ -74,20 +74,20 @@ Use AssemblyScript 0.28.20 and the pinned sibling checkouts described in the two
 npm run build:transform
 sh corpora/json-as/window-scan/prepare-models.sh
 arch=x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: build text mask profiles' -- \
+atock -t bench -d 'as-simd: build text mask profiles' -e 10m -- \
   sh corpora/text-masks/build.sh "$arch"
 ```
 
 The build runs the validator's boundary and malformed-input checks against Node and verifies each JSON model's parsed output and exact reserialization. The capture runs both module orders and preserves engine and hardware metadata for the JavaScript engines. Use `arm64` on the M4. For Hub Wago captures, build the existing [validator runner](../utf-as/validator/wago.go) and [JSON model runner](../json-as/window-scan/wago.go) against Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676` and supply each executable as its suite's third argument. The same Wasm runs on each engine, except that the UTF-8 validator uses the matching engine hint.
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 mask branches' -- \
+atock -t bench -d 'as-simd: UTF-8 mask branches' -e 10m -- \
   sh corpora/text-masks/measure.sh "$arch" utf "${UTF_WAGO_RUNNER:-}"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: typed JSON mask branches' -- \
+atock -t bench -d 'as-simd: typed JSON mask branches' -e 10m -- \
   sh corpora/text-masks/measure.sh "$arch" json "${JSON_WAGO_RUNNER:-}"
 payloads=build/corpora/json-window/upstream/assembly/__benches__/payloads
 sh corpora/text-masks/scan.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: deferred JSON scanner' -- \
+atock -t bench -d 'as-simd: deferred JSON scanner' -e 10m -- \
   sh corpora/text-masks/scan.sh "$arch" measure
 node corpora/text-masks/report.mjs "$arch" "$payloads" "build/text-masks/$arch/results"
 ```

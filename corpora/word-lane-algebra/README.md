@@ -77,7 +77,7 @@ npm run build:transform
 sh corpora/word-lane-algebra/generic-unsigned.sh build
 sh corpora/json-as/digit-runs/build-wago.sh build/generic-unsigned/wago-build corpora/stream-order/wago.go
 sh corpora/word-lane-algebra/generic-unsigned.sh check
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: generic unsigned SIMD and SWAR comparisons' -- \
+atock -t bench -d 'as-simd: generic unsigned SIMD and SWAR comparisons' -e 10m -- \
   sh corpora/word-lane-algebra/generic-unsigned.sh measure
 sh corpora/word-lane-algebra/generic-unsigned.sh report
 ```
@@ -124,7 +124,7 @@ export AS_SIMD_GENERIC_SUITE=generic-ordered
 sh corpora/word-lane-algebra/generic-unsigned.sh build
 sh corpora/json-as/digit-runs/build-wago.sh build/generic-ordered/wago-build corpora/stream-order/wago.go
 sh corpora/word-lane-algebra/generic-unsigned.sh check
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD lane lowering' -- \
+atock -t bench -d 'as-simd: ordered SIMD lane lowering' -e 10m -- \
   sh corpora/word-lane-algebra/generic-unsigned.sh measure
 sh corpora/word-lane-algebra/generic-unsigned.sh report
 ```
@@ -190,7 +190,7 @@ export AS_SIMD_GENERIC_SUITE=generic-bitmasks
 sh corpora/word-lane-algebra/generic-unsigned.sh build
 sh corpora/json-as/digit-runs/build-wago.sh build/generic-bitmasks/wago-build corpora/stream-order/wago.go
 sh corpora/word-lane-algebra/generic-unsigned.sh check
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: selected lane masks' -- \
+atock -t bench -d 'as-simd: selected lane masks' -e 10m -- \
   sh corpora/word-lane-algebra/generic-unsigned.sh measure
 sh corpora/word-lane-algebra/generic-unsigned.sh report
 ```
@@ -253,7 +253,7 @@ out=build/word-predicate-counters
 node corpora/alu-mix/native-instructions.mjs \
   "$out/$arch/v8/control.wasm" "$out/$arch/v8/auto.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed predicate counters' -- \
+atock -t bench -d 'as-simd: packed predicate counters' -e 10m -- \
   env AS_SIMD_HALFWORD_SUITE=word-predicate-counters AS_SIMD_BUFFER_PHASE=0 \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results/$arch" "$out/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
@@ -320,7 +320,7 @@ npm run build:transform
 arch=arm64
 out=build/signed-uniform-saturation/results/$arch
 sh corpora/word-lane-algebra/build.sh "$arch" signed-bias
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed constant biases' -- \
+atock -t bench -d 'as-simd: signed constant biases' -e 10m -- \
   env AS_SIMD_HALFWORD_SUITE=signed-uniform-saturation sh corpora/dot/measure-halfword.sh \
   "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -351,7 +351,7 @@ recorded background VM and Docker activity. [Raw samples](results/uniform-clamp-
 arch=x64
 out=build/uniform-clamp-levels/results/$arch
 sh corpora/word-lane-algebra/build.sh "$arch" clamp-levels
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed clip levels' -- \
+atock -t bench -d 'as-simd: packed clip levels' -e 10m -- \
   env AS_SIMD_HALFWORD_SUITE=uniform-clamp-levels sh corpora/dot/measure-halfword.sh \
   "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
@@ -462,7 +462,7 @@ and desktop activity. [Raw samples](results/native-magnitude/arm64).
 
 ```sh
 sh corpora/word-lane-algebra/native-magnitude.sh arm64 build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused magnitude' -- \
+atock -t bench -d 'as-simd: fused magnitude' -e 10m -- \
   sh corpora/word-lane-algebra/native-magnitude.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/native-magnitude/results/arm64
 ```
@@ -512,7 +512,7 @@ arch=x64
 input=build/twitter.min.json
 out=build/word-lane-algebra/receipts
 sh corpora/word-lane-algebra/build.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed lane arithmetic' -- \
+atock -t bench -d 'as-simd: packed lane arithmetic' -e 10m -- \
   sh corpora/word-lane-algebra/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
 ```

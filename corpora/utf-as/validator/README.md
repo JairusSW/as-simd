@@ -185,7 +185,7 @@ payloads=../json-as/assembly/__benches__/payloads
 sh corpora/utf-as/validator/build.sh "$payloads" x64
 dir=build/utf-clean
 out=$dir/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 validation' -- \
+atock -t bench -d 'as-simd: UTF-8 validation' -e 10m -- \
   sh corpora/utf-as/validator/measure.sh "$dir" "$payloads" hub "$out"
 node corpora/utf-as/validator/report.mjs "$dir" "$payloads" "$out"
 ```

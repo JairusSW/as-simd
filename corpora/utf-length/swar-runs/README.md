@@ -102,7 +102,7 @@ cp corpora/utf-length/swar-runs/wago.go "$base/wago/main.go"
   go build -mod=mod -o "$repo/$base/wago-runner" .
 )
 
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: utf-as length scans' -- \
+atock -t bench -d 'as-simd: utf-as length scans' -e 10m -- \
   sh corpora/utf-length/swar-runs/measure.sh "$arch" "$base/fixtures" "$base/results" "$base/wago-runner"
 node corpora/utf-length/swar-runs/report.mjs "$arch" "$base/fixtures" "$base/results"
 ```

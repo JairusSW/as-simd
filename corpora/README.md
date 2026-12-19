@@ -182,9 +182,9 @@ From the repository root with dependencies installed, build the programs and run
 npm run build:transform
 node corpora/loop-constants/individual.mjs build-current
 payload=build/twitter.min.json
-python3 ~/benchmark-lock.py --wait --owner as-simd-node -- sh corpora/loop-constants/current.sh node "$payload" build/current-results
+atock -t bench -d as-simd-node -e 10m -- sh corpora/loop-constants/current.sh node "$payload" build/current-results
 sleep 10
-python3 ~/benchmark-lock.py --wait --owner as-simd-bun -- sh corpora/loop-constants/current.sh bun "$payload" build/current-results
+atock -t bench -d as-simd-bun -e 10m -- sh corpora/loop-constants/current.sh bun "$payload" build/current-results
 node corpora/loop-constants/current-report.mjs "$payload" build/current-results
 ```
 
@@ -228,10 +228,10 @@ node -p 'JSON.parse(require("fs").readFileSync("corpora/results/hub-complement-i
 
 The applications module exports 24 kernels. The input classifier kernels return counts. The image, audio, bitmap and numeric kernels write output spans. The separate handwritten JSON scanner unrolls four blocks and skips mask extraction when a group contains no escapes.
 
-For a paired throughput run, supply a JSON payload file and acquire the machine's shared timing lock. On the local Mac, for example,
+For a paired throughput run, supply a JSON payload file and use `atock` to reserve an exclusive benchmark slot. On the local Mac, for example,
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner "as-simd: corpus" -- node corpora/applications/run.mjs build/corpora/index-native.wasm build/corpora/index-arm64.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json
+atock -t bench -d "as-simd: corpus" -e 10m -- node corpora/applications/run.mjs build/corpora/index-native.wasm build/corpora/index-arm64.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json
 ```
 
 Each JSON line records per-round baseline and candidate milliseconds and the median paired throughput ratio. The harness checks return values and output buffers before timing. The payload supplies bytes for these kernel experiments. A full parser or transcoder benchmark exercises additional code paths.
@@ -366,7 +366,7 @@ A V8 statistical profile of 4,000 owned Twitter parses on Hub attributed 265 of 
 To reproduce the profile, set `AS_SIMD_MODEL_WAT=1` when running the model builder. Run these commands on the deployment host using its timing lock for the capture. Use the import and function declaration order in the matching WAT to resolve V8's Wasm function indices.
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner "as-simd: Twitter parse profile" -- \
+atock -t bench -d "as-simd: Twitter parse profile" -e 10m -- \
   node --prof --no-logfile-per-isolate --logfile=build/twitter-parse.v8.log \
   corpora/json-as/profile-model.mjs build/corpora/models/twitter-x64.wasm \
   ../json-as/assembly/__benches__/payloads/twitter.min.json parse
@@ -451,7 +451,7 @@ From the repository root, rebuild and run the comparison under the measuring hos
 npm run build:transform
 sh corpora/utf16-classes/build.sh
 node -e 'const fs=require("node:fs"); fs.writeFileSync("build/corpora/twitter-utf16le.bin",Buffer.from(fs.readFileSync("../json-as/assembly/__benches__/payloads/twitter.min.json","utf8"),"utf16le"))'
-python3 ~/benchmark-lock.py --wait --owner as-simd-utf16-classes -- \
+atock -t bench -d as-simd-utf16-classes -e 10m -- \
   node corpora/applications/run.mjs build/corpora/classes-native.wasm \
   build/corpora/classes-x64.wasm build/corpora/twitter-utf16le.bin 65536 134217728
 ```
@@ -570,7 +570,7 @@ root=build/structural-mask
 input=build/twitter.min.json
 sh corpora/sparse-classes/structural-mask.sh build arm64-v8 arm64-jsc arm64-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: structural byte comparisons' -- \
+atock -t bench -d 'as-simd: structural byte comparisons' -e 3m -- \
   sh corpora/sparse-classes/structural-mask.sh measure arm64 "$input" "$root/runner-build/wago"
 node corpora/text-statistics/report.mjs "$root" "$input" "$root/results" structural-mask
 ```
@@ -609,7 +609,7 @@ root=build/structural-batch
 input=build/twitter.min.json
 sh corpora/sparse-classes/structural-mask.sh build-batch arm64-v8 arm64-jsc arm64-wago
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: inlined structural mask batches' -- \
+atock -t bench -d 'as-simd: inlined structural mask batches' -e 3m -- \
   sh corpora/sparse-classes/structural-mask.sh measure-batch arm64 "$input" "$root/runner-build/wago"
 node corpora/text-statistics/report.mjs "$root" "$input" "$root/results" structural-mask
 ```
@@ -815,7 +815,7 @@ node corpora/alu-mix/count-word-helpers.mjs
 modules=build/corpora/word-helpers
 payload=../json-as/assembly/__benches__/payloads/twitter.min.json
 out=build/word-helpers/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: vector helpers' -- \
+atock -t bench -d 'as-simd: vector helpers' -e 10m -- \
   sh corpora/alu-mix/measure-word-helpers.sh "$modules" "$payload" hub "$out"
 node corpora/alu-mix/report-word-helpers.mjs "$modules" "$payload" "$out"
 ```
@@ -1358,7 +1358,7 @@ Wago revision, buffer placement, and all expected pairs for each size.
 
 ```sh
 receipts=build/alu-mix/two-source/results-arm64
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: two-input mixed word chains' -- \
+atock -t bench -d 'as-simd: two-input mixed word chains' -e 4m -- \
   sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json \
     "$receipts" "$runner/wago" --mixed-two-source 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$receipts"
@@ -1653,7 +1653,7 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/full-wago-runner"
 node corpora/vector-equality/full-input.mjs build/twitter.min.json "$root/full-input.bin"
 "$root/full-wago-runner/wago" "$root/full-arm64-wago" "$root/full-input.bin" \
   check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 full-equality
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: full record equality across SIMD and SWAR' -- \
+atock -t bench -d 'as-simd: full record equality across SIMD and SWAR' -e 2m -- \
   sh corpora/vector-equality/measure-full.sh arm64 "$root/full-input.bin" "$root/full-results"
 node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root/full-results"
 ```
@@ -1686,7 +1686,7 @@ byte-for-byte. Use `AS_SIMD_WORD_EQUALITY_HELPERS=0` to turn it off.
 for engine in v8 jsc wago; do
   sh corpora/vector-equality/build.sh --swar-helpers arm64 "$engine"
 done
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: allocation-free record comparisons' -- \
+atock -t bench -d 'as-simd: allocation-free record comparisons' -e 2m -- \
   sh corpora/vector-equality/measure-full.sh arm64 "$root/full-input.bin" "$root/helpers-results" 65536 helpers
 node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root/helpers-results" helpers
 ```
@@ -1726,7 +1726,7 @@ for width in 4 8; do
   done
 done
 node corpora/vector-equality/full-input.mjs build/twitter.min.json "$root/full-input-1m.bin" 1048576
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: record equality batch widths' -- sh -eu -c '
+atock -t bench -d 'as-simd: record equality batch widths' -e 3m -- sh -eu -c '
   root=$1
   for width in 4 8; do
     for size in 65536 1048576; do
@@ -1854,7 +1854,7 @@ root=build/raster-comparison
 sh corpora/horizontal-sum/scene-schedule.sh "$arch" build ../json-as/assembly/__benches__/payloads/canada.min.json
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-canary" corpora/stream-order/wago.go 40aa8e2f4d6be40040bc2dca142cf85482c389a0
 sh corpora/horizontal-sum/scene-schedule.sh "$arch" check "$root/wago-canary/wago"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: raster GP and SIMD schedules' -- \
+atock -t bench -d 'as-simd: raster GP and SIMD schedules' -e 10m -- \
   sh corpora/horizontal-sum/scene-schedule.sh "$arch" measure "$root/wago-canary/wago"
 ~~~
 
@@ -2056,7 +2056,7 @@ root=build/flac-pack-crc
 sh corpora/flac/build-crc-lazy.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
 export AS_SIMD_HALFWORD_SUITE=flac-pack-crc
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: deferred FLAC CRC' -- sh -ec '
+atock -t bench -d 'as-simd: deferred FLAC CRC' -e 4m -- sh -ec '
   for bits in 12 16; do
     sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
   done
@@ -2104,7 +2104,7 @@ root=build/flac-pack-crc-mixed
 export AS_SIMD_FLAC_CRC_EXPERIMENT=mixed AS_SIMD_HALFWORD_SUITE=flac-pack-crc-mixed
 sh corpora/flac/build-crc-lazy.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: mixed CRC stripes' -- sh -ec '
+atock -t bench -d 'as-simd: mixed CRC stripes' -e 4m -- sh -ec '
   for bits in 12 16; do
     sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
   done
@@ -2153,7 +2153,7 @@ root=build/flac-pack-crc-copy
 export AS_SIMD_FLAC_CRC_EXPERIMENT=copy AS_SIMD_HALFWORD_SUITE=flac-pack-crc-copy
 sh corpora/flac/build-crc-lazy.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: fused FLAC copy and CRC' -- sh -ec '
+atock -t bench -d 'as-simd: fused FLAC copy and CRC' -e 3m -- sh -ec '
   for bits in 12 16; do
     sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
   done
@@ -2294,7 +2294,7 @@ AS_SIMD_FLAC_CRC_EXPERIMENT=copy-entry AS_SIMD_FLAC_ENGINES=wago \
   sh corpora/flac/build-crc-lazy.sh arm64
 root=build/flac-pack-crc-copy-entry
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: FLAC entry guard' -- sh -ec '
+atock -t bench -d 'as-simd: FLAC entry guard' -e 2m -- sh -ec '
   root=$1
   for bits in 12 16; do
     out="$root/results-$bits"
@@ -2351,8 +2351,7 @@ npm run build:transform
 root=build/flac-pack12
 sh corpora/flac/pack12.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=flac-pack12 python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
-  --owner 'as-simd: 12-bit FLAC frame throughput' -- \
+AS_SIMD_HALFWORD_SUITE=flac-pack12 atock -t bench -d 'as-simd: 12-bit FLAC frame throughput' -e 3m -- \
   sh corpora/dot/measure-halfword.sh arm64 "$root/pcm.bin" "$root/results" "$root/runner/wago" 4000 65536
 node corpora/stream-cursors/report-tiles.mjs "$root/pcm.bin" "$root/results"
 ```
@@ -2398,8 +2397,7 @@ npm run build:transform
 root=build/flac-pack-even
 sh corpora/flac/pack12.sh arm64 even
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=flac-pack-even python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
-  --owner 'as-simd: even-width FLAC frame throughput' -- sh -ec '
+AS_SIMD_HALFWORD_SUITE=flac-pack-even atock -t bench -d 'as-simd: even-width FLAC frame throughput' -e 3m -- sh -ec '
     for bits in 8 10 12 14; do
       sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 4000 65536
     done
@@ -2449,8 +2447,7 @@ npm run build:transform
 root=build/flac-pack-words
 sh corpora/flac/pack12.sh arm64 words
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=flac-pack-words python3 ~/benchmark-lock.py --wait --planned-minutes 4 \
-  --owner 'as-simd: integer FLAC packing throughput' -- sh -ec '
+AS_SIMD_HALFWORD_SUITE=flac-pack-words atock -t bench -d 'as-simd: integer FLAC packing throughput' -e 4m -- sh -ec '
     for bits in 8 9 10 11 12 13 14 15; do
       sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 65536
     done
@@ -2501,8 +2498,7 @@ npm run build:transform
 root=build/flac-word-reduce
 sh corpora/flac/pack12.sh arm64 reduce
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=flac-word-reduce python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
-  --owner 'as-simd: FLAC packed reduction throughput' -- sh -ec '
+AS_SIMD_HALFWORD_SUITE=flac-word-reduce atock -t bench -d 'as-simd: FLAC packed reduction throughput' -e 3m -- sh -ec '
     for bits in 8 12 15; do
       sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 4000 65536
     done
@@ -2551,8 +2547,7 @@ npm run build:transform
 root=build/flac-pack-all
 sh corpora/flac/pack12.sh arm64 all
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=flac-pack-all python3 ~/benchmark-lock.py --wait --planned-minutes 4 \
-  --owner 'as-simd: odd-width FLAC packing' -- sh -ec '
+AS_SIMD_HALFWORD_SUITE=flac-pack-all atock -t bench -d 'as-simd: odd-width FLAC packing' -e 4m -- sh -ec '
     for bits in 8 9 10 11 12 13 14 15; do
       sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 65536
     done

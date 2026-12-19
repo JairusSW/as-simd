@@ -107,7 +107,7 @@ three ARM64 deployment schedules.
 
 ```sh
 sh corpora/utf-as/packed-words/tune.sh "$arch" lookback-build "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 packed classification' -- \
+atock -t bench -d 'as-simd: UTF-8 packed classification' -e 10m -- \
   sh corpora/utf-as/packed-words/tune.sh "$arch" classify "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/classify classify
 ```
@@ -192,9 +192,9 @@ document needed to complete the round.
 npm run build:transform
 arch=x64
 payloads=../json-as/assembly/__benches__/payloads
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed UTF-8 validator build' -- \
+atock -t bench -d 'as-simd: packed UTF-8 validator build' -e 10m -- \
   sh corpora/utf-as/packed-words/build.sh "$arch" "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed UTF-8 validator comparison' -- \
+atock -t bench -d 'as-simd: packed UTF-8 validator comparison' -e 10m -- \
   sh corpora/utf-as/packed-words/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-fallback "$payloads" build/utf-fallback/complete
 ```
@@ -211,9 +211,9 @@ with the selected Wasm. Run timing batches independently under the host lock.
 
 ```sh
 sh corpora/utf-as/packed-words/tune.sh "$arch" build "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 word schedules' -- \
+atock -t bench -d 'as-simd: UTF-8 word schedules' -e 10m -- \
   sh corpora/utf-as/packed-words/tune.sh "$arch" measure "$payloads" "${UTF_WAGO_RUNNER:-}"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: adaptive UTF-8 word scans' -- \
+atock -t bench -d 'as-simd: adaptive UTF-8 word scans' -e 10m -- \
   sh corpora/utf-as/packed-words/tune.sh "$arch" adaptive "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/results tuning
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/adaptive adaptive
@@ -251,7 +251,7 @@ Twitter reached 13,623, 17,470, and 20,038 MiB/s respectively.
 
 ```sh
 sh corpora/utf-as/packed-words/tune.sh "$arch" prefix-build "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 prefix pair fusion' -- \
+atock -t bench -d 'as-simd: UTF-8 prefix pair fusion' -e 10m -- \
   sh corpora/utf-as/packed-words/tune.sh "$arch" prefix "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/prefix prefix
 ```
@@ -293,7 +293,7 @@ ARM64 profile while retaining E0/F0 fusion.
 ```sh
 arch=arm64
 sh corpora/utf-as/packed-words/tune.sh "$arch" lookback-build "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 lookback and prefix schedules' -- \
+atock -t bench -d 'as-simd: UTF-8 lookback and prefix schedules' -e 10m -- \
   sh corpora/utf-as/packed-words/tune.sh "$arch" lookback "$payloads" "$UTF_WAGO_RUNNER"
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" \
   build/utf-word-tuning/lookback lookback

@@ -75,7 +75,7 @@ npm run build:transform
 arch=arm64
 dir=build/affine-counts
 sh corpora/affine-counts/build.sh "$arch"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: affine predicate counts' -- \
+atock -t bench -d 'as-simd: affine predicate counts' -e 10m -- \
   sh corpora/affine-counts/measure.sh "$arch" "$dir/twitter-bmp.utf16le" \
   "$dir/results" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$dir/twitter-bmp.utf16le" "$dir/results"

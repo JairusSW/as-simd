@@ -56,7 +56,7 @@ for engine in v8 jsc wago; do
   python3 corpora/xxhash64/stripe/build.py x64 "$engine"
 done
 node transform/__tests__/word-recurrence.test.mjs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete XXH64 stripes' -- \
+atock -t bench -d 'as-simd: complete XXH64 stripes' -e 10m -- \
   sh corpora/xxhash64/stripe/measure.sh x64 build/twitter.min.json build/xxh-stripe/results "$WAGO_RUNNER"
 node corpora/xxhash64/stripe/report.mjs x64 build/twitter.min.json build/xxh-stripe/results '' wago
 ```
@@ -122,7 +122,7 @@ npm run build:transform
 export AS_SIMD_XXH_STRIPE_SUITE=signal-tags
 out=build/xxh-signal-tags/results
 sh corpora/xxhash64/stripe/build-signals.sh arm64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: signal sample tags' -- \
+atock -t bench -d 'as-simd: signal sample tags' -e 10m -- \
   sh corpora/xxhash64/stripe/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER"
 node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$out" '' wago
 ```
@@ -164,7 +164,7 @@ for engine in v8 jsc wago; do
   python3 corpora/xxhash64/stripe/build.py arm64 "$engine"
 done
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: XXH64 scalar rotates' -- \
+atock -t bench -d 'as-simd: XXH64 scalar rotates' -e 10m -- \
   sh corpora/xxhash64/stripe/measure.sh arm64 build/twitter.min.json "$root/results/arm64" "$root/wago-build/wago"
 node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$root/results/arm64" '' wago
 ```
@@ -221,7 +221,7 @@ out=build/xxh-stripe-fallback/results
 for engine in v8 jsc wago; do
   python3 corpora/xxhash64/stripe/build.py arm64 "$engine"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: XXH64 fallback' -- \
+atock -t bench -d 'as-simd: XXH64 fallback' -e 10m -- \
   sh corpora/xxhash64/stripe/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER"
 node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$out" '' wago
 ```

@@ -88,7 +88,7 @@ sh corpora/horizontal-extrema/build.sh arm64
 sh corpora/horizontal-extrema/build.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/horizontal-extrema/measure.sh arm64 "$input" "$root/wago-build/wago" check
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: horizontal SIMD extrema' -- \
+atock -t bench -d 'as-simd: horizontal SIMD extrema' -e 3m -- \
   sh corpora/horizontal-extrema/measure.sh arm64 "$input" "$root/wago-build/wago"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results"
 ```
@@ -154,7 +154,7 @@ sh corpora/horizontal-extrema/swar.sh arm64 build
 sh corpora/horizontal-extrema/swar.sh arm64 verify-default
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/horizontal-extrema/swar.sh arm64 check "$input" "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed GP horizontal extrema' -- \
+atock -t bench -d 'as-simd: packed GP horizontal extrema' -e 4m -- \
   sh corpora/horizontal-extrema/swar.sh arm64 measure "$input" "$root/wago-build/wago"
 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results"
 ```

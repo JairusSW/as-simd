@@ -641,7 +641,7 @@ export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=4194304
 AS_SIMD_COHORT_DIR="$out/tuned" node corpora/cohort/build.mjs arm64
 AS_SIMD_COHORT_DIR="$out/portable" AS_SIMD_COHORT_PORTABLE=1 node corpora/cohort/build.mjs arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 10 --owner 'as-simd: direct ARM64 SWAR cohort' -- sh -eu -c '
+atock -t bench -d 'as-simd: direct ARM64 SWAR cohort' -e 10m -- sh -eu -c '
   out=$1
   for config in portable tuned; do
     export AS_SIMD_COHORT_DIR="$out/$config"
@@ -696,7 +696,7 @@ npm run build:transform
 root=build/word-unary-stream
 sh corpora/cohort/word-unary.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: guarded unary SWAR cohort' -- \
+atock -t bench -d 'as-simd: guarded unary SWAR cohort' -e 10m -- \
   sh corpora/cohort/word-unary.sh arm64 measure build/twitter.min.json "$root/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
@@ -760,7 +760,7 @@ for mode in direct words; do
   AS_SIMD_UNARY_MODULES="$root" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$mode" \
     sh corpora/cohort/word-unary.sh arm64 build
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar FP stream schedules' -- sh -eu -c '
+atock -t bench -d 'as-simd: scalar FP stream schedules' -e 10m -- sh -eu -c '
   for root in build/word-float-stream build/word-float-pairs; do
     export AS_SIMD_UNARY_MODULES="$root" AS_SIMD_BUFFER_PHASE=0
     sh corpora/cohort/word-unary.sh arm64 measure build/twitter.min.json "$1"
@@ -911,7 +911,7 @@ runner="$root/wago/wago"
 export AS_SIMD_COHORT_DIR="$root/arm64/tuned" AS_SIMD_COHORT_SWAR=1
 export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=4194304
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: ARM64 SWAR cohort' -- sh -ec '
+atock -t bench -d 'as-simd: ARM64 SWAR cohort' -e 5m -- sh -ec '
   for engine in v8 jsc wago; do
     sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" "$engine" "$2"
   done
@@ -992,7 +992,7 @@ node corpora/stream-order/traps.mjs --large-groups \
   "$AS_SIMD_COHORT_DIR/swar-portable.wasm"
 wasm-tools validate --features all,-simd,-relaxed-simd "$AS_SIMD_COHORT_DIR/swar-portable.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh build/default-cohort/wago
-python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: default cohort' -- sh -ec '
+atock -t bench -d 'as-simd: default cohort' -e 8m -- sh -ec '
   for engine in v8 jsc wago; do
     bytes=8388608
     if [ "$engine" = wago ]; then bytes=4194304; fi
@@ -1060,7 +1060,7 @@ npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9
 npm run build:transform
 payload=../as-simd/build/twitter.min.json
 sh corpora/cohort/portable-unary.sh build "$payload"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: portable unary schedules' -- \
+atock -t bench -d 'as-simd: portable unary schedules' -e 3m -- \
   sh corpora/cohort/portable-unary.sh measure "$payload"
 ```
 
@@ -1156,7 +1156,7 @@ for engine in v8 jsc; do
     cp "$prior/$engine-$pair-"*.jsonl.gz "$out/"
   done
 done
-python3 ~/benchmark-lock.py --wait --planned-minutes 6 --owner 'as-simd: changed ARM64 cohort profiles' -- sh -ec '
+atock -t bench -d 'as-simd: changed ARM64 cohort profiles' -e 6m -- sh -ec '
   for engine in v8 jsc; do
     AS_SIMD_COHORT_SWAR_ONLY=1 AS_SIMD_COHORT_SWAR_ROUND_BYTES=4194304 \
       sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" "$engine" "$2"
@@ -1357,7 +1357,7 @@ git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__bench
 node corpora/cohort/build.mjs "$arch"
 out=build/current-cohort/results-$arch
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: current cohort $engine" -- sh corpora/cohort/measure.sh "$arch" build/twitter.min.json "$out" "$engine" "$WAGO_STREAM_RUNNER"
+  atock -t bench -d "as-simd: current cohort $engine" -e 10m -- sh corpora/cohort/measure.sh "$arch" build/twitter.min.json "$out" "$engine" "$WAGO_STREAM_RUNNER"
   node corpora/cohort/report.mjs "$arch" build/twitter.min.json "$out" "$engine"
 done
 ```
@@ -1464,7 +1464,7 @@ arch=arm64
 out=build/word-scratch-cohort
 sh corpora/cohort/word-scratch.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --owner "as-simd: packed-store scratch" -- \
+atock -t bench -d "as-simd: packed-store scratch" -e 10m -- \
   sh corpora/cohort/word-scratch.sh "$arch" measure build/twitter.min.json "$out/wago-build/wago"
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
 ```
@@ -1985,7 +1985,7 @@ in one process order. The end-cursor rewrite remains opt-in.
 ```sh
 node corpora/cohort/build-v8-streams.mjs jsc
 out=build/jsc-streams/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 JavaScriptCore loop widths' -- \
+atock -t bench -d 'as-simd: M4 JavaScriptCore loop widths' -e 10m -- \
   sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out" jsc
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" jsc
 ```
@@ -2013,7 +2013,7 @@ The experiment leaves the default schedule in place.
 arch=arm64
 for engine in jsc v8; do
   node corpora/cohort/threshold.mjs build "$arch" "$engine"
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: standalone threshold $engine" -- \
+  atock -t bench -d "as-simd: standalone threshold $engine" -e 10m -- \
     node corpora/cohort/threshold.mjs measure "$arch" "$engine" build/twitter.min.json
   node corpora/cohort/threshold.mjs report "$arch" "$engine" build/twitter.min.json
 done
@@ -2047,7 +2047,7 @@ unrolling. The runs used Node 26.4.0 on AC power with background VM activity.
 ```sh
 node corpora/cohort/build-v8-streams.mjs
 out=build/v8-streams/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 V8 stream widths and tiers' -- \
+atock -t bench -d 'as-simd: M4 V8 stream widths and tiers' -e 10m -- \
   sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out"
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out"
 ```
@@ -2116,7 +2116,7 @@ Each column at 1 MiB is a separately paired geometric mean. The
 npm run build:transform
 node corpora/cohort/build-v8-streams.mjs v8 binary-cursor
 out=build/v8-streams-binary-cursor/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 V8 large binary maps' -- \
+atock -t bench -d 'as-simd: ARM64 V8 large binary maps' -e 4m -- \
   sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out" binary-cursor
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" binary-cursor
 ```
@@ -2236,7 +2236,7 @@ export AS_SIMD_COHORT_DIR="$root/arm64"
 export AS_SIMD_COHORT_ROUND_BYTES=16777216 AS_SIMD_COHORT_ALTERNATIVES=unary-control-wago
 node corpora/cohort/build-unary-pipeline.mjs selected
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 Wago unary pipeline' -- sh -eu -c '
+atock -t bench -d 'as-simd: ARM64 Wago unary pipeline' -e 10m -- sh -eu -c '
   for phase in 0 1; do
     export AS_SIMD_BUFFER_PHASE="$phase"
     sh corpora/cohort/measure.sh arm64 "$1" "$2/results/phase-$phase" wago "$2/wago-build/wago" 16384 65536 1048576
@@ -2286,7 +2286,7 @@ export AS_SIMD_COHORT_DIR="$root/arm64"
 export AS_SIMD_COHORT_ROUND_BYTES=16777216 AS_SIMD_COHORT_ALTERNATIVES=peel-wago
 node corpora/cohort/build-unary-pipeline.mjs peeled
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago unary alignment peel' -- sh -eu -c '
+atock -t bench -d 'as-simd: Wago unary alignment peel' -e 10m -- sh -eu -c '
   for phase in 0 1 4 8; do
     export AS_SIMD_BUFFER_PHASE="$phase"
     sh corpora/cohort/measure.sh arm64 "$1" "$2/results/phase-$phase" wago "$2/wago-build/wago" 65536 1048576
@@ -2342,7 +2342,7 @@ export AS_SIMD_COHORT_ROUND_BYTES=8388608
 export AS_SIMD_COHORT_ALTERNATIVES=shift-loads-wago,shift-stores-wago,shift-both-wago
 node corpora/cohort/build-unary-pipeline.mjs shifted
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: shifted unary SIMD windows' -- sh -eu -c '
+atock -t bench -d 'as-simd: shifted unary SIMD windows' -e 3m -- sh -eu -c '
   for phase in 0 1; do
     AS_SIMD_BUFFER_PHASE=$phase sh corpora/cohort/measure.sh arm64 build/twitter.min.json \
       "$1/results/phase-$phase" wago "$1/wago-build/wago" 65536 1048576

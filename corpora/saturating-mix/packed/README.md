@@ -147,7 +147,7 @@ for engine in v8 jsc wago; do
   sh corpora/saturating-mix/packed/build.sh x64 "$engine"
 done
 node corpora/saturating-mix/packed/pcm.mjs build/packed-saturation/pcm
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed packed saturation' -- \
+atock -t bench -d 'as-simd: signed packed saturation' -e 10m -- \
   sh corpora/saturating-mix/packed/measure.sh x64 build/packed-saturation/pcm \
     build/packed-saturation/results "$WAGO_RUNNER"
 node corpora/saturating-mix/packed/report.mjs x64 build/packed-saturation/pcm \
@@ -229,7 +229,7 @@ root=build/packed-saturation-stream
 sh corpora/saturating-mix/packed/stream.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/saturating-mix/packed/stream.sh arm64 check "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: grouped signed PCM saturation' -- \
+atock -t bench -d 'as-simd: grouped signed PCM saturation' -e 3m -- \
   sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
 for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size"
@@ -277,7 +277,7 @@ export AS_SIMD_SAT_EXPERIMENT=adaptive
 sh corpora/saturating-mix/packed/stream.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 sh corpora/saturating-mix/packed/stream.sh arm64 check "$root/wago-build/wago"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: adaptive PCM saturation' -- \
+atock -t bench -d 'as-simd: adaptive PCM saturation' -e 3m -- \
   sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
 for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size" adaptive
@@ -328,7 +328,7 @@ out=build/packed-saturation-stream-units
 export AS_SIMD_SAT_EXPERIMENT=units
 sh corpora/saturating-mix/packed/stream.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed PCM schedules' -- \
+atock -t bench -d 'as-simd: packed PCM schedules' -e 5m -- \
   sh corpora/saturating-mix/packed/stream.sh arm64 measure "$out/wago-build/wago"
 for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs arm64 "$out/pcm" "$out/results-$size" '' wago "$size" units
@@ -576,7 +576,7 @@ root=build/packed-saturation-stream-indexed
 export AS_SIMD_SAT_EXPERIMENT=indexed
 sh corpora/saturating-mix/packed/stream.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: indexed PCM saturation' -- \
+atock -t bench -d 'as-simd: indexed PCM saturation' -e 4m -- \
   sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
 for size in 65536 1048576; do
   node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size" indexed

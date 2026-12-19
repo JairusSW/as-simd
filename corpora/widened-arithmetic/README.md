@@ -48,7 +48,7 @@ arch=arm64
 sh corpora/widened-arithmetic/build.sh "$arch"
 out=build/widened-arithmetic/results
 export AS_SIMD_HALFWORD_SUITE=widened-arithmetic
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: widened SIMD arithmetic' -- \
+atock -t bench -d 'as-simd: widened SIMD arithmetic' -e 5m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -134,7 +134,7 @@ arch=arm64
 sh corpora/widened-arithmetic/build.sh "$arch" widened-paired-products
 out=build/widened-paired-products/results
 export AS_SIMD_HALFWORD_SUITE=widened-paired-products
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: paired DSP products' -- \
+atock -t bench -d 'as-simd: paired DSP products' -e 5m -- \
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -184,7 +184,7 @@ npm run build:transform
 AS_SIMD_HALFWORD_SUITE=widened-words sh corpora/dot/build-halfword.sh arm64
 sh corpora/widened-arithmetic/build-adler.sh arm64
 out=build/widened-words/results
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed sums and zlib' -- sh -ec '
+atock -t bench -d 'as-simd: packed sums and zlib' -e 5m -- sh -ec '
   AS_SIMD_HALFWORD_SUITE=widened-words sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$1" "$2" 1048576
   AS_SIMD_HALFWORD_SUITE=adler-pairwise sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json build/adler-pairwise/results "$2" 1048576
 ' sh "$out" "$WAGO_STREAM_RUNNER"
@@ -231,7 +231,7 @@ npm run build:transform
 sh corpora/widened-arithmetic/build-adler.sh arm64 adler-word-locals
 out=build/adler-word-locals/results
 export AS_SIMD_HALFWORD_SUITE=adler-word-locals
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: zlib word locals' -- \
+atock -t bench -d 'as-simd: zlib word locals' -e 5m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
@@ -307,8 +307,7 @@ npm run build:transform
 sh corpora/widened-arithmetic/build.sh arm64 weighted-average
 root=build/weighted-average
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
-AS_SIMD_HALFWORD_SUITE=weighted-average python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
-  --owner 'as-simd: weighted interpolation' -- \
+AS_SIMD_HALFWORD_SUITE=weighted-average atock -t bench -d 'as-simd: weighted interpolation' -e 3m -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
 ```
@@ -352,7 +351,7 @@ build checks both opt-in schedules and retains its previous default.
 npm run build:transform
 sh corpora/widened-arithmetic/quarter-swar.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh build/quarter-swar/wago-build
-python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: packed 3:1 blends' -- \
+atock -t bench -d 'as-simd: packed 3:1 blends' -e 8m -- \
   sh corpora/widened-arithmetic/quarter-swar.sh arm64 measure build/twitter.min.json build/quarter-swar/wago-build/wago
 node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
   build/quarter-swar/results/arm64 quarter-swar
@@ -586,7 +585,7 @@ qualified modules byte for byte.
 npm run build:transform
 sh corpora/widened-arithmetic/box-average.sh arm64 build
 sh corpora/json-as/digit-runs/build-wago.sh build/box-average/wago-build
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: four-tap box filters' -- \
+atock -t bench -d 'as-simd: four-tap box filters' -e 4m -- \
   sh corpora/widened-arithmetic/box-average.sh arm64 measure build/twitter.min.json build/box-average/wago-build/wago
 node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
   build/box-average/results/arm64 box-average

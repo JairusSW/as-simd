@@ -166,7 +166,7 @@ for engine in v8 jsc wago; do
 done
 out="build/frame-blend-signed/results-$arch"
 for engine in v8 jsc wago; do
-  python3 ~/benchmark-lock.py --wait --owner "as-simd: signed midpoint $engine" -- \
+  atock -t bench -d "as-simd: signed midpoint $engine" -e 10m -- \
     sh corpora/frame-blend/measure-signed.sh "$arch-$engine" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 done
 node corpora/frame-blend/report-signed.mjs build/twitter.min.json "$out"
@@ -261,7 +261,7 @@ arch=arm64
 out=build/word-midpoints
 sh corpora/frame-blend/swar-midpoints.sh "$arch" build
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
-python3 ~/benchmark-lock.py --wait --owner "as-simd: SIMD-free midpoints" -- \
+atock -t bench -d "as-simd: SIMD-free midpoints" -e 10m -- \
   sh corpora/frame-blend/swar-midpoints.sh "$arch" measure build/twitter.min.json "$out/wago-build/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
 ```
@@ -301,7 +301,7 @@ sh corpora/bitmap/build-sparse.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 input="$root/rounded-byte.bin"
 node corpora/frame-blend/stable-input.mjs "$input" "$size" 1 rounded
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: stable averages' -- \
+atock -t bench -d 'as-simd: stable averages' -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$input" "$root/results" "$root/wago-build/wago" "$size"
 node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$root/results" "$size"
 ```

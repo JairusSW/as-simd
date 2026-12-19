@@ -68,7 +68,7 @@ arch=arm64
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/chacha20-poly1305/results/$arch
 node corpora/chacha20-poly1305/build.mjs "$arch" ../as-chacha20poly1305
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ChaCha20-Poly1305' -- \
+atock -t bench -d 'as-simd: ChaCha20-Poly1305' -e 10m -- \
   sh corpora/chacha20-poly1305/measure.sh "$arch" "$out" "$WAGO_RUNNER" "$revision"
 node corpora/chacha20-poly1305/report.mjs "$arch" "$out" "$revision"
 ```
@@ -172,7 +172,7 @@ revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/chacha20-poly1305/pipeline-results
 npm run build:transform
 node corpora/chacha20-poly1305/build.mjs "$arch" ../as-chacha20poly1305 pipeline
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: interleaved AEAD open' -- \
+atock -t bench -d 'as-simd: interleaved AEAD open' -e 10m -- \
   sh corpora/chacha20-poly1305/measure.sh "$arch" "$out" "$WAGO_RUNNER" "$revision" pipeline
 node corpora/chacha20-poly1305/report.mjs "$arch" "$out" "$revision" pipeline
 ```

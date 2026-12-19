@@ -202,7 +202,7 @@ correctness follow-up.
 ```sh
 results="$AS_SIMD_SPACE_EXIT_DIR/results"
 sh corpora/json-as/space-exit/measure.sh "$results" "$WAGO_RUNNER" check
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: JSON indentation on Classic models' -- \
+atock -t bench -d 'as-simd: JSON indentation on Classic models' -e 5m -- \
   sh corpora/json-as/space-exit/measure.sh "$results" "$WAGO_RUNNER"
 export AS_SIMD_CLASSIC_DIR="$AS_SIMD_SPACE_EXIT_DIR"
 export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0

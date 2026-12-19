@@ -60,14 +60,14 @@ npm run build:transform
 arch=x64
 payloads=../json-as/assembly/__benches__/payloads
 sh corpora/utf-as/byte-shift/build.sh "$arch" "$payloads"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 byte shifts' -- \
+atock -t bench -d 'as-simd: UTF-8 byte shifts' -e 10m -- \
   sh corpora/utf-as/byte-shift/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}" shifts
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete UTF-8 validator schedules' -- \
+atock -t bench -d 'as-simd: complete UTF-8 validator schedules' -e 10m -- \
   sh corpora/utf-as/byte-shift/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: automatic UTF-8 carry branches' -- \
+atock -t bench -d 'as-simd: automatic UTF-8 carry branches' -e 10m -- \
   sh corpora/utf-as/byte-shift/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}" transitions
 sh corpora/utf-as/byte-shift/erasure.sh "$arch" build
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: byte shifts in GF256 recovery' -- \
+atock -t bench -d 'as-simd: byte shifts in GF256 recovery' -e 10m -- \
   sh corpora/utf-as/byte-shift/erasure.sh "$arch" measure "$payloads/twitter.min.json"
 node corpora/utf-as/byte-shift/report.mjs build/utf-nibbles "$payloads" build/utf-nibbles/results
 ```

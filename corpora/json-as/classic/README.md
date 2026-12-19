@@ -111,7 +111,7 @@ export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 sh corpora/json-as/classic.sh check-wago "$WAGO_RUNNER"
 export AS_SIMD_CLASSIC_ENGINES=wago
 out="$root/results-wago-alternate"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago Classic alternate codegen' -- \
+atock -t bench -d 'as-simd: Wago Classic alternate codegen' -e 10m -- \
   sh corpora/json-as/classic.sh measure "$out" "$WAGO_RUNNER"
 node corpora/json-as/report-classic.mjs "$out"
 ```
@@ -143,7 +143,7 @@ npm run build:transform
 AS_SIMD_JSON_DIGITS=0 sh corpora/json-as/classic.sh build
 export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/json-classic/results
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as main full classic comparison' -- \
+atock -t bench -d 'as-simd: json-as main full classic comparison' -e 10m -- \
   sh corpora/json-as/classic.sh measure "$out" "$WAGO_RUNNER"
 node corpora/json-as/report-classic.mjs "$out"
 ```

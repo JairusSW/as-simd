@@ -153,7 +153,7 @@ results stayed within 5% of its control.
 npm run build:transform
 out=build/bitwise-end-tiles/wago-build
 sh corpora/json-as/digit-runs/build-wago.sh "$out" corpora/stream-order/wago.go
-python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: end-relative tiles' -- \
+atock -t bench -d 'as-simd: end-relative tiles' -e 5m -- \
   sh corpora/bitmap/end-tiles-cohort.sh build/twitter.min.json "$out/wago"
 ```
 
@@ -198,7 +198,7 @@ sh corpora/bitmap/build-sparse.sh "$arch"
 input="build/bitwise-sparse/input-$size-$density.bin"
 out="build/bitwise-sparse/results-$arch/$size-$density"
 node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$input" "$size" "$density"
-python3 ~/benchmark-lock.py --wait --owner "as-simd: sparse bitmap updates" -- \
+atock -t bench -d "as-simd: sparse bitmap updates" -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
 node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
 ```
@@ -294,7 +294,7 @@ for size in 65536 1048576; do
   node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/fixtures/dense-$size.bin" "$size" 100 bitmap
   node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/fixtures/deceptive-$size.bin" "$size" 100 bitmap-probes
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: sparse bitmap schedule' -- sh -eu -c '
+atock -t bench -d 'as-simd: sparse bitmap schedule' -e 10m -- sh -eu -c '
   root=build/neutral-bitmap
   for layout in in-place disjoint; do
     if [ "$layout" = in-place ]; then
@@ -337,7 +337,7 @@ root=build/neutral-intersection
 sh corpora/bitmap/build-sparse.sh arm64
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
 node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/mask.bin" 1048576 1 bitmap-intersection
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: bitmap intersection' -- \
+atock -t bench -d 'as-simd: bitmap intersection' -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$root/mask.bin" "$root/results" "$root/wago-build/wago" 1048576
 node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/mask.bin" "$root/results" 1048576
 ```
@@ -385,7 +385,7 @@ for size in 65536 262144 1048576; do
     node corpora/bitmap/fixed-point-input.mjs "$root/fixtures/$input-$size.bin" "$size" "$input"
   done
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fixed-point maps' -- \
+atock -t bench -d 'as-simd: fixed-point maps' -e 10m -- \
   sh corpora/bitmap/measure-fixed-point.sh "$root/wago-build/wago"
 ```
 
@@ -437,7 +437,7 @@ export AS_SIMD_BITWISE_SUITE=fixed-point-maps
 export AS_SIMD_BITWISE_MODULES=build/uniform-output-maps
 export AS_SIMD_FIXED_POINT_OUTPUT_PREFIX=1
 sh corpora/bitmap/build-sparse.sh arm64
-python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: uniform-output prefixes' -- \
+atock -t bench -d 'as-simd: uniform-output prefixes' -e 4m -- \
   sh corpora/bitmap/measure-uniform-output.sh "$WAGO_STREAM_RUNNER"
 ```
 
@@ -486,7 +486,7 @@ sh corpora/bitmap/build-sparse.sh "$arch"
 input="build/parity-update/input-$size.bin"
 out="build/parity-update/results-$arch"
 node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$input" "$size" 1 parity
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: incremental parity' -- \
+atock -t bench -d 'as-simd: incremental parity' -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
 node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
 ```
@@ -531,7 +531,7 @@ export AS_SIMD_BITWISE_SUITE=parity-alias
 sh corpora/bitmap/build-sparse.sh arm64
 export AS_SIMD_OUTPUT_ALIAS=first-input
 out=build/parity-alias/results/alias
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: aliased parity' -- \
+atock -t bench -d 'as-simd: aliased parity' -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 16384 65536 1048576
 node corpora/bitmap/report-bitwise-groups.mjs arm64 build/twitter.min.json "$out" 16384 65536 1048576
 ```
@@ -565,7 +565,7 @@ node corpora/saturating-mix/packed/pcm.mjs build/neutral-audio/pcm
 input="build/neutral-audio/input-$size-1.bin"
 out="build/neutral-audio/results-$arch/in-place"
 node corpora/bitmap/sparse-input.mjs build/neutral-audio/pcm/tone.pcm "$input" "$size" 1 audio
-python3 ~/benchmark-lock.py --wait --owner "as-simd: in-place PCM" -- \
+atock -t bench -d "as-simd: in-place PCM" -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
 node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
 ```
@@ -801,10 +801,10 @@ Capture under Hub's timing lock. `WAGO_RUNNER` is the path to the stream runner.
 The two batches release the lock independently.
 
 ```sh
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: bitmap register schedules' -- \
+atock -t bench -d 'as-simd: bitmap register schedules' -e 10m -- \
   sh corpora/bitmap/measure-schedule.sh build/bitmap-schedule build/twitter.min.json \
     build/bitmap-schedule/results "$WAGO_RUNNER"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: full cohort with grouped bitwise loads' -- \
+atock -t bench -d 'as-simd: full cohort with grouped bitwise loads' -e 10m -- \
   sh corpora/bitmap/measure-grouped.sh build/bitmap-grouped build/twitter.min.json \
     build/bitmap-grouped/results "$WAGO_RUNNER"
 ```
@@ -816,7 +816,7 @@ width, and `gp4` or `gp8` for the GP-only comparisons.
 
 ```sh
 sh corpora/bitmap/build-bitwise-groups.sh x64
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: mixed bitwise groups' -- \
+atock -t bench -d 'as-simd: mixed bitwise groups' -e 10m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh x64 build/twitter.min.json \
     build/bitwise-groups/results "$WAGO_RUNNER" 65536 1048576
 node corpora/bitmap/report-bitwise-groups.mjs x64 build/twitter.min.json \
@@ -871,7 +871,7 @@ runner="$root/wago-runner"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
 sh corpora/bitmap/build-bitwise-groups.sh arm64 arm64-bitselect
 export AS_SIMD_BITWISE_SUITE=bitwise-preset AS_SIMD_BITWISE_MODULES="$root"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: ARM64 bitmap-select scheduling' -- \
+atock -t bench -d 'as-simd: ARM64 bitmap-select scheduling' -e 2m -- \
   sh corpora/bitmap/measure-bitwise-groups.sh arm64 build/twitter.min.json "$root/results" \
     "$runner/wago" 16384 65536 1048576
 node corpora/bitmap/report-bitwise-groups.mjs arm64 build/twitter.min.json "$root/results" 16384 65536 1048576

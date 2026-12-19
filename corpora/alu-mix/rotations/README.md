@@ -230,7 +230,7 @@ for engine in v8 jsc wago; do
 done
 sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_ROTATE_ROOT/wago-runner" corpora/stream-order/wago.go
 out="$AS_SIMD_ROTATE_ROOT/results"
-python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: interleaved GP and SIMD rotations' -- \
+atock -t bench -d 'as-simd: interleaved GP and SIMD rotations' -e 2m -- \
   sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$AS_SIMD_ROTATE_ROOT/wago-runner/wago"
 node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
 ```
@@ -293,7 +293,7 @@ done
 sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_ROTATE_ROOT/wago-build"
 WAGO_STREAM_RUNNER="$AS_SIMD_ROTATE_ROOT/wago-build/wago"
 out="$AS_SIMD_ROTATE_ROOT/receipts"
-python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 byte rotations' -- \
+atock -t bench -d 'as-simd: ARM64 byte rotations' -e 3m -- \
   sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
 ```
@@ -362,7 +362,7 @@ for engine in v8 jsc wago; do
   sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
 done
 out="$AS_SIMD_ROTATE_ROOT/receipts"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: variable rotate schedules' -- \
+atock -t bench -d 'as-simd: variable rotate schedules' -e 10m -- \
   sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
 ```
@@ -458,7 +458,7 @@ for engine in v8 jsc wago; do
   sh corpora/alu-mix/rotations/build.sh x64 "$engine"
 done
 node transform/__tests__/mixed-lanes.test.mjs
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused 64-bit rotates' -- \
+atock -t bench -d 'as-simd: fused 64-bit rotates' -e 10m -- \
   sh corpora/alu-mix/rotations/measure.sh x64 build/twitter.min.json build/rotate-chains/results "$WAGO_RUNNER"
 node corpora/alu-mix/rotations/report.mjs x64 build/twitter.min.json build/rotate-chains/results '' wago
 ```
@@ -479,7 +479,7 @@ out=build/rotate-chains/memory-results
 for engine in v8 jsc wago; do
   sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
 done
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: rotate memory sweep' -- \
+atock -t bench -d 'as-simd: rotate memory sweep' -e 10m -- \
   sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER"
 node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" '' wago
 ```
