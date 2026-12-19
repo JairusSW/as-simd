@@ -397,6 +397,9 @@ const indexed = i8x8.swizzle(a, i8x8(7, 6, 5, 4, 3, 2, 1, 0));
 
 ## Performance
 
+For the current 24-program comparison, reproducible host measurements, and
+remaining optimizer gaps, see the [December 2026 corpus status](corpora/STATUS-2026-12-19.md).
+
 `as-simd` focuses on lane-parallel `i8x8` behavior with multiple implementations:
 
 - scalar mirror (`assembly/scalar/i8x8.ts`) for correctness oracle behavior
