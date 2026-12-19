@@ -67,6 +67,27 @@ default. The archived receipts used the pinned Twitter fixture from
 `json-as` revision `6714ad63`, with SHA-256
 `584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392`.
 
+### Large-buffer unary schedule guard
+
+An additional screen compared the portable four-vector input pipeline with
+the compact adaptive loop for seven single-input maps at 1 MiB. The same
+Wasm modules and Twitter input ran on all three M4 engines. Ratios are
+adaptive/current throughput across both module orders.
+
+| Engine | Aligned seven-map mean | Phase-one seven-map mean |
+| --- | ---: | ---: |
+| V8 | 1.133× | 1.358× |
+| JavaScriptCore (Bun) | 0.993× | 0.981× |
+| Wago | 0.529× | 0.735× |
+
+The adaptive loop improves V8, but reduces Wago throughput sharply; the
+portable default retains the pipeline. The explicit ARM64 V8 profile can
+continue to use its own measured cutoff. [Exact modules, input, hashes,
+and paired samples](results/portable-adaptive-efc2ca49.tar.gz) can be checked
+with `python3 corpora/cohort/report-portable-adaptive.py
+<extracted>/portable-adaptive`. The adaptive build sets
+`AS_SIMD_UNARY_STREAM_SCHEDULE=0 AS_SIMD_STREAM_FACTOR=adaptive`.
+
 ## Portable rolling byte windows
 
 The portable speed profile now selects a two-vector rolling schedule for
