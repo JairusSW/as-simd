@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [control, auto, input, directory, suite = "byte"] = process.argv.slice(2);
+const [control, auto, input, directory, suite = "byte", size = "1048576"] = process.argv.slice(2);
 if (!control || !auto || !input || !directory || !["byte", "chains", "feedback"].includes(suite))
-  throw Error("usage: node report-wago-x64-selection.mjs CONTROL AUTO INPUT RESULTS [byte|chains|feedback]");
+  throw Error("usage: node report-wago-x64-selection.mjs CONTROL AUTO INPUT RESULTS [byte|chains|feedback] [length]");
+const length = Number(size);
+assert.ok(Number.isInteger(length) && length >= 65536 && length <= 1048576 && (length & (length - 1)) === 0);
+const callsPerRound = 16 * 1048576 / length;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const read = name => readFileSync(join(directory, name), "utf8").trim().split("\n").map(JSON.parse);
@@ -24,9 +27,9 @@ for (const placement of ["separate", "alias"]) {
       assert.equal(row.goarch, "amd64");
       assert.equal(row.engine, "Wago");
       assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
-      assert.equal(row.length, 1048576);
+      assert.equal(row.length, length);
       assert.equal(row.placement, placement);
-      assert.equal(row.callsPerRound, 16);
+      assert.equal(row.callsPerRound, callsPerRound);
       assert.equal(row.inputSha256, hash(input));
       assert.equal(row.samples.length, 9);
     }

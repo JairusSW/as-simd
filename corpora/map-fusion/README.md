@@ -240,6 +240,17 @@ paired samples in each module order, the selected default measured:
 | Direct indexed PCM | 1,195 → 1,343 (1.12×) | 876 → 1,177 (1.34×) |
 | Direct indexed luma | 1,190 → 2,039 (1.71×) | 1,212 → 2,075 (1.71×) |
 
+The same modules were remeasured at smaller sizes, with 16 MiB processed
+per sample so every run had comparable timing work. The runner checked full
+memory equality at each size.
+
+| Size and kernel | Separate speedup | Alias speedup |
+| --- | ---: | ---: |
+| 64 KiB byte-stride luma | 1.53× | 1.52× |
+| 64 KiB direct indexed luma | 1.26× | 2.03× |
+| 256 KiB byte-stride luma | 1.65× | 1.80× |
+| 256 KiB direct indexed luma | 1.28× | 1.28× |
+
 The float bodies match control. A forced byte-stride float fusion lost 10%
 with aliased output. The initial multi-output selection improved disjoint
 feedback but lost 7% on aliased XOR feedback and 13% on aliased threshold
@@ -259,6 +270,9 @@ ROOT/byte/results` and substitute `chains` or `feedback` paths and suite names
 for the other captures. Build [the Go runner](byte-stride-wago.go) from the
 pinned Wago checkout with `corpora/json-as/digit-runs/build-wago.sh`; measure
 each pair in both module orders under one `atock --on remote -t bench` hold.
+Set `AS_SIMD_LENGTH=65536` or `262144` to replay the smaller sizes and pass
+the same length as the reporter's final argument. The archive stores those
+samples under `ROOT/sweep/LENGTH/byte` and `ROOT/sweep/LENGTH/chains`.
 
 ## Constant byte maps inside one loop
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/wago-org/wago"
@@ -41,9 +42,17 @@ func main() {
 			names = []string{"xorFeedback", "thresholdFeedback", "floatFeedback"}
 		}
 	}
-	const length = 1048576
-	const callsPerRound = 16
-	const capacity = length*4 + 65536
+	length := 1048576
+	if value := os.Getenv("AS_SIMD_LENGTH"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		check(err)
+		if parsed < 65536 || parsed > 1048576 || parsed&(parsed-1) != 0 {
+			panic("AS_SIMD_LENGTH must be a power of two from 65536 through 1048576")
+		}
+		length = parsed
+	}
+	callsPerRound := 16 * 1048576 / length
+	capacity := length*4 + 65536
 	corpus, err := os.ReadFile(os.Args[3])
 	check(err)
 	if len(corpus) == 0 {
@@ -69,7 +78,7 @@ func main() {
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		check(err)
 		defer instance.Close()
-		ptr, err := instance.Invoke("__new", capacity, 1)
+		ptr, err := instance.Invoke("__new", uint64(capacity), 1)
 		check(err)
 		pin, err := instance.Invoke("__pin", ptr[0])
 		check(err)
@@ -77,12 +86,12 @@ func main() {
 		if !instance.Write(uint32(base), initial) {
 			panic("cannot initialize memory")
 		}
-		dst := base + 3*length
+		dst := base + uint64(3*length)
 		if os.Args[4] == "alias" {
 			dst = base
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256(wasm))
-		variants = append(variants, variant{hash, instance, base, dst, base, base + length + 16})
+		variants = append(variants, variant{hash, instance, base, dst, base, base + uint64(length+16)})
 		hashes = append(hashes, hash)
 	}
 	inputHash := fmt.Sprintf("%x", sha256.Sum256(corpus))
@@ -99,11 +108,11 @@ func main() {
 		for _, v := range variants {
 			run(v)
 		}
-		first, ok := variants[0].instance.Read(uint32(variants[0].base), capacity)
+		first, ok := variants[0].instance.Read(uint32(variants[0].base), uint32(capacity))
 		if !ok {
 			panic("cannot read first memory")
 		}
-		second, ok := variants[1].instance.Read(uint32(variants[1].base), capacity)
+		second, ok := variants[1].instance.Read(uint32(variants[1].base), uint32(capacity))
 		if !ok || !bytes.Equal(first, second) {
 			panic("different complete memory for " + name)
 		}
