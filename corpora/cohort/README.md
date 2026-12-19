@@ -11,6 +11,52 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## December 18 current-revision diagnostic
+
+At `f6114082`, the M4 Max and Ryzen 9 5950X rebuilt the same 24 programs
+with AssemblyScript 0.28.21. Every profile passed the output oracle;
+SIMD-free modules validated with SIMD disabled. The portable modules are
+byte identical across the two architecture builds. These 1 MiB, phase-zero
+rates are geometric means of nine samples in both module orders. Native
+pairs processed 8 MiB per sample. JavaScript SIMD-free pairs processed 1 MiB;
+Wago measured every profile in 8 MiB rounds.
+
+| Host | Engine | Tuned native / stock | Portable native / stock | Tuned SWAR / stock | Portable SWAR / stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 2.51× | 1.52× | 0.89× | 0.69× |
+| M4 Max | JavaScriptCore | 2.71× | 1.55× | 0.92× | 0.62× |
+| M4 Max | Wago | 3.01× | 2.08× | 0.87× | 0.74× |
+| Ryzen 9 5950X | V8 | 2.03× | 1.93× | 0.42× | 0.46× |
+| Ryzen 9 5950X | JavaScriptCore | 1.98× | 1.76× | 0.46× | 0.45× |
+| Ryzen 9 5950X | Wago | 1.69× | 1.58× | 0.46× | 0.48× |
+
+Three-tap morphology is the weakest tuned SIMD-free program on five of the
+six host and engine pairs; on M4 Wago, PCM mixing is weaker. This makes
+packed window extrema and saturation the next broad fallback candidates.
+The AMD64 JavaScriptCore capture used Bun 1.4.5; M4 used Bun 1.4.0. Both
+hosts used Node 26.4.0 and pinned Wago `227dfd64`.
+
+The same portable native module was also screened at unroll widths 1, 2,
+and 8 against its four-vector default. The table gives the 24-program
+geometric-mean ratio to that default:
+
+| Host and engine | Width 1 | Width 2 | Width 8 |
+| --- | ---: | ---: | ---: |
+| M4 V8 | 1.018× | 0.991× | 0.993× |
+| M4 JavaScriptCore | 0.996× | 1.009× | 0.946× |
+| M4 Wago | 0.910× | 0.963× | 1.034× |
+| Ryzen V8 | 0.915× | 0.998× | 0.999× |
+
+The width-one build improved M4 V8 `vectorGain` by 7%, but reduced the
+same kernel to 0.72× on M4 Wago and 0.64× on Ryzen V8. The portable
+four-vector default remains the better cross-engine compromise.
+
+[Exact modules, manifests, fixture, and raw paired receipts](results/current-f6114082-diagnostic.tar.gz).
+Extract the archive to `build/cohort-replay`, then run
+`node corpora/cohort/report-current-diagnostic.mjs build/cohort-replay`.
+The reporter checks every module and input hash, all 24 names, sample
+counts, and the cross-architecture identity of the portable modules.
+
 ## Current ARM64 SIMD-free baseline at `4e0e7e75`
 
 AssemblyScript 0.28.21 rebuilt all nine profiles and checked their exact
