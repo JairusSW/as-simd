@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 const out = "build/native-target-tests";
 mkdirSync(out, { recursive: true });
-function compile(target, arithmetic = "0") {
-  const file = out + "/" + target + "-" + arithmetic + ".wasm";
+function compile(target, arithmetic = "0", batch) {
+  const file = out + "/" + target + "-" + arithmetic + (batch === undefined ? "" : "-batch-" + batch) + ".wasm";
   execFileSync(
     "node_modules/.bin/asc",
     [
@@ -23,6 +23,8 @@ function compile(target, arithmetic = "0") {
       ...process.env,
       AS_SIMD_TARGET: target,
       AS_SIMD_WORD_ARITHMETIC: arithmetic,
+      AS_SIMD_ENGINE: undefined,
+      AS_SIMD_BATCH_SINGLE: batch,
     } },
   );
   return readFileSync(file);
@@ -34,6 +36,8 @@ if (["x64", "arm64"].includes(process.arch))
     compile("native"),
     compile(process.arch === "x64" ? "arm64" : "x64"),
   );
+for (const target of ["arm64", "x64"])
+  assert.notDeepEqual(compile(target), compile(target, "0", "0"));
 console.log(
-  "The native profile matched the explicit " + process.arch + " cohort build.",
+  "The native profile matched the explicit " + process.arch + " cohort build; target-only profiles retain scanner batching.",
 );

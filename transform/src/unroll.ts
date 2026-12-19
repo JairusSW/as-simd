@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes, type PackedByteSum } from "./ho
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts, batchWideLaneCounts, wideLaneCountSchedule } from "./batched-counts.js";
-import { exactMapSchedule, firDotProfile, firRollingWidth, i64ProductProfile, nativeCopyWidth, portableProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
+import { engineNeutralProfile, exactMapSchedule, firDotProfile, firRollingWidth, i64ProductProfile, nativeCopyWidth, portableProfile, sampledEqualityEnabled, simdTarget, wagoPluginEnabled, wideIntrinsicsEnabled } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import { decrementingCounter } from "./byte-loop.js";
 import b from "assemblyscript/binaryen";
@@ -1715,8 +1715,8 @@ export class VectorLoopUnroller {
       if (fast) return m.block(null, [fast, expr]);
     }
     const jsEngine = engine === "v8" || engine === "jsc";
-    const countPreset = target === "arm64" ? (engine === "wago" ? 8 : jsEngine ? 4 : 0)
-      : target === "x64" && jsEngine ? "simple" : this.speedBuild && portableProfile() ? 8 : 0;
+    const countPreset = target === "arm64" && (engine === "wago" || jsEngine) ? (engine === "wago" ? 8 : 4)
+      : target === "x64" && jsEngine ? "simple" : this.speedBuild && engineNeutralProfile() ? 8 : 0;
     const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? countPreset;
     const countSchedule = countMode === "simple" || countMode === "compare" ? countMode : "any";
     const countWidth = countSchedule === "any" ? Number(countMode) : 4;

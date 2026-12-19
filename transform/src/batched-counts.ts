@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
-import { portableProfile, simdTarget } from "./target.js";
+import { engineNeutralProfile, simdTarget } from "./target.js";
 import { predicateWidth } from "./threshold-reduction.js";
 
 const byteComparisons = new Set([
@@ -312,7 +312,7 @@ export function batchMaskCounts(
   const engine = process.env["AS_SIMD_ENGINE"];
   const target = simdTarget();
   const js = engine === "v8" || engine === "jsc";
-  const preferMisses = portableProfile() ||
+  const preferMisses = engineNeutralProfile() ||
     (target === "arm64" ? js || engine === "wago" : target === "x64" && js);
   const countMisses = !!single && !single.affineStep &&
     (missOption === "1" || (missOption === undefined && preferMisses));
