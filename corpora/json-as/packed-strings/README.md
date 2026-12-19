@@ -20,6 +20,24 @@ unaligned inputs, memory-page boundaries, overlapping spans, and partial
 writes before traps. Set `AS_SIMD_PACKED_JSON_STRINGS=gp|simd|both` to
 select the corresponding transform schedule.
 
+### Relocated writer qualification
+
+The opt-in packed short-string and escape-resume schedules match the
+fingerprinted writer declarations across package names and filenames. The
+short-string schedule also verifies that the imported `BACK_SLASH` constant
+is 92. Changed writer operations or delimiter values fail the proof. The
+runtime check compiles the pinned source as `writer.ts` and compares the
+quoted-store schedule with the control across escaped strings, overlaps,
+page edges, and partial writes before traps.
+
+```sh
+atock -t build -d 'as-simd: pinned JSON writer corpus' -- env \
+  JSON_PACKED_ROOT=build/json-packed-relocated JSON_PACKED_MODELS=twitter \
+  node corpora/json-as/packed-strings/build.mjs arm64 --quoted
+atock -t test -d 'as-simd: relocated JSON writer' -- \
+  node corpora/json-as/packed-strings/check-relocated-packed.mjs build/json-packed-relocated
+```
+
 ## Structural copy qualification
 
 The clean copy loops after an escape now have a structural proof that

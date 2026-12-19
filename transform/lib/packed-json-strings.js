@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { hasJsonBackslash } from "./json-delimiter-proof.js";
 const recognized = new Set([
     "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE",
     "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE",
@@ -135,8 +136,6 @@ function __mediumProbe(): void {
 `;
 export function schedulePackedJsonStrings(parser, mode) {
     for (const owner of parser.sources) {
-        if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts"))
-            continue;
         if (owner.statements.some(node => (node instanceof FunctionDeclaration && helpers.has(node.name.text)) ||
             (node instanceof VariableStatement && node.declarations.some(declaration => helpers.has(declaration.name.text)))))
             continue;
@@ -151,7 +150,8 @@ export function schedulePackedJsonStrings(parser, mode) {
             if (node instanceof FunctionDeclaration)
                 entries.set(name, node);
         }
-        if (createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature)
+        if (createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature ||
+            !hasJsonBackslash(parser, owner))
             continue;
         const short = entries.get("serializeShortStringReservedAt_SIMD")?.body;
         const medium = entries.get("serializeMediumStringReservedAt_SIMD")?.body;
@@ -187,8 +187,6 @@ export function schedulePackedJsonStrings(parser, mode) {
 }
 export function scheduleJsonEscapeResume(parser, mode) {
     for (const owner of parser.sources) {
-        if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts"))
-            continue;
         const declarations = [];
         let suffix;
         for (const node of owner.statements) {

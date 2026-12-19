@@ -4,6 +4,7 @@ import {
   Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { cleanCopyRuns, lowerCleanCopy, type BulkCopySchedule } from "./clean-copy-runs.js";
+import { hasJsonBackslash } from "./json-delimiter-proof.js";
 
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
@@ -242,12 +243,7 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
       if (node instanceof FunctionDeclaration) declarations.set(node.name.text, node);
     }
     if (createHash("sha256").update(JSON.stringify(definitions)).digest("hex") !== signature) continue;
-    const delimiterImport = source.statements.find((node): node is ImportStatement => node instanceof ImportStatement &&
-      node.path.value === "../../custom/chars" &&
-      !!node.declarations?.some(declaration => declaration.name.text === "BACK_SLASH"));
-    const chars = parser.sources.find(owner => owner.internalPath === delimiterImport?.internalPath);
-    if (!chars?.statements.some(node => node instanceof VariableStatement &&
-        ASTBuilder.build(node) === "export const BACK_SLASH = 92")) continue;
+    if (!hasJsonBackslash(parser, source)) continue;
     const rangeBody = declarations.get(range)?.body;
     const mediumBody = declarations.get(medium)?.body;
     if (!(rangeBody instanceof BlockStatement) || !(mediumBody instanceof BlockStatement)) continue;

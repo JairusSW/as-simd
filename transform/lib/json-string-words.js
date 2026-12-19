@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, DoStatement, FunctionDeclaration, ImportStatement, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { cleanCopyRuns, lowerCleanCopy } from "./clean-copy-runs.js";
+import { hasJsonBackslash } from "./json-delimiter-proof.js";
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
 const relevant = new Set([
@@ -230,12 +231,7 @@ export function lowerJsonStringWords(parser, schedule, bulkCopies) {
         }
         if (createHash("sha256").update(JSON.stringify(definitions)).digest("hex") !== signature)
             continue;
-        const delimiterImport = source.statements.find((node) => node instanceof ImportStatement &&
-            node.path.value === "../../custom/chars" &&
-            !!node.declarations?.some(declaration => declaration.name.text === "BACK_SLASH"));
-        const chars = parser.sources.find(owner => owner.internalPath === delimiterImport?.internalPath);
-        if (!chars?.statements.some(node => node instanceof VariableStatement &&
-            ASTBuilder.build(node) === "export const BACK_SLASH = 92"))
+        if (!hasJsonBackslash(parser, source))
             continue;
         const rangeBody = declarations.get(range)?.body;
         const mediumBody = declarations.get(medium)?.body;
