@@ -491,7 +491,7 @@ sudo apt-get install -y binaryen
 3. Install project dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 4. Run benchmarks:
