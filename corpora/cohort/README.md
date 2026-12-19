@@ -67,6 +67,46 @@ default. The archived receipts used the pinned Twitter fixture from
 `json-as` revision `6714ad63`, with SHA-256
 `584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392`.
 
+### Untargeted SIMD build on Ryzen
+
+An additional AMD64 screen compared the ordinary build with no target or
+engine hint against the same build with scanner batching disabled. The
+modules were built at `7428baf3` with AssemblyScript 0.28.21 and `-O3`.
+Both passed the 24-program output check on tails, unaligned spans, and
+overlaps; the Wago runner also passed its `check` mode. The table reports
+candidate/control throughput at 1 MiB, phase zero, using nine paired
+samples in both module orders on Ryzen 5950X. JavaScriptCore measured the
+11 scanner kernels through its shell; V8 and Wago measured all 24.
+
+| Engine | 11 scanners | Other 13 | All 24 |
+| --- | ---: | ---: | ---: |
+| V8 14.6 (Node 26.4.0) | 1.154× | 0.999× | 1.067× |
+| JavaScriptCore shell | 1.119× | — | — |
+| Wago `227dfd64` | 0.984× | 0.997× | 0.991× |
+
+The untargeted batch improves V8 and JavaScriptCore overall, but eight
+scanners fall below parity on Wago. The cross-engine default remains as
+measured; `AS_SIMD_TARGET=x64` selects the separate Wago-safe x64 schedule
+for AMD64 deployments. This screen does not establish a universal scanner
+gain. The [archive](results/untargeted-ryzen-7428baf3.tar.gz) includes the
+five exact Wasm modules, pinned input, hashes, and six receipts. Verify the
+extracted capture with:
+
+```sh
+python3 corpora/cohort/report-untargeted-ryzen.py \
+  <extracted>/untargeted-ryzen
+```
+
+To rebuild the candidate and control from this revision, compile
+`corpora/applications/index.ts` with `--config none --enable simd -O3
+--exportRuntime --transform ./transform`. Leave `AS_SIMD_TARGET` and
+`AS_SIMD_ENGINE` unset for both builds; set
+`AS_SIMD_BATCH_SINGLE=0 AS_SIMD_BATCH_COUNT_MISSES=0` for the control.
+`corpora/applications/run.mjs`, `corpora/cohort/measure-jsc-shell.js`, and
+`corpora/stream-order/wago.go` are the three paired runners. Build the
+Linux AMD64 Wago runner with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and
+`corpora/json-as/digit-runs/build-wago.sh` at revision `227dfd64`.
+
 ### Large-buffer unary schedule guard
 
 An additional screen compared the portable four-vector input pipeline with
