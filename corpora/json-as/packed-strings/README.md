@@ -127,6 +127,13 @@ one operation. On a failed scan the range writer still handles its
 eight bytes of each 16-byte store before writing the lower eight to
 preserve partial writes on traps.
 
+The matcher now follows the writer's proven `BACK_SLASH` import instead of
+requiring a particular source path. A relocated `writer.ts` with the same
+checked operations selects the packed schedule. Changed writer operations
+or delimiter data are rejected. `build-words.sh` compiles that relocated
+source and compares exact output, overlap, and trap prefixes with the
+unoptimized writer.
+
 Complete typed model serialization on M4, measured in MiB/s of source
 JSON. Each entry pairs the new schedule with the previous SIMD-free
 default. Both engines ran the same Wasm modules.

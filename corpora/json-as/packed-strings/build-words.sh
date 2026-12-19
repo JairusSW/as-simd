@@ -36,6 +36,7 @@ for profile in $raw_profiles; do
   raw_modules="$raw_modules $out/modules/raw-$profile.wasm"
 done
 node corpora/json-as/packed-strings/check.mjs --range $raw_modules
+node corpora/json-as/packed-strings/check-structural-words.mjs "$input/upstream" "$out" "$arch"
 jobs=""
 for model in "$@"; do
   for profile in $profiles; do
