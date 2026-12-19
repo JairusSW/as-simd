@@ -316,6 +316,8 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
         (engine === "v8" || engine === "jsc" || engine === "wago");
     const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
         (engine === "v8" || engine === "jsc");
+    const selectiveX64 = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
+        simdTarget() === "x64" && engine === "v8";
     const localDefinitions = new Map();
     walk(fn.body, node => {
         if (node instanceof VariableDeclaration) {
@@ -368,6 +370,12 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse, counts, joi
             outputs.has(candidate.pointer) ? candidate : undefined;
         if (stages.length < 2 && !count)
             continue;
+        if (selectiveX64 && (stages.length < 3 || stages.length > 4 ||
+            stages.some(map => map.store.steps.length > 8) ||
+            stages.reduce((cost, map) => cost + map.store.steps.length, 0) > 16)) {
+            index += stages.length - 1;
+            continue;
+        }
         if (avoidLongSaturation && stages.length === 4 && outputs.size < stages.length &&
             stages.some(map => map.store.signedSaturation)) {
             index += stages.length - 1;

@@ -120,9 +120,9 @@ export function signedChain(dst: usize, a: usize, b: usize, blocks: u32): void {
   return inline ? text.replaceAll(`    const offset = ${offset};\n`, "").replace(/\boffset\b/g, `(${offset})`) : text;
 };
 
-async function build(mode, integer, offset, inline = false) {
+async function build(mode, integer, offset, inline = false, target = "arm64") {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
-  const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
+  const env = { ...process.env, AS_SIMD_TARGET: target, AS_SIMD_ENGINE: "v8" };
   if (mode === "default" || mode.startsWith("inline") || mode.startsWith("offset-")) delete env.AS_SIMD_WORD_MAP_FUSION;
   else env.AS_SIMD_WORD_MAP_FUSION = mode === "control" ? "0" : "1";
   writeFileSync(path, source(integer, offset, inline));
@@ -236,6 +236,29 @@ for (const integer of [false, true]) {
         assert.deepEqual(run(equivalent, pointers, blocks, kernel), run(control, pointers, blocks, kernel),
           `${mode} ${kernel} ${blocks}`);
     }
+  }
+
+  const [x64Control, x64Auto, x64Forced] = await Promise.all(
+    ["control", "default", "forced"].map(mode => build(mode, integer, undefined, false, "x64")));
+  assert.equal(x64Auto.loops("pair"), x64Control.loops("pair"), "two stages stay separate by default");
+  assert.equal(x64Forced.loops("pair"), x64Control.loops("pair") + 1);
+  assert.equal(x64Auto.loops("self"), x64Control.loops("self") + 1, "short three-stage chain fuses");
+  for (const kernel of ["chain", "inPlace"]) {
+    assert.equal(x64Auto.loops(kernel), x64Control.loops(kernel) + (integer ? 1 : 0),
+      `${kernel} selects by expanded stage cost`);
+    assert.equal(x64Forced.loops(kernel), x64Control.loops(kernel) + 1);
+  }
+  assert.equal(x64Auto.loops("signedChain"), x64Control.loops("signedChain") + 1);
+  for (const [kernel, pointers] of [
+    ["pair", [32771, 49011, 3]],
+    ["inPlace", [32771, 32772, 3]],
+    ["self", [32771, 49011, 3]],
+    ["signedChain", [32771, 49011, 3]],
+    ["chain", [16003, 25007, 33011, 41015, 3, 48017]],
+  ]) {
+    for (const blocks of [0, 3, 65, 0xffffffff])
+      assert.deepEqual(run(x64Auto, pointers, blocks, kernel), run(x64Control, pointers, blocks, kernel),
+        `x64 ${kernel} ${blocks}`);
   }
 }
 console.log("Guarded word loops share loads and forward results while preserving overlap, scratch, and partial writes before traps.");

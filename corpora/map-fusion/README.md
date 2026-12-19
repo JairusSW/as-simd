@@ -47,18 +47,40 @@ float result varies by runtime. The run had a concurrent Apple Virtualization
 VM and elevated system load; the small differences should not be treated as
 stable wins. Wago profiles were built and validated, but not timed here.
 
-The AMD64 default leaves word-map fusion disabled. A forced-fusion candidate
-on the Ryzen 9 5950X gave these paired V8 rates at 1 MiB:
+At commit `466081d3`, the AMD64 default left word-map fusion disabled. A
+forced-fusion candidate on the Ryzen 9 5950X gave these paired V8 rates at 1 MiB:
 
 | Placement | PCM control → forced MiB/s | Luma control → forced MiB/s | Float control → forced MiB/s |
 | --- | ---: | ---: | ---: |
 | Separate | 967 → 1,076 (1.11×) | 1,797 → 2,210 (1.23×) | 765 → 664 (0.87×) |
 | Alias | 1,314 → 1,285 (0.98×) | 2,529 → 2,797 (1.11×) | 1,037 → 847 (0.82×) |
 
-The 5950X host had background wasm.fyi processes. These results support
-keeping the broad AMD64 default off: the luma chain gains, while the float
-chain regresses substantially. A general profitability rule needs to separate
-those cases before enabling fusion there. [Raw samples and modules](qualification-results/direct-index-arm64-x64.tar.gz).
+The 5950X host had background wasm.fyi processes. These results rule out
+unconditional AMD64 V8 fusion: the luma chain gains, while the float chain
+regresses substantially. [Raw samples and modules](qualification-results/direct-index-arm64-x64.tar.gz).
+
+The AMD64 V8 speed profile now selects only chains of three or four stages
+whose largest generated stage has at most eight scalar steps and whose total
+has at most 16. Two-stage chains keep their original loops because they save
+less memory traffic for the same guard cost. This general cost gate excludes
+the expanded floating-point chain while retaining the short integer chains.
+Explicit `AS_SIMD_WORD_MAP_FUSION=1` still forces the old broad rule.
+
+The paired 5950X V8 run of the new default against `AS_SIMD_WORD_MAP_FUSION=0`
+gave these 1 MiB rates. The benchmark checked exact outputs before timing.
+The float function body matches the control body in the emitted Wasm.
+Across all 24 corpus builds, only the two AMD64 V8 auto modules changed from
+the preceding build; ARM64, AMD64 JavaScriptCore and Wago, and all explicit
+controls remained byte identical.
+
+| Placement | PCM control → auto MiB/s | Luma control → auto MiB/s | Float control → auto MiB/s |
+| --- | ---: | ---: | ---: |
+| Separate | 1,139 → 1,202 (1.05×) | 2,145 → 2,565 (1.20×) | 789 → 790 (1.00×) |
+| Alias | 1,166 → 1,221 (1.05×) | 2,190 → 2,618 (1.20×) | 1,030 → 1,033 (1.00×) |
+
+[Selective AMD64 modules, raw samples, runner, and fixture](qualification-results/direct-index-selective-x64.tar.gz).
+The sample host also had background wasm.fyi processes. Each comparison pairs
+both module orders and nine samples per order.
 
 To reproduce with AssemblyScript 0.28.21, Node 26.4.0, Bun 1.4.0, and the
 Twitter fixture from json-as commit `6714ad630d129b00c2d8f9d9964daf49fd88419a`:
@@ -88,6 +110,13 @@ samples, and [5950X measurement script](measure-direct-index-x64.sh). Copy
 and extract it to the host. Run the script in one `atock --on remote -t bench`
 hold, passing the extraction directory as its argument. The reporter above
 verifies the module and input hashes and summarizes the paired results.
+
+For the selective build, the [measurement script](measure-selective-x64.sh)
+in its archive uses the same paired orders and placements. After extracting
+the archive on AMD64, run it through one `atock --on remote -t bench` hold with
+the extraction directory as its argument. Run
+`node corpora/map-fusion/report-selective-x64.mjs <extraction>/map-direct-index <extraction>/twitter.min.json`
+to verify and summarize the capture.
 
 ## Constant byte maps inside one loop
 

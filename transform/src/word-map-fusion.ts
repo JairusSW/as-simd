@@ -301,6 +301,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     (engine === "v8" || engine === "jsc" || engine === "wago");
   const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
     (engine === "v8" || engine === "jsc");
+  const selectiveX64 = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined &&
+    simdTarget() === "x64" && engine === "v8";
   // Pointer and count parameters must resolve to the original definitions.
   const localDefinitions = new Map<string, number>();
   walk(fn.body, node => {
@@ -347,6 +349,15 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       seed.initializer instanceof IntegerLiteralExpression && candidate.blocks === first.blocks &&
       outputs.has(candidate.pointer) ? candidate : undefined;
     if (stages.length < 2 && !count) continue;
+    // On AMD64 V8, short packed stages can pay for the guard and forwarding.
+    // Expanded stages (for example scalarized floating-point arithmetic) and
+    // long chains consume enough registers to lose the memory-traffic benefit.
+    if (selectiveX64 && (stages.length < 3 || stages.length > 4 ||
+        stages.some(map => map.store.steps.length > 8) ||
+        stages.reduce((cost, map) => cost + map.store.steps.length, 0) > 16)) {
+      index += stages.length - 1;
+      continue;
+    }
     // Deep in-place saturation chains lost throughput on ARM64 V8 and JSC.
     // Keep these passes separate unless the deployment explicitly requests fusion.
     if (avoidLongSaturation && stages.length === 4 && outputs.size < stages.length &&
