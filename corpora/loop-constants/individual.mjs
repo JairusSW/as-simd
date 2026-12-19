@@ -23,11 +23,13 @@ const profiles = {
   "build-current": ["native","hand","current-portable","current-x64"],
   "build-arm64": ["current-arm64"],
   "build-jsc": ["current-portable-jsc","current-arm64-jsc","current-x64-jsc"],
+  "build-v8": ["current-portable-v8","current-arm64-v8","current-x64-v8"],
+  "build-wago": ["current-portable-wago","current-arm64-wago","current-x64-wago"],
   "build-streams": ["streams"],
   "build": ["native","hand","default-before-fold","x64-before-fold","default","x64"],
 };
 const variants=profiles[mode];
-const current=["build-current","build-arm64","build-jsc"].includes(mode);
+const current=["build-current","build-arm64","build-jsc","build-v8","build-wago"].includes(mode);
 for (const name of names) {
   const dir = out + "/" + name;
   if (variants) {
@@ -46,6 +48,7 @@ for (const name of names) {
       const transform = !["native", "hand"].includes(variant)
         ? ["--transform", "./transform"]
         : [];
+      const engine = /-(v8|jsc|wago)$/.exec(variant)?.[1];
       execFileSync(
         "node_modules/.bin/asc",
         [
@@ -64,7 +67,7 @@ for (const name of names) {
             ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
               !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS")),
             ...(["x64","arm64"].includes(variant.split("-")[1]) ? {AS_SIMD_TARGET: variant.split("-")[1]} : {}),
-            ...(variant.endsWith("-jsc") ? {AS_SIMD_ENGINE:"jsc"} : {}),
+            ...(engine ? {AS_SIMD_ENGINE: engine} : {}),
           } : {
             ...process.env,
             AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",

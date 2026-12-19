@@ -8,6 +8,10 @@ From the as-simd repository root, these commands compile and check each program 
 npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9.3
 npm run build:transform
 node corpora/loop-constants/individual.mjs build-current
+node corpora/loop-constants/individual.mjs build-arm64
+node corpora/loop-constants/individual.mjs build-v8
+node corpora/loop-constants/individual.mjs build-jsc
+node corpora/loop-constants/individual.mjs build-wago
 ```
 
 To verify the archived Ryzen results from this checkout, fetch the exact json-as fixture and run the report. The report checks the input digest, both module digests and the sample medians for every program.
@@ -17,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/JairusSW/json-as/6714ad630d129b00c2
 node corpora/loop-constants/current-report.mjs build/twitter.min.json
 ```
 
-Each directory under `build/corpora/individual/` contains `native.wasm`, `hand.wasm`, `current-portable.wasm` and `current-x64.wasm`. Add the ARM64 profile with `node corpora/loop-constants/individual.mjs build-arm64`. The complete FLAC and zlib applications also have independent build scripts and decoder checks. [Plain AssemblyScript](applications), [handwritten implementations](handwritten), [FLAC](#complete-lossless-audio-encoding), [zlib](#encoding-zlib-stored-blocks).
+Each directory under `build/corpora/individual/` contains `native.wasm`, `hand.wasm`, `current-portable.wasm`, and `current-x64.wasm`. The other commands add ARM64 and explicit V8, JavaScriptCore, and Wago profiles for portable, ARM64, and AMD64 builds. Each mode checks outputs and memory against the plain SIMD module across short tails, unaligned pointers, and overlapping spans. These builds do not measure throughput. The complete FLAC and zlib applications also have independent build scripts and decoder checks. [Plain AssemblyScript](applications), [handwritten implementations](handwritten), [FLAC](#complete-lossless-audio-encoding), [zlib](#encoding-zlib-stored-blocks).
 
 Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-folded-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
 
