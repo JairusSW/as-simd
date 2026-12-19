@@ -74,22 +74,28 @@ engine hint against the same build with scanner batching disabled. The
 modules were built at `7428baf3` with AssemblyScript 0.28.21 and `-O3`.
 Both passed the 24-program output check on tails, unaligned spans, and
 overlaps; the Wago runner also passed its `check` mode. The table reports
-candidate/control throughput at 1 MiB, phase zero, using nine paired
-samples in both module orders on Ryzen 5950X. JavaScriptCore measured the
-11 scanner kernels through its shell; V8 and Wago measured all 24.
+candidate/control throughput at 1 MiB, phase zero, with 32 MiB of work per
+sample, nine paired samples, and both module orders on Ryzen 5950X. The
+4 MiB screen in the archive gives the same conclusion. JavaScriptCore
+measured the 11 scanner kernels through its shell; V8 and Wago measured all 24.
 
 | Engine | 11 scanners | Other 13 | All 24 |
 | --- | ---: | ---: | ---: |
-| V8 14.6 (Node 26.4.0) | 1.154× | 0.999× | 1.067× |
+| V8 14.6 (Node 26.4.0) | 1.171× | 0.998× | 1.074× |
 | JavaScriptCore shell | 1.119× | — | — |
-| Wago `227dfd64` | 0.984× | 0.997× | 0.991× |
+| Wago `227dfd64` | 0.986× | 0.999× | 0.993× |
 
 The untargeted batch improves V8 and JavaScriptCore overall, but eight
 scanners fall below parity on Wago. The cross-engine default remains as
 measured; `AS_SIMD_TARGET=x64` selects the separate Wago-safe x64 schedule
 for AMD64 deployments. This screen does not establish a universal scanner
-gain. The [archive](results/untargeted-ryzen-7428baf3.tar.gz) includes the
-five exact Wasm modules, pinned input, hashes, and six receipts. Verify the
+gain. A same-run Wago sweep at 4 MiB compared counting hits or misses with
+four or eight accumulators. The current eight-accumulator miss count was
+best of those four choices (0.996× scanner mean versus 0.960×, 0.969×,
+and 0.925× for hits-eight, misses-four, and hits-four). Separate `compare`
+and `simple` schedules also lost to the current choice. The
+[archive](results/untargeted-ryzen-7428baf3.tar.gz) includes the exact
+Wasm modules, pinned input, hashes, and paired receipts. Verify the
 extracted capture with:
 
 ```sh
