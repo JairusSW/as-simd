@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, FunctionDeclaration, Parser, } from "assemblyscript/dist/assemblyscript.js";
+import { FunctionDeclaration, Parser, } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "./source-tree.js";
 const fingerprints = {
     buffers: "59fab35303c7a0b17ad25ddd4f86882bcc61a73031f956d0debc842264dfc141",
     vector: "a1e233eb6213db0751ddf0061afee9c07dd863bf3d76671fd8a24d8a8a129431",
@@ -84,12 +85,15 @@ function provenShape(source, part) {
     const known = knownFunctions[part];
     const extras = statements.filter((node) => node instanceof FunctionDeclaration && !known.has(node.name.text));
     const retained = statements.filter((node) => !extras.includes(node));
-    const shape = retained.map((node) => ASTBuilder.build(node)).join("\n");
+    const printed = retained.map(buildProofText);
+    if (printed.includes(undefined))
+        return false;
+    const shape = printed.join("\n");
     if (createHash("sha256").update(shape).digest("hex") !== fingerprints[part])
         return false;
     for (const extra of extras) {
-        const body = ASTBuilder.build(extra);
-        if (extra.decorators?.length || /\bAS_SIMD_[A-Z0-9_]+\b/.test(body))
+        const body = buildProofText(extra);
+        if (body === undefined || extra.decorators?.length || /\bAS_SIMD_[A-Z0-9_]+\b/.test(body))
             return false;
         const name = extra.name.text;
         if (shape.includes(name))

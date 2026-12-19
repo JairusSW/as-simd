@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
+  BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "./source-tree.js";
 
 const signatures = new Set([
   "70bfed647e07c3bcc861c02e768bec4a2d9b1db624ae11f4ac5ecc5a26954ea7",
@@ -52,8 +53,8 @@ export function scheduleJsonCloseRuns(parser: Parser, packed: boolean): boolean 
     const walker = owner.statements.find(stmt =>
       stmt instanceof FunctionDeclaration && stmt.name.text === "skipCheckedValue");
     if (!(walker instanceof FunctionDeclaration) || !(walker.body instanceof BlockStatement)) continue;
-    const text = ASTBuilder.build(walker);
-    if (!signatures.has(createHash("sha256").update(text).digest("hex")) || !close.test(text)) continue;
+    const text = buildProofText(walker);
+    if (text === undefined || !signatures.has(createHash("sha256").update(text).digest("hex")) || !close.test(text)) continue;
     const replacement = text.replace(close, packed ? word + run : run);
     const source = new Source(SourceKind.User, owner.normalizedPath, packed
       ? replacement.replace("  let depth = 0;", "  const __asSimdCloseSpanSafe = u64(end) <= (u64(memory.size()) << 16);\n  let depth = 0;")

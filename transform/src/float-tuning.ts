@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder,
   FunctionDeclaration,
   Parser,
   Source,
 } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "./source-tree.js";
 
 // These switches select alternate arithmetic in the float library. A path is
 // not evidence that a consumer's copy still has the operations we measured.
@@ -101,12 +101,14 @@ function provenShape(source: Source, part: keyof typeof fingerprints): boolean {
   const retained = statements.filter(
     (node) => !extras.includes(node as FunctionDeclaration),
   );
-  const shape = retained.map((node) => ASTBuilder.build(node)).join("\n");
+  const printed = retained.map(buildProofText);
+  if (printed.includes(undefined)) return false;
+  const shape = printed.join("\n");
   if (createHash("sha256").update(shape).digest("hex") !== fingerprints[part])
     return false;
   for (const extra of extras) {
-    const body = ASTBuilder.build(extra);
-    if (extra.decorators?.length || /\bAS_SIMD_[A-Z0-9_]+\b/.test(body))
+    const body = buildProofText(extra);
+    if (body === undefined || extra.decorators?.length || /\bAS_SIMD_[A-Z0-9_]+\b/.test(body))
       return false;
     const name = extra.name.text;
     // An added declaration must not replace a builtin or imported call used

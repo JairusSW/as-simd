@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "./source-tree.js";
 const signatures = new Map([
     ["plainKeyEnd", "69eba9311546e4a135fc680a945950f312c51e56a475970e783e75ffcea11317"],
     ["skipCursorPlainKeyAndColon", "dfc22edfa7e50d3db6141a42648438f7d70d75d2f682408ad9c137a53d73c390"],
@@ -34,7 +35,8 @@ export function scheduleJsonShortKeys(parser) {
             .map(stmt => [stmt.name.text, stmt]));
         if (![...signatures].every(([name, signature]) => {
             const fn = functions.get(name);
-            return fn && createHash("sha256").update(ASTBuilder.build(fn)).digest("hex") === signature;
+            const text = fn && buildProofText(fn);
+            return text !== undefined && createHash("sha256").update(text).digest("hex") === signature;
         }))
             continue;
         const target = functions.get("skipCursorPlainKeyAndColon");

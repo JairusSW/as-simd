@@ -1,9 +1,19 @@
 import {
+  ASTBuilder,
   Node,
   CallExpression,
   NamedTypeNode,
   Source,
 } from "assemblyscript/dist/assemblyscript.js";
+
+/** A failed proof printer must leave the original program to the compiler. */
+export function buildProofText(node: Node): string | undefined {
+  try {
+    return ASTBuilder.build(node);
+  } catch {
+    return undefined;
+  }
+}
 
 export function walk(
   node: Node,

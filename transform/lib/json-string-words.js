@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, DoStatement, FunctionDeclaration, ImportStatement, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { cleanCopyRuns, lowerCleanCopy } from "./clean-copy-runs.js";
 import { hasJsonBackslash } from "./json-delimiter-proof.js";
+import { buildProofText } from "./source-tree.js";
 const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
 const relevant = new Set([
@@ -217,6 +218,7 @@ export function lowerJsonStringWords(parser, schedule, bulkCopies) {
     for (const source of parser.sources) {
         const declarations = new Map();
         const definitions = [];
+        let unprintable = false;
         for (const node of source.statements) {
             const name = node instanceof FunctionDeclaration ? node.name.text :
                 node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
@@ -224,12 +226,18 @@ export function lowerJsonStringWords(parser, schedule, bulkCopies) {
                 definitions.length = 0;
                 break;
             }
-            if (node instanceof ImportStatement || (name && relevant.has(name)))
-                definitions.push(ASTBuilder.build(node));
+            if (node instanceof ImportStatement || (name && relevant.has(name))) {
+                const text = buildProofText(node);
+                if (text === undefined) {
+                    unprintable = true;
+                    break;
+                }
+                definitions.push(text);
+            }
             if (node instanceof FunctionDeclaration)
                 declarations.set(node.name.text, node);
         }
-        if (createHash("sha256").update(JSON.stringify(definitions)).digest("hex") !== signature)
+        if (unprintable || createHash("sha256").update(JSON.stringify(definitions)).digest("hex") !== signature)
             continue;
         if (!hasJsonBackslash(parser, source))
             continue;

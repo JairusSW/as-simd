@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, NamespaceDeclaration, Source, Tokenizer } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, NamespaceDeclaration, Source, Tokenizer } from "assemblyscript/dist/assemblyscript.js";
 import { hexWordBody } from "./hex-quartets.js";
+import { buildProofText } from "./source-tree.js";
 const ownedSignatures = [
     "57386859f6da3294caae712bcaad03fbe64bfcd3d15b744a27af86f1a06510d2",
     "f3141c84f8b72a90ddecf3347e4769f98177908662a196143d1495a0feef41fc",
@@ -61,7 +62,7 @@ const appendRun = `
 }
 `;
 function matches(body, signatures) {
-    return signatures.includes(createHash("sha256").update(body).digest("hex"));
+    return body !== undefined && signatures.includes(createHash("sha256").update(body).digest("hex"));
 }
 function canReuseScratchCapacity(parser, owner) {
     const slash = owner.normalizedPath.lastIndexOf("/assembly/deserialize/");
@@ -73,8 +74,8 @@ function canReuseScratchCapacity(parser, owner) {
     const ensure = namespace.members.find(node => node instanceof FunctionDeclaration && node.name.text === "ensureSize");
     const reserve = namespace.members.find(node => node instanceof FunctionDeclaration && node.name.text === "reserve");
     return !!ensure && !!reserve &&
-        matches(ASTBuilder.build(ensure), ["f5776172476abbd25a04155c897f5cfcad7d4bf93ba4ae142373518241627a97"]) &&
-        matches(ASTBuilder.build(reserve), ["123bd89a97f8aa6f710789e0babd97d28219a61e75d1701832271835d3556d79"]);
+        matches(buildProofText(ensure), ["f5776172476abbd25a04155c897f5cfcad7d4bf93ba4ae142373518241627a97"]) &&
+        matches(buildProofText(reserve), ["123bd89a97f8aa6f710789e0babd97d28219a61e75d1701832271835d3556d79"]);
 }
 export function scheduleJsonEscapes(parser, batchOwned = false) {
     for (const owner of parser.sources) {
@@ -85,12 +86,14 @@ export function scheduleJsonEscapes(parser, batchOwned = false) {
         const hex = get("hex"), digit = get("digit"), scan = get("plainStringEnd");
         if (!owned || !skip || !escape || !hex || !digit || !scan)
             continue;
-        const ownedText = ASTBuilder.build(owned), skipText = ASTBuilder.build(skip), escapeText = ASTBuilder.build(escape);
+        const ownedText = buildProofText(owned), skipText = buildProofText(skip), escapeText = buildProofText(escape);
+        if (ownedText === undefined || skipText === undefined || escapeText === undefined)
+            continue;
         if (!matches(ownedText, ownedSignatures) || !matches(skipText, skipSignatures) ||
             !matches(escapeText, ["02fe053f2371e22d0a7487d631bd65822513f061746298dd5a77cfe5d76ca102"]) ||
-            !matches(ASTBuilder.build(scan), ["dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e"]) ||
-            !matches(ASTBuilder.build(hex), ["830abc7de888d360a5f8f6eb058a1e87dcff2601422858c9677f1c127c4e7663"]) ||
-            !matches(ASTBuilder.build(digit), ["bd3bd5265cddbb75a05320cce910e4ecdb88960d1ea95fd7a0f4ff74f257bfcf"]))
+            !matches(buildProofText(scan), ["dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e"]) ||
+            !matches(buildProofText(hex), ["830abc7de888d360a5f8f6eb058a1e87dcff2601422858c9677f1c127c4e7663"]) ||
+            !matches(buildProofText(digit), ["bd3bd5265cddbb75a05320cce910e4ecdb88960d1ea95fd7a0f4ff74f257bfcf"]))
             continue;
         const hexLoads = "(hex(load<u16>(ptr, 2)) | hex(load<u16>(ptr, 4)) | hex(load<u16>(ptr, 6)) | hex(load<u16>(ptr, 8)))";
         if (batchOwned && !canReuseScratchCapacity(parser, owner))

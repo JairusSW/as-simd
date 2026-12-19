@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Parser, Source, SourceKind, Tokenizer,
+  BlockStatement, FunctionDeclaration, ImportStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { wordCodePoints } from "./utf-supplementary.js";
+import { buildProofText } from "./source-tree.js";
 
 // Only the operations in this call graph justify replacing the entry point.
 // Fingerprinting whole modules disabled the schedule after unrelated changes
@@ -39,7 +40,8 @@ const external = new Set(["HI", "HI16", "widenLo", "packLo", "decode2Word", "sca
   "load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
 
 function operationText(fn: FunctionDeclaration, name: string, entry: boolean): string | undefined {
-  const printed = ASTBuilder.build(fn);
+  const printed = buildProofText(fn);
+  if (printed === undefined) return;
   // The in-loop schedules inject statements referring to these exact locals.
   if (!entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar")) return printed;
   const expected = bindings[name];
@@ -73,7 +75,7 @@ function proveOperations(utf: Source, swar: Source, entry: boolean): boolean {
   for (const [name, expected] of constants) {
     const matches = swar.statements.filter(stmt => stmt instanceof VariableStatement &&
       stmt.declarations.some(decl => decl.name.text === name));
-    if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected) return false;
+    if (matches.length !== 1 || buildProofText(matches[0]) !== expected) return false;
   }
   // A new module-level binding could redirect an intrinsic used by the proven
   // functions without changing their own ASTs.

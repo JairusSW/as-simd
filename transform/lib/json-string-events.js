@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "./source-tree.js";
 const signature = "dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e";
 const flagName = "__asSimdStringEventFlags";
 const wordFlags = `
@@ -56,8 +57,10 @@ export function scheduleJsonStringEvents(parser, mode) {
         if (!owner.normalizedPath.endsWith("/assembly/deserialize/cursor.ts"))
             continue;
         const scan = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "plainStringEnd");
-        if (!(scan instanceof FunctionDeclaration) || !(scan.body instanceof BlockStatement) ||
-            createHash("sha256").update(ASTBuilder.build(scan)).digest("hex") !== signature)
+        if (!(scan instanceof FunctionDeclaration) || !(scan.body instanceof BlockStatement))
+            continue;
+        const text = buildProofText(scan);
+        if (text === undefined || createHash("sha256").update(text).digest("hex") !== signature)
             continue;
         if (owner.text.includes(flagName))
             return false;

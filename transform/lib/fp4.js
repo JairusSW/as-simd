@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, CallExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
-import { walk } from "./source-tree.js";
+import { CallExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText, walk } from "./source-tree.js";
 const fingerprints = {
     fp4WordDot: "04873d4d2ba6201b4ff778ec8b80f61905aba15797805f0b407e669b553c75e7",
     dotFP4BlockQuarterUnits: "6c26e285701a85b93151524bb10b6da9b57e9807c68d36aa28be0eeb047e23d8",
@@ -18,7 +18,8 @@ const helperFingerprints = new Map([
 ]);
 const productTableFingerprint = "78ab14c2a2a74e3513a067d9326fd2c94a6e1292bf147245729e0dd048f2ab44";
 function matches(declaration, expected) {
-    return !!declaration && createHash("sha256").update(ASTBuilder.build(declaration)).digest("hex") === expected;
+    const text = declaration && buildProofText(declaration);
+    return text !== undefined && createHash("sha256").update(text).digest("hex") === expected;
 }
 export function fp4Source(parser) {
     return parser.sources.find(source => {
@@ -114,7 +115,7 @@ export function specializeFp4PairTable(parser, owner, mode) {
         if (index < 0)
             return false;
         const declaration = owner.statements[index];
-        if (createHash("sha256").update(ASTBuilder.build(declaration)).digest("hex") !== fingerprint)
+        if (!matches(declaration, fingerprint))
             return false;
         matched.push({ index, declaration });
     }

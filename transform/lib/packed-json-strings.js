@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { hasJsonBackslash } from "./json-delimiter-proof.js";
+import { buildProofText } from "./source-tree.js";
 const recognized = new Set([
     "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE",
     "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE",
@@ -141,16 +142,22 @@ export function schedulePackedJsonStrings(parser, mode) {
             continue;
         const relevant = [];
         const entries = new Map();
+        let unprintable = false;
         for (const node of owner.statements) {
             const name = node instanceof FunctionDeclaration ? node.name.text :
                 node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
             if (!name || !recognized.has(name))
                 continue;
-            relevant.push([name, ASTBuilder.build(node)]);
+            const text = buildProofText(node);
+            if (text === undefined) {
+                unprintable = true;
+                break;
+            }
+            relevant.push([name, text]);
             if (node instanceof FunctionDeclaration)
                 entries.set(name, node);
         }
-        if (createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature ||
+        if (unprintable || createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature ||
             !hasJsonBackslash(parser, owner))
             continue;
         const short = entries.get("serializeShortStringReservedAt_SIMD")?.body;
@@ -189,16 +196,22 @@ export function scheduleJsonEscapeResume(parser, mode) {
     for (const owner of parser.sources) {
         const declarations = [];
         let suffix;
+        let unprintable = false;
         for (const node of owner.statements) {
             const name = node instanceof FunctionDeclaration ? node.name.text :
                 node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
             if (!name || !cleanSuffixDeclarations.has(name))
                 continue;
-            declarations.push([name, ASTBuilder.build(node)]);
+            const text = buildProofText(node);
+            if (text === undefined) {
+                unprintable = true;
+                break;
+            }
+            declarations.push([name, text]);
             if (name === "copyCleanAfterEscape" && node instanceof FunctionDeclaration)
                 suffix = node;
         }
-        if (createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
+        if (unprintable || createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
             !(suffix?.body instanceof BlockStatement))
             continue;
         const loop = suffix.body.statements.find(node => node instanceof WhileStatement);

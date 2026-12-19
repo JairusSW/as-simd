@@ -3,9 +3,44 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { ASTBuilder, Parser } from "assemblyscript/dist/assemblyscript.js";
+import { buildProofText } from "../lib/source-tree.js";
+import { fp4Source } from "../lib/fp4.js";
+import { scheduleJsonCloseRuns } from "../lib/json-close-runs.js";
+import { scheduleJsonShortKeys } from "../lib/json-short-keys.js";
+
+const proofFixture = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
+const proofParser = new Parser();
+proofParser.parseFile(proofFixture, "ordinary.ts", false);
+assert.throws(() => ASTBuilder.build(proofParser.sources[0]));
+assert.equal(buildProofText(proofParser.sources[0]), undefined);
+for (const [name, check] of [
+  ["fp4WordDot", parser => fp4Source(parser)],
+  ["skipCheckedValue", parser => scheduleJsonCloseRuns(parser, false)],
+  ["plainKeyEnd", parser => scheduleJsonShortKeys(parser)],
+]) {
+  const parser = new Parser();
+  parser.parseFile(proofFixture.replace("function literal(", `function ${name}(`),
+    "package/assembly/deserialize/cursor.ts", false);
+  assert.equal(check(parser), name === "fp4WordDot" ? undefined : false,
+    `${name} should skip an unprintable proof candidate`);
+}
 
 const dir = "build/transform-tests/public-buffer";
 mkdirSync(dir, { recursive: true });
+for (const name of ["fp4WordDot", "skipCheckedValue", "plainKeyEnd"]) {
+  const source = `${dir}/proof-${name}.ts`;
+  const module = `${dir}/proof-${name}.wasm`;
+  writeFileSync(source, proofFixture.replace("function literal(", `function ${name}(`));
+  execFileSync("node_modules/.bin/asc", [source, "--config", "none", "--enable", "simd",
+    "-O3", "--transform", "./transform", "-o", module], {
+    env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" },
+  });
+  const { instance: { exports: api } } = await WebAssembly.instantiate(
+    readFileSync(module), { env: { abort() { throw Error("abort"); } } },
+  );
+  assert.equal(api.stride.value, 16);
+}
 for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
   for (const runtime of ["incremental", "minimal", "stub"]) {
     const file = dir + "/module.wasm";

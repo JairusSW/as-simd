@@ -1,4 +1,12 @@
-import { Node, NamedTypeNode, Source, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, Node, NamedTypeNode, Source, } from "assemblyscript/dist/assemblyscript.js";
+export function buildProofText(node) {
+    try {
+        return ASTBuilder.build(node);
+    }
+    catch {
+        return undefined;
+    }
+}
 export function walk(node, visit, parent = null) {
     visit(node, parent);
     for (const value of Object.values(node)) {

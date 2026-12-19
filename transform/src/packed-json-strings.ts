@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
+  BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { hasJsonBackslash } from "./json-delimiter-proof.js";
+import { buildProofText } from "./source-tree.js";
 
 type PackedStringMode = "gp" | "simd" | "both" | "quoted";
 
@@ -153,14 +154,17 @@ export function schedulePackedJsonStrings(parser: Parser, mode: PackedStringMode
     )) continue;
     const relevant: [string, string][] = [];
     const entries = new Map<string, FunctionDeclaration>();
+    let unprintable = false;
     for (const node of owner.statements) {
       const name = node instanceof FunctionDeclaration ? node.name.text :
         node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
       if (!name || !recognized.has(name)) continue;
-      relevant.push([name, ASTBuilder.build(node)]);
+      const text = buildProofText(node);
+      if (text === undefined) { unprintable = true; break; }
+      relevant.push([name, text]);
       if (node instanceof FunctionDeclaration) entries.set(name, node);
     }
-    if (createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature ||
+    if (unprintable || createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature ||
         !hasJsonBackslash(parser, owner)) continue;
 
     const short = entries.get("serializeShortStringReservedAt_SIMD")?.body;
@@ -199,14 +203,17 @@ export function scheduleJsonEscapeResume(parser: Parser, mode: "low" | "both"): 
   for (const owner of parser.sources) {
     const declarations: [string, string][] = [];
     let suffix: FunctionDeclaration | undefined;
+    let unprintable = false;
     for (const node of owner.statements) {
       const name = node instanceof FunctionDeclaration ? node.name.text :
         node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
       if (!name || !cleanSuffixDeclarations.has(name)) continue;
-      declarations.push([name, ASTBuilder.build(node)]);
+      const text = buildProofText(node);
+      if (text === undefined) { unprintable = true; break; }
+      declarations.push([name, text]);
       if (name === "copyCleanAfterEscape" && node instanceof FunctionDeclaration) suffix = node;
     }
-    if (createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
+    if (unprintable || createHash("sha256").update(JSON.stringify(declarations)).digest("hex") !== cleanSuffixSignature ||
         !(suffix?.body instanceof BlockStatement)) continue;
     const loop = suffix.body.statements.find(node => node instanceof WhileStatement);
     if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) continue;

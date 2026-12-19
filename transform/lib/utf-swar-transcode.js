@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, FunctionDeclaration, ImportStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { wordCodePoints } from "./utf-supplementary.js";
+import { buildProofText } from "./source-tree.js";
 const operations = {
     utf8: {
         scalar_encode: "072f025aeccb4eb66dec0b261d92152548a047e0502c59306bbaeebd15bb6680",
@@ -27,7 +28,9 @@ const identifier = /^[A-Za-z_$][\w$]*$/;
 const external = new Set(["HI", "HI16", "widenLo", "packLo", "decode2Word", "scalar_encode", "scalar_decode_one",
     "load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
 function operationText(fn, name, entry) {
-    const printed = ASTBuilder.build(fn);
+    const printed = buildProofText(fn);
+    if (printed === undefined)
+        return;
     if (!entry && (name === "utf8_to_utf16le_swar" || name === "utf16le_to_utf8_swar"))
         return printed;
     const expected = bindings[name];
@@ -61,7 +64,7 @@ function proveOperations(utf, swar, entry) {
     for (const [name, expected] of constants) {
         const matches = swar.statements.filter(stmt => stmt instanceof VariableStatement &&
             stmt.declarations.some(decl => decl.name.text === name));
-        if (matches.length !== 1 || ASTBuilder.build(matches[0]) !== expected)
+        if (matches.length !== 1 || buildProofText(matches[0]) !== expected)
             return false;
     }
     const intrinsics = new Set(["load", "store", "ctz", "memory", "u8", "u16", "u32", "u64", "i32", "usize"]);
