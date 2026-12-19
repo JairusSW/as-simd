@@ -140,6 +140,37 @@ base revision, run `npm ci && npm run build:transform`, and compile
 `corpora/applications/index.ts` with `AS_SIMD_BATCH_SINGLE=gp4`, `-O3`,
 `--enable simd`, `--exportRuntime`, and `--transform ./transform`.
 
+### AMD64 two-input loop width screen
+
+The x64 Wago profile normally groups four vectors in simple multi-input
+loops. We tried widths 2, 8, and 16 using the general
+`AS_SIMD_MULTI_STREAM_FACTOR` setting. Exactly six exported bodies changed:
+PCM mix, PCM residual, luma blend, horizontal maximum, bitmap difference,
+and RAID parity. All 24 programs agreed on tails, unaligned and overlapping
+spans; the Ryzen Wago runner also passed its output check.
+
+Paired Wago samples on Ryzen 5950X used the pinned Twitter fixture, phase-zero
+buffers, 32 MiB of work per sample, nine samples, and both module orders.
+The ratios below compare the six changed maps with the current width-four
+profile. All three alternatives lost overall at both sizes, so the default
+stays at four. Width eight improved rounded byte average by about 4–5%, but
+slowed the other maps, including RAID parity.
+
+| Input size | Width 2 | Width 8 | Width 16 |
+| --- | ---: | ---: | ---: |
+| 64 KiB | 0.918× | 0.978× | 0.990× |
+| 1 MiB | 0.928× | 0.989× | 0.983× |
+
+The [88 KiB archive](results/x64-width-screen-9e201c55.tar.gz) contains
+the exact six Wasm modules, input, hashes, and paired receipts; its SHA-256
+is `7d5e789a6a91ae551f4887f6f0f252e338d02412cdb5f0da0861e507b1509485`.
+Extract it to a directory and run
+`node corpora/cohort/report-x64-width-screen.mjs <directory>` to verify the
+capture and per-program rates. Build from `9e201c55` with
+`node corpora/cohort/build-x64-width-screen.mjs`; the pinned Wago runner
+is revision `227dfd64`. The measurement script is
+`corpora/cohort/measure-x64-width-screen.sh`.
+
 ### Large-buffer unary schedule guard
 
 An additional screen compared the portable four-vector input pipeline with
