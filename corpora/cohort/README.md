@@ -188,6 +188,32 @@ compile the old control with `AS_SIMD_BATCH_SINGLE=0`. Run
 against both modules before timing with `corpora/applications/run.mjs`
 in both module orders. Use `atock` for builds, tests, and timing.
 
+## Scalar window schedule screen at `2c4c27db`
+
+The portable SIMD-free three-tap horizontal maximum uses paired GP-word
+loads. Two general alternatives were screened across the 24-program cohort:
+separate loads (`AS_SIMD_WORD_WINDOW_PAIR_LOADS=0`) and a sampled half-range
+dispatch (`AS_SIMD_WORD_WINDOW_HALF_RANGE=sample`). Both variants passed the
+application oracle for tails, unaligned addresses, and overlapping buffers.
+The table shows candidate/control throughput from nine samples in each module
+order at 1 MiB. The host had concurrent virtualization and Wago activity.
+
+| M4 engine | Separate loads: horizontal maximum | Separate loads: cohort | Half-range: horizontal maximum | Half-range: cohort |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 0.934× | 0.997× | 1.017× | 0.998× |
+| JavaScriptCore | 0.936× | 0.997× | 1.029× | 0.999× |
+
+The separate-load schedule loses on the matched kernel in both engines.
+The half-range schedule does not improve the cohort, so the portable default
+stays unchanged. These are scalar-only captures; they do not qualify Wago or
+AMD64. The [archive](results/window-scalar-2c4c27db.tar.gz) contains the exact
+three modules, input fixture, hashes, and paired receipts. To reproduce,
+compile `corpora/applications/index.ts` with `--config none --disable simd
+-O3 --exportRuntime --transform ./transform`, then set each option above for the
+candidate modules. Run `corpora/check.mjs` on the three modules and
+`corpora/applications/run.mjs` with the captured input in both module orders
+under `atock -t bench`.
+
 ## Portable signed saturation schedule screen
 
 The default SIMD-free build leaves grouped signed saturation off when no
