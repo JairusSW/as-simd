@@ -1,0 +1,30 @@
+{
+  "asc": "Version 0.28.21",
+  "wagoRevision": "227dfd64ddb3760ae8547eb69a27da38c6cd8676",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "sourceSha256": "ee28b6ecb1438964809ba79d06a5d48e2802e08c42c44c11720c4dcb8d4ceb91",
+  "samplesSha256": "0eabdbf91e6ad79ff9ad70ce984c1eb72e5adf16509b4560119467aa249eac96",
+  "modules": {
+    "portable/control": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "portable/word": "588f05ac8102b0c096fcf8158ac1c66535e513f1471a3e3fd2a83f977f2df6f6",
+    "portable/auto": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "arm64-v8/control": "5ea6ffcbf0c594292b892472d1c6a87d1e0887fae51fac5dec4e89b92b5f12e6",
+    "arm64-v8/word": "681906dbbaf1eb2ebf98719cee11290e520ebe7567de622ee44a3db8f41ac187",
+    "arm64-v8/auto": "5ea6ffcbf0c594292b892472d1c6a87d1e0887fae51fac5dec4e89b92b5f12e6",
+    "arm64-jsc/control": "5ea6ffcbf0c594292b892472d1c6a87d1e0887fae51fac5dec4e89b92b5f12e6",
+    "arm64-jsc/word": "681906dbbaf1eb2ebf98719cee11290e520ebe7567de622ee44a3db8f41ac187",
+    "arm64-jsc/auto": "5ea6ffcbf0c594292b892472d1c6a87d1e0887fae51fac5dec4e89b92b5f12e6",
+    "arm64-wago/control": "d8ac9b34d94ccf850194d49241dd7733fdd42a4d87a8c6252ed9e107a1dc33c2",
+    "arm64-wago/word": "681906dbbaf1eb2ebf98719cee11290e520ebe7567de622ee44a3db8f41ac187",
+    "arm64-wago/auto": "c6b34df82d8a59daa6ad99007663d27f90fe516194c981aafabb318d36863ee7",
+    "x64-v8/control": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "x64-v8/word": "588f05ac8102b0c096fcf8158ac1c66535e513f1471a3e3fd2a83f977f2df6f6",
+    "x64-v8/auto": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "x64-jsc/control": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "x64-jsc/word": "588f05ac8102b0c096fcf8158ac1c66535e513f1471a3e3fd2a83f977f2df6f6",
+    "x64-jsc/auto": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "x64-wago/control": "878ec99fe76daabb83f15cc3022d66abfec480ce24e09ab4dd7e7006370f3fdf",
+    "x64-wago/word": "588f05ac8102b0c096fcf8158ac1c66535e513f1471a3e3fd2a83f977f2df6f6",
+    "x64-wago/auto": "588f05ac8102b0c096fcf8158ac1c66535e513f1471a3e3fd2a83f977f2df6f6"
+  }
+}

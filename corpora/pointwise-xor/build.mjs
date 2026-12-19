@@ -25,7 +25,13 @@ for (const [arch, engine] of [[undefined, undefined],
     execFileSync("wasm-tools", ["validate", "--features", "all,-simd,-relaxed-simd", path]);
     paths.push(path);
   }
-  const chosen = engine === "wago" ? "word" : "control";
-  assert.deepEqual(readFileSync(`${dir}/auto.wasm`), readFileSync(`${dir}/${chosen}.wasm`), dir);
+  const auto = readFileSync(`${dir}/auto.wasm`);
+  if (arch === "arm64" && engine === "wago") {
+    assert.notDeepEqual(auto, readFileSync(`${dir}/control.wasm`), dir);
+    assert.notDeepEqual(auto, readFileSync(`${dir}/word.wasm`), dir);
+  } else {
+    const chosen = engine === "wago" ? "word" : "control";
+    assert.deepEqual(auto, readFileSync(`${dir}/${chosen}.wasm`), dir);
+  }
 }
 execFileSync(process.execPath, ["corpora/pointwise-xor/check.mjs", ...paths], { stdio: "inherit" });

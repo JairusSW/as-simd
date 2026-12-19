@@ -1032,13 +1032,13 @@ export function lowerWordExpressions(
   // unsigned halfword averages there, unlike the two JavaScript engines.
   const selectedCursorProfile = target === "x64" && !!streamEngine ||
     target === "arm64" && (streamEngine === "v8" || streamEngine === "jsc");
-  const xorThreeProfile = speedBuild && target === "arm64" && streamEngine === "wago";
+  const logicThreeProfile = speedBuild && target === "arm64" && streamEngine === "wago";
   const cursorMapMode = process.env["AS_SIMD_WORD_CURSOR_MAPS"] ??
     (selectedCursorProfile && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "selected" :
-      xorThreeProfile && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "xor-three" :
+      logicThreeProfile && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "logic-three" :
       portableWordStreams ? "portable" : undefined);
   let cursorMaps: CursorMapSchedule | undefined = allowStream &&
-    (cursorMapMode === "selected" || cursorMapMode === "portable" || cursorMapMode === "xor-three" ||
+    (cursorMapMode === "selected" || cursorMapMode === "portable" || cursorMapMode === "logic-three" ||
       cursorMapMode === "word" || cursorMapMode === "tile") &&
     ![...streamLaneNames].some(name => globalAliases?.has(name)) ? cursorMapMode : undefined;
   const reverseStreamOption = process.env["AS_SIMD_WORD_REVERSE_STREAM"];

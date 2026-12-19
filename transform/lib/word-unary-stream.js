@@ -29,6 +29,26 @@ function uniformBound(expr, bits, operation) {
         (0xffffffffffffffffn / ((1n << width) - 1n))).toString(16)})`;
 }
 const identity = (expr) => expr;
+function threeInputLogic(expr, resolve, vector) {
+    let loads = 0;
+    let operators = 0;
+    const visit = (node) => {
+        const call = resolve(node);
+        if (!(call instanceof CallExpression) || call.typeArguments?.length)
+            return false;
+        const method = vector(call);
+        if (method === "load") {
+            loads++;
+            return call.args.length === 1;
+        }
+        const arity = method === "bitselect" ? 3 :
+            method === "and" || method === "or" || method === "xor" || method === "andnot" ? 2 : 0;
+        if (!arity || call.args.length !== arity || ++operators > 2)
+            return false;
+        return call.args.every(visit);
+    };
+    return visit(expr) && loads === 3 && (operators === 1 || operators === 2);
+}
 function selectedPermutation(lanes, profile) {
     const sameHalves = lanes.slice(8).every((source, i) => source === lanes[i] + 8);
     if (sameHalves && lanes.slice(0, 8).every((source, i) => source === (i >> 2) + (i % 4) * 2))
@@ -317,8 +337,8 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
     const packedWidth = wordWidth || (predicateStreams ? 4 : 0);
     const multiWidth = stageMulti ? Math.min(packedWidth, 2) : packedWidth;
     const cursorLocals = cursorMaps === "word" || cursorMaps === "tile" || cursorMaps === "portable";
-    const xorThreeOnly = cursorMaps === "xor-three";
-    const selectedCursorMaps = cursorMaps === "selected" || cursorMaps === "portable" || xorThreeOnly;
+    const logicThreeOnly = cursorMaps === "logic-three";
+    const selectedCursorMaps = cursorMaps === "selected" || cursorMaps === "portable" || logicThreeOnly;
     const hasShuffle = !!(shuffleStreams.reverse || shuffleStreams.permutation);
     const loops = wordWidth || floatWidth || hasShuffle || clampWidth || channelLabels
         ? wordStreamLoops(fn, 2, hasShuffle || !!clampWidth || !!channelLabels || floatWidth !== 0) : [];
@@ -390,8 +410,9 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
                 const value = resolve(arg);
                 return value instanceof CallExpression && vector(value) === "xor" && directLoads(value);
             });
+        const logicTree = selectedCursorMaps && engine === "wago" && threeInputLogic(expr, resolve, vector);
         const cursorMap = equalRun ? "word" : !forLoop && (selectedCursorMaps
-            ? (xorTree || !xorThreeOnly && (mapMethod === "andnot" || mapMethod === "xor" ||
+            ? (xorTree || logicTree || !logicThreeOnly && (mapMethod === "andnot" || mapMethod === "xor" ||
                 halfwordSub || mapOperation === "avgr<u16>") && directLoads(expr)) && "word"
             : cursorMaps);
         const tryCursor = cursorArithmetic || cursorBulk || mayUseWide || halfwordDifference || cursorMap || predicateStreams;
@@ -399,9 +420,9 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
             ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve, forLoop ? !tryMulti : !cursorAll && !cursorMap, specializeEqual, mayUseWide, predicateStreams) : undefined;
         const wideCandidate = multiCandidate?.sources.length === 4;
         const scheduledMap = cursorMap && multiCandidate && (equalRun ? multiCandidate.sources.length === 2 : selectedCursorMaps
-            ? xorTree ? multiCandidate.sources.length === 3 &&
-                (multiCandidate.sources.includes(stream.dst) ? !xorThreeOnly : engine === "wago")
-                : multiCandidate.sources.length === 2
+            ? multiCandidate.sources.length === 3
+                ? multiCandidate.sources.includes(stream.dst) ? xorTree && !logicThreeOnly : logicTree && multiCandidate.bitwiseOnly
+                : !logicThreeOnly && multiCandidate.sources.length === 2
             : multiCandidate.bitwiseOnly ||
                 (halfwordSub || /^avgr<u(?:8|16)>$/.test(mapOperation ?? "")) && directLoads(expr));
         const multi = multiCandidate && (!(predicateOnly && !cursorAliases || !wordWidth && !cursorMap) || multiCandidate.hasPredicate) &&
@@ -637,8 +658,10 @@ export function streamWordUnary(fn, prefix, { width: wordWidth, schedule: unaryS
             result.push(wordStreamSetup(stream, sources, name, statement));
             continue;
         }
+        const smallLogic = logicThreeOnly && logicTree && multi?.sources.length === 3 &&
+            !multi.sources.includes(stream.dst) ? ` || ${stream.blocks} < 65536` : "";
         const replacement = wordStreamSetup(stream, sources, name, setup => statement(`{
-      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else {
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4${smallLogic}) {} else {
         ${setup}
         while (${stream.blocks}--) {
           ${emit(sources, stream.dst, 16, true)}

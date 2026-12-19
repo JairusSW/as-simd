@@ -42,6 +42,8 @@ try {
           assert.equal(receipt.sha256, manifest.modules[`${moduleDir}/${receipt.name}`]);
           assert.equal(receipt.inputSha256, manifest.inputSha256);
           assert.equal(receipt.wagoRevision, manifest.wagoRevision);
+          assert.equal(receipt.size, 1048576);
+          assert.equal(receipt.calls, 32);
         }
         const byName = Object.fromEntries(receipts.map(x => [x.name, x.medianNS]));
         times.push(byName.control / byName.word);

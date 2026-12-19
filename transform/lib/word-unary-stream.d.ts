@@ -8,7 +8,7 @@ type ShuffleSchedule = {
     permutation?: string;
     indexed?: boolean;
 };
-export type CursorMapSchedule = "selected" | "portable" | "xor-three" | "word" | "tile";
+export type CursorMapSchedule = "selected" | "portable" | "logic-three" | "word" | "tile";
 export declare function streamWordUnary(fn: FunctionDeclaration, prefix: string, { width: wordWidth, schedule: unarySchedule }: {
     width: number;
     schedule?: string;
