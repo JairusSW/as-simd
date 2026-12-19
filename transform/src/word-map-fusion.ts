@@ -103,18 +103,21 @@ export function wordFor(loop: Statement, allowSingleStore = false, allowRange = 
 
 function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
   stores: ReadonlyMap<CallExpression, WordMapStore>, packedBounds = bounds) {
-  const form = wordFor(loop);
-  if (!form || form.blocks === form.i || form.statements.length < 2 ||
+  const form = wordFor(loop, true);
+  if (!form || form.blocks === form.i || form.statements.length < 1 ||
       form.statements.length > 3) return;
   const { i, blocks, statements } = form;
-  const offset = statements[0], statement = statements[statements.length - 1];
-  const declaration = oneDeclaration(offset);
-  if (!declaration || !(declaration.flags & CommonFlags.Const) || !wordMapOffset(declaration.initializer, i)) return;
+  const inline = statements.length === 1;
+  const statement = statements[statements.length - 1];
+  const declaration = inline ? undefined : oneDeclaration(statements[0]);
+  if (!inline && (!declaration || !(declaration.flags & CommonFlags.Const) ||
+      !wordMapOffset(declaration.initializer, i))) return;
   const pointer = (expr: Expression) => {
+    if (inline) return shiftedPointer(expr, i, 4, pointers);
     if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
     const left = name(expr.left), right = name(expr.right);
-    const p = right === declaration.name.text ? left : left === declaration.name.text ? right : undefined;
-    return p !== undefined && p !== i && p !== declaration.name.text && pointers.has(p) ? p : undefined;
+    const p = right === declaration!.name.text ? left : left === declaration!.name.text ? right : undefined;
+    return p !== undefined && p !== i && p !== declaration!.name.text && pointers.has(p) ? p : undefined;
   };
   const call = statement instanceof ExpressionStatement ? statement.expression : undefined;
   if (!(call instanceof CallExpression)) return;
@@ -136,7 +139,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   if (statements.length === 3) {
     const source = oneDeclaration(statements[1]);
     if (!packed || !source || !(source.flags & CommonFlags.Const) ||
-        !wordMapOffset(source.initializer, i, inputShift) || source.name.text === declaration.name.text ||
+        !wordMapOffset(source.initializer, i, inputShift) || source.name.text === declaration?.name.text ||
         pointers.has(source.name.text)) return;
     inputOffset = source.name.text;
   }

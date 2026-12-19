@@ -11,7 +11,7 @@ import { foldWordNarrowing, packedQuarter, wordRepairedCompare } from "./word-na
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
 import { floatNarrowPack } from "./word-float-narrow.js";
-import { fuseWordMaps, wordMapCounts, wordMapOffset } from "./word-map-fusion.js";
+import { fuseWordMaps, wordFor, wordMapCounts, wordMapOffset } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf, pairedByteDotInputs } from "./word-byte-dot.js";
 import { boundedHalfwordDot, halfwordCoefficients, halfwordDotWeights, packedBoundedDot, packedHalfwordDot, signedDotLiteral, } from "./word-halfword-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
@@ -506,16 +506,23 @@ function unaryWordPermutation(expr, arg, injected, rotate32) {
     const mask = (shift) => "0x" + ((lane >> BigInt(shift)) * replicate).toString(16);
     return (words) => words.slice(0, 2).map(word => `((${word} & ${mask(l)}) << ${l}) | ((${word} >> ${r}) & ${mask(r)})`);
 }
-function pureAddress(expr, pointers) {
+function pureAddress(expr, pointers, scaledIndices) {
     if (expr instanceof IdentifierExpression) {
         return pointers.get(expr.text)?.some(scope => expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) ?? false;
     }
     if (expr instanceof IntegerLiteralExpression)
         return true;
+    if (scaledIndices) {
+        for (const [index, scopes] of scaledIndices) {
+            if (scopes.some(scope => expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) &&
+                [4, 5, 6].some(shift => wordMapOffset(expr, index, shift)))
+                return true;
+        }
+    }
     return (expr instanceof BinaryExpression &&
         (expr.operator === 81 || expr.operator === 82) &&
-        pureAddress(expr.left, pointers) &&
-        pureAddress(expr.right, pointers));
+        pureAddress(expr.left, pointers, scaledIndices) &&
+        pureAddress(expr.right, pointers, scaledIndices));
 }
 function pointerInitializer(expr) {
     if (expr instanceof BinaryExpression && expr.operator === 89 &&
@@ -1707,6 +1714,27 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             halfwordSplats.delete(name);
             productScales.delete(name);
         }
+        const scaledIndices = new Map();
+        if (indexed && !globalAliases?.has("usize"))
+            walk(fn.body, node => {
+                if (!(node instanceof ForStatement))
+                    return;
+                const form = wordFor(node, true);
+                if (!form || form.type !== "u32")
+                    return;
+                let shadowed = false;
+                walk(node.body, child => {
+                    if (child instanceof VariableDeclaration && child.name.text === form.i)
+                        shadowed = true;
+                });
+                if (shadowed)
+                    return;
+                const scopes = scaledIndices.get(form.i);
+                if (scopes)
+                    scopes.push(node);
+                else
+                    scaledIndices.set(form.i, [node]);
+            });
         const predicateCaptures = new Map();
         const predicateReads = new Map();
         if (selectedPredicates && unshadowedSimd && selectedTests?.size && selectedMaskLocals.size) {
@@ -2525,7 +2553,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         return;
                     const ptr = expr.args[0];
                     if (expr !== pairInput && (indexed
-                        ? !pureAddress(ptr, pointers)
+                        ? !pureAddress(ptr, pointers, scaledIndices)
                         : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))))
                         return;
                     const base = wide ? "p1" : "p" + args.length;

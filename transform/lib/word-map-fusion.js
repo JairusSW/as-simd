@@ -87,16 +87,20 @@ export function wordFor(loop, allowSingleStore = false, allowRange = false, allo
         statements: loop.body instanceof BlockStatement ? loop.body.statements : [loop.body] };
 }
 function mapLoop(loop, pointers, bounds, stores, packedBounds = bounds) {
-    const form = wordFor(loop);
-    if (!form || form.blocks === form.i || form.statements.length < 2 ||
+    const form = wordFor(loop, true);
+    if (!form || form.blocks === form.i || form.statements.length < 1 ||
         form.statements.length > 3)
         return;
     const { i, blocks, statements } = form;
-    const offset = statements[0], statement = statements[statements.length - 1];
-    const declaration = oneDeclaration(offset);
-    if (!declaration || !(declaration.flags & 8) || !wordMapOffset(declaration.initializer, i))
+    const inline = statements.length === 1;
+    const statement = statements[statements.length - 1];
+    const declaration = inline ? undefined : oneDeclaration(statements[0]);
+    if (!inline && (!declaration || !(declaration.flags & 8) ||
+        !wordMapOffset(declaration.initializer, i)))
         return;
     const pointer = (expr) => {
+        if (inline)
+            return shiftedPointer(expr, i, 4, pointers);
         if (!(expr instanceof BinaryExpression) || expr.operator !== 81)
             return;
         const left = name(expr.left), right = name(expr.right);
@@ -128,7 +132,7 @@ function mapLoop(loop, pointers, bounds, stores, packedBounds = bounds) {
     if (statements.length === 3) {
         const source = oneDeclaration(statements[1]);
         if (!packed || !source || !(source.flags & 8) ||
-            !wordMapOffset(source.initializer, i, inputShift) || source.name.text === declaration.name.text ||
+            !wordMapOffset(source.initializer, i, inputShift) || source.name.text === declaration?.name.text ||
             pointers.has(source.name.text))
             return;
         inputOffset = source.name.text;

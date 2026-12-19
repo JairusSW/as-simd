@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const dir = "build/word-map-fusion-tests";
 mkdirSync(dir, { recursive: true });
 const path = `${dir}/input.ts`;
-const source = (integer, offset = "usize(i) << 4") => `
+const source = (integer, offset = "usize(i) << 4", inline = false) => {
+  const text = `
 import { v128_swar } from "../../assembly/v128/fallback";
 
 @inline function normalize(x: v128): v128 {
@@ -30,6 +31,13 @@ export function pair(left: usize, right: usize, input: usize, blocks: u32): void
     const offset = usize(i) << 4;
     v128.store(right + offset, v128.xor(v128.load(input + offset), i64x2.splat(0x5555)));
   }
+}
+
+export function pairBare(left: usize, right: usize, input: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; i++)
+    v128.store(left + (usize(i) << 4), i8x16.add_sat_u(v128.load(input + (usize(i) << 4)), i8x16.splat(97)));
+  for (let i: u32 = 0; i < blocks; i++)
+    v128.store(right + (usize(i) << 4), v128.xor(v128.load(input + (usize(i) << 4)), i64x2.splat(0x5555)));
 }
 
 export function chain(p0: usize, right: usize, gain: usize, mix: usize, input: usize, salt: usize, blocks: u32): void {
@@ -109,13 +117,15 @@ export function signedChain(dst: usize, a: usize, b: usize, blocks: u32): void {
   }
 }
 `.replaceAll("usize(i) << 4", offset);
+  return inline ? text.replaceAll(`    const offset = ${offset};\n`, "").replace(/\boffset\b/g, `(${offset})`) : text;
+};
 
-async function build(mode, integer, offset) {
+async function build(mode, integer, offset, inline = false) {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
-  if (mode === "default" || mode.startsWith("offset-")) delete env.AS_SIMD_WORD_MAP_FUSION;
+  if (mode === "default" || mode.startsWith("inline") || mode.startsWith("offset-")) delete env.AS_SIMD_WORD_MAP_FUSION;
   else env.AS_SIMD_WORD_MAP_FUSION = mode === "control" ? "0" : "1";
-  writeFileSync(path, source(integer, offset));
+  writeFileSync(path, source(integer, offset, inline));
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3", "--disable", "simd",
     "--transform", "./transform", "-o", wasm, "-t", wat,
     ...(mode === "shared" ? ["--enable", "threads", "--sharedMemory", "--maximumMemory", "4"] : []),
@@ -134,6 +144,8 @@ for (const integer of [false, true]) {
   const [control, automatic, forced, shared] = await Promise.all(["control", "default", "forced", "shared"].map(mode => build(mode, integer)));
   assert.equal(control.loops("pair"), 2);
   assert.equal(automatic.loops("pair"), 3);
+  assert.equal(control.loops("pairBare"), 2);
+  assert.equal(automatic.loops("pairBare"), 3);
   assert.equal(forced.loops("pair"), 3);
   assert.equal(automatic.loops("signedChain"), 4);
   assert.equal(forced.loops("signedChain"), 5);
@@ -201,16 +213,20 @@ for (const integer of [false, true]) {
     }
   }
 
-  for (const [mode, offset] of [
-    ["offset-right", "usize(i) * 16"],
-    ["offset-left", "usize(16) * usize(i)"],
+  for (const [mode, offset, inline] of [
+    ["offset-right", "usize(i) * 16", false],
+    ["offset-left", "usize(16) * usize(i)", false],
+    ["inline", "usize(i) << 4", true],
+    ["inline-mul", "usize(i) * 16", true],
   ]) {
-    const equivalent = await build(mode, integer, offset);
-    assert.deepEqual(equivalent.bytes, automatic.bytes, `${mode} emits the same Wasm as shifted offsets`);
-    for (const kernel of ["pair", "chain", "inPlace", "self", "signedChain"])
+    const equivalent = await build(mode, integer, offset, inline);
+    assert.equal(equivalent.bytes.equals(automatic.bytes), true,
+      `${mode} emits the same Wasm as shifted offsets`);
+    for (const kernel of ["pair", "pairBare", "chain", "inPlace", "self", "signedChain"])
       assert.equal(equivalent.loops(kernel), automatic.loops(kernel), `${mode} ${kernel} loop shape`);
     for (const [kernel, pointers] of [
       ["pair", [32771, 49011, 3]],
+      ["pairBare", [32771, 49011, 3]],
       ["inPlace", [32771, 32772, 3]],
       ["self", [32771, 49011, 3]],
       ["signedChain", [32771, 49011, 3]],
