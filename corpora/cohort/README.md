@@ -2082,6 +2082,13 @@ done
 
 ### Portable streaming schedules
 
+On the AMD64 SIMD-free profile, `AS_SIMD_PORTABLE_STREAMS=1` does not
+change the 24-program module: both the default and grouped builds from
+`52455764` have SHA-256
+`f6e22d62e3fcc6c290482123f26258eaaf87b027b7bb1a69b9216c92c990c19e`.
+All 24 outputs agree, but timing this switch cannot establish a speedup.
+The fallback's two-input map path needs a different scheduling change.
+
 Two existing tuning options were tested on the portable build. Adaptive
 unary schedules keep the grouped loop for short buffers and switch to the
 compact loop above 256 KiB. Grouped multi-input schedules cover the PCM
