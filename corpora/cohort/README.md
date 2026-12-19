@@ -63,6 +63,23 @@ Rebuild the application pair from source with `npm ci` and
 `AS_SIMD_TARGET=x64`, `--config none --enable simd -O3 --exportRuntime
 --transform ./transform`; add `AS_SIMD_BATCH_SINGLE=0` to the control.
 
+The same four counters were also measured at 64 KiB on the Twitter fixture
+and a repeating sequence of all 256 byte values. Each entry below is the
+four-counter geometric mean, followed by the slowest individual ratio. Both
+module orders had nine paired samples and 32 MiB of work per sample.
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Twitter | 1.89× (min 1.77×) | 1.67× (min 1.38×) | 1.14× (min 1.05×) |
+| All bytes | 1.85× (min 1.77×) | 1.64× (min 1.38×) | 1.14× (min 1.04×) |
+
+The [64 KiB capture](results/x64-cheap-scanners-64k-20261219.tar.gz)
+contains exact modules, both inputs, all paired receipts, and hashes. After
+extracting it to `build/x64-cheap-64`, verify each fixture with
+`node corpora/cohort/report-cheap-scanners.mjs build/x64-cheap-64/twitter`
+and the corresponding `allbytes` path. Both fixtures passed Wago output
+checks for the 24-program and independent corpora.
+
 ## ARM64 target-only scanner batching
 
 An `AS_SIMD_TARGET=arm64` speed build with no `AS_SIMD_ENGINE` now uses the

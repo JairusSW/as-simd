@@ -16,7 +16,9 @@ for (const [file, digest] of Object.entries(manifest.sha256))
   assert.equal(hash(file), digest, file);
 
 const inputHash = hash("input.bin");
-const mib = 32;
+const length = manifest.length ?? 1048576;
+const calls = manifest.calls ?? 32;
+const mib = (length * calls) / 1048576;
 const round = (n) => Number(n.toFixed(3));
 for (const suite of ["main", "independent"]) {
   const kernels =
@@ -47,8 +49,8 @@ for (const suite of ["main", "independent"]) {
         assert.ok(forward && reverse);
         for (const row of [forward, reverse]) {
           assert.equal(row.inputSha256, inputHash);
-          assert.equal(row.length, 1048576);
-          assert.equal(row.callsPerRound, 32);
+          assert.equal(row.length, length);
+          assert.equal(row.callsPerRound, calls);
           assert.equal(row.samples.length, 9);
           assert.equal(row.median, middle(row.samples.map(([a, b]) => a / b)));
         }
@@ -75,16 +77,24 @@ for (const suite of ["main", "independent"]) {
         assert.equal(reverse.length, 1);
         for (const row of [forward[0], reverse[0]]) {
           assert.equal(row.kernel, kernel);
-          assert.equal(row.length, 1048576);
-          assert.equal(row.calls, 32);
+          assert.equal(row.length, length);
+          assert.equal(row.calls, calls);
           assert.equal(row.samples.length, 9);
           assert.equal(row.sampleOrder, "alternating");
           assert.equal(row.warmupCalls, 2048);
         }
         const candidateName =
           suite === "main" ? "cheap-count.wasm" : "auto.wasm";
-        assert.deepEqual(forward[0].modules, ["portable.wasm", candidateName]);
-        assert.deepEqual(reverse[0].modules, [candidateName, "portable.wasm"]);
+        const modulePath = (name) =>
+          manifest.fixture ? `${suite}/${name}` : name;
+        assert.deepEqual(forward[0].modules, [
+          modulePath("portable.wasm"),
+          modulePath(candidateName),
+        ]);
+        assert.deepEqual(reverse[0].modules, [
+          modulePath(candidateName),
+          modulePath("portable.wasm"),
+        ]);
         ratios = [
           middle(forward[0].samples.map(([a, b]) => a / b)),
           1 / middle(reverse[0].samples.map(([a, b]) => a / b)),
@@ -112,8 +122,8 @@ for (const suite of ["main", "independent"]) {
             [auto, autoHash],
           ]) {
             assert.equal(row.inputSha256, inputHash);
-            assert.equal(row.size, 1048576);
-            assert.equal(row.calls, 32);
+            assert.equal(row.size, length);
+            assert.equal(row.calls, calls);
             assert.equal(row.wagoRevision, manifest.wagoRevision);
             assert.equal(row.sha256, digest);
             assert.equal(row.samplesNS.length, 9);
