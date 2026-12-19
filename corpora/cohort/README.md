@@ -3400,6 +3400,29 @@ sizes and both process orders.
 [Ryzen Wago native](results/deployment/f243b126/x64),
 [Ryzen SIMD-free](results/deployment/ryzen-swar-05335728/x64).
 
+### December 19 exact-current replay
+
+At optimizer revision `2fe11f45`, the ARM64 and AMD64 deployment builds
+passed the 24-program output checker. The raw-sample verifier matched 16
+of the 18 deployment groups to the captures above by exact Wasm and input
+hash. The M4 SIMD-free V8 and JavaScriptCore modules had changed, so they
+were measured again in both module orders. The final replay verified all
+18 groups; no current group still needs a measurement. These are the two
+new 24-program geometric means:
+
+| M4 runtime | Input | Optimized SIMD-free MiB/s | vs. stock SIMD | vs. direct polyfill |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 16,783 | 0.83× | 151.86× |
+| V8 | 1 MiB | 16,985 | 0.88× | 147.44× |
+| JavaScriptCore | 64 KiB | 16,384 | 0.86× | 128.82× |
+| JavaScriptCore | 1 MiB | 16,858 | 0.90× | 124.58× |
+
+[Raw paired samples, host snapshots, module hashes, and verified summaries](results/deployment/2fe11f45/arm64)
+are archived together. Pass that capture first to `plan-refresh.mjs` with
+the five earlier captures linked above to replay the 18-group continuity
+check. The new measurements cover the aligned SIMD-free track only; all
+native rates in the December 17 table are exact-module reuses.
+
 ## Portable default on M4 Max and Ryzen 5950X
 
 AssemblyScript 0.28.21 built the default SIMD module, the optimized
