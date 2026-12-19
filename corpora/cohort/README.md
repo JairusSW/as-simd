@@ -2885,6 +2885,39 @@ For a new timing capture, build `corpora/cohort/build.mjs` with
 `archive-deployment.sh`. Cross-built AMD64 modules and the Wago
 runner can be staged together and timed on the Ryzen host.
 
+#### Portable buffer-map unroll width screen
+
+At `d4cd4d8b`, a focused ARM64 screen compiled the 13 ordinary SIMD
+functions in `corpora/applications/buffers.ts` as stock SIMD, the
+targetless default, and the same transform with
+`AS_SIMD_UNROLL_FACTOR=2`. V8 and JavaScriptCore checked exact output
+for each module before timing 1 MiB buffers in both process orders.
+The ratios below compare the transform with stock SIMD; phase 1 puts
+each buffer one byte past a 64-byte boundary.
+
+| Runtime | Phase | Current default | Two-way unroll |
+| --- | ---: | ---: | ---: |
+| V8 | 0 | 0.937× | 0.936× |
+| V8 | 1 | 0.857× | 0.861× |
+| JavaScriptCore | 0 | 1.074× | 1.008× |
+| JavaScriptCore | 1 | 1.029× | 1.034× |
+
+These are equal-weight geometric means over the 13 functions. The
+seven simple maps that lost about 25% on misaligned M4 V8 in the
+full portable deployment audit did not improve with the shorter
+unroll. This leaves the current default in place. The targetless
+Wasm also runs on AMD64, where the archived one-byte-offset audit
+shows the existing unroll winning on these maps.
+
+The [receipt archive](results/portable-unroll2-arm64.tar.gz) contains
+the three Wasm modules, host snapshots, raw samples, and the summary;
+its SHA-256 is `fa8b42c70845d67e7c9b7f09c47a75d5349f13cd4b4653b6cda4e272bad186e1`.
+To replay it, extract the archive into a directory, supply the pinned
+Twitter fixture described above, and run
+`node corpora/cohort/report-portable-unroll.mjs DIRECTORY INPUT.json`.
+The reporter checks input and module hashes, exact buffer placement,
+sample medians, and both module orders.
+
 ### Portable scalar FP streams
 
 The SIMD-free default now lowers FP32 gain and bias, two-input
