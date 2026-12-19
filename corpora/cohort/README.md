@@ -171,6 +171,41 @@ capture and per-program rates. Build from `9e201c55` with
 is revision `227dfd64`. The measurement script is
 `corpora/cohort/measure-x64-width-screen.sh`.
 
+### AMD64 target-only signed SWAR saturation
+
+The SIMD-free `AS_SIMD_TARGET=x64` speed build now uses the general
+`multiply-mask-word` signed saturation stream when no engine is specified.
+The 24-program build changes only the `pcmMix` exported body; native SIMD
+and an explicit `AS_SIMD_WORD_SAT_STREAM=0` reproduce their previous
+modules byte for byte. The corpus oracle checks all 24 programs on tails,
+unaligned pointers, and overlapping spans, and the PCM trap test checks
+partial writes at memory boundaries. An independent signed byte and
+halfword saturation corpus checks lane results and trap prefixes. The
+Ryzen Wago runner also passed its output check.
+
+The table is `pcmMix` candidate/control throughput on Ryzen 5950X with
+the pinned Twitter input, 32 MiB of work per sample, nine samples, and
+both module orders. V8 and Wago also cover a one-byte buffer shift.
+JavaScriptCore uses the shell runner and was measured at aligned addresses.
+
+| Runtime | 64 KiB aligned | 1 MiB aligned | 1 MiB shifted |
+| --- | ---: | ---: | ---: |
+| V8 | 1.22× / 1.25× | 1.26× / 1.24× | 1.20× / 1.21× |
+| JavaScriptCore | 1.11× / 1.11× | 1.11× / 1.04× | — |
+| Wago `227dfd64` | 1.22× / 1.21× | 1.20× / 1.21× | 1.33× / 1.23× |
+
+The [128 KiB archive](results/x64-swar-saturation-dd22da5e.tar.gz)
+contains the exact modules, input, hashes, Wago output check, and raw
+paired receipts. Its SHA-256 is
+`82337bd88a70a01e8907721d1617b5b631ee0dad9e7d72423f99e6261e42f32d`.
+Extract it and run
+`node corpora/cohort/report-x64-swar-saturation.mjs <directory>` to
+verify every file hash, module order, 24-kernel set, sample median, and
+ratio. `node corpora/cohort/check-x64-swar-saturation.mjs` rebuilds the
+default, explicit, and disabled profiles and checks code scope and traps.
+The previous untargeted portable saturation screen above remains relevant:
+the M4 Wago regression is why this preset requires `AS_SIMD_TARGET=x64`.
+
 ### Large-buffer unary schedule guard
 
 An additional screen compared the portable four-vector input pipeline with

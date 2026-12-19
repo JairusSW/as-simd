@@ -859,7 +859,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         windowMode === undefined && target === "x64" && (engine === "v8" || engine === "jsc") &&
             process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
     const pairedWindows = portablePairs ? "loads" : windowMode === "pairs" || orderedPairs ? "all" : largePairs;
-    const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
+    const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"] ??
+        (speedBuild && target === "x64" && engine === undefined &&
+            process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" ? "multiply-mask-word" : undefined);
     const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
     const x64Saturation = target === "x64" && streamEngine !== undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0";
     const unsignedSaturation = process.env["AS_SIMD_WORD_UNSIGNED_SAT_STREAM"] ?? (x64Saturation ? "word" : undefined);
