@@ -61,6 +61,23 @@ atock -t bench -d 'as-simd: BLAKE3 column and tail comparison' -e 10m -- \
 node corpora/blake3/report.mjs build/blake-columns corpora/results/hub-blake-columns-auto-bun
 ```
 
+## Relocated whole-batch source proof
+
+The whole-batch rewrite now finds the pinned compressor, two-chunk compressor,
+and constants through the hasher's parsed imports. Renaming the hasher file or
+moving the package keeps the rewrite available when those operations are
+unchanged. Altering the hasher or an imported dependency disables it.
+
+`check-relocated-batch.mjs` verifies that decision from the archived
+blake-as source at `1b4ce1f7`. The runtime check compiles the shipping
+ARM64 Wago profile at the original and renamed paths plus a disabled
+control; the two tuned function bodies agree, while
+digests and trap outcomes agree with the disabled control across tails,
+overlap, and memory boundaries. Both checks run through
+`check-structural.mjs`. The [11 KiB source archive](pinned-blake-as-1b4ce1f7.tar.gz)
+includes its MIT license and has SHA-256
+`d866c159c0085f96986e2285ad18641ae967741fa52cec4c339236c8c6abca0d`.
+
 ## Structural column qualification
 
 The standalone [AssemblyScript mixer](arx.ts) uses different rotations,

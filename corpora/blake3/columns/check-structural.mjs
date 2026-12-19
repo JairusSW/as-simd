@@ -42,3 +42,7 @@ for (const [name, changed] of [
 
 execFileSync(process.execPath, ["corpora/blake3/columns/check.mjs", out, "plain", "default", "shared", "portable"],
   { stdio: "inherit" });
+execFileSync(process.execPath, ["corpora/blake3/columns/check-relocated-batch.mjs"],
+  { stdio: "inherit" });
+execFileSync(process.execPath, ["corpora/blake3/columns/check-relocated-batch-runtime.mjs"],
+  { stdio: "inherit" });

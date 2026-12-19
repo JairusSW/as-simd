@@ -15,6 +15,13 @@ function fingerprint(source: Source): string {
   return createHash("sha256").update(ASTBuilder.build(source)).digest("hex");
 }
 
+function importedPinned(parser: Parser, owner: Source, specifier: string, digest: string): boolean {
+  const imported = owner.statements.find(node =>
+    node instanceof ImportStatement && node.path.value === specifier) as ImportStatement | undefined;
+  const dependency = parser.sources.find(source => source.internalPath === imported?.internalPath);
+  return !!dependency && fingerprint(dependency) === digest;
+}
+
 function rotateRow(row: string, amount: number): string {
   const lanes = Array.from({ length: 4 }, (_, lane) => (lane + amount) & 3);
   return `${row} = v128.shuffle<i32>(${row}, ${row}, ${lanes.join(", ")});`;
@@ -664,14 +671,10 @@ export function scheduleBlakeWholeBatch(
   remainder?: BlakeRemainder,
 ): boolean {
   for (const source of parser.sources) {
-    if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
-    const folder = source.internalPath.slice(0, -"hasher_simd".length);
-    const matches = (name: string, digest: string): boolean => {
-      const dependency = parser.sources.find(candidate => candidate.internalPath === folder + name);
-      return !!dependency && fingerprint(dependency) === digest;
-    };
-    if (!matches("compress", compressor) || !matches("compress_simd", chunkBatch) ||
-        !matches("constants", constants)) continue;
+    if (!source.text.includes("hashSimdScratch") || fingerprint(source) !== scratchHasher) continue;
+    if (!importedPinned(parser, source, "./compress", compressor) ||
+        !importedPinned(parser, source, "./compress_simd", chunkBatch) ||
+        !importedPinned(parser, source, "./constants", constants)) continue;
     const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
     if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement)) continue;
     const partial = mode.startsWith("partial");
