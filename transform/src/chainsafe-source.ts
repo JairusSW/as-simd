@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, ImportStatement, Parser, Source } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, FunctionDeclaration, ImportStatement, Parser, Source } from "assemblyscript/dist/assemblyscript.js";
 
 const dependencies = new Map([
   ["./util", "543f353ac67ef57b2544d8c319857e9909b44932e3c9bfc4b115b6279d647ea4"],
@@ -7,13 +7,24 @@ const dependencies = new Map([
 ]);
 
 function matches(source: Source | undefined, digest: string): boolean {
-  return !!source && createHash("sha256").update(ASTBuilder.build(source)).digest("hex") === digest;
+  if (!source) return false;
+  try {
+    return createHash("sha256").update(ASTBuilder.build(source)).digest("hex") === digest;
+  } catch {
+    // A filename collision can contain an AST that AssemblyScript's builder
+    // cannot serialize. Treat it as an unproven source and leave it alone.
+    return false;
+  }
 }
 
-export function* matchingChainSafeSources(parser: Parser, file: string, digest: string): Iterable<Source> {
+export function* matchingChainSafeSources(parser: Parser, file: string | undefined, digest: string,
+  requiredFunction?: string): Iterable<Source> {
   const paths = new Map(parser.sources.map(source => [source.internalPath, source]));
   for (const source of parser.sources) {
-    if (!source.internalPath.endsWith("/" + file) || !matches(source, digest)) continue;
+    if (file && !source.internalPath.endsWith("/" + file)) continue;
+    if (requiredFunction && !source.statements.some(node =>
+        node instanceof FunctionDeclaration && node.name.text === requiredFunction)) continue;
+    if (!matches(source, digest)) continue;
     const imports = source.statements.filter(node => node instanceof ImportStatement);
     if ([...dependencies].every(([path, digest]) => {
       const statement = imports.find(node => node.path.value === path);

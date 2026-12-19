@@ -123,7 +123,7 @@ function __asSimdPoly1305Words(): void {
 
 export function packPoly1305Words(parser: Parser, factorWrap: boolean, pairMinimum = 0): number {
   let changed = 0;
-  for (const source of matchingChainSafeSources(parser, "poly1305", poly1305Digest)) {
+  for (const source of matchingChainSafeSources(parser, undefined, poly1305Digest, "_blocks")) {
     const fn = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "_blocks");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
     const previous = parser.currentSource;

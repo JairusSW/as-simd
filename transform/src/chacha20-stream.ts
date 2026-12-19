@@ -180,7 +180,7 @@ function __asSimdChaChaStream(): void {
 
 export function packChaChaStream(parser: Parser, rowTail = false): number {
   let changed = 0;
-  for (const source of matchingChainSafeSources(parser, "chacha20", chacha20Digest)) {
+  for (const source of matchingChainSafeSources(parser, undefined, chacha20Digest, "core")) {
     const find = (name: string) => source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
     const core = find("core"), stream = find("doStreamXORUpdate");
     if (!(core instanceof FunctionDeclaration) || !(core.body instanceof BlockStatement) ||

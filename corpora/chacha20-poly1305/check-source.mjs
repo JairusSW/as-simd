@@ -31,4 +31,30 @@ for (const [sources, rewrite] of [
     else assert.notDeepEqual(after, before);
   }
 }
+for (const [file, rewrite] of [
+  ["poly1305", parser => packPoly1305Words(parser, false)],
+  ["chacha20", parser => packChaChaStream(parser)],
+]) {
+  let originalBody;
+  for (const renamed of [false, true]) {
+    const parser = new Parser();
+    const path = renamed ? `renamed_${file}` : file;
+    parser.parseFile(readFileSync(join(root, `assembly/${file}.ts`), "utf8"),
+      `upstream/assembly/${path}.ts`, false);
+    for (const dependency of ["assembly/util.ts", "common/const.ts"])
+      parser.parseFile(readFileSync(join(root, dependency), "utf8"),
+        `upstream/${dependency}`, false);
+    assert.equal(rewrite(parser), 1, `${file} should follow verified content after relocation`);
+    const body = ASTBuilder.build(parser.sources[0]);
+    if (renamed) assert.equal(body, originalBody, `${file} changed after relocation`);
+    else originalBody = body;
+  }
+}
+const ordinary = new Parser();
+const ordinaryText = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
+for (const name of ["chacha20", "poly1305", "chacha20poly1305"])
+  ordinary.parseFile(ordinaryText, `upstream/assembly/${name}.ts`, false);
+assert.equal(packPoly1305Words(ordinary, false), 0);
+assert.equal(packChaChaStream(ordinary), 0);
+assert.equal(prepareChaChaPoly(ordinary, "interleave", undefined, false)(), 0);
 console.log("The ChaCha20, Poly1305, and combined AEAD rewrites matched their pinned sources and rejected changed dependencies.");

@@ -114,6 +114,19 @@ const { instance: { exports: unrelatedApi } } = await WebAssembly.instantiate(
   readFileSync(unrelatedModule), { env: { abort() { throw Error("abort"); } } },
 );
 assert.equal(unrelatedApi.stride.value, 16);
+const coincidentDir = dir + "/coincident-name";
+mkdirSync(coincidentDir, { recursive: true });
+const coincidentSource = coincidentDir + "/poly1305.ts";
+writeFileSync(coincidentSource, baseFixture);
+const coincidentModule = dir + "/coincident-name.wasm";
+execFileSync("node_modules/.bin/asc", [coincidentSource, "--config", "none", "--enable", "simd",
+  "-O3", "--transform", "./transform", "-o", coincidentModule], {
+  env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" },
+});
+const { instance: { exports: coincidentApi } } = await WebAssembly.instantiate(
+  readFileSync(coincidentModule), { env: { abort() { throw Error("abort"); } } },
+);
+assert.equal(coincidentApi.stride.value, 16);
 // Raw hosts allocate typed buffers with __new and the module's published ID.
 // RTTI encodes the native 16-byte stride and indicates pointer-free elements.
 const idSource = dir + "/runtime-id.ts";
