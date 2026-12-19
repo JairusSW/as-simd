@@ -32,6 +32,12 @@ function literal(expr: Expression | null, value: number): boolean {
   return expr instanceof IntegerLiteralExpression && i64_to_f64(expr.value) === value;
 }
 
+function usizeLiteral(expr: Expression | null, value: number): boolean {
+  while (expr instanceof ParenthesizedExpression) expr = expr.expression;
+  return expr instanceof CallExpression && name(expr.expression) === "usize" &&
+    !expr.typeArguments?.length && expr.args.length === 1 && literal(expr.args[0], value);
+}
+
 function oneDeclaration(stmt: Statement | null): VariableDeclaration | undefined {
   return stmt instanceof VariableStatement && stmt.declarations.length === 1 ? stmt.declarations[0] : undefined;
 }
@@ -42,9 +48,15 @@ function scalarLiteral(expr: Expression): boolean {
 }
 
 export function wordMapOffset(expr: Expression | null | undefined, index?: string, shift = 4): boolean {
-  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.LessThan_LessThan || !literal(expr.right, shift))
-    return false;
-  const cast = expr.left;
+  while (expr instanceof ParenthesizedExpression) expr = expr.expression;
+  if (!(expr instanceof BinaryExpression)) return false;
+  let cast: Expression;
+  if (expr.operator === Token.LessThan_LessThan && literal(expr.right, shift)) cast = expr.left;
+  else if (expr.operator === Token.Asterisk && literal(expr.right, 1 << shift)) cast = expr.left;
+  // A bare literal on the left can infer i32 and narrow the usize operand on memory64.
+  else if (expr.operator === Token.Asterisk && usizeLiteral(expr.left, 1 << shift)) cast = expr.right;
+  else return false;
+  while (cast instanceof ParenthesizedExpression) cast = cast.expression;
   if (!(cast instanceof CallExpression) || name(cast.expression) !== "usize" ||
       cast.typeArguments?.length || cast.args.length !== 1) return false;
   const cursor = name(cast.args[0]);

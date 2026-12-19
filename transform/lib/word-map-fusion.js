@@ -8,6 +8,12 @@ function name(expr) {
 function literal(expr, value) {
     return expr instanceof IntegerLiteralExpression && i64_to_f64(expr.value) === value;
 }
+function usizeLiteral(expr, value) {
+    while (expr instanceof ParenthesizedExpression)
+        expr = expr.expression;
+    return expr instanceof CallExpression && name(expr.expression) === "usize" &&
+        !expr.typeArguments?.length && expr.args.length === 1 && literal(expr.args[0], value);
+}
 function oneDeclaration(stmt) {
     return stmt instanceof VariableStatement && stmt.declarations.length === 1 ? stmt.declarations[0] : undefined;
 }
@@ -17,9 +23,21 @@ function scalarLiteral(expr) {
     return expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression;
 }
 export function wordMapOffset(expr, index, shift = 4) {
-    if (!(expr instanceof BinaryExpression) || expr.operator !== 89 || !literal(expr.right, shift))
+    while (expr instanceof ParenthesizedExpression)
+        expr = expr.expression;
+    if (!(expr instanceof BinaryExpression))
         return false;
-    const cast = expr.left;
+    let cast;
+    if (expr.operator === 89 && literal(expr.right, shift))
+        cast = expr.left;
+    else if (expr.operator === 84 && literal(expr.right, 1 << shift))
+        cast = expr.left;
+    else if (expr.operator === 84 && usizeLiteral(expr.left, 1 << shift))
+        cast = expr.right;
+    else
+        return false;
+    while (cast instanceof ParenthesizedExpression)
+        cast = cast.expression;
     if (!(cast instanceof CallExpression) || name(cast.expression) !== "usize" ||
         cast.typeArguments?.length || cast.args.length !== 1)
         return false;

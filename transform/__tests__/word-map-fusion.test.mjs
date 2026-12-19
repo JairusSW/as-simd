@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const dir = "build/word-map-fusion-tests";
 mkdirSync(dir, { recursive: true });
 const path = `${dir}/input.ts`;
-const source = integer => `
+const source = (integer, offset = "usize(i) << 4") => `
 import { v128_swar } from "../../assembly/v128/fallback";
 
 @inline function normalize(x: v128): v128 {
@@ -108,14 +108,14 @@ export function signedChain(dst: usize, a: usize, b: usize, blocks: u32): void {
     v128.store(dst + offset, i16x8.max_s(v128.load(dst + offset), i16x8.splat(-11000)));
   }
 }
-`;
+`.replaceAll("usize(i) << 4", offset);
 
-async function build(mode, integer) {
+async function build(mode, integer, offset) {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
-  if (mode === "default") delete env.AS_SIMD_WORD_MAP_FUSION;
+  if (mode === "default" || mode.startsWith("offset-")) delete env.AS_SIMD_WORD_MAP_FUSION;
   else env.AS_SIMD_WORD_MAP_FUSION = mode === "control" ? "0" : "1";
-  writeFileSync(path, source(integer));
+  writeFileSync(path, source(integer, offset));
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3", "--disable", "simd",
     "--transform", "./transform", "-o", wasm, "-t", wat,
     ...(mode === "shared" ? ["--enable", "threads", "--sharedMemory", "--maximumMemory", "4"] : []),
@@ -127,7 +127,7 @@ async function build(mode, integer) {
   const text = readFileSync(wat, "utf8");
   const body = kernel => new RegExp(`^ \\(func \\$\\S*\/${kernel} [^]*?\\n \\)`, "m").exec(text)?.[0] ?? "";
   const loops = kernel => (body(kernel).match(/\bloop \$/g) ?? []).length;
-  return { api: instance.exports, base, loops, body };
+  return { api: instance.exports, base, loops, body, bytes };
 }
 
 for (const integer of [false, true]) {
@@ -198,6 +198,27 @@ for (const integer of [false, true]) {
       [16003, 25007, 33011, 41015, 3, 16004]]) {
       assert.deepEqual(run(automatic, offsets, blocks, "chain"), run(control, offsets, blocks, "chain"),
         `chain ${blocks} ${offsets}`);
+    }
+  }
+
+  for (const [mode, offset] of [
+    ["offset-right", "usize(i) * 16"],
+    ["offset-left", "usize(16) * usize(i)"],
+  ]) {
+    const equivalent = await build(mode, integer, offset);
+    assert.deepEqual(equivalent.bytes, automatic.bytes, `${mode} emits the same Wasm as shifted offsets`);
+    for (const kernel of ["pair", "chain", "inPlace", "self", "signedChain"])
+      assert.equal(equivalent.loops(kernel), automatic.loops(kernel), `${mode} ${kernel} loop shape`);
+    for (const [kernel, pointers] of [
+      ["pair", [32771, 49011, 3]],
+      ["inPlace", [32771, 32772, 3]],
+      ["self", [32771, 49011, 3]],
+      ["signedChain", [32771, 49011, 3]],
+      ["chain", [16003, 25007, 33011, 41015, 3, 48017]],
+    ]) {
+      for (const blocks of [0, 3, 65, 0xffffffff])
+        assert.deepEqual(run(equivalent, pointers, blocks, kernel), run(control, pointers, blocks, kernel),
+          `${mode} ${kernel} ${blocks}`);
     }
   }
 }
