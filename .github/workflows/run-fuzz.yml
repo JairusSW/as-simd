@@ -19,7 +19,7 @@ jobs:
           node-version: "22"
 
       - name: Install
-        run: npm install
+        run: npm ci
 
       - name: Fuzz (5x)
         run: npm run fuzz -- --runs 5x
