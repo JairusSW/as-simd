@@ -28,6 +28,10 @@ try {
   assert.equal(matches({ includeCommon: false }).matched, false);
   assert.equal(matches({ common: original.common.replace("v128.splat<u8>(0x80)", "v128.splat<u8>(0x81)") }).matched, false);
   assert.equal(matches({ tables: original.tables.replace("0x0c, 0x02, 0x03, 0x01", "0x0d, 0x02, 0x03, 0x01") }).matched, false);
+  const ordinary = new Parser();
+  ordinary.parseFile(readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8") +
+    "\nfunction utf8_to_utf16le(): void {}\n", "ordinary.ts", false);
+  assert.equal(scheduleSupplementaryUtf(ordinary, "fused", undefined, "dot"), false);
   console.log("UTF supplementary tuning follows the decoder imports and rejects changed helpers and tables.");
 } finally {
   rmSync(temporary, { recursive: true, force: true });

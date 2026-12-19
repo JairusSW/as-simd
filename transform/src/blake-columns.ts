@@ -12,7 +12,13 @@ const scratchHasher = "4277201df9634e68d23e7fa83874dadd2a74a8226bfa5bfca93e200df
 const permutation = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 
 function fingerprint(source: Source): string {
-  return createHash("sha256").update(ASTBuilder.build(source)).digest("hex");
+  // ASTBuilder cannot serialize every otherwise compilable AssemblyScript
+  // expression. An unrecognized source must leave the optimizer unchanged.
+  try {
+    return createHash("sha256").update(ASTBuilder.build(source)).digest("hex");
+  } catch {
+    return "";
+  }
 }
 
 function importedPinned(parser: Parser, owner: Source, specifier: string, digest: string): boolean {
@@ -354,8 +360,11 @@ function rewriteTail(parser: Parser, owner: Source): void {
 /** Use both remaining lanes of the pinned two-chunk compressor for a second G update. */
 export function scheduleBlakePairedColumns(parser: Parser): boolean {
   for (const owner of parser.sources) {
-    if (!owner.internalPath.endsWith("/compress_simd") || fingerprint(owner) !== chunkBatch) continue;
-    const directory = owner.internalPath.slice(0, -"compress_simd".length);
+    if (!owner.statements.some(node =>
+          node instanceof FunctionDeclaration && node.name.text === "compress2Chunks") ||
+        fingerprint(owner) !== chunkBatch ||
+        !importedPinned(parser, owner, "./constants", constants)) continue;
+    const directory = owner.internalPath.slice(0, owner.internalPath.lastIndexOf("/") + 1);
     const definitions = parser.sources.find(source => source.internalPath === directory + "constants");
     if (!definitions || fingerprint(definitions) !== constants) continue;
     const pair = owner.statements.find(node =>
@@ -784,8 +793,11 @@ function __asSimdBlakeScalarBatch(): void {
 /** On scalar targets, keep the chunk state in GP words throughout compression. */
 export function scheduleBlakeScalarBatches(parser: Parser, mode: "calls" | "local"): boolean {
   for (const source of parser.sources) {
-    if (!source.internalPath.endsWith("/compress_simd") || fingerprint(source) !== chunkBatch) continue;
-    const folder = source.internalPath.slice(0, -"compress_simd".length);
+    if (!source.statements.some(node =>
+          node instanceof FunctionDeclaration && node.name.text === "compress2Chunks") ||
+        fingerprint(source) !== chunkBatch ||
+        !importedPinned(parser, source, "./constants", constants)) continue;
+    const folder = source.internalPath.slice(0, source.internalPath.lastIndexOf("/") + 1);
     const definitions = parser.sources.find(node => node.internalPath === folder + "constants");
     const cv = parser.sources.find(node => node.internalPath === folder + "compress");
     if (!definitions || fingerprint(definitions) !== constants || !cv || fingerprint(cv) !== compressor)

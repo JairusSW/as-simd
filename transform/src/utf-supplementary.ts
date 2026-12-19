@@ -19,6 +19,16 @@ const recognized = new Map([
   ["tables", "3d275bf5548365ad3ba14c7ada8ba9ef943259f4cc17cd7c72edfce26e7cae00"],
 ]);
 
+function pinnedSource(source: Source, name: string): boolean {
+  try {
+    return createHash("sha256").update(ASTBuilder.build(source)).digest("hex") === recognized.get(name);
+  } catch {
+    // ASTBuilder does not serialize every otherwise valid AssemblyScript AST.
+    // An unrecognized source must not make an ordinary build fail.
+    return false;
+  }
+}
+
 const validateCodePoints = `
     const lo = i32x4.min_u(i32x4.min_u(p, q), i32x4.min_u(r, s));
     const hi = i32x4.max_u(i32x4.max_u(p, q), i32x4.max_u(r, s));
@@ -643,12 +653,14 @@ export function scheduleSupplementaryUtf(
   const byPath = new Map(parser.sources.map(source => [source.internalPath, source]));
   let owner: Source | undefined;
   for (const source of parser.sources) {
-    if (createHash("sha256").update(ASTBuilder.build(source)).digest("hex") !== recognized.get("utf8")) continue;
+    if (!source.statements.some(stmt =>
+          stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le") ||
+        !pinnedSource(source, "utf8")) continue;
     if (["common", "tables"].every(name => {
       const imported = source.statements.find(stmt =>
         stmt instanceof ImportStatement && stmt.path.value === `./${name}`) as ImportStatement | undefined;
       const dependency = byPath.get(imported?.internalPath ?? "");
-      return !!dependency && createHash("sha256").update(ASTBuilder.build(dependency)).digest("hex") === recognized.get(name);
+      return !!dependency && pinnedSource(dependency, name);
     })) {
       owner = source;
       break;

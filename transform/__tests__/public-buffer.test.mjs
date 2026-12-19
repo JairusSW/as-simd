@@ -103,6 +103,17 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
 // Pass arrays through inferred and explicit generic calls, then read the
 // actual exported memory rather than relying on matching internal consumers.
 const baseFixture = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
+const unrelatedSource = dir + "/unrelated-blake-name.ts";
+writeFileSync(unrelatedSource, baseFixture + "\nfunction compress2Chunks(): void {}\n");
+const unrelatedModule = dir + "/unrelated-blake-name.wasm";
+execFileSync("node_modules/.bin/asc", [unrelatedSource, "--config", "none", "--enable", "simd",
+  "-O3", "--transform", "./transform", "-o", unrelatedModule], {
+  env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "jsc", AS_SIMD_BLAKE_PAIR: "1" },
+});
+const { instance: { exports: unrelatedApi } } = await WebAssembly.instantiate(
+  readFileSync(unrelatedModule), { env: { abort() { throw Error("abort"); } } },
+);
+assert.equal(unrelatedApi.stride.value, 16);
 // Raw hosts allocate typed buffers with __new and the module's published ID.
 // RTTI encodes the native 16-byte stride and indicates pointer-free elements.
 const idSource = dir + "/runtime-id.ts";
