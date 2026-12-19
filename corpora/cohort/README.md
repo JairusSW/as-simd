@@ -11,6 +11,37 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Portable signed saturation schedule screen
+
+The default SIMD-free build leaves grouped signed saturation off when no
+target or engine is selected. At `f6114082`, two general schedules were
+compiled from the full corpus using `AS_SIMD_WORD_SAT_STREAM=bound` and
+`AS_SIMD_WORD_SAT_STREAM=multiply-mask-word`. Only `pcmMix` changed among
+the 24 exported kernels. Both candidates passed the output and overlap
+oracle, and both validated with SIMD disabled. The table gives the paired
+`pcmMix` throughput relative to the unchanged portable build at 1 MiB;
+each figure combines nine samples in both module orders.
+
+| Host | Engine | `bound` | `multiply-mask-word` |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 1.28× | 1.27× |
+| M4 Max | JavaScriptCore | 1.21× | 1.21× |
+| Ryzen 9 5950X | V8 | 1.22× | 1.33× |
+| Ryzen 9 5950X | JavaScriptCore | 0.92× | 1.00× |
+| M4 Max | Wago | — | 0.95× |
+
+The portable default stays unchanged: `bound` regresses on Ryzen JSC and
+`multiply-mask-word` regresses on M4 Wago. The 72 KiB
+[archive](results/portable-saturation-f6114082.tar.gz) contains the three
+modules, their hashes, input hash, and all paired receipts. Reproduce the
+candidate builds with `corpora/cohort/build.mjs`'s AssemblyScript flags plus
+either environment setting above, then run `corpora/check.mjs`, validate
+with `wasm-tools validate --features all,-simd,-relaxed-simd`, and measure
+with `corpora/applications/run.mjs` in both module orders. The Wago pair
+uses `current-cohort` with `AS_SIMD_COHORT_SWAR_ONLY=1`, the archived
+portable module as `polyfill.wasm`, and the mask candidate as
+`swar-portable.wasm`.
+
 ## December 18 current-revision diagnostic
 
 At `f6114082`, the M4 Max and Ryzen 9 5950X rebuilt the same 24 programs
