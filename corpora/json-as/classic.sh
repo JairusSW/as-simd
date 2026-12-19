@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-revision=05a114f0f7223ee59513ea6c56a856933496fa58
+revision=${AS_SIMD_CLASSIC_REVISION:-05a114f0f7223ee59513ea6c56a856933496fa58}
 root=${AS_SIMD_CLASSIC_DIR:-build/json-classic}
 upstream="$root/upstream"
 models="$root/models"
