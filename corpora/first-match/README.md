@@ -12,6 +12,13 @@ an unreadable next page, or an unproven interval keeps the existing
 scan. The native and shared-memory checks compare results and traps
 at every lane position and at page seams.
 
+The matcher also accepts equivalent loop induction: `usize(8) <= count`,
+swapped pointer and count updates, and assignments such as
+`count = count - 8` and `cursor = cursor + 8`. The test generates these
+variants from the fixture and verifies that their optimized halfword
+scan has the same emitted function body as the canonical loop, as well
+as the same results and traps as the untransformed program.
+
 The same matcher recognizes the experimental schedules used by the
 [json-as digit corpus](../json-as/digit-runs). The single-vector
 schedules cover all three lane widths. The paired schedule only

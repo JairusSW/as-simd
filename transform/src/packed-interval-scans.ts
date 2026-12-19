@@ -43,13 +43,26 @@ function call(expr: Expression | null, callee: string): CallExpression | undefin
   return value instanceof CallExpression && name(value.expression) === callee && value.args.length === 1 ? value : undefined;
 }
 
+function eight(expr: Expression | null): boolean {
+  if (integer(expr) === 8n) return true;
+  const cast = call(expr, "usize");
+  return !!cast && !cast.typeArguments?.length && integer(cast.args[0]) === 8n;
+}
+
 function declaration(stmt: Statement | undefined) {
   return stmt instanceof VariableStatement && stmt.declarations.length === 1 ? stmt.declarations[0] : undefined;
 }
 
 function update(stmt: Statement, operator: Token, variable: string): boolean {
-  const add = stmt instanceof ExpressionStatement && binary(stmt.expression, operator);
-  return !!add && name(add.left) === variable && integer(add.right) === 8n;
+  if (!(stmt instanceof ExpressionStatement)) return false;
+  const compound = binary(stmt.expression, operator);
+  if (compound) return name(compound.left) === variable && eight(compound.right);
+  const assign = binary(stmt.expression, Token.Equals);
+  const arithmetic = assign && binary(assign.right,
+    operator === Token.Plus_Equals ? Token.Plus : Token.Minus);
+  if (!assign || name(assign.left) !== variable || !arithmetic) return false;
+  return name(arithmetic.left) === variable && eight(arithmetic.right) ||
+    operator === Token.Plus_Equals && eight(arithmetic.left) && name(arithmetic.right) === variable;
 }
 
 function matchInterval(lowWord: bigint, biasWord: bigint, keepWord: bigint) {
@@ -76,11 +89,14 @@ function scan(loop: WhileStatement, previous: Statement | undefined, pointers: R
       (remaining.type && !simpleType(remaining.type, "usize")) ||
       !ptr || !end || ptr === end || !pointers.has(ptr) || !pointers.has(end)) return;
   const rest = remaining.name.text;
-  const limit = binary(loop.condition, Token.GreaterThan_Equals);
-  if (!limit || name(limit.left) !== rest || integer(limit.right) !== 8n ||
+  const forward = binary(loop.condition, Token.GreaterThan_Equals);
+  const reverse = binary(loop.condition, Token.LessThan_Equals);
+  if (!((forward && name(forward.left) === rest && eight(forward.right)) ||
+        (reverse && eight(reverse.left) && name(reverse.right) === rest)) ||
       !(loop.body instanceof BlockStatement) || loop.body.statements.length !== 5) return;
-  const [wordDecl, stopDecl, hit, advance, consume] = loop.body.statements;
-  if (!update(advance, Token.Plus_Equals, ptr) || !update(consume, Token.Minus_Equals, rest)) return;
+  const [wordDecl, stopDecl, hit, fourth, fifth] = loop.body.statements;
+  if (!((update(fourth, Token.Plus_Equals, ptr) && update(fifth, Token.Minus_Equals, rest)) ||
+        (update(fifth, Token.Plus_Equals, ptr) && update(fourth, Token.Minus_Equals, rest)))) return;
   const difference = declaration(wordDecl), stop = declaration(stopDecl);
   if (!difference || !stop || [difference, stop].some(local =>
     local.flags !== CommonFlags.Const || local.decorators?.length || (local.type && !simpleType(local.type, "u64")))) return;

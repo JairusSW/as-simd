@@ -127,6 +127,33 @@ for (const mode of ["hybrid", "hybrid-mask", "stream", "narrow-run", "page", "pa
   assert.doesNotMatch(findBody("wrappedInterval"), /v128\.load/);
   scheduled.push(path + ".wasm");
 }
+const alternateInduction = out + "/interval-induction.ts";
+const originalIntervals = readFileSync(intervals, "utf8");
+assert.ok(originalIntervals.includes("while (count >= 8)"));
+assert.ok(originalIntervals.includes("cursor += 8;\n    count -= 8;"));
+writeFileSync(alternateInduction, originalIntervals
+  .replace("while (count >= 8)", "while (usize(8) <= count)")
+  .replace("cursor += 8;\n    count -= 8;", "count = count - 8;\n    cursor = cursor + 8;"));
+const inductionPlain = compile(alternateInduction, "interval-induction-plain", []);
+const inductionAuto = compile(alternateInduction, "interval-induction-auto", flags, intervalProfile);
+const inductionBody = readFileSync(inductionAuto + ".wat", "utf8").split(/^ \(func /m)
+  .find(body => body.includes("/interval-induction/codeUnitRun "));
+assert.match(inductionBody, /i16x8\.gt_u/);
+assert.equal(inductionBody.slice(inductionBody.indexOf("\n")),
+  interval("codeUnitRun").slice(interval("codeUnitRun").indexOf("\n")));
+assert.notDeepEqual(readFileSync(inductionAuto + ".wasm"), readFileSync(inductionPlain + ".wasm"));
+scheduled.push(inductionPlain + ".wasm", inductionAuto + ".wasm");
+const swappedInduction = out + "/interval-swapped-induction.ts";
+writeFileSync(swappedInduction, originalIntervals
+  .replace("while (count >= 8)", "while (usize(8) <= count)")
+  .replace("cursor += 8;\n    count -= 8;", "count -= 8;\n    cursor = usize(8) + cursor;"));
+const swappedAuto = compile(swappedInduction, "interval-swapped-induction-auto", flags, intervalProfile);
+const swappedBody = readFileSync(swappedAuto + ".wat", "utf8").split(/^ \(func /m)
+  .find(body => body.includes("/interval-swapped-induction/codeUnitRun "));
+assert.match(swappedBody, /i16x8\.gt_u/);
+assert.equal(swappedBody.slice(swappedBody.indexOf("\n")),
+  interval("codeUnitRun").slice(interval("codeUnitRun").indexOf("\n")));
+scheduled.push(swappedAuto + ".wasm");
 const wagoProfile = { AS_SIMD_TARGET: "x64", AS_SIMD_ENGINE: "wago" };
 const wagoAuto = compile(intervals, "interval-wago-auto", flags, { ...wagoProfile, AS_SIMD_JSON_DIGITS: undefined });
 const wagoPair = compile(intervals, "interval-wago-pair", flags, { ...wagoProfile, AS_SIMD_JSON_DIGITS: "page-pair-once" });
