@@ -258,3 +258,21 @@ build, fixture, measurement, and report commands above. Use
 and pass their directory to the report command to verify replay.
 [Ryzen samples](results/x64-page-probes.tar.gz) ·
 [All rates](results/x64-page-probes-summary.jsonl).
+
+## Delayed one-shot probe screening (ARM64)
+
+We tried delaying `page-once` until two clean packed words had passed,
+using a local boolean initialized before the scan loop. This preserved
+the exhaustive digit, page-seam, and trap checks, but the extra branch
+was costly. In a paired, forward/reverse screening run on an M4 Max,
+the geometric mean of six document inputs relative to `hybrid` was:
+
+| Engine | `page-once` | delayed probe |
+| --- | ---: | ---: |
+| V8 | 1.026× | 0.922× |
+| JavaScriptCore | 1.032× | 0.940× |
+
+The delayed probe ranged from 0.862× to 0.996× on V8 and from 0.856×
+to 1.040× on JavaScriptCore. It was rejected; `page-once` remains the
+ARM64 V8 profile. This screening used the digit-run corpus pinned to
+json-as `05a114f0` and did not qualify full json-as modules.
