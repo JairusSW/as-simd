@@ -6,10 +6,10 @@ export function portableProfile() {
     const target = simdTarget();
     return (target === undefined || target === "portable") && process.env["AS_SIMD_ENGINE"] === undefined;
 }
-export function engineNeutralProfile() {
+export function neutralScannerBatchProfile() {
     const target = simdTarget();
     return process.env["AS_SIMD_ENGINE"] === undefined &&
-        (target === undefined || target === "portable" || target === "arm64" || target === "x64");
+        (target === undefined || target === "portable" || target === "arm64");
 }
 export function portableSaturationDefaults() {
     return portableProfile();

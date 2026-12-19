@@ -11,11 +11,11 @@ export function portableProfile(): boolean {
   return (target === undefined || target === "portable") && process.env["AS_SIMD_ENGINE"] === undefined;
 }
 
-/** Engine-neutral defaults also apply when only the deployment CPU is known. */
-export function engineNeutralProfile(): boolean {
+/** Share the measured scanner batch with CPU-only ARM64 builds. */
+export function neutralScannerBatchProfile(): boolean {
   const target = simdTarget();
   return process.env["AS_SIMD_ENGINE"] === undefined &&
-    (target === undefined || target === "portable" || target === "arm64" || target === "x64");
+    (target === undefined || target === "portable" || target === "arm64");
 }
 
 export function portableSaturationDefaults(): boolean {

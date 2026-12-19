@@ -36,8 +36,8 @@ if (["x64", "arm64"].includes(process.arch))
     compile("native"),
     compile(process.arch === "x64" ? "arm64" : "x64"),
   );
-for (const target of ["arm64", "x64"])
-  assert.notDeepEqual(compile(target), compile(target, "0", "0"));
+assert.notDeepEqual(compile("arm64"), compile("arm64", "0", "0"));
+assert.deepEqual(compile("x64"), compile("x64", "0", "0"));
 console.log(
-  "The native profile matched the explicit " + process.arch + " cohort build; target-only profiles retain scanner batching.",
+  "The native profile matched the explicit " + process.arch + " cohort build; ARM64 retains scanner batching and AMD64 keeps its Wago-safe default.",
 );
