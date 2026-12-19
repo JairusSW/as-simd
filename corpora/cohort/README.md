@@ -113,6 +113,33 @@ To rebuild the candidate and control from this revision, compile
 Linux AMD64 Wago runner with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and
 `corpora/json-as/digit-runs/build-wago.sh` at revision `227dfd64`.
 
+### Four-mask SIMD plus GP popcount experiment
+
+We also tested a structural mixed schedule for the same 11 scanners. It
+kept each vector predicate and load in source order, packed four
+`i8x16.bitmask` results into a `u64`, and counted their set bits with one
+GP `i64.popcnt`. The rewrite changed exactly those 11 exported scanner
+bodies; the other 13 were byte identical. The stock, default, and packed
+variants agreed on all 24 outputs, unaligned spans, overlaps, and
+page-edge traps. On M4 Max at 1 MiB, phase zero, with 32 MiB per sample
+and nine paired samples in both module orders, the packed candidate was
+uniformly slower than the current default:
+
+| Runtime | 11 scanners | All 24 |
+| --- | ---: | ---: |
+| V8 | 0.451× | 0.694× |
+| Bun JavaScriptCore | 0.380× | 0.642× |
+| Wago `227dfd64` | 0.499× | 0.728× |
+
+The candidate was rejected. The [compact archive](results/gp4-scanners-9aaf40dc.tar.gz)
+contains its source patch against `9aaf40dc`, exact Wasm, pinned input,
+hashes, and paired receipts. Run
+`python3 corpora/cohort/report-gp-scan.py <extracted>/gp4-screen` to verify
+the capture. To rebuild the candidate, apply the archived patch to that
+base revision, run `npm ci && npm run build:transform`, and compile
+`corpora/applications/index.ts` with `AS_SIMD_BATCH_SINGLE=gp4`, `-O3`,
+`--enable simd`, `--exportRuntime`, and `--transform ./transform`.
+
 ### Large-buffer unary schedule guard
 
 An additional screen compared the portable four-vector input pipeline with
