@@ -25,11 +25,12 @@ const profiles = {
   "build-jsc": ["current-portable-jsc","current-arm64-jsc","current-x64-jsc"],
   "build-v8": ["current-portable-v8","current-arm64-v8","current-x64-v8"],
   "build-wago": ["current-portable-wago","current-arm64-wago","current-x64-wago"],
+  "build-swar": ["current-swar"],
   "build-streams": ["streams"],
   "build": ["native","hand","default-before-fold","x64-before-fold","default","x64"],
 };
 const variants=profiles[mode];
-const current=["build-current","build-arm64","build-jsc","build-v8","build-wago"].includes(mode);
+const current=["build-current","build-arm64","build-jsc","build-v8","build-wago","build-swar"].includes(mode);
 for (const name of names) {
   const dir = out + "/" + name;
   if (variants) {
@@ -55,7 +56,7 @@ for (const name of names) {
           entry,
           "--config",
           "none",
-          "--enable",
+          variant === "current-swar" ? "--disable" : "--enable",
           "simd",
           "-O3",
           ...transform,
