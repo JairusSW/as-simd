@@ -4,9 +4,10 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const root = "build/byte-stride";
 mkdirSync(root, { recursive: true });
-async function build(target, mode) {
-  const wasm = `${root}/${target}-${mode}.wasm`, wat = `${root}/${target}-${mode}.wat`;
-  const env = { ...process.env, AS_SIMD_TARGET: target, AS_SIMD_ENGINE: "v8" };
+async function build(target, mode, engine = "v8") {
+  const prefix = engine === "v8" ? target : `${target}-${engine}`;
+  const wasm = `${root}/${prefix}-${mode}.wasm`, wat = `${root}/${prefix}-${mode}.wat`;
+  const env = { ...process.env, AS_SIMD_TARGET: target, AS_SIMD_ENGINE: engine };
   if (mode === "control") env.AS_SIMD_WORD_MAP_FUSION = "0";
   else delete env.AS_SIMD_WORD_MAP_FUSION;
   execFileSync("node_modules/.bin/asc", ["corpora/map-fusion/byte-stride-chains.ts", "--config", "none",
@@ -35,11 +36,12 @@ function run({ api, base }, kernel, [dst, a, b, length]) {
   return { memory: memory.slice(), trapped };
 }
 
-for (const target of ["arm64", "x64"]) {
-  const control = await build(target, "control"), automatic = await build(target, "auto");
+for (const [target, engine] of [["arm64", "v8"], ["x64", "v8"], ["arm64", "wago"]]) {
+  const control = await build(target, "control", engine), automatic = await build(target, "auto", engine);
   assert.equal(control.loops("byteLuma"), 3);
   assert.equal(automatic.loops("byteLuma"), 4, `${target} byte-offset maps fuse`);
-  assert.equal(automatic.loops("byteFloat"), target === "arm64" ? 4 : 3);
+  assert.equal(automatic.loops("byteFloat"), target === "arm64" && engine === "v8" ? 4 : 3);
+  if (engine === "wago") assert.equal(automatic.body("byteFloat"), control.body("byteFloat"));
   for (const kernel of ["byteLuma", "byteFloat"]) {
     for (const args of [
       [32768, 0, 16384, 0], [32768, 0, 16384, 1],

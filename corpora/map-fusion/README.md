@@ -174,9 +174,26 @@ orders. `Alias` writes to the first input.
 
 The AMD64 V8 cost gate kept the expanded float chain unfused; its rates
 were within 0.4% of control. ARM64 V8 fused it and measured 4–5% faster.
-The JavaScriptCore profile fused it and measured 9–10% faster. Wago profile
-modules also compile and validate without SIMD, but were not timed in this
-capture. [Modules, raw samples, fixture, and scripts](qualification-results/byte-stride-chains-arm64-x64.tar.gz).
+The JavaScriptCore profile fused it and measured 9–10% faster. On ARM64 Wago,
+the float chain lost 23% when writing to its first input, so the default now
+keeps byte-stride float and expanded chains unfused. Explicit fusion remains
+available with `AS_SIMD_WORD_MAP_FUSION=1`.
+
+The pinned Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`
+measured the current default at 1 MiB. Each rate uses nine paired samples in
+both module orders. The runner checks the full allocation for exact equality
+before timing. The ARM64 float function body is identical to control; its
+apparent timing differences reflect run variation. The AMD64 control and auto
+modules are byte identical for this corpus.
+
+| Host and Wago kernel | Separate control → auto MiB/s | Alias control → auto MiB/s |
+| --- | ---: | ---: |
+| M4 Max counted luma | 3,093 → 6,063 (1.96×) | 3,087 → 6,055 (1.96×) |
+| M4 Max byte luma | 4,509 → 6,229 (1.38×) | 4,895 → 6,288 (1.28×) |
+| M4 Max byte float, same body | 3,216 → 3,253 | 1,991 → 2,244 |
+| Ryzen 9 5950X byte luma, same module | 1,038 → 1,035 | 1,280 → 1,272 |
+
+[Modules, raw samples, prior ARM64 regression, fixture, and scripts](qualification-results/byte-stride-chains-arm64-x64.tar.gz).
 
 ```sh
 mkdir -p build
@@ -195,6 +212,14 @@ as input, `x64` as target, and `node` as its runtime under one
 `build/byte-stride/results` on the Mac, then run
 `node corpora/map-fusion/report-byte-stride.mjs build/byte-stride build/twitter.min.json`
 to verify module and input hashes and summarize all three runtimes.
+
+To reproduce Wago, build the [Go runner](byte-stride-wago.go) with the pinned
+Wago checkout using `corpora/json-as/digit-runs/build-wago.sh`, then run
+`measure-byte-stride-wago.sh RUNNER build/byte-stride build/twitter.min.json
+arm64 RESULTS REVISION` under `atock -t bench`. Use `x64` and
+`atock --on remote -t bench` on the 5950X. Run
+`node corpora/map-fusion/report-byte-stride-wago.mjs build/byte-stride
+build/twitter.min.json RESULTS` to verify hashes and summarize samples.
 
 ## Constant byte maps inside one loop
 
